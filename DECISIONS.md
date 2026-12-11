@@ -210,7 +210,7 @@ Owner approvals are recorded only when given explicitly.
 - **Recording end:** samples still waiting when a recording ends are sent in one final transmission, if connected.
 
 ## D-025 — P03-M02 synthetic football movement model
-- **Date:** 2026-12-11 · **Status:** Proposed (awaiting owner approval of P03-M02)
+- **Date:** 2026-12-11 · **Status:** Accepted (owner approved P03-M02, 2026-12-11)
 - **Precomputed point-mass world.** Each scenario is simulated once, deterministically from the seed, at 0.05 s steps. The trajectory is interpolated as ground-truth motion for the P03-M01 device model, which sends it through the production ingestion API. Precomputing keeps "same seed ⇒ same telemetry" and lets tests check the whole scenario without a server.
   - Alternative: steering agents live while devices sample. Rejected: harder to test, and the device model already expects motion as a function of time.
   - Alternative: a physics or game engine. Rejected: "Do not build a complete football video game", and it adds a dependency for no measured need.

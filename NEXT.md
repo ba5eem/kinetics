@@ -2,19 +2,19 @@
 
 _Last updated: 2026-12-11_
 
-## Owner approval pending: **YES** (P03-M02 — realistic American football movement)
-Do not begin any new milestone. Wait for the owner to approve P03-M02 (or ask for revisions).
+## Owner approval pending: **NO** — P03-M03 (synthetic physiology) is authorized and in progress
+P03-M02 was approved by the owner on 2026-12-11.
 
 ## Milestones
-- **INIT, P00-M01, P01-M01–M04, P02-M01–M03, P03-M01:** approved and completed (owner, 2026-12-11).
+- **INIT, P00-M01, P01-M01–M04, P02-M01–M03, P03-M01, P03-M02:** approved and completed (owner, 2026-12-11).
   - For P01-M04 the owner deferred the physical iPhone test; it has **not** been done.
   - P02-M03 (D-023, `docs/design/live-session.md`) is the design approval that production UI (P04) builds on.
 - **Direction D design** (D-013, D-014): approved. **Product name:** Kinetics by Cyclebyte (D-015). **Docker-first rule** (D-017).
 - **Coming-soon public page** (D-021): `website/`. The owner's Azure workflow is **not in the repository yet**.
-- **P03-M02 — Realistic American football movement:** authorized by the owner on 2026-12-11. Status: **Awaiting owner approval**.
+- **P03-M03 — Synthetic physiology:** authorized by the owner on 2026-12-11. Status: **In progress**.
 
 ## Currently authorized milestone
-- None. P03-M02 is awaiting approval.
+- **P03-M03 — Synthetic physiology** (authorized 2026-12-11). Exact next task: synthetic HR model, provenance end to end, disclaimer, docs, tests.
 
 ## What P03-M02 produced (D-025, `docs/football-movement.md`)
 - **Movement model** (`packages/simulator/src/football/world.ts`): point-mass athletes stepped every 0.05 s.

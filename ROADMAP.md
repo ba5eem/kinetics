@@ -20,8 +20,8 @@ Statuses: Not started · Authorized · Researching · In progress · Testing · 
 | P02-M02 | Three functional design concepts | Approved and completed | Owner, 2026-12-11 (selected A + B) |
 | P02-M03 | Design refinement | Approved and completed | Owner, 2026-12-11 |
 | P03-M01 | Deterministic phantom devices | Approved and completed | Owner, 2026-12-11 |
-| P03-M02 | Realistic American football movement | Awaiting owner approval | Pending |
-| P03-M03 | Synthetic physiology | Not started | — |
+| P03-M02 | Realistic American football movement | Approved and completed | Owner, 2026-12-11 |
+| P03-M03 | Synthetic physiology | In progress | — |
 | P03-M04 | Simulation Lab | Not started | — |
 | P04-M01 | Live coaching experience | Not started | — |
 | P04-M02 | Field interactions | Not started | — |
@@ -200,14 +200,14 @@ Dependencies default to "previous milestone approved" unless listed otherwise.
 - STOP.
 
 ### P03-M02 — Realistic American football movement
-- **Status:** Awaiting owner approval (authorized by the owner 2026-12-11; built and tested 2026-12-11)
+- **Status:** Approved and completed (owner, 2026-12-11: "approved, go ahead with P03-M03")
 - **Result:** `packages/simulator/src/football/`, `docs/football-movement.md`; CLI `--scenario`; DECISIONS.md D-025.
 - **Requirements:** Research actual formations, positions, routes and drills. Simulate walking, jogging, sprinting, acceleration, deceleration, rest, coordinated formations, offensive movement, defensive reactions, substitutions. Create warm-ups, conditioning drills, passing drills, receiver routes, defensive coverage and 11-versus-11 scrimmages. Do not build a complete football video game.
 - **Acceptance criteria** *(derived)*: Each listed scenario runs through production ingestion; movement parameters documented with sources; speeds/accelerations within researched plausible ranges (tested).
 - STOP.
 
 ### P03-M03 — Synthetic physiology
-- **Status:** Not started · **Depends on:** P03-M02
+- **Status:** In progress (authorized by the owner 2026-12-11)
 - **Requirements:** Illustrative heart rate, heart rate recovery, individual performance characteristics, activity responses, gradual changes in physical output, rest and recovery behavior. Clearly identify all physiological simulation as synthetic and unvalidated for clinical use.
 - **Acceptance criteria** *(derived)*: Synthetic HR responds to simulated activity; provenance marks it synthetic end-to-end (stored, streamed, displayed); disclaimer visible.
 - STOP.
