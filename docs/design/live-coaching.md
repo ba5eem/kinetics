@@ -1,8 +1,8 @@
 # Live coaching view — production (P04-M01)
 
-_Written 2026-12-11. Status: **built, awaiting owner approval** (P04-M01, D-028)._
+_Written 2026-12-11. Status: **approved** by the owner on 2026-12-11 with P04-M01 (D-028)._
 
-This is the production live screen at `/sessions/<id>`. It builds the approved P02-M03 design ([`live-session.md`](live-session.md), D-023) and adds what P04-M01 requires. Where it adds to or changes that design, the change is listed in §9 and needs the owner's approval.
+This is the production live screen at `/sessions/<id>`. It builds the approved P02-M03 design ([`live-session.md`](live-session.md), D-023) and adds what P04-M01 requires. Where it adds to or changes that design, the change is listed in §9; the owner approved these with the milestone.
 
 - **Code:** `apps/web/src/components/live/` (`LiveView.tsx`, `LiveField.tsx`, `Panels.tsx`, `SessionLog.tsx`). Pure helpers with tests: `apps/web/src/lib/live-view.ts`, `live-state.ts`.
 - **Data:** the real pipeline. Phantoms or Simulation Lab runs → ingestion API → PostgreSQL → WebSocket. Every screenshot shows SYNTHETIC data.
@@ -101,7 +101,7 @@ The header holds the brand, session name, SYNTHETIC chip, `● LIVE m:ss`, drill
 - Status never relies on colour alone: shape, glyph and words (README §9).
 - **Not done:** a VoiceOver pass on a real iPad and a full WCAG audit (P04-M03).
 
-## 9. Additions and changes to the approved design (need owner approval)
+## 9. Additions and changes to the approved design (approved by the owner with P04-M01)
 
 1. **Second-team light markers** and team swatches (§2). The P02-M03 spec left team styles "not designed yet".
 2. **Direction pointer** on markers (§2).
