@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kinetics by Cyclebyte — coming soon</title>
+  <meta name="description" content="Free, open-source athlete movement tracking for school and amateur teams. Self-hosted: your school keeps the data. In development.">
+  <meta name="color-scheme" content="light dark">
+  <meta property="og:title" content="Kinetics by Cyclebyte — coming soon">
+  <meta property="og:description" content="Free, open-source athlete movement tracking for school and amateur teams. Self-hosted: your school keeps the data.">
+  <meta property="og:image" content="assets/live-field-synthetic.webp">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="top wrap">
+    <span class="brand">Kinetics <span class="by">by Cyclebyte</span></span>
+    <a class="btn ghost" href="https://github.com/ba5eem/kinetics">Source on GitHub</a>
+  </header>
+
+  <main>
+    <section class="hero wrap">
+      <div>
+        <p class="pill">Coming soon · free · open source · self-hosted</p>
+        <h1>Every athlete's movement, live — on a school budget.</h1>
+        <p class="lead">
+          Kinetics shows coaches where their athletes are, how fast they move and how far they go during practice,
+          then lets them replay it afterwards. Built for high schools and amateur teams that can't pay for
+          professional tracking systems. Your school runs it and keeps the data.
+        </p>
+        <div class="actions">
+          <a class="btn primary" href="https://github.com/ba5eem/kinetics">Follow the build on GitHub</a>
+          <a class="btn ghost" href="https://github.com/ba5eem/kinetics/wiki">Read the roadmap</a>
+        </div>
+      </div>
+      <figure class="shot">
+        <img src="assets/live-field-synthetic.webp" width="1400" height="727"
+             alt="The Kinetics live view: 22 numbered athlete markers on an American football field, one shown as stale after a dropped connection.">
+        <figcaption><span class="chip">SYNTHETIC</span> Today's early build with 22 simulated athletes sent through the real telemetry pipeline. No real athlete data.</figcaption>
+      </figure>
+    </section>
+
+    <section class="wrap">
+      <h2>What it will do</h2>
+      <ol class="steps">
+        <li><span class="k">01</span><h3>Plan the session</h3><p>Set up the field and the drills. Only non-contact periods are tracked with phones.</p></li>
+        <li><span class="k">02</span><h3>Athletes join</h3><p>From an iPhone, and Apple Watch where available. Tracking stops when the session ends.</p></li>
+        <li><span class="k">03</span><h3>Watch it live</h3><p>Every athlete on the field, on a laptop or iPad, with a high-contrast mode for sunny sidelines.</p></li>
+        <li><span class="k">04</span><h3>Replay and review</h3><p>Play back the stored session, compare each athlete with their own history, export your data.</p></li>
+      </ol>
+    </section>
+
+    <section class="wrap">
+      <h2>Honest numbers</h2>
+      <p class="sub">Phones and watches aren't professional trackers. Kinetics shows accuracy next to every reading,
+        leaves unknown values blank instead of guessing, and never presents measurements as medical advice.</p>
+      <p class="warn">Never wear phones or consumer watches in contact or collision drills.</p>
+    </section>
+
+    <section class="wrap">
+      <div class="dark">
+        <h2>Your school owns the data. We never see it.</h2>
+        <ul>
+          <li><b>Runs on your own computer.</b> One Docker command. No Cyclebyte cloud or account required.</li>
+          <li><b>No phoning home.</b> No analytics, ads, trackers or selling data. This page has none either.</li>
+          <li><b>Session-only tracking.</b> Location is recorded only during an authorized session.</li>
+          <li><b>Free, for good.</b> No subscriptions, premium tiers or in-app purchases.</li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="wrap status">
+      <h2>Where it stands</h2>
+      <p class="sub">Kinetics is in early development and <b>not yet ready for real athletes</b>. Working today, with
+        simulated athletes: live tracking of a full squad, handling of dropped and late data, session recording and replay, and an
+        early iPhone browser test for developers. Next: designing the coaching interface. Progress is published openly
+        on GitHub.</p>
+    </section>
+  </main>
+
+  <footer class="wrap">
+    <span>Kinetics by Cyclebyte · free software for school and amateur sport</span>
+    <span>Not a medical device. No predictions or betting.</span>
+  </footer>
+</body>
+</html>

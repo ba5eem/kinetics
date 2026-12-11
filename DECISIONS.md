@@ -153,7 +153,7 @@ Owner approvals are recorded only when given explicitly.
 - Open-source license (P12-M04). Note: until chosen, the repository has no license.
 
 ## D-020 — P01-M04 phone publisher, developer test sessions and local HTTPS
-- **Date:** 2026-12-11 · **Status:** Proposed (P01-M04)
+- **Date:** 2026-12-11 · **Status:** Accepted with P01-M04 (owner approved the milestone 2026-12-11)
 - **A web page, not an app, for the proof of concept.** `/publish` uses the browser Geolocation API (`watchPosition`, high accuracy, `maximumAge: 0`) in the foreground only. It sends through the production ingestion API (D-016) like a phantom does. The native iOS app remains P05.
   - Unknown stays `null`: speed and heading are sent only when the browser gives finite, valid values (heading is `null` when speed is 0); heart rate and battery are always `null`. Accuracy is sent as `hAcc`.
   - Sensor rate (whatever Safari delivers), transmission (a batch every 1 s) and display are separate. Unsent samples wait in an in-memory queue (up to 3600) and are resent after network errors; the server deduplicates by `seq`, which is kept per session in the browser's storage so a reload does not reuse sequence numbers.
@@ -167,4 +167,11 @@ Owner approvals are recorded only when given explicitly.
 - **Local HTTPS with Caddy** (`caddy:2.10-alpine`, Compose profile `https`). Browsers expose location only to secure pages. Caddy's internal CA issues a certificate for `KINETICS_HTTPS_HOST` (an IP or hostname); the developer installs the CA on their phone once (docs/iphone-testing.md). It is the only port published beyond 127.0.0.1, and only when the profile is enabled. Nothing is exposed publicly.
   - Alternative: a tunnel (public HTTPS address). Documented, but it counts as public exposure and needs owner approval.
   - Alternative: self-signed certificate without a CA. Rejected: iOS will not grant location to a page whose certificate it doesn't trust.
+
+## D-021 — Interim "coming soon" public page
+- **Date:** 2026-12-11 · **Status:** Approved (owner instruction: "i updated a action to deploy to azure, can you simple landing page like coming soon and some small marketing for it")
+- A single static page in `website/` (HTML + CSS, no JavaScript, no web fonts, no analytics, strict CSP via `staticwebapp.config.json`). It follows the approved Direction D landing (D-014) and its tokens, light/dark/high-contrast via system settings.
+- It is **interim**: the full public website still goes through the design process before it is built. Copy states the project is in development and not ready for real athletes; the only screenshot is labelled SYNTHETIC; no pricing, no medical or accuracy claims beyond what is built.
+- Deployment is the owner's Azure GitHub Action (owner-initiated public deployment). Target: Azure Static Web Apps with `app_location: website`, no build. Preview locally with `docker compose --profile website up website` (D-017).
+- Alternative: a Next.js route in `apps/web`. Rejected for now: the public page must not deploy the coach app, which has no login until P07.
 

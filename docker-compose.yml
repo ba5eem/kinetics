@@ -96,6 +96,16 @@ services:
     ports:
       - "${HTTPS_PORT:-8443}:443"
 
+  # The static "coming soon" page in website/ (what the public site deploys). Preview only.
+  website:
+    profiles: ["website"]
+    image: caddy:2.10-alpine
+    command: ["caddy", "file-server", "--root", "/srv", "--listen", ":80"]
+    volumes:
+      - ./website:/srv:ro
+    ports:
+      - "127.0.0.1:${WEBSITE_PORT:-8080}:80"
+
 volumes:
   pgdata:
   caddy-data:

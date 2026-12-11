@@ -134,6 +134,7 @@ The test databases must be disposable: the integration tests drop and recreate t
 | `packages/field` | Field geometry, geographic ↔ field transforms, unit conversion |
 | `packages/simulator` | Phantom devices that use the production ingestion API |
 | `e2e` | Playwright end-to-end tests |
+| `website` | Static "coming soon" page for the public site (no scripts, no analytics) |
 | `deploy/caddy` | Optional local HTTPS (Compose profile `https`) for phone testing |
 | `docs/` | Architecture, metrics and design guide (`docs/design/README.md`) |
 

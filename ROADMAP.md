@@ -15,7 +15,7 @@ Statuses: Not started · Authorized · Researching · In progress · Testing · 
 | P01-M01 | First live athlete | Approved and completed | Owner, 2026-12-11 |
 | P01-M02 | Multi-athlete telemetry | Approved and completed | Owner, 2026-12-11 |
 | P01-M03 | First recorded replay | Approved and completed | Owner, 2026-12-11 |
-| P01-M04 | Early iPhone proof of concept | Awaiting owner approval | Pending (physical iPhone test outstanding) |
+| P01-M04 | Early iPhone proof of concept | Approved and completed | Owner, 2026-12-11 (physical iPhone test deferred by owner) |
 | P02-M01 | Visual research | Not started | — |
 | P02-M02 | Three functional design concepts | Not started | — |
 | P02-M03 | Design refinement | Not started | — |
@@ -153,7 +153,7 @@ Dependencies default to "previous milestone approved" unless listed otherwise.
 - STOP.
 
 ### P01-M04 — Early iPhone proof of concept
-- **Status:** Awaiting owner approval (authorized 2026-12-11; implemented and tested in Chromium with emulated location 2026-12-11; **physical iPhone test not yet done**) · **Depends on:** P01-M03
+- **Status:** Approved and completed (owner, 2026-12-11). The physical iPhone test (`docs/iphone-testing.md`) was deferred by the owner ("hold off on that") and has **not** been done · **Depends on:** P01-M03
 - **Result:** see NEXT.md and D-020. Physical test procedure: `docs/iphone-testing.md`. Screenshots: `docs/screenshots/p01-m04-*.png`.
 - **Requirements:** Minimal Safari-compatible foreground location publisher supporting: location permissions; latitude and longitude; position accuracy; timestamps; speed and heading where available; session-scoped identification; start and stop controls; connection status; appropriate secure connection (HTTPS) requirements; geographic-to-field coordinate transformation. Adult developer test data only. Do not claim browser tracking works reliably in the background. Provide exact physical testing instructions if owner participation is required.
 - **Acceptance criteria** *(derived)*: Publisher works in iOS Safari over HTTPS in the foreground; measurements flow through the production ingestion API; unavailable speed/heading stay null; geographic coordinates are transformed to field coordinates with automated tests against known points; physical testing instructions documented; results honestly labeled (simulator vs. physical device).
