@@ -199,7 +199,7 @@ Owner approvals are recorded only when given explicitly.
 - **Differences from Direction D** that need approval are listed in live-session.md §10: a roster tower instead of a bottom strip, the detail card under the field, roster rows of about 33 px (below the 44 pt guideline), and trails off by default.
 
 ## D-024 — P03-M01 deterministic phantom device model
-- **Date:** 2026-12-11 · **Status:** Proposed (awaiting owner approval of P03-M01)
+- **Date:** 2026-12-11 · **Status:** Accepted (owner approved P03-M01, 2026-12-11)
 - **Pure device model, separate runner.** `PhantomDevice` (`packages/simulator/src/device.ts`) turns ground-truth motion into samples and transmissions with no clock and no network. `runPhantomDevice` delivers each transmission to the production ingestion API at its arrival time. This makes "same seed ⇒ same telemetry" testable byte for byte, and keeps the API path identical to a real device's.
 - **One random stream per impairment** (noise, drift, missing, loss, latency, outage), each derived from the seed. Changing one impairment does not reshuffle the others. Every random draw happens on every tick, used or not, so the streams stay aligned.
 - **Error models:** white Gaussian noise plus a first-order Gauss–Markov bias for GNSS drift; linear clock offset and drift (ppm); linear battery drain with a shutdown level; Gaussian latency with jitter (never below 0); Bernoulli packet loss with or without retransmission; exponential random outages plus scheduled ones; independent per-measurement missing probabilities. Missing values are `null`, never 0 (CLAUDE.md).
@@ -208,3 +208,15 @@ Owner approvals are recorded only when given explicitly.
 - **Sampling range** 0 < Hz ≤ 20; 0.1, 1, 5, 10 and 20 Hz are verified end to end. Each device is registered with `expectedIntervalS = max(1 / samplingHz, transmitIntervalS)`, so batched devices are not shown as stale between batches.
 - **Real network failures** (5xx, connection errors) requeue the samples with the next transmission. They are the one non-deterministic input; the server's (session, device, seq) deduplication makes resends safe.
 - **Recording end:** samples still waiting when a recording ends are sent in one final transmission, if connected.
+
+## D-025 — P03-M02 synthetic football movement model
+- **Date:** 2026-12-11 · **Status:** Proposed (awaiting owner approval of P03-M02)
+- **Precomputed point-mass world.** Each scenario is simulated once, deterministically from the seed, at 0.05 s steps. The trajectory is interpolated as ground-truth motion for the P03-M01 device model, which sends it through the production ingestion API. Precomputing keeps "same seed ⇒ same telemetry" and lets tests check the whole scenario without a server.
+  - Alternative: steering agents live while devices sample. Rejected: harder to test, and the device model already expects motion as a function of time.
+  - Alternative: a physics or game engine. Rejected: "Do not build a complete football video game", and it adds a dependency for no measured need.
+- **Acceleration from the mono-exponential sprint model** (Samozino et al. 2016), with per-athlete V0 and F0 drawn from Hill et al. 2024 position-group profiles (±1.5 SD), capped at 10.39 m/s (NFL Next Gen Stats 2016). Collegiate values are used for high school players; no open high school data was found.
+- **Stated assumptions where no source was found:** deceleration 4–6 m/s², lateral 3.5–5 m/s², reaction 0.3–0.5 s, jog 3.0 m/s, ball speed 15 m/s, play mix, contact continuation, team-area position, alignments, route depths and coverage landmarks. Each is marked ASSUMPTION in `params.ts` or `docs/football-movement.md`.
+- **Timing from observation studies** (Rhea 2006, Gleason 2017, Iosia & Bishop 2008) and the NFHS 40 s play clock. Simulated plays are shorter and less varied than observed; this is recorded as a limitation, not tuned away with invented variability.
+- **No contact.** Blocks and tackles are proximity only. Contact physics would add a lot of complexity without making the telemetry more useful for P04–P05.
+- **Six scenarios:** warm-up, conditioning, receiver routes, 7-on-7, defensive coverage and an 11-on-11 scrimmage with substitutions. Passing, coverage and scrimmage have fixed squads (14, 7, 28); the others take any number of athletes.
+- **CLI:** `--scenario`, `--minutes`, `--list-scenarios`. With a scenario, faults default to none and the run ends with the scenario. Athletes are labelled "Synthetic POS n (#k)".

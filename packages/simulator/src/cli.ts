@@ -2,6 +2,7 @@
 import { parseArgs } from "node:util";
 import { SYNTHETIC_DEMO_FIELD } from "@kinetics/field";
 import { PROFILES, validateProfile, type DeviceProfile } from "./device";
+import { SCENARIOS, SCENARIO_NAMES, FIXED_SQUAD, type ScenarioName } from "./football";
 import { buildRoster, createSyntheticSession, joinSyntheticSession, runPhantomSquad, type FaultPreset } from "./phantom";
 
 const { values } = parseArgs({
@@ -30,8 +31,11 @@ const { values } = parseArgs({
     outage: { type: "string", multiple: true },
     missing: { type: "string" },
     "list-profiles": { type: "boolean", default: false },
-    athletes: { type: "string", default: "22" },
-    faults: { type: "string", default: "demo" },
+    scenario: { type: "string" },
+    minutes: { type: "string" },
+    "list-scenarios": { type: "boolean", default: false },
+    athletes: { type: "string" },
+    faults: { type: "string" },
     count: { type: "string" },
     session: { type: "string" },
     quiet: { type: "boolean", default: false },
@@ -41,6 +45,14 @@ const { values } = parseArgs({
 
 if (values["list-profiles"]) {
   for (const [name, make] of Object.entries(PROFILES)) console.log(`${name.padEnd(15)} ${make().description}`);
+  process.exit(0);
+}
+
+if (values["list-scenarios"]) {
+  for (const n of SCENARIO_NAMES) {
+    const d = SCENARIOS[n];
+    console.log(`${n.padEnd(13)} ${d.title}: ${d.description} (${d.defaultAthletes} athletes${FIXED_SQUAD.includes(n) ? ", fixed" : ""}, ${d.defaultMinutes} min)`);
+  }
   process.exit(0);
 }
 
@@ -54,7 +66,13 @@ Usage: pnpm simulate -- [--athletes 22] [--profile ideal] [--hz 1] [--seed 1] [-
   --faults    demo (default): the last five phantoms each inject one fault —
               disconnect, delayed samples, duplicate resends, position gaps,
               no battery reporting + one malformed packet. none: no faults.
-  --count     samples per phantom, then stop (default: run until Ctrl-C or a flat battery)
+  --count     samples per phantom, then stop (default: run until Ctrl-C, a flat battery
+              or the end of the scenario)
+
+Football scenarios (docs/football-movement.md). SYNTHETIC movement from researched ranges.
+  --scenario NAME       warmup, conditioning, routes, passing, coverage, scrimmage (--list-scenarios)
+                        default faults with a scenario: none
+  --minutes N           scenario length (default: the scenario's own)
   --token     defaults to $DEV_INGEST_TOKEN (required)
 
 Device model (docs/simulator.md). Same --seed and settings ⇒ the same telemetry.
@@ -126,9 +144,17 @@ const problems = validateProfile(profile);
 if (problems.length) fail(`Invalid device settings: ${problems.join("; ")}`);
 const seed = Number(values.seed);
 if (!Number.isInteger(seed) || seed < 0) fail("--seed must be a non-negative integer");
-const athletes = Number(values.athletes);
+let scenario: ScenarioName | undefined;
+if (values.scenario !== undefined) {
+  if (!(SCENARIO_NAMES as string[]).includes(values.scenario)) fail(`--scenario must be one of ${SCENARIO_NAMES.join(", ")}`);
+  scenario = values.scenario as ScenarioName;
+}
+const minutes = num("minutes");
+if (minutes !== undefined && !(minutes > 0 && minutes <= 180)) fail("--minutes must be in (0, 180]");
+if (scenario && values.athletes !== undefined && FIXED_SQUAD.includes(scenario)) fail(`--athletes cannot be changed for the ${scenario} scenario (its squad is fixed)`);
+const athletes = Number(values.athletes ?? (scenario ? SCENARIOS[scenario].defaultAthletes : 22));
 if (!Number.isInteger(athletes) || athletes < 1 || athletes > 99) fail("--athletes must be a whole number from 1 to 99");
-const preset = values.faults as FaultPreset;
+const preset = (values.faults ?? (scenario ? "none" : "demo")) as FaultPreset;
 if (preset !== "demo" && preset !== "none") fail("--faults must be demo or none");
 
 const target = { baseUrl: values.api!, token: values.token };
@@ -139,11 +165,11 @@ if (values.session) {
   const probe = await fetch(new URL(`/v1/sessions/${encodeURIComponent(values.session)}`, target.baseUrl));
   if (!probe.ok) throw new Error(`Session ${values.session}: ${probe.status} ${await probe.text()}`);
   const { session: s } = (await probe.json()) as { session: { field: typeof SYNTHETIC_DEMO_FIELD } };
-  roster = buildRoster(athletes, s.field, null, preset, { profile, seed });
+  roster = buildRoster(athletes, s.field, null, preset, { profile, seed, scenario, minutes });
   session = await joinSyntheticSession(target, { sessionId: values.session, roster });
 } else {
-  roster = buildRoster(athletes, SYNTHETIC_DEMO_FIELD, null, preset, { profile, seed });
-  session = await createSyntheticSession(target, { field: SYNTHETIC_DEMO_FIELD, roster });
+  roster = buildRoster(athletes, SYNTHETIC_DEMO_FIELD, null, preset, { profile, seed, scenario, minutes });
+  session = await createSyntheticSession(target, { field: SYNTHETIC_DEMO_FIELD, roster, name: scenario ? `${SCENARIOS[scenario].title} (synthetic)` : undefined });
 }
 const field = session.field;
 console.log(
@@ -151,6 +177,11 @@ console.log(
     `profile ${profile.name} · ${profile.samplingHz} Hz sampling · ` +
     `${profile.transmitIntervalS === null ? "sent every sample" : `sent every ${profile.transmitIntervalS} s`} · seed ${seed} · faults: ${preset}`,
 );
+const endS = roster[0]?.scenarioEndS;
+if (scenario && endS !== undefined) {
+  console.log(`Scenario: ${SCENARIOS[scenario].title} — ${Math.round(endS / 60)} min of synthetic movement (docs/football-movement.md).`);
+  for (const s of roster) console.log(`  #${s.marker} ${s.athleteLabel}: ${s.role}`);
+}
 for (const s of roster) {
   if (s.role.includes("FAULT")) console.log(`  #${s.marker} ${s.deviceId}: ${s.role}`);
 }
@@ -164,7 +195,7 @@ const results = await runPhantomSquad({
   sessionId: session.id,
   roster,
   field,
-  count: values.count ? Number(values.count) : undefined,
+  count: values.count ? Number(values.count) : endS !== undefined ? Math.ceil(endS * profile.samplingHz) + 1 : undefined,
   signal: ac.signal,
   onEvent: (e) => {
     if (values.quiet || e.kind === "sent" || e.kind === "lost") return;

@@ -2,7 +2,7 @@
 
 Free, open-source sports intelligence for schools, amateur teams and sporting organisations that cannot afford professional athlete monitoring. It is self-hosted, with no accounts, ads or tracking.
 
-> **Status: walking skeleton (P01-M04).** Start and end a session in the web app, stream a squad of 22 phantom (simulated) athletes through the real API onto a deliberately basic field, then replay the stored session with play, pause, scrubbing and speed controls. Injected faults (disconnects, delays, duplicates, position gaps, a malformed packet) show how imperfect telemetry is handled. Team sessions are **synthetic**. An adult developer can also send their own phone's browser location from `/publish` as a labelled **developer test** ([`docs/iphone-testing.md`](docs/iphone-testing.md)). This is not ready for real athletes. See `ROADMAP.md` and `NEXT.md`.
+> **Status: phantom hardware and simulation (P03).** Start and end a session in the web app, stream a squad of 22 phantom (simulated) athletes through the real API onto a deliberately basic field, then replay the stored session with play, pause, scrubbing and speed controls. Injected faults (disconnects, delays, duplicates, position gaps, a malformed packet) show how imperfect telemetry is handled. Phantom devices can follow synthetic football drills and an 11-on-11 scrimmage. Team sessions are **synthetic**. An adult developer can also send their own phone's browser location from `/publish` as a labelled **developer test** ([`docs/iphone-testing.md`](docs/iphone-testing.md)). This is not ready for real athletes. See `ROADMAP.md` and `NEXT.md`.
 
 ## What works today
 
@@ -32,7 +32,7 @@ docker compose run --rm simulator --session <session id from the page>
 
 Press **End session** when done (tracking stops for every device), then **Replay** to play the stored session back: play, pause, scrub the timeline, change the speed (0.5×–16×). The replay position is kept in the address, so a refresh or a shared link opens at the same moment.
 
-Without `--session`, the simulator creates a new session of its own and prints a "Watch live" link. Options: `--count 60` (stop after 60 samples per athlete), `--athletes 11`, `--faults none`, `--hz 2`, `--seed 7`, and device profiles and impairments such as `--profile watch-gnss-hr`, `--loss 0.05` or `--outage 30:10` (`--list-profiles`; see [`docs/simulator.md`](docs/simulator.md)). The wire format is described in [`docs/telemetry-schema.md`](docs/telemetry-schema.md).
+Without `--session`, the simulator creates a new session of its own and prints a "Watch live" link. Options: `--count 60` (stop after 60 samples per athlete), `--athletes 11`, `--faults none`, `--hz 2`, `--seed 7`, device profiles and impairments such as `--profile watch-gnss-hr`, `--loss 0.05` or `--outage 30:10` (`--list-profiles`; see [`docs/simulator.md`](docs/simulator.md)), and synthetic football scenarios such as `--scenario scrimmage` (warm-up, conditioning, routes, 7-on-7, coverage, 11-on-11; `--list-scenarios`; see [`docs/football-movement.md`](docs/football-movement.md)). The wire format is described in [`docs/telemetry-schema.md`](docs/telemetry-schema.md).
 
 Stop everything with `docker compose down`. Add `-v` to also delete the database.
 

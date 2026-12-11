@@ -2,64 +2,71 @@
 
 _Last updated: 2026-12-11_
 
-## Owner approval pending: **YES** (P03-M01 — deterministic phantom devices)
-Do not begin any new milestone. Wait for the owner to approve P03-M01 (or ask for revisions).
+## Owner approval pending: **YES** (P03-M02 — realistic American football movement)
+Do not begin any new milestone. Wait for the owner to approve P03-M02 (or ask for revisions).
 
 ## Milestones
-- **INIT, P00-M01, P01-M01–M04, P02-M01–M03:** approved and completed (owner, 2026-12-11).
+- **INIT, P00-M01, P01-M01–M04, P02-M01–M03, P03-M01:** approved and completed (owner, 2026-12-11).
   - For P01-M04 the owner deferred the physical iPhone test; it has **not** been done.
-  - In P02-M02 the owner selected **A + B**. P02-M03 (the refined live-session design, D-023, `docs/design/live-session.md`) was approved on 2026-12-11; this is the design approval that production UI (P04) builds on.
-- **Direction D design** (D-013, D-014): approved. Guide: `docs/design/README.md`, which now points to `live-session.md` for the live screen.
-- **Product name:** Kinetics by Cyclebyte (D-015). **Docker-first rule** (D-017).
+  - P02-M03 (D-023, `docs/design/live-session.md`) is the design approval that production UI (P04) builds on.
+- **Direction D design** (D-013, D-014): approved. **Product name:** Kinetics by Cyclebyte (D-015). **Docker-first rule** (D-017).
 - **Coming-soon public page** (D-021): `website/`. The owner's Azure workflow is **not in the repository yet**.
-- **P03-M01 — Deterministic phantom devices:** authorized by the owner on 2026-12-11. Status: **Awaiting owner approval**.
+- **P03-M02 — Realistic American football movement:** authorized by the owner on 2026-12-11. Status: **Awaiting owner approval**.
 
 ## Currently authorized milestone
-- None. P03-M01 is awaiting approval.
+- None. P03-M02 is awaiting approval.
 
-## What P03-M01 produced (D-024, `docs/simulator.md`)
-- **Device model** (`packages/simulator/src/device.ts`): a pure, seeded `PhantomDevice` that turns ground-truth motion into samples and transmissions. Every requirement is configurable:
-  - sensor capabilities; sampling rate (0 < Hz ≤ 20); transmission interval (batching);
-  - accuracy (position, speed and heading noise; reported accuracy); GNSS drift (Gauss–Markov);
-  - clock offset and drift (ppm); battery (start, drain, shutdown);
-  - latency and jitter; packet loss (with or without retransmission);
-  - connection failures (random and scheduled outages, including "never reconnects");
-  - missing measurements (sent as `null`).
-- **Five illustrative profiles:** `ideal` (default, the P01 behaviour), `phone-gnss`, `watch-gnss-hr`, `vest-gnss-10hz`, `lps-20hz`. They are not specifications of real products.
-- **Runner** (`phantom.ts`): delivers each transmission to the **production ingestion API** at its arrival time (so late transmissions arrive out of order), requeues after real 5xx or network failures, stops on 401/404/409, and sends what is still waiting when a recording ends. Devices are registered with `expectedIntervalS = max(1/Hz, transmit interval)`, so batched devices are not shown as stale between batches.
-- **CLI:** `--profile`, `--seed` and a flag per impairment (`--list-profiles`). Invalid settings print one line with the reason and exit with code 2. The summary reports simulated lost transmissions, dropped samples, outages and flat batteries.
-- **Docs:** `docs/simulator.md` (model, formulas, determinism and its limits, profiles, CLI, limitations); README and Compose comments updated.
+## What P03-M02 produced (D-025, `docs/football-movement.md`)
+- **Movement model** (`packages/simulator/src/football/world.ts`): point-mass athletes stepped every 0.05 s.
+  - Acceleration follows the mono-exponential sprint model (Samozino et al. 2016).
+  - Per-athlete top speed and F0 are drawn from position-group profiles (Hill et al. 2024), capped at 10.39 m/s.
+  - Braking, turning, reaction delay and jog speed are stated assumptions.
+  - Each scenario is simulated once, deterministically from the seed. Its motion feeds the P03-M01 device model, which sends it through the production ingestion API.
+- **Football geometry and plays:**
+  - NFHS field, hash marks, line and backfield rules, 40 s play clock;
+  - four formations, a 4-3 front with Cover 1/2/3/4, and 11 routes.
+- **Six scenarios:** warm-up lines, conditioning (gassers and 40-yard sprints), receiver routes on air, 7-on-7 passing, defensive coverage, and an 11-on-11 scrimmage. The scrimmage has 28 athletes, series and downs, substitutions and pursuit.
+- **CLI:** `--scenario`, `--minutes`, `--list-scenarios`.
+  - Athletes are labelled "Synthetic CB 1 (#1)" with their role.
+  - A fixed squad refuses `--athletes`.
+- **Docs:**
+  - `docs/football-movement.md`: sources checked 2026-12-11, every assumption marked, measured results, limitations, figures and screenshots;
+  - `docs/simulator.md`, README and the Compose comment were updated.
+- **Screenshots:**
+  - `docs/screenshots/p03-m02-live-*.webp`: the live view, fed through the real API by `lps-20hz` phantoms;
+  - `p03-m02-play-*.webp` and `p03-m02-speed-timeline.webp`: diagrams drawn from the simulated ground truth.
 
-## P03-M01 test results (2026-12-11, this cloud container)
+## P03-M02 test results (2026-12-11, this cloud container)
 - `pnpm lint`, `pnpm typecheck`: passed.
-- `pnpm test`: 202 passed (field 17, telemetry 12, web 98, simulator 45, server 30). Simulator went from 19 to 45. The 26 new tests cover:
-  - **Determinism:** byte-identical request bodies with every impairment on; a different seed changes the stream; a different start time only shifts timestamps; impairments use independent streams (more loss does not change the noise).
-  - **All five frequencies** (0.1, 1, 5, 10, 20 Hz): exact device-time spacing.
-  - **Batching and flush:** 10 Hz sent every 1 s gives batches of 10; a recording ending mid-interval gives [10, 5].
-  - **Each impairment:** noise SD, drift correlation e^(−Δt/τ), clock offset and ppm, battery shutdown, latency and out-of-order arrival, loss with and without retransmission, random and scheduled outages with backlog, missing measurements as `null`, capabilities.
-  - **Profiles and validation:** every profile runs against the wire schema; bad settings (including bad outages) are explained.
-- `pnpm test:e2e`: 11 passed (Chromium). Three new API tests through the real server and PostgreSQL:
-  - all five frequencies are stored with exact device-time spacing;
-  - the same seed gives identical stored telemetry with every impairment on;
-  - a device with a flat battery stops by itself after 15 samples, and the server keeps what it sent.
-- CLI error checks: `--loss 3`, `--loss abc`, `--hz 25`, `--hz x`, `--profile nope`, `--outage abc`, `--outage 10:0`, `--clock-offset-ms 999999`, `--athletes 0` each print one clear error and exit 2.
-- **Docker Compose:** the simulator image was rebuilt (temporary Dockerfile copy adds the sandbox proxy CA; committed Dockerfiles unchanged). postgres, server and web came up healthy.
-  - `run --rm simulator --list-profiles` listed the five profiles.
-  - `--profile watch-gnss-hr --athletes 4 --seed 7 --count 15`: 60 taken, 60 accepted. In PostgreSQL each device had 15 samples, 14–15 with heart rate (the rest `null`, missing), and `expected_interval_s = 5`.
-  - `--profile lps-20hz --athletes 2 --count 60 --loss 0.1 --outage 1:1`: 120 taken, 79 accepted; 3 lost transmissions, 41 samples dropped (this profile does not retransmit), 2 outages.
-  - `--loss 3`: refused with the reason, exit 2.
+- `pnpm test`: 246 passed (field 17, telemetry 12, web 98, server 30, simulator 89). Simulator went from 45 to 89 tests. The 44 new tests check:
+  - the sprint model against its formula;
+  - per scenario: determinism, speed ≤ vmax ≤ 10.39 m/s, acceleration ≤ F0, deceleration ≤ dmax, staying on the field, and the activity mix;
+  - 40-yard times; route speeds; Cover 1 distance at the throw; defenders closing on the ball;
+  - the scrimmage's legal formations, offside, play clock, play and rest times, substitutions, and linemen slower than WR/CB/S.
+- `pnpm test:e2e`: 17 passed (Chromium). Six new tests send each scenario through the real API and PostgreSQL. Every sample was accepted, the stored field x/y matches the motion, and every sample is stored as synthetic.
+- **Extra checks:** seeds 2–13 of every scenario were checked against the field, speed, formation, offside and play-clock rules, with no violations.
+  - Scrimmage, seed 1: 36 plays and 28 substitutions in 20 min; play 4.59 ± 0.96 s; rest 28.7 ± 3.2 s.
+- **Docker Compose:** images were rebuilt (temporary Dockerfile copies add the sandbox proxy CA; the committed Dockerfiles are unchanged). postgres, server and web came up healthy.
+  - `run --rm simulator --list-scenarios` listed the six scenarios.
+  - `--scenario coverage --count 20 --seed 5`: 140 taken, 140 accepted. In PostgreSQL that gave 7 devices, all samples synthetic, a session named "Defensive coverage drill (synthetic)", and a top speed of 7.73 m/s.
+  - `--scenario scrimmage --athletes 5`: refused with the reason, exit 2.
 
-## Limitations (P03-M01)
-- **Not real hardware:** profile numbers are illustrative assumptions, not measurements of any product. No physical device was tested.
-- **Simplified error models:** Gaussian noise, Gauss–Markov drift and exponential outages. There is no multipath, satellite geometry or environment-dependent accuracy (tree cover, stands), and the reported accuracy does not change with conditions.
-- **Battery** drains linearly, whatever the sampling rate or radio use. **Clock** drift is linear, with no jumps or NTP corrections.
-- **Network:** latency is independent per transmission; there is no congestion or bandwidth model.
-- **Determinism stops at the real network:** real failures between the simulator and the server, POST timing in real-time runs, and the server's receive time follow the wall clock.
-- **Movement and heart rate are unchanged placeholders:** the motion is the P01 kinematic model (realistic football movement is P03-M02); heart rate is a labelled test signal (P03-M03).
-- **Fast-forward runs** are a library option used by the tests, not a CLI flag.
+## Limitations (P03-M02)
+- **Synthetic and unvalidated.** Parameters are college group means plus stated assumptions. The model has not been compared with tracking data of real players.
+- **Collegiate profiles are used for high school players**, who are probably slower; no open high school data was found.
+- **No contact physics.** Blocks and tackles are proximity only. Athletes have no body orientation, and the ball has no flight physics.
+- **Simplified football.** Alignments, route depths and coverage landmarks are illustrative; no reputable public source with exact values was found. There is no play-calling logic.
+- **Timing:** simulated plays are shorter and less varied than observed (4.6 ± 1.0 s against 5.6 ± 2.0 s); rest varies less.
+- **No fatigue.** Heart rate is still the P03-M01 test signal; physiology is P03-M03.
+- **Live view lag:** in the screenshots, the live view appeared about 2 s behind the expected event times. This was not investigated.
 
 ## Recommended next milestone (only after owner approval)
-**P03-M02 — Realistic American football movement:** researched formations, routes and drills feeding the P03-M01 device model, so every scenario runs through production ingestion with documented movement parameters.
+**P03-M03 — Synthetic physiology:** illustrative heart rate and recovery that respond to the P03-M02 activity, clearly labelled synthetic and unvalidated end to end.
+
+## Record: P03-M01 (approved 2026-12-11, D-024)
+- Deterministic `PhantomDevice` (`docs/simulator.md`): configurable capabilities; 0.1–20 Hz; batching; noise and GNSS drift; clock offset and drift; battery; latency and jitter; loss; outages; missing measurements as `null`.
+- Five illustrative profiles. The runner uses the production ingestion API.
+- Tests at the time: `pnpm test` 202 passed; `pnpm test:e2e` 11 passed; Docker Compose checks passed.
 
 ## Record: P02-M03 (approved 2026-12-11, D-023)
 - Refined A + B live-session preview at `/concepts/<sessionId>/live`; specification `docs/design/live-session.md`; self-hosted Inter and IBM Plex Mono; screenshots `docs/screenshots/p02-m03-live-*.webp`.
@@ -121,7 +128,7 @@ Do not begin any new milestone. Wait for the owner to approve P03-M01 (or ask fo
 - After PR #1 merges, remove the temporary session-branch trigger from `.github/workflows/wiki.yml`.
 
 ## Blockers
-- None for P03-M01.
+- None for P03-M02.
 
 ## Deferred
 - The physical iPhone test (`docs/iphone-testing.md`), whenever the owner is ready.

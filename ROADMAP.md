@@ -19,8 +19,8 @@ Statuses: Not started · Authorized · Researching · In progress · Testing · 
 | P02-M01 | Visual research | Approved and completed | Owner, 2026-12-11 |
 | P02-M02 | Three functional design concepts | Approved and completed | Owner, 2026-12-11 (selected A + B) |
 | P02-M03 | Design refinement | Approved and completed | Owner, 2026-12-11 |
-| P03-M01 | Deterministic phantom devices | Awaiting owner approval | Pending |
-| P03-M02 | Realistic American football movement | Not started | — |
+| P03-M01 | Deterministic phantom devices | Approved and completed | Owner, 2026-12-11 |
+| P03-M02 | Realistic American football movement | Awaiting owner approval | Pending |
 | P03-M03 | Synthetic physiology | Not started | — |
 | P03-M04 | Simulation Lab | Not started | — |
 | P04-M01 | Live coaching experience | Not started | — |
@@ -193,14 +193,15 @@ Dependencies default to "previous milestone approved" unless listed otherwise.
 ## PHASE 3 — Phantom hardware and simulation intelligence
 
 ### P03-M01 — Deterministic phantom devices
-- **Status:** Awaiting owner approval (authorized by the owner 2026-12-11; built and tested 2026-12-11)
+- **Status:** Approved and completed (owner, 2026-12-11: "approved, go ahead with P03-M02")
 - **Result:** `packages/simulator/src/device.ts` (device model), `docs/simulator.md`; DECISIONS.md D-024.
 - **Requirements:** Configurable sensor capabilities, sampling frequencies, transmission frequencies, accuracy, battery, latency, packet loss, GPS drift, clock drift, connection failures, missing measurements. Support 0.1, 1, 5, 10 and 20 Hz. Deterministic seeds. All devices use production ingestion.
 - **Acceptance criteria** *(derived)*: Same seed ⇒ identical telemetry streams (tested); every listed impairment configurable and tested; all five frequencies verified; all traffic through the ingestion API.
 - STOP.
 
 ### P03-M02 — Realistic American football movement
-- **Status:** Not started · **Depends on:** P03-M01
+- **Status:** Awaiting owner approval (authorized by the owner 2026-12-11; built and tested 2026-12-11)
+- **Result:** `packages/simulator/src/football/`, `docs/football-movement.md`; CLI `--scenario`; DECISIONS.md D-025.
 - **Requirements:** Research actual formations, positions, routes and drills. Simulate walking, jogging, sprinting, acceleration, deceleration, rest, coordinated formations, offensive movement, defensive reactions, substitutions. Create warm-ups, conditioning drills, passing drills, receiver routes, defensive coverage and 11-versus-11 scrimmages. Do not build a complete football video game.
 - **Acceptance criteria** *(derived)*: Each listed scenario runs through production ingestion; movement parameters documented with sources; speeds/accelerations within researched plausible ranges (tested).
 - STOP.

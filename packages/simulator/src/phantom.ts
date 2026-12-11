@@ -8,6 +8,7 @@ import {
   type TelemetrySampleInput,
 } from "@kinetics/telemetry";
 import { PROFILES, PhantomDevice, idealProfile, type DeviceProfile, type PhantomFaults, type StopReason, type Transmission } from "./device";
+import { FIXED_SQUAD, buildScenario, type ScenarioName } from "./football";
 import { ovalJog, shuttle, type MotionState } from "./motion";
 
 export interface PhantomSpec {
@@ -27,6 +28,9 @@ export interface PhantomSpec {
   seed: number;
   /** Human-readable description of what this phantom simulates (shown in CLI output). */
   role: string;
+  /** For football scenarios: the simulated position and when the scenario ends (s). */
+  position?: string;
+  scenarioEndS?: number;
 }
 
 /** A phone-class device: position, speed, heading, battery; no heart-rate strap. */
@@ -52,6 +56,10 @@ export interface RosterOptions {
   overrides?: Partial<DeviceProfile>;
   /** Base seed of the squad (default 1). Athlete n gets seed × 1000 + n. */
   seed?: number;
+  /** A football scenario (P03-M02) instead of the basic ovals and shuttles. The seed also drives the movement. */
+  scenario?: ScenarioName;
+  /** Scenario length in minutes (default: the scenario's own). */
+  minutes?: number;
 }
 
 export function buildRoster(
@@ -70,6 +78,10 @@ export function buildRoster(
   const mixed = profile.name === "ideal";
   const baseSeed = opts.seed ?? 1;
   const specs: PhantomSpec[] = [];
+  const sc = opts.scenario
+    ? buildScenario(opts.scenario, field, { seed: baseSeed, minutes: opts.minutes, athletes: FIXED_SQUAD.includes(opts.scenario) ? undefined : count })
+    : null;
+  if (sc) count = sc.athletes.length;
   for (let i = 0; i < count; i++) {
     const n = i + 1;
     const pad = String(n).padStart(2, "0");
@@ -97,10 +109,12 @@ export function buildRoster(
         reverse: i % 2 === 1,
       });
     }
+    const a = sc?.athletes[i];
+    if (sc && a) motion = sc.motions[i]!;
     specs.push({
       deviceId: `phantom-${pad}`,
       athleteId: `syn-athlete-${pad}`,
-      athleteLabel: `Synthetic athlete ${pad}`,
+      athleteLabel: a ? `${a.label} (#${n})` : `Synthetic athlete ${pad}`,
       marker: String(n),
       capabilities: mixed ? { ...PHANTOM_CAPABILITIES, hr: i % 3 === 0 } : profile.capabilities,
       positionInput: mixed ? (i % 4 === 3 ? "field" : "geographic") : profile.positionInput,
@@ -108,7 +122,8 @@ export function buildRoster(
       faults: {},
       profile,
       seed: baseSeed * 1000 + n,
-      role: i % 3 === 2 ? "shuttles" : "oval jog",
+      role: a ? `${a.position}: ${a.role}` : i % 3 === 2 ? "shuttles" : "oval jog",
+      ...(sc && a ? { position: a.position, scenarioEndS: sc.durationS } : {}),
     });
   }
   if (preset === "demo") {

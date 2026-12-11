@@ -10,7 +10,7 @@ Phantom devices are simulated trackers. They send **synthetic** telemetry throug
   - `phantom.test.ts` (unit; the P01 faults are still covered);
   - `e2e/tests/simulator.spec.ts` (through the real API and PostgreSQL).
 
-> The motion is a simple kinematic model (ovals and shuttles) for exercising the pipeline. It is not realistic football movement; that is P03-M02. Heart rate from phantoms is a labelled test signal, not physiology; that is P03-M03.
+> Without `--scenario`, the motion is a simple kinematic model (ovals and shuttles) for exercising the pipeline. With `--scenario` (P03-M02), phantoms follow synthetic football drills and scrimmages built from researched movement ranges: see [`football-movement.md`](football-movement.md). Heart rate from phantoms is a labelled test signal, not physiology; that is P03-M03.
 
 ## What a device does
 
@@ -86,6 +86,12 @@ docker compose run --rm simulator --profile phone-gnss --athletes 11 --seed 7
 docker compose run --rm simulator --profile vest-gnss-10hz --loss 0.05 --outage 30:10 --count 600
 ```
 
+Football scenarios (`--list-scenarios`; [`football-movement.md`](football-movement.md)):
+
+```bash
+docker compose run --rm simulator --scenario scrimmage --profile vest-gnss-10hz
+```
+
 Host toolchain:
 
 ```bash
@@ -94,6 +100,7 @@ pnpm simulate -- --profile watch-gnss-hr --hz 5 --tx 2 --clock-ppm 100 --missing
 
 Flags (all optional):
 
+- `--scenario`, `--minutes`, `--list-scenarios`
 - `--profile`, `--hz`, `--tx`, `--seed`
 - `--noise-m`, `--drift-m`, `--drift-tau-s`
 - `--clock-offset-ms`, `--clock-ppm`
