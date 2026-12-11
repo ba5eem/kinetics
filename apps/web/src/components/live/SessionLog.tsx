@@ -119,7 +119,8 @@ export function SessionLog(p: {
       {p.ended && <p className="text-xs muted">The session has ended: nothing more can be recorded.</p>}
       {error && <p role="alert" className="text-sm" style={{ color: "var(--attn)" }}>{error}</p>}
 
-      <ol role="log" aria-label="Events, newest first" className="text-sm flex flex-col max-h-48 overflow-auto" data-testid="event-list">
+      <div role="log" aria-label="Events, newest first" tabIndex={0} className="relative max-h-48 overflow-auto" data-testid="event-list">
+      <ol className="text-sm flex flex-col">
         {recent.length === 0 && <li className="muted text-xs">No marks or drills yet.</li>}
         {recent.map((e) => (
           <li key={e.id} className="flex gap-3 py-1" style={{ borderTop: "1px solid var(--border)" }} data-testid="event" data-kind={e.kind}>
@@ -132,6 +133,7 @@ export function SessionLog(p: {
           </li>
         ))}
       </ol>
+      </div>
       <p className="text-xs muted">Times are on the session&apos;s data clock: a mark is placed at the newest data on this screen.</p>
     </section>
   );

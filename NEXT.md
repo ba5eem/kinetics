@@ -2,7 +2,7 @@
 
 _Last updated: 2026-12-11_
 
-## Owner approval pending: **NO** — P04-M03 (Visual and accessibility review) is authorized and in progress.
+## Owner approval pending: **YES** — P04-M03 (Visual and accessibility review) is done and awaits the owner's approval. Do not start the next milestone until the owner approves.
 
 ## Milestones
 - **INIT, P00-M01, P01-M01–M04, P02-M01–M03, P03-M01–M04, P04-M01, P04-M02:** approved and completed (owner, 2026-12-11).
@@ -11,10 +11,29 @@ _Last updated: 2026-12-11_
 - **Direction D design** (D-013, D-014): approved. **Product name:** Kinetics by Cyclebyte (D-015). **Docker-first rule** (D-017).
 - **Coming-soon public page** (D-021): `website/`. The owner's Azure workflow is **not in the repository yet**.
 - **P04-M02 — Field interactions:** approved 2026-12-11 ("Approved, continue"), with the design additions in `docs/design/field-interactions.md` §8 (D-029, Accepted).
-- **P04-M03 — Visual and accessibility review:** authorized 2026-12-11 ("Approved, continue", after the P04-M02 report recommended P04-M03). Status: **In progress**.
+- **P04-M03 — Visual and accessibility review:** authorized 2026-12-11 ("Approved, continue", after the P04-M02 report recommended P04-M03). Status: **Awaiting owner approval** (D-030, Proposed).
 
 ## Exact next task
-- P04-M03: review the rendered live view, Simulation Lab and session pages at desktop, laptop, tablet and phone sizes in all three themes; run automated accessibility checks; check contrast, touch targets, reduced motion and keyboard efficiency; fix confirmed problems; record findings in `docs/design/review-p04-m03.md`.
+- Wait for the owner's decision on P04-M03, including the changes in `docs/design/review-p04-m03.md` §4 and the proposed (not built) portrait field for phones.
+- If revisions are asked for, make them inside P04-M03. If approved: mark P04-M03 approved (ROADMAP.md, D-030 Accepted, review status line); Release checkpoint B needs P05–P06, so the next milestone would be **P05-M01 (Foundational metrics)**, only if the owner authorizes it.
+
+## P04-M03 — what was produced (D-030, `docs/design/review-p04-m03.md`)
+- Review of every coaching screen (live view in three themes and several states, device data, replay, Lab, start page) at 1440 × 900, 1366 × 768, 1194 × 834, 834 × 1194 and 390 × 844.
+- `e2e/tests/a11y.spec.ts` (kept in the suite): axe-core 4.14 (WCAG 2.0/2.1/2.2 A and AA plus best practices) with zero violations; 44 px targets on touch form factors; no sideways page scroll; no animations with reduced motion; radio-group keyboard behaviour; phone tap selection. `REVIEW_OUT=<dir>` writes 65 screenshots and a JSON report.
+- 13 confirmed problems fixed: 36 px option buttons and other small targets → 44 px; roster rows 44 px on touch screens; tap selects the nearest athlete within 22 px (phone markers were ~19 px); zoom and pinch anchoring wrong when the field is letterboxed; faded stale values below 4.5:1; roster button name not matching its visible text; `ol role=log`; keyboard-unreachable scrolling tables; phone pages scrolling sideways (comparison table, positioned screen-reader text, grid column); replay ±5 s names; 26 tab stops in the option groups (now one per group, arrows choose).
+- Screenshots: `docs/screenshots/p04-m03-*.webp` (Docker stack, 28-athlete scrimmage, deviceScaleFactor 2).
+
+## P04-M03 test results (2026-12-11, this cloud container)
+- `pnpm lint`, `pnpm typecheck`: passed.
+- `pnpm test`: 380 passed (field 18, telemetry 15, web 179, server 45, simulator 123); no unit tests changed.
+- `pnpm test:e2e`: 24 passed (the 22 earlier tests and the 2 new `a11y.spec.ts` tests).
+- Docker Compose: web image rebuilt (temporary Dockerfile copy with the sandbox proxy CA; committed Dockerfiles unchanged); postgres, server and web healthy; `docker compose run --rm simulator --scenario scrimmage --profile watch-gnss-hr --hz 2` streamed 28 athletes; screenshots taken in Chromium against the web container; stack taken down.
+
+## P04-M03 limitations
+- Chromium only; no Safari, no real iPad or iPhone; no screen-reader pass (VoiceOver, NVDA, JAWS). Automated checks find only part of accessibility problems.
+- Outdoor readability judged by contrast ratios, not in sunlight. Synthetic data only.
+- Not reviewed: the P02 design previews (design record) and the developer publisher page.
+- On a phone the field is small (about 360 px for 126 yd) and the page is long; a portrait field is proposed, not built.
 
 ## Record: P04-M02 (approved 2026-12-11, D-029)
 

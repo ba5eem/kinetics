@@ -298,3 +298,14 @@ Owner approvals are recorded only when given explicitly.
 - **The live view loads its recent history from storage on open**: `GET /v1/sessions/:id/trajectory?since=…&stepMs=500` (new parameters), merged in front of the live history. Measured: about 3 MB for 28 athletes over 3 minutes (13.8 MB unthinned at 10 Hz).
   - Alternative: stream history over the WebSocket snapshot. Rejected: it would delay every reconnect, which needs only current state.
   - Not done: response compression (adds a dependency; measure on a school network first).
+
+## D-030 — P04-M03 visual and accessibility review
+- **Date:** 2026-12-11 · **Status:** Proposed (awaiting owner approval of P04-M03, including the changes in `docs/design/review-p04-m03.md` §4)
+- **The review is a regression check, not a one-off.** `e2e/tests/a11y.spec.ts` runs axe-core (WCAG 2.0/2.1/2.2 A and AA, plus best practices) on every coaching screen at five form factors (1440, 1366, 1194 landscape, 834 portrait, 390 phone), with the live view in all three themes and several states. It also checks 44 px touch targets on touch form factors, no sideways page scroll, and no animations with reduced motion. A second test checks keyboard radio groups and phone tap selection.
+  - New dev dependency: `@axe-core/playwright` 4.14.1 (e2e only, not shipped). Alternative: Lighthouse. Rejected: one page at a time, with no state set-up, and a heavier tool.
+- **44 px everywhere for option buttons; taller roster rows only on touch screens** (`pointer: coarse`), so a laptop roster keeps its density.
+- **Field selection by the nearest shown athlete within 22 px** (or the marker's reach if larger), instead of hitting the drawn marker. Markers stay small; a phone tap still lands.
+- **Option groups are ARIA radio groups:** one tab stop each; arrows, Home and End choose, and skip unavailable options.
+- **Stale values in the secondary text colour, not faded** (contrast).
+- **Not done:** a portrait field on phones (a major visual change; proposed in the review §4); a screen-reader pass on real devices.
+

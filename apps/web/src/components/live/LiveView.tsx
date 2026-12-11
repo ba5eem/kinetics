@@ -80,7 +80,7 @@ export function LiveView({ sessionId }: { sessionId: string }) {
   return (
     <div className="concept min-h-full flex-1" data-theme={theme} data-testid="live-view">
       <header className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 pt-2.5 pb-2">
-        <Link href="/" className="font-bold text-[17px] no-underline" style={{ color: "var(--text)" }}>Kinetics</Link>
+        <Link href="/" className="min-h-11 inline-flex items-center font-bold text-[17px] no-underline" style={{ color: "var(--text)" }}>Kinetics</Link>
         <h1 className="text-[17px] font-semibold truncate max-w-[220px]" title={session?.name}>{session?.name ?? "Loading session…"}</h1>
         {session?.synthetic && <SyntheticChip label="SYNTHETIC DATA" />}
         {session && !session.synthetic && <SyntheticChip label="DEVELOPER TEST · REAL LOCATION" />}
@@ -113,9 +113,9 @@ export function LiveView({ sessionId }: { sessionId: string }) {
           run in the <Link href="/lab">Simulation Lab</Link>.
         </p>
       ) : (
-        <div className="grid gap-3 px-4 pb-3 lg:grid-cols-[minmax(0,1fr)_340px] xl:grid-cols-[minmax(0,1fr)_380px] items-start">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-3 px-4 pb-3 lg:grid-cols-[minmax(0,1fr)_340px] xl:grid-cols-[minmax(0,1fr)_380px] items-start">
           <div className="flex flex-col gap-2 min-w-0">
-            <section aria-label="Needs attention" className="card px-3 py-1.5 flex items-center gap-2 min-h-12 overflow-x-auto" data-testid="attention-strip">
+            <section aria-label="Needs attention" className="card relative px-3 py-1.5 flex items-center gap-2 min-h-12 overflow-x-auto" data-testid="attention-strip">
               {attention.length === 0 ? (
                 <span className="text-sm" style={{ color: "var(--up)" }}>✓ All {list.length} athletes live with a position fix.</span>
               ) : (
@@ -127,7 +127,7 @@ export function LiveView({ sessionId }: { sessionId: string }) {
                       type="button"
                       aria-pressed={sel === d.deviceId}
                       onClick={() => toggle(d.deviceId)}
-                      className="min-h-9 rounded-full px-3 text-sm font-semibold num whitespace-nowrap"
+                      className="min-h-11 rounded-full px-3 text-sm font-semibold num whitespace-nowrap"
                       style={{ background: "var(--warn-bg)", color: "var(--warn-fg)", outline: sel === d.deviceId ? "3px solid var(--sel)" : undefined }}
                     >
                       {ATTENTION[attentionOf(d)!].glyph} #{d.marker} {attentionText(d, now)}
@@ -310,9 +310,9 @@ export function LiveView({ sessionId }: { sessionId: string }) {
         </div>
       )}
       <nav aria-label="Other views" className="flex flex-wrap gap-2 px-4 pb-4 text-sm">
-        <Link href={`/sessions/${sessionId}/replay`} className="min-h-9 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }}>Replay (stored data)</Link>
-        <Link href={`/sessions/${sessionId}/data`} className="min-h-9 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }}>Device data table</Link>
-        <Link href={`/concepts/${sessionId}/live?theme=${theme}`} className="min-h-9 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }}>Design previews</Link>
+        <Link href={`/sessions/${sessionId}/replay`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }}>Replay (stored data)</Link>
+        <Link href={`/sessions/${sessionId}/data`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }}>Device data table</Link>
+        <Link href={`/concepts/${sessionId}/live?theme=${theme}`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }}>Design previews</Link>
       </nav>
     </div>
   );

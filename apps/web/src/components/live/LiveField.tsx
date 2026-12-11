@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import { FIELD_WIDTH_M, YARD_M, type FieldCalibration } from "@kinetics/field";
 import { fmtAccuracy } from "@/lib/format";
 import { placeLabels, textWidth, type LabelRequest, type MarkerSpot } from "@/lib/field-layout";
@@ -37,7 +37,8 @@ import { ConceptField, attentionText, speedText } from "../concepts/shared";
  */
 
 const R = 1.9; // marker radius, metres on the field at zoom 1
-const HIT_R = 3.2; // invisible touch target around each marker (≈ 44 px on an iPad field at zoom 1)
+const HIT_R = 3.2; // reach around each marker in field units (≈ 44 px across on an iPad field at zoom 1)
+const TAP_PX = 22; // and never less than 22 px on screen, whatever the screen size (44 px targets)
 const BOUNDS = FIELD_BOUNDS;
 /** Painted yard numbers: labels keep off them. */
 const YARD_NUMBERS = Array.from({ length: 9 }, (_, i) => ({ x: (20 + i * 10) * YARD_M - 2.6, y: FIELD_WIDTH_M - 5.6, w: 5.2, h: 2.8 }));
@@ -150,7 +151,25 @@ export function LiveField(p: {
   const toField = (cx: number, cy: number, v: FieldView = viewRef.current) => {
     const rect = svgRef.current!.getBoundingClientRect();
     const b = viewBoxOf(v);
-    return { x: b.x + ((cx - rect.left) / rect.width) * b.w, y: b.y + ((cy - rect.top) / rect.height) * b.h, scale: b.w / rect.width };
+    // The SVG keeps its aspect ratio inside its box (preserveAspectRatio "meet"): when the box is
+    // wider or taller than the field, the field is centred with bands either side (P04-M03 fix).
+    const scale = Math.max(b.w / rect.width, b.h / rect.height); // field units per CSS pixel
+    const ox = (rect.width - b.w / scale) / 2;
+    const oy = (rect.height - b.h / scale) / 2;
+    return { x: b.x + (cx - rect.left - ox) * scale, y: b.y + (cy - rect.top - oy) * scale, scale };
+  };
+  /** A click or tap selects the nearest shown athlete within reach (at least 22 px, so a 44 px target), even on a small screen. */
+  const onFieldClick = (e: MouseEvent<HTMLDivElement>) => {
+    if (!svgRef.current) return;
+    const f = toField(e.clientX, e.clientY);
+    const reach = Math.max(TAP_PX * f.scale, HIT_R * k);
+    let best: DeviceView | null = null;
+    let bestD = Infinity;
+    for (const d of ordered) {
+      const dist = Math.hypot(d.lastFix!.x - f.x, d.lastFix!.y - f.y);
+      if (dist <= reach && dist <= bestD) [best, bestD] = [d, dist]; // later markers are drawn on top: they win ties
+    }
+    if (best) p.onSelect(best.deviceId);
   };
   const startGesture = () => {
     const pts = [...pointers.current.values()];
@@ -189,7 +208,7 @@ export function LiveField(p: {
       const dist = Math.hypot(pts[0]!.x - pts[1]!.x, pts[0]!.y - pts[1]!.y);
       v = zoomAt(v, dist / g.dist, anchor.x, anchor.y);
     }
-    const scale = viewBoxOf(v).w / svgRef.current.getBoundingClientRect().width;
+    const scale = toField(0, 0, v).scale;
     setView(panBy(v, -(mid.x - g.mid.x) * scale, -(mid.y - g.mid.y) * scale));
   };
   const onPointerUp = (e: PointerEvent<HTMLDivElement>) => {
@@ -275,11 +294,12 @@ export function LiveField(p: {
             e.preventDefault();
           }
         }}
+        onClick={onFieldClick}
         onKeyDown={onKeyDown}
         data-testid="field-surface"
         data-zoom={view.zoom.toFixed(2)}
       >
-        <ConceptField tone="rich" label={summary} viewBox={box} svgRef={svgRef} className="max-h-[calc(100dvh-330px)] min-h-[240px] select-none">
+        <ConceptField tone="rich" label={summary} viewBox={box} svgRef={svgRef} className="max-h-[calc(100dvh-330px)] sm:min-h-[240px] select-none">
           {coverage && coverage.maxS > 0 && <CoverageCells c={coverage} k={k} />}
           {windowMs > 0 &&
             p.end !== null &&
@@ -324,7 +344,6 @@ export function LiveField(p: {
               direction={p.calibration ? directionOf(d, p.calibration) : null}
               selected={d.deviceId === p.sel}
               dim={dimmed(d)}
-              onSelect={() => p.onSelect(d.deviceId)}
             />
           ))}
           {placed.map((l) => {
@@ -541,7 +560,7 @@ export function TeamSwatch({ style }: { style: TeamStyle }) {
  * Not focusable: the focused field's [ and ] keys and the roster are the keyboard paths.
  * `k` scales the marker so it keeps its size on screen when the field is zoomed.
  */
-function Marker(p: { d: DeviceView; k: number; style: TeamStyle; direction: number | null; selected: boolean; dim: boolean; onSelect: () => void }) {
+function Marker(p: { d: DeviceView; k: number; style: TeamStyle; direction: number | null; selected: boolean; dim: boolean }) {
   const { d, k } = p;
   const { x, y } = d.lastFix!;
   const r = R * k;
@@ -560,7 +579,7 @@ function Marker(p: { d: DeviceView; k: number; style: TeamStyle; direction: numb
     pointer = `${x + ux * tip},${y + uy * tip} ${x + ux * base + vx * w},${y + uy * base + vy * w} ${x + ux * base - vx * w},${y + uy * base - vy * w}`;
   }
   return (
-    <g data-testid="athlete-dot" data-device={d.deviceId} data-state={a ?? "live"} data-team-style={p.style} data-dim={p.dim ? "true" : undefined} opacity={p.dim ? 0.3 : 1} onClick={p.onSelect} style={{ cursor: "pointer" }}>
+    <g data-testid="athlete-dot" data-device={d.deviceId} data-state={a ?? "live"} data-team-style={p.style} data-dim={p.dim ? "true" : undefined} opacity={p.dim ? 0.3 : 1} style={{ cursor: "pointer" }}>
       <circle cx={x} cy={y} r={HIT_R * k} fill="transparent" />
       {p.selected && <circle cx={x} cy={y} r={r + 0.75 * k} fill="none" stroke="var(--r-sel)" strokeWidth={0.5 * k} />}
       {pointer && <polygon points={pointer} fill="var(--r-dir)" stroke="var(--r-surround)" strokeWidth={0.12 * k} strokeLinejoin="round" data-testid="direction" />}

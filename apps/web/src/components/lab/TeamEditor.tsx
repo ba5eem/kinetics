@@ -93,7 +93,7 @@ export function TeamEditor({ id }: { id: string }) {
             (docs/football-movement.md, docs/physiology.md). A value replaces that draw. The limits only keep the simulation
             inside the ranges its models were built for; they are not norms or targets for real athletes.
           </p>
-          <div className="overflow-x-auto">
+          <div className="relative overflow-x-auto" tabIndex={0}>
             <table className="w-full text-sm min-w-[860px]">
               <thead>
                 <tr className="text-left align-bottom" style={{ color: "var(--text-2)" }}>

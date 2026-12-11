@@ -54,7 +54,27 @@ export function Segmented<T extends string>(p: {
   onChange: (v: T) => void;
 }) {
   return (
-    <div role="radiogroup" aria-label={p.label} className="inline-flex flex-wrap rounded-full p-1 gap-1" style={{ background: "var(--subtle)", border: "var(--border-w) solid var(--border)" }}>
+    <div
+      role="radiogroup"
+      aria-label={p.label}
+      className="inline-flex flex-wrap rounded-full p-1 gap-1"
+      style={{ background: "var(--subtle)", border: "var(--border-w) solid var(--border)" }}
+      onKeyDown={(e) => {
+        // ARIA radio group: one tab stop; arrow keys move to the next available option and choose it (P04-M03).
+        const dir = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
+        const ends = e.key === "Home" ? 0 : e.key === "End" ? p.options.length - 1 : null;
+        if (!dir && ends === null) return;
+        e.preventDefault();
+        const open = p.options.map((o, i) => (o.unavailable ? -1 : i)).filter((i) => i >= 0);
+        if (open.length === 0) return;
+        const cur = p.options.findIndex((o) => o.id === p.value);
+        const at = open.indexOf(cur);
+        const next =
+          ends === 0 ? open[0]! : ends !== null ? open[open.length - 1]! : open[at === -1 ? 0 : (at + dir + open.length) % open.length]!;
+        p.onChange(p.options[next]!.id);
+        e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]')[next]?.focus();
+      }}
+    >
       {p.options.map((o) => {
         const on = o.id === p.value;
         const off = !!o.unavailable;
@@ -64,12 +84,13 @@ export function Segmented<T extends string>(p: {
             type="button"
             role="radio"
             aria-checked={on}
+            tabIndex={on || (!p.options.some((x) => x.id === p.value) && o === p.options[0]) ? 0 : -1}
             aria-disabled={off || undefined}
             aria-label={off ? `${o.label} (not available: ${o.unavailable})` : undefined}
             title={o.unavailable ?? undefined}
             data-unavailable={off ? "true" : undefined}
             onClick={() => !off && p.onChange(o.id)}
-            className="min-h-9 px-3 rounded-full text-sm font-semibold"
+            className="min-h-11 px-3 rounded-full text-sm font-semibold"
             style={on ? { background: "var(--text)", color: "var(--page)" } : off ? { color: "var(--text-2)", textDecoration: "line-through", cursor: "not-allowed" } : { color: "var(--text)" }}
           >
             {o.label}
@@ -95,7 +116,7 @@ export function ConceptHeader(p: {
   const started = p.session ? Date.parse(p.session.startedAt) : null;
   return (
     <header className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 pt-2.5 pb-2">
-      <Link href="/" className="font-bold text-[17px] no-underline" style={{ color: "var(--text)" }}>Kinetics</Link>
+      <Link href="/" className="min-h-11 inline-flex items-center font-bold text-[17px] no-underline" style={{ color: "var(--text)" }}>Kinetics</Link>
       <h1 className="text-[17px] font-semibold">{p.session?.name ?? "Loading session…"}</h1>
       {p.session?.synthetic && <SyntheticChip label="SYNTHETIC DATA" />}
       {p.session && !p.session.synthetic && <SyntheticChip label="DEVELOPER TEST · REAL LOCATION" />}
@@ -148,13 +169,13 @@ export function PreviewNav(p: { sessionId: string; concept: ConceptId; theme: Th
           key={x.id}
           href={`/concepts/${p.sessionId}/${x.id}${q}`}
           aria-current={x.id === p.concept ? "page" : undefined}
-          className="min-h-9 inline-flex items-center px-3 rounded-full no-underline font-semibold"
+          className="min-h-11 inline-flex items-center px-3 rounded-full no-underline font-semibold"
           style={x.id === p.concept ? { background: "var(--text)", color: "var(--page)" } : { color: "var(--text)", border: "var(--border-w) solid var(--border)" }}
         >
           {x.letter} {x.name}
         </Link>
       ))}
-      <Link href={`/sessions/${p.sessionId}`} className="min-h-9 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }}>
+      <Link href={`/sessions/${p.sessionId}`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }}>
         Live view
       </Link>
     </nav>

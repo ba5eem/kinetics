@@ -48,7 +48,7 @@ export function LiveSession({ sessionId }: { sessionId: string }) {
   return (
     <div className="flex flex-col gap-4 p-4 md:p-6">
       <header className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <Link href="/" className="font-bold text-[17px] no-underline" style={{ color: "var(--text)" }}>Kinetics</Link>
+        <Link href="/" className="min-h-11 inline-flex items-center font-bold text-[17px] no-underline" style={{ color: "var(--text)" }}>Kinetics</Link>
         <h1 className="text-lg font-semibold">{session?.name ?? "Loading session…"}</h1>
         {session?.synthetic && <SyntheticChip label="SYNTHETIC DATA" />}
         {session && !session.synthetic && <SyntheticChip label="DEVELOPER TEST · REAL LOCATION" />}
@@ -160,7 +160,7 @@ function AthleteTable({ devices, now, sessionId }: { devices: DeviceView[]; now:
   const th = "text-left font-semibold px-3 py-2 whitespace-nowrap";
   const td = "px-3 py-1.5 whitespace-nowrap";
   return (
-    <section aria-label="Athletes" className="rounded-2xl border overflow-x-auto" style={{ background: "var(--surface)", borderColor: "var(--border)" }}>
+    <section aria-label="Athletes" tabIndex={0} className="relative rounded-2xl border overflow-x-auto" style={{ background: "var(--surface)", borderColor: "var(--border)" }}>
       <table className="w-full text-sm">
         <caption className="text-left px-3 pt-3 pb-1 text-xs" style={{ color: "var(--text-2)" }}>
           Roster order. “—” means unknown, never zero. Heart rate marked “sim” is simulated, not measured. Duplicates and late arrivals are stored once and counted, never double-counted.

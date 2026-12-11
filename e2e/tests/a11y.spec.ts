@@ -1,0 +1,187 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import AxeBuilder from "@axe-core/playwright";
+import { expect, test, type Page } from "@playwright/test";
+import { SYNTHETIC_DEMO_FIELD } from "@kinetics/field";
+import { buildRoster, createSyntheticSession, runPhantomSquad } from "@kinetics/simulator";
+import { API_PORT, TOKEN } from "../playwright.config";
+
+/**
+ * P04-M03: visual and accessibility review, kept as a regression check.
+ * Every coaching screen, at five form factors (and the live view in all three themes and
+ * several states), must have:
+ *  - no axe-core violations (WCAG 2.0/2.1/2.2 A and AA rules, plus axe best practices);
+ *  - no interactive target under 44 × 44 px on touch form factors (project rule, CLAUDE.md);
+ *  - no sideways scrolling of the page;
+ *  - no running animations when the system asks for reduced motion.
+ * With REVIEW_OUT=<dir> it also writes full-page screenshots and a JSON report there.
+ */
+const OUT = process.env.REVIEW_OUT;
+const API = `http://127.0.0.1:${API_PORT}`;
+const target = { baseUrl: API, token: TOKEN };
+
+const FORM_FACTORS = [
+  { id: "desktop", width: 1440, height: 900, touch: false },
+  { id: "laptop", width: 1366, height: 768, touch: false },
+  { id: "tablet-landscape", width: 1194, height: 834, touch: true },
+  { id: "tablet-portrait", width: 834, height: 1194, touch: true },
+  { id: "phone", width: 390, height: 844, touch: true },
+] as const;
+const THEMES = ["light", "dark", "outdoor"] as const;
+
+/** Interactive elements smaller than 44 × 44 px, and how far the page scrolls sideways. */
+async function measure(page: Page) {
+  return page.evaluate(() => {
+    const sel = 'a[href], button, input:not([type="hidden"]), select, textarea, [role="radio"], [role="tab"], [role="button"], [tabindex]:not([tabindex="-1"])';
+    const small: string[] = [];
+    for (const el of Array.from(document.querySelectorAll<HTMLElement>(sel))) {
+      let r = el.getBoundingClientRect();
+      if (r.width === 0 || r.height === 0) continue;
+      const st = getComputedStyle(el);
+      if (st.visibility === "hidden") continue;
+      // A link inside running text is exempt (WCAG 2.5.8 inline exception).
+      if (el.tagName === "A" && st.display === "inline") continue;
+      // A focusable scroll area or the field surface is not a touch target: what is inside it is.
+      if (!el.matches('a, button, input, select, textarea, [role="radio"], [role="tab"], [role="button"]')) continue;
+      // A checkbox or radio inside its label: the label is the target.
+      const label = el.closest("label");
+      if (label && el.tagName === "INPUT") r = label.getBoundingClientRect();
+      if (r.width < 44 || r.height < 44) {
+        const name = (el.getAttribute("aria-label") ?? el.textContent ?? "").trim().slice(0, 40);
+        small.push(`${el.tagName.toLowerCase()}${el.getAttribute("role") ? `[${el.getAttribute("role")}]` : ""} "${name}" ${Math.round(r.width)}×${Math.round(r.height)}`);
+      }
+    }
+    const wide: string[] = [];
+    if (document.documentElement.scrollWidth > window.innerWidth)
+      for (const el of Array.from(document.body.querySelectorAll<HTMLElement>("*"))) {
+        const r = el.getBoundingClientRect();
+        let clipped = false;
+        for (let a = el.parentElement; a && a !== document.body; a = a.parentElement) if (getComputedStyle(a).overflowX !== "visible") clipped = true;
+        if (!clipped && r.right > window.innerWidth + 1 && wide.length < 5) wide.push(`${el.tagName.toLowerCase()}.${String(el.getAttribute("class")).slice(0, 60)} ${el.dataset.testid ?? ""} right=${Math.round(r.right)}`);
+      }
+    return { small, overflowX: document.documentElement.scrollWidth - window.innerWidth, wide, animations: document.getAnimations().length };
+  });
+}
+
+test("accessibility and layout at every form factor (axe, 44 px targets, no sideways scroll, reduced motion)", async ({ browser, request }) => {
+  test.setTimeout(600_000);
+  if (OUT) mkdirSync(join(OUT, "shots"), { recursive: true });
+  const field = SYNTHETIC_DEMO_FIELD;
+  // Two teams on watch-class devices (position, speed, simulated heart rate), live for the whole check.
+  const roster = buildRoster(14, field, 2, "none", { scenario: "passing", seed: 11, profile: "watch-gnss-hr" });
+  const live = await createSyntheticSession(target, { field, hz: 2, name: `A11y live ${Date.now()}`, roster });
+  // Not awaited: it keeps sending for about 7 minutes, longer than the check takes.
+  runPhantomSquad({ target, sessionId: live.id, roster, field, hz: 2, count: 840 }).catch(() => {});
+  // A short session that has ended: stale markers, the attention strip, replay.
+  const few = roster.slice(0, 6);
+  const ended = await createSyntheticSession(target, { field, hz: 2, name: `A11y ended ${Date.now()}`, roster: few });
+  await runPhantomSquad({ target, sessionId: ended.id, roster: few, field, hz: 2, count: 30, startMs: Date.now() - 20_000 });
+  expect((await request.post(`${API}/v1/sessions/${ended.id}/end`, { headers: { authorization: `Bearer ${TOKEN}` } })).ok()).toBe(true);
+
+  const liveReady = async (p: Page) => {
+    await expect.poll(() => p.getByTestId("athlete-dot").count(), { timeout: 20_000 }).toBeGreaterThanOrEqual(12);
+  };
+  type Screen = { id: string; path: string; themed: boolean; ready: (p: Page) => Promise<void> };
+  const screens: Screen[] = [
+    { id: "home", path: "/", themed: false, ready: async (p) => { await expect(p.getByRole("heading", { name: "Kinetics" })).toBeVisible(); } },
+    { id: "live", path: `/sessions/${live.id}`, themed: true, ready: liveReady },
+    {
+      id: "live-selected-speed",
+      path: `/sessions/${live.id}`,
+      themed: true,
+      ready: async (p) => {
+        await liveReady(p);
+        await p.getByTestId("tower-row").first().getByRole("button").click();
+        await p.getByTestId("athlete-detail").getByRole("button", { name: "Compare" }).click();
+        await p.getByTestId("field-modes").getByRole("radio", { name: "Speed" }).click();
+        await p.getByRole("radio", { name: "1 min" }).click();
+        await p.getByRole("button", { name: "Zoom in" }).click();
+      },
+    },
+    { id: "live-ended", path: `/sessions/${ended.id}`, themed: true, ready: async (p) => { await expect(p.getByTestId("athlete-dot").first()).toBeVisible({ timeout: 20_000 }); } },
+    { id: "data", path: `/sessions/${live.id}/data`, themed: false, ready: async (p) => { await expect(p.getByRole("table")).toBeVisible({ timeout: 20_000 }); } },
+    { id: "replay", path: `/sessions/${ended.id}/replay`, themed: false, ready: async (p) => { await expect(p.getByRole("button", { name: /Play/ })).toBeVisible({ timeout: 20_000 }); } },
+    { id: "lab", path: "/lab", themed: false, ready: async (p) => { await expect(p.getByRole("heading", { name: "Simulation Lab" })).toBeVisible(); } },
+  ];
+
+  const problems: string[] = [];
+  const report: unknown[] = [];
+  for (const ff of FORM_FACTORS) {
+    const ctx = await browser.newContext({ viewport: { width: ff.width, height: ff.height }, hasTouch: ff.touch, reducedMotion: "reduce" });
+    const page = await ctx.newPage();
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(String(e)));
+    for (const s of screens) {
+      for (const theme of s.themed ? THEMES : (["light"] as const)) {
+        const name = `${s.id}-${ff.id}-${theme}`;
+        await page.goto(`${s.path}${s.themed ? `?theme=${theme}` : ""}`);
+        await s.ready(page);
+        await page.waitForTimeout(400);
+        const axe = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"]).analyze();
+        const m = await measure(page);
+        for (const v of axe.violations) problems.push(`${name}: axe ${v.id} (${v.impact}) ×${v.nodes.length}: ${v.nodes[0]?.target.join(" ")}`);
+        if (ff.touch) for (const t of m.small) problems.push(`${name}: target under 44 px: ${t}`);
+        if (m.overflowX > 0) problems.push(`${name}: page scrolls sideways by ${m.overflowX} px (${m.wide.join("; ")})`);
+        if (m.animations > 0) problems.push(`${name}: ${m.animations} animation(s) running with reduced motion`);
+        for (const e of errors.splice(0)) problems.push(`${name}: page error ${e}`);
+        if (OUT) {
+          await page.screenshot({ path: join(OUT, "shots", `${name}.png`), fullPage: true });
+          report.push({ name, axe: axe.violations.map((v) => ({ id: v.id, impact: v.impact, nodes: v.nodes.map((n) => n.target.join(" ")) })), ...m });
+        }
+      }
+    }
+    await ctx.close();
+  }
+  if (OUT) writeFileSync(join(OUT, "results.json"), JSON.stringify({ problems, report }, null, 2));
+  expect(problems).toEqual([]);
+});
+
+test("keyboard and touch efficiency: one tab stop per option group, arrow keys choose; a phone tap reaches a marker within 22 px", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const field = SYNTHETIC_DEMO_FIELD;
+  // Phone-class devices: no heart rate, so "Heart rate" is unavailable and arrow keys must skip it.
+  const roster = buildRoster(14, field, 2, "none", { scenario: "passing", seed: 7, profile: "phone-gnss" });
+  const session = await createSyntheticSession(target, { field, hz: 2, name: `A11y keys ${Date.now()}`, roster });
+  runPhantomSquad({ target, sessionId: session.id, roster, field, hz: 2, count: 160 }).catch(() => {});
+
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const page = await ctx.newPage();
+  await page.goto(`/sessions/${session.id}`);
+  await expect(page.getByTestId("athlete-dot")).toHaveCount(14, { timeout: 20_000 });
+
+  // ---- Radio groups: one tab stop (the chosen option); arrows move and choose, skipping unavailable options ----
+  const modes = page.getByTestId("field-modes");
+  await expect(modes.locator('[role="radio"][tabindex="0"]')).toHaveCount(1);
+  await modes.getByRole("radio", { name: "Positions" }).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(modes.getByRole("radio", { name: "Speed" })).toHaveAttribute("aria-checked", "true");
+  await expect(modes.getByRole("radio", { name: "Speed" })).toBeFocused();
+  await page.keyboard.press("ArrowRight"); // Heart rate is unavailable: skipped
+  await expect(modes.getByRole("radio", { name: "Coverage" })).toHaveAttribute("aria-checked", "true");
+  await page.keyboard.press("Home");
+  await expect(modes.getByRole("radio", { name: "Positions" })).toHaveAttribute("aria-checked", "true");
+  await page.keyboard.press("ArrowLeft"); // wraps to the last available option
+  await expect(modes.getByRole("radio", { name: "Positions" })).toHaveAttribute("aria-checked", "false");
+  await page.keyboard.press("Home");
+  // Tab leaves the group in one press.
+  await page.keyboard.press("Tab");
+  expect(await page.evaluate(() => document.activeElement?.closest('[data-testid="field-modes"]') === null)).toBe(true);
+
+  // ---- A phone tap 15 px away from a small marker still selects it (the nearest athlete within 22 px) ----
+  const dots = page.getByTestId("athlete-dot");
+  const boxes = await dots.evaluateAll((els) => els.map((e) => { const r = e.querySelectorAll("circle")[1]!.getBoundingClientRect(); return { id: e.getAttribute("data-device")!, marker: e.textContent?.match(/\d+/)?.[0] ?? "", x: r.x + r.width / 2, y: r.y + r.height / 2, r: r.width / 2 }; }));
+  // A point 15 px from one marker that is clearly nearer to it than to any other (by at least 6 px).
+  let tap: { x: number; y: number; marker: string; r: number } | null = null;
+  for (const m of boxes)
+    for (let i = 0; i < 16 && !tap; i++) {
+      const x = m.x + 15 * Math.cos((i * Math.PI) / 8);
+      const y = m.y + 15 * Math.sin((i * Math.PI) / 8);
+      const others = Math.min(...boxes.filter((o) => o !== m).map((o) => Math.hypot(o.x - x, o.y - y)));
+      if (others >= 21) tap = { x, y, marker: m.marker, r: m.r };
+    }
+  expect(tap).not.toBeNull();
+  expect(tap!.r).toBeLessThan(15); // the drawn marker is smaller than the reach on a phone: the tap misses it
+  await page.touchscreen.tap(tap!.x, tap!.y);
+  await expect(page.getByTestId("athlete-detail")).toHaveAttribute("aria-label", `Athlete #${tap!.marker}`);
+  await ctx.close();
+});

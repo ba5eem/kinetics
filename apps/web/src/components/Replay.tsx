@@ -141,7 +141,7 @@ export function Replay({ sessionId }: { sessionId: string }) {
   return (
     <div className="flex flex-col gap-4 p-4 md:p-6">
       <header className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <Link href="/" className="font-bold text-[17px] no-underline" style={{ color: "var(--text)" }}>Kinetics</Link>
+        <Link href="/" className="min-h-11 inline-flex items-center font-bold text-[17px] no-underline" style={{ color: "var(--text)" }}>Kinetics</Link>
         <h1 className="text-lg font-semibold">{session.name} · Replay</h1>
         {session.synthetic && <SyntheticChip label="SYNTHETIC DATA" />}
         {!session.synthetic && <SyntheticChip label="DEVELOPER TEST · REAL LOCATION" />}
@@ -209,11 +209,13 @@ export function Replay({ sessionId }: { sessionId: string }) {
               >
                 {playing ? "❚❚ Pause" : atEnd ? "↺ Replay" : "▶ Play"}
               </button>
-              <button type="button" className={pill} style={{ borderColor: "var(--border)", color: "var(--text)" }} onClick={() => seek(posMs - 5000)} aria-label="Back 5 seconds">
-                −5 s
+              <button type="button" className={pill} style={{ borderColor: "var(--border)", color: "var(--text)" }} onClick={() => seek(posMs - 5000)} >
+                <span aria-hidden="true">−5 s</span>
+                <span className="sr-only">Back 5 seconds</span>
               </button>
-              <button type="button" className={pill} style={{ borderColor: "var(--border)", color: "var(--text)" }} onClick={() => seek(posMs + 5000)} aria-label="Forward 5 seconds">
-                +5 s
+              <button type="button" className={pill} style={{ borderColor: "var(--border)", color: "var(--text)" }} onClick={() => seek(posMs + 5000)} >
+                <span aria-hidden="true">+5 s</span>
+                <span className="sr-only">Forward 5 seconds</span>
               </button>
               <span className="num text-lg font-bold ml-2" data-testid="replay-clock" data-pos-ms={Math.round(posMs)} aria-live="off">
                 {fmtElapsed(posMs)} <span className="font-normal text-sm" style={{ color: "var(--text-2)" }}>/ {fmtElapsed(durationMs)}</span>
@@ -265,7 +267,7 @@ function ReplayTable({ rows }: { rows: Array<{ device: SessionDevice; st: Replay
   const th = "text-left font-semibold px-3 py-2 whitespace-nowrap";
   const td = "px-3 py-1.5 whitespace-nowrap";
   return (
-    <section aria-label="Athletes at this moment" className="rounded-2xl border overflow-x-auto" style={{ background: "var(--surface)", borderColor: "var(--border)" }}>
+    <section aria-label="Athletes at this moment" tabIndex={0} className="relative rounded-2xl border overflow-x-auto" style={{ background: "var(--surface)", borderColor: "var(--border)" }}>
       <table className="w-full text-sm">
         <caption className="text-left px-3 pt-3 pb-1 text-xs" style={{ color: "var(--text-2)" }}>
           Values of the latest stored sample at the replay time. “—” means unknown, never zero. Heart rate marked “sim” is simulated, not measured.

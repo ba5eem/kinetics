@@ -76,7 +76,7 @@ export function LiveRefined({ live }: ConceptProps) {
                   type="button"
                   aria-pressed={sel === d.deviceId}
                   onClick={() => toggle(d.deviceId)}
-                  className="min-h-9 rounded-full px-3 text-sm font-semibold num whitespace-nowrap"
+                  className="min-h-11 rounded-full px-3 text-sm font-semibold num whitespace-nowrap"
                   style={{ background: "var(--warn-bg)", color: "var(--warn-fg)", outline: sel === d.deviceId ? "3px solid var(--sel)" : undefined }}
                 >
                   {ATTENTION[attentionOf(d)!].glyph} #{d.marker} {attentionText(d, now)}

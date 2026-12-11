@@ -82,7 +82,7 @@ export function Tactical({ live }: ConceptProps) {
           >
             <div className="flex items-baseline justify-between">
               <b className="text-xl num">#{selected.marker}</b>
-              <button type="button" className="min-h-9 px-2 muted" onClick={() => setSel(null)} aria-label="Close detail">✕</button>
+              <button type="button" className="min-h-11 px-2 muted" onClick={() => setSel(null)} aria-label="Close detail">✕</button>
             </div>
             <div className="muted mb-2">{selected.athleteLabel}</div>
             <div className="text-4xl font-semibold num leading-none mb-2">

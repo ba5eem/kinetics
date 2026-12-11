@@ -195,7 +195,7 @@ export function RunView({ id }: { id: string }) {
             <button type="submit" className={secondaryCls} style={{ borderColor: "var(--border)" }} disabled={pending}>Disconnect</button>
           </form>
         )}
-        <div className="overflow-x-auto">
+        <div className="relative overflow-x-auto" tabIndex={0}>
           <table className="w-full text-sm">
             <thead>
               <tr className="text-left" style={{ color: "var(--text-2)" }}>

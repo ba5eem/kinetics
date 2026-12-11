@@ -33,7 +33,7 @@ export function LabHome() {
   return (
     <main className="flex-1 w-full max-w-4xl mx-auto p-6 flex flex-col gap-5">
       <header className="flex flex-wrap items-center gap-3">
-        <Link href="/" className="font-bold text-lg no-underline" style={{ color: "var(--text)" }}>Kinetics</Link>
+        <Link href="/" className="min-h-11 inline-flex items-center font-bold text-lg no-underline" style={{ color: "var(--text)" }}>Kinetics</Link>
         <h1 className="text-2xl font-bold tracking-tight">Simulation Lab</h1>
         <SyntheticChip />
       </header>

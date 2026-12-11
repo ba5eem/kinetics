@@ -8,6 +8,7 @@
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
     "@kinetics/field": "workspace:*",
     "@kinetics/simulator": "workspace:*",
     "@kinetics/telemetry": "workspace:*",

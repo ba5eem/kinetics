@@ -16,7 +16,7 @@ const SPEED_MAX = 8; // m/s, ≈ 18 mph: the shared speed scale (live-session.md
 const HR_MIN = 40;
 const HR_MAX = 210; // bpm: the shared heart-rate scale of the comparison
 
-const btn = "min-h-11 rounded-full px-4 text-sm font-semibold";
+const btn = "min-h-11 rounded-full px-4 text-sm font-semibold whitespace-nowrap";
 const outline = { border: "var(--border-w) solid var(--border)", color: "var(--text)" } as const;
 
 export const hrText = (d: DeviceView): ReactNode =>
@@ -81,7 +81,7 @@ export function Detail(p: {
       </div>
       <div>
         <div className="text-xs muted">Speed</div>
-        <div className="text-[44px] leading-none font-semibold num whitespace-nowrap" style={{ opacity: a ? 0.5 : 1 }}>
+        <div className="text-[44px] leading-none font-semibold num whitespace-nowrap" style={{ color: a ? "var(--text-2)" : undefined }}>
           {speedText(s?.speed)}<span className="text-base muted"> mph</span>
         </div>
         {a && <div className="text-xs muted mt-1">last value, not live</div>}
@@ -90,7 +90,7 @@ export function Detail(p: {
         <div className="text-xs muted mb-1">Speed · last 3 min · 0–18 mph</div>
         <Sparkline points={p.history} pick={(h) => h.speed} end={p.end} windowMs={180_000} min={0} max={SPEED_MAX} width={300} height={44} fluid label={`#${d.marker} speed over the last 3 minutes`} />
       </div>
-      <div className="flex gap-2 col-span-2 md:col-span-1 md:justify-self-end">
+      <div className="flex flex-wrap gap-2 col-span-2 md:col-span-1 md:justify-self-end">
         <button
           type="button"
           className={btn}
@@ -148,7 +148,8 @@ export function Compare(p: {
         <button type="button" className="min-h-11 rounded-full px-3 text-sm font-semibold" style={outline} onClick={p.onIsolate}>Isolate on field</button>
         <button type="button" className="min-h-11 rounded-full px-3 text-sm font-semibold" style={outline} onClick={p.onClear}>Clear comparison</button>
       </div>
-      <table className="w-full text-sm table-fixed">
+      <div className="relative overflow-x-auto" tabIndex={0} role="region" aria-label="Comparison table (scrolls sideways on a narrow screen)">
+      <table className="w-full min-w-[600px] text-sm table-fixed">
         <caption className="sr-only">Compared athletes, one per row: status, speed now in mph, heart rate now, speed and heart rate over the last 3 minutes on shared scales.</caption>
         <colgroup>
           <col className="w-[150px]" />
@@ -183,7 +184,7 @@ export function Compare(p: {
                   <span className="text-xs muted block truncate">{groupText(d)}</span>
                 </th>
                 <td className="text-xs py-1.5" style={{ color: a ? "var(--attn)" : "var(--up)" }}>{a ? `${ATTENTION[a].glyph} ${attentionText(d, p.now)}` : "● live"}</td>
-                <td className="num text-right pr-2 text-[15px] font-semibold" style={{ opacity: a ? 0.5 : 1 }}>{speedText(d.latest?.speed)}</td>
+                <td className="num text-right pr-2 text-[15px] font-semibold" style={{ color: a ? "var(--text-2)" : undefined }}>{speedText(d.latest?.speed)}</td>
                 <td className="px-2">
                   <Sparkline points={h} pick={(x) => x.speed} end={p.end} windowMs={180_000} min={0} max={SPEED_MAX} width={200} height={28} fluid label={`#${d.marker} speed over the last 3 minutes`} />
                 </td>
@@ -203,6 +204,7 @@ export function Compare(p: {
           })}
         </tbody>
       </table>
+      </div>
       {rows.length === 1 && <p className="text-xs muted mt-2">Select another athlete and press Compare to add them.</p>}
     </section>
   );
@@ -240,11 +242,11 @@ export function Roster(p: {
     body.current?.querySelector<HTMLButtonElement>(`button[data-device="${next.deviceId}"]`)?.focus();
   };
   return (
-    <section aria-label="Roster" className="card overflow-auto lg:max-h-[calc(100dvh-80px)] lg:sticky lg:top-2" data-testid="roster">
+    <section aria-label="Roster" className="card relative overflow-auto lg:max-h-[calc(100dvh-80px)] lg:sticky lg:top-2" data-testid="roster">
       {p.filterText !== null && (
         <p className="px-3 py-2 text-xs flex flex-wrap items-center gap-2" style={{ borderBottom: "var(--border-w) solid var(--border)" }} data-testid="roster-filter-note">
           <span>Showing {p.list.length} of {p.total} · {p.filterText}</span>
-          <button type="button" className="min-h-9 rounded-full px-3 font-semibold" style={outline} onClick={p.onClearFilter}>Show everyone</button>
+          <button type="button" className="min-h-11 rounded-full px-3 font-semibold" style={outline} onClick={p.onClearFilter}>Show everyone</button>
         </p>
       )}
       <table className="w-full text-sm table-fixed">
@@ -289,9 +291,9 @@ export function Roster(p: {
                   <button
                     type="button"
                     data-device={d.deviceId}
-                    className="min-w-7 min-h-7 text-left inline-flex items-center gap-1.5"
+                    className="w-full min-w-7 min-h-7 pointer-coarse:min-h-11 text-left inline-flex items-center gap-1.5"
                     aria-pressed={on}
-                    aria-label={`#${d.marker} ${d.athleteLabel}${d.team ? `, ${d.team}` : ""}${d.playingPosition ? `, ${d.playingPosition}` : ""}${cmp ? ", in the comparison" : ""}`}
+                    aria-label={`#${d.marker}${d.playingPosition ? ` ${d.playingPosition}` : ""} ${d.athleteLabel}${d.team ? `, ${d.team}` : ""}${cmp ? ", in the comparison" : ""}`}
                     onClick={(e) => {
                       e.stopPropagation();
                       p.setSel(on ? null : d.deviceId);
@@ -299,14 +301,14 @@ export function Roster(p: {
                   >
                     {p.teams.length >= 2 && d.team !== null && <TeamSwatch style={teamStyle(d.team, p.teams)} />}
                     {d.marker}
-                    {d.playingPosition && <span className="text-xs font-normal muted">{d.playingPosition}</span>}
+                    {d.playingPosition && <span className="text-xs font-normal muted"> {d.playingPosition}</span>}
                     {cmp && <span className="text-xs" aria-hidden title="In the comparison">⇄</span>}
                   </button>
                 </td>
                 <td className="px-1 py-[3px] text-xs whitespace-nowrap overflow-hidden" style={{ color: a ? "var(--attn)" : "var(--text-2)" }} title={a ? attentionText(d, p.now)! : "live"}>
                   {shortStatus(d, p.now)}
                 </td>
-                <td className="px-1 py-[3px] num text-right text-[15px] font-semibold" style={{ opacity: a ? 0.5 : 1 }}>
+                <td className="px-1 py-[3px] num text-right text-[15px] font-semibold" style={{ color: a ? "var(--text-2)" : undefined, fontWeight: a ? 400 : undefined }}>
                   {speedText(d.latest?.speed)}
                 </td>
                 <td className="px-2 py-[3px]">
