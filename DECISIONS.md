@@ -114,6 +114,12 @@ Owner approvals are recorded only when given explicitly.
 - **No build-time font download:** the web app uses system fonts (Inter/IBM Plex Mono if installed) so self-hosted builds work offline.
 - **Synthetic field location:** `SYNTHETIC_DEMO_FIELD` is a fictional location used only for demos and tests.
 
+## D-017 — Docker-first: the app runs with Docker Compose
+- **Date:** 2026-12-11 · **Status:** Approved (owner instruction: "this app should be using docker - please add that to your rules for this project")
+- **Decision:** `docker compose up --build` is the standard way to run Kinetics; the simulator is a Compose service (`docker compose run --rm simulator`). Every service and tool ships a Dockerfile and Compose entry. CI builds the images and smoke-tests the running stack. Rule added to CLAUDE.md.
+- **Details:** Compose works without a `.env` file: `DEV_INGEST_TOKEN` defaults to a public, development-only placeholder, acceptable only because all ports bind to 127.0.0.1 and the data is synthetic (replaced in P07). Host ports are configurable (`POSTGRES_PORT`, `API_PORT`, `WEB_PORT`) to avoid clashes with a local PostgreSQL.
+- **Tradeoff:** the images run the production build, so there is no hot reload in Docker; contributors who want hot reload can still use `pnpm dev` on the host.
+
 ---
 
 ## Pending owner decisions (not yet decided)

@@ -35,6 +35,11 @@ Do NOT build: Android apps or integrations, Wear OS, custom tracking devices, ci
 - Do not add Redis, TimescaleDB, MQTT, Kubernetes, microservices or distributed infra unless measured requirements justify it (record in DECISIONS.md).
 - Choose maintained, mutually compatible dependency versions.
 
+## Docker-first (owner rule, 2026-12-11; D-017)
+- The app runs with Docker. `docker compose up --build` must start the whole app (database, API, web); tools such as the phantom simulator run with `docker compose run --rm <service>`.
+- Docker is the primary documented way to run, try and self-host Kinetics. A host Node/pnpm toolchain is optional (for contributors running tests or hot reload).
+- Every new service or tool gets its Dockerfile and Compose entry in the same change. Before reporting a milestone complete, verify `docker compose up` works; CI builds the images and smoke-tests the stack.
+
 ## Engineering rules
 - Working vertical slices. Planning or scaffolding is not completed functionality.
 - No fake functionality: no non-functional controls, fabricated reports or misleading demos.

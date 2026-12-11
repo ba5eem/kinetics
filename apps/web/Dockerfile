@@ -3,7 +3,7 @@ FROM node:22-slim
 ENV PNPM_HOME=/pnpm PATH=/pnpm:$PATH NEXT_TELEMETRY_DISABLED=1
 RUN corepack enable
 WORKDIR /repo
-COPY pnpm-workspace.yaml pnpm-lock.yaml package.json tsconfig.base.json ./
+COPY pnpm-workspace.yaml pnpm-lock.yaml package.json tsconfig.base.json .npmrc ./
 COPY apps/web/package.json apps/web/
 COPY packages/field/package.json packages/field/
 COPY packages/telemetry/package.json packages/telemetry/

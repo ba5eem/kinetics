@@ -1,7 +1,13 @@
-# Local, self-hosted stack: PostgreSQL + API server + web app.
-#   cp .env.example .env   # set DEV_INGEST_TOKEN
-#   docker compose up --build
-# Then run a phantom device:  pnpm simulate
+# Kinetics — the standard way to run the whole app (DECISIONS.md D-017).
+#
+#   docker compose up --build                 # postgres + API (:4000) + web (:3000)
+#   docker compose run --rm simulator         # a phantom athlete (synthetic data)
+#
+# Optional: copy .env.example to .env to override DEV_INGEST_TOKEN or ports.
+# Ports are published on 127.0.0.1 only: the read API has no login until P07.
+
+x-dev-token: &dev-token ${DEV_INGEST_TOKEN:-local-dev-only-token-change-me}
+
 services:
   postgres:
     image: postgres:16-alpine
@@ -17,7 +23,7 @@ services:
       timeout: 3s
       retries: 30
     ports:
-      - "127.0.0.1:5432:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
 
   server:
     build:
@@ -26,25 +32,46 @@ services:
     restart: unless-stopped
     environment:
       DATABASE_URL: postgres://kinetics:kinetics@postgres:5432/kinetics
-      DEV_INGEST_TOKEN: ${DEV_INGEST_TOKEN:?set DEV_INGEST_TOKEN in .env}
-      WEB_ORIGIN: http://localhost:3000
+      DEV_INGEST_TOKEN: *dev-token
+      WEB_ORIGIN: http://localhost:${WEB_PORT:-3000}
     depends_on:
       postgres:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
     ports:
-      - "127.0.0.1:4000:4000"
+      - "127.0.0.1:${API_PORT:-4000}:4000"
 
   web:
     build:
       context: .
       dockerfile: apps/web/Dockerfile
       args:
-        NEXT_PUBLIC_API_URL: http://localhost:4000
+        NEXT_PUBLIC_API_URL: http://localhost:${API_PORT:-4000}
     restart: unless-stopped
     depends_on:
-      - server
+      server:
+        condition: service_healthy
     ports:
-      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:${WEB_PORT:-3000}:3000"
+
+  # Phantom device: sends SYNTHETIC telemetry through the real ingestion API.
+  # Not started by `up`; run it with `docker compose run --rm simulator [--count N]`.
+  simulator:
+    profiles: ["tools"]
+    build:
+      context: .
+      dockerfile: packages/simulator/Dockerfile
+    environment:
+      KINETICS_API_URL: http://server:4000
+      KINETICS_WEB_URL: http://localhost:${WEB_PORT:-3000}
+      DEV_INGEST_TOKEN: *dev-token
+    depends_on:
+      server:
+        condition: service_healthy
 
 volumes:
   pgdata:

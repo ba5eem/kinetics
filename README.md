@@ -14,7 +14,31 @@ phantom device ──HTTP POST /v1/telemetry──▶ Fastify server ──▶ P
                                    Next.js web app (live field + recorded path)
 ```
 
-## Quick start (local development)
+## Quick start (Docker)
+
+The only requirement is [Docker](https://docs.docker.com/get-docker/) (Docker Desktop on macOS or Windows). You don't need Node, pnpm or PostgreSQL.
+
+```bash
+docker compose up --build
+```
+
+This starts PostgreSQL, the API (http://localhost:4000) and the web app (http://localhost:3000). The first build takes a few minutes.
+
+In a second terminal, start a phantom athlete. It sends **synthetic** telemetry at 1 Hz:
+
+```bash
+docker compose run --rm simulator
+```
+
+Open the "Watch live" link it prints. Add `--count 60` to stop after 60 samples.
+
+Stop everything with `docker compose down`. Add `-v` to also delete the database.
+
+If port 5432, 4000 or 3000 is already in use, set `POSTGRES_PORT`, `API_PORT` or `WEB_PORT`, for example `WEB_PORT=3001 docker compose up --build`. Ports are published on 127.0.0.1 only, because the read API has no login until the security phase (P07).
+
+## Development without Docker (optional)
+
+For contributors who want hot reload or to run the tests.
 
 Requirements: Node.js 22+ (`.nvmrc`; installs refuse older Node), pnpm 10, and PostgreSQL 16 (local, or the Docker Compose service).
 
@@ -67,18 +91,6 @@ pnpm simulate
 ```
 
 Open the "Watch live" link it prints, or http://localhost:3000.
-
-### Docker Compose (self-hosted)
-
-```bash
-cp .env.example .env
-```
-
-```bash
-docker compose up --build
-```
-
-Ports are published on 127.0.0.1 only. The read API is unauthenticated until the security phase (P07).
 
 ## Tests
 

@@ -9,6 +9,7 @@ Do not begin any new milestone. Wait for the owner to approve P01-M01 and author
 - **INIT** and **P00-M01:** approved and completed. The owner approved them on 2026-12-11.
 - **Direction D design** (D-013, D-014): approved by the owner on 2026-12-11. The design guide is `docs/design/README.md`.
 - **Product name:** Kinetics by Cyclebyte (D-015).
+- **Docker-first rule** (D-017, CLAUDE.md): the app runs with `docker compose up --build`; the simulator runs with `docker compose run --rm simulator`.
 - **P01-M01 — First live athlete:** authorized by the owner on 2026-12-11. It is implemented and tested, and its status is **Awaiting owner approval**.
 
 ## Currently authorized milestone
@@ -40,8 +41,8 @@ Do not begin any new milestone. Wait for the owner to approve P01-M01 and author
     - a SYNTHETIC label;
     - "Show recorded path", which loads the trajectory from the database.
   - The field is the deliberately basic walking-skeleton field.
-- **Docker:** `docker-compose.yml` (postgres, server, web), `apps/server/Dockerfile`, `apps/web/Dockerfile`.
-- **CI:** `.github/workflows/ci.yml` runs lint, typecheck, unit + integration and e2e, with a PostgreSQL service.
+- **Docker:** `docker-compose.yml` (postgres, server, web, plus a `simulator` tool service), with Dockerfiles in `apps/server`, `apps/web` and `packages/simulator`.
+- **CI:** `.github/workflows/ci.yml` has two jobs. `test` runs lint, typecheck, unit + integration and e2e. `docker` builds the images and smoke-tests the stack with the simulator. On the P01-M01 commit, the `test` job passed on GitHub Actions; the `docker` job is new.
 - **Decisions:** D-016.
 
 ## Actual test/verification results (2026-12-11, this cloud container)
@@ -58,7 +59,7 @@ Do not begin any new milestone. Wait for the owner to approve P01-M01 and author
 - **Docker Compose:** both images built and the stack ran (`/health` OK, web 200, a phantom run gave 8/8 accepted). Two caveats:
   - This sandbox's build containers needed its proxy CA injected through a temporary local copy of the Dockerfiles. The committed Dockerfiles do not include that, and were not built unmodified here.
   - The first server start failed one DNS lookup of `postgres`, so `restart: unless-stopped` was added; the stack was then healthy.
-- **GitHub Actions CI:** not yet observed running. It will run on the next push to the PR.
+- **Docker-first re-check (2026-12-11):** all 3 images built here (same proxy-CA caveat). With no `.env`, `docker compose up` gave postgres healthy, server healthy and web 200. `docker compose run --rm simulator --count 5` reported 5/5 accepted, and the browser showed Connected with the dot at seq 4.
 
 ## Limitations (P01-M01)
 - One shared development token; the read API and the WebSocket are unauthenticated. Loopback binding only. **Not for real athlete data** (P07).
