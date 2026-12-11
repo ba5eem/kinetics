@@ -2,21 +2,22 @@
 
 _Last updated: 2026-12-11_
 
-## Owner approval pending: **YES** — P04-M01 (Live coaching experience) is built and tested, and awaits the owner's approval. Do not start P04-M02 until the owner approves.
+## Owner approval pending: **NO** — P04-M02 (Field interactions) is authorized and in progress.
 
 ## Milestones
-- **INIT, P00-M01, P01-M01–M04, P02-M01–M03, P03-M01–M04:** approved and completed (owner, 2026-12-11).
+- **INIT, P00-M01, P01-M01–M04, P02-M01–M03, P03-M01–M04, P04-M01:** approved and completed (owner, 2026-12-11).
   - For P01-M04 the owner deferred the physical iPhone test; it has **not** been done.
-  - P02-M03 (D-023, `docs/design/live-session.md`) is the design approval that production UI (P04) builds on.
+  - P02-M03 (D-023, `docs/design/live-session.md`) is the design approval that production UI (P04) builds on; P04-M01 (D-028) added the approved additions in `docs/design/live-coaching.md` §9.
 - **Direction D design** (D-013, D-014): approved. **Product name:** Kinetics by Cyclebyte (D-015). **Docker-first rule** (D-017).
 - **Coming-soon public page** (D-021): `website/`. The owner's Azure workflow is **not in the repository yet**.
-- **P04-M01 — Live coaching experience:** authorized 2026-12-11 ("approved, go ahead with P04-M01"). Status: **Awaiting owner approval** (D-028, Proposed).
+- **P04-M02 — Field interactions:** authorized by the owner on 2026-12-11 ("Approved. Continue", after the P04-M01 report recommended P04-M02). Status: **In progress**.
 
-## Exact next task
-- Wait for the owner's decision on P04-M01, including the design additions in `docs/design/live-coaching.md` §9.
-- If revisions are asked for, make them inside P04-M01. If approved: mark P04-M01 approved in ROADMAP.md, D-028 Accepted, and start **P04-M02 (Field interactions)** only if the owner authorizes it.
+## Currently authorized milestone
+- **P04-M02 — Field interactions** (ROADMAP.md): pan and zoom, athlete selection, position-group filtering, athlete isolation, movement history, speed and heart-rate visualisation, field coverage, accuracy indicators, formation spacing where supported; modes enabled only when the measurements exist. Every interaction must work with mouse, touch and keyboard.
 
-## P04-M01 — what was produced (D-028, `docs/design/live-coaching.md`)
+## Record: P04-M01 (approved 2026-12-11, D-028)
+
+### What P04-M01 produced (D-028, `docs/design/live-coaching.md`)
 - **Live coaching view at `/sessions/<id>`** (`apps/web/src/components/live/`), built on the approved P02-M03 design, in the light, dark and outdoor themes:
   - field with jersey numbers, team styles (a light second-team marker), a direction pointer (shown only at 0.5 m/s or more), trails (off, 10 s, 30 s), accuracy rings (off, selected, all), stale markers (hollow, dashed, "STALE" text, not colour alone), and a "Not on the field" line;
   - header: session name, SYNTHETIC chip, connection state, session clock (or ENDED), current drill;
@@ -33,7 +34,7 @@ _Last updated: 2026-12-11_
   - live updates carry `recent` (every new sample since the last update, up to 50), so trails and traces are complete at 10 Hz.
 - **Simulator and lab:** team (Offense/Defense in 7-on-7 and the scrimmage, else the team name) and position on every phantom; scenarios post drill start and end events labelled "(synthetic)".
 
-## P04-M01 test results (2026-12-11, this cloud container)
+### P04-M01 test results (2026-12-11, this cloud container)
 - `pnpm lint`, `pnpm typecheck`: passed.
 - `pnpm test`: passed — field 18, telemetry 15, web 130, server 44, simulator 123 (330). New tests cover heading to field direction, the event schema, team and events in the API and WebSocket, `recent` in the live hub, lab drill events and export, roster team and position, the live-state reducer (events, recent samples, 3-minute history) and the live-view helpers (filters, direction, comparison, drill, elapsed time).
 - `pnpm test:e2e`: 20 passed. New `live.spec.ts`: teams and direction drawn, drill shown, athlete inspection, accuracy rings, group filters (field dimming and roster), comparison of two athletes, marks and drills through the UI, events arriving from the API, stale athletes after the run ends, ended state.
@@ -41,7 +42,7 @@ _Last updated: 2026-12-11_
 - **Docker Compose** (images rebuilt with temporary Dockerfile copies that add the sandbox proxy CA; committed Dockerfiles unchanged): postgres, server and web healthy; migration 005 applied. A lab scrimmage (28 devices, vest-gnss-10hz at 10 Hz, an outage on device 4 at 45 s, position gaps on device 20) ran through the container; the live view served by the web container showed teams, direction, drill, filters, comparison, the stale and no-position athletes, and a mark posted through the API. `docker compose run --rm simulator --scenario coverage --count 10`: 70 taken, 70 accepted; drill start and end stored as "Defensive coverage drill (synthetic)".
 - Screenshots: `docs/screenshots/p04-m01-live-*.webp` (from the Docker stack).
 
-## P04-M01 limitations
+### Limitations (P04-M01)
 - Chromium only (desktop, emulated iPad and Chromebook sizes). No Safari, real iPad or Chromebook, sunlight test, or coach use.
 - Synthetic data only; heading, accuracy and battery come from simulated device profiles.
 - History starts when the page opens (not loaded from storage).
@@ -53,7 +54,7 @@ _Last updated: 2026-12-11_
 - A mark posted through the API without `t` takes the server's time; for backdated lab sessions that lies after the data on screen (the UI always sends the newest device time shown).
 - No login until P07: marking works only on the computer running Kinetics with the development token.
 
-## P04-M01 design additions that need owner approval (`docs/design/live-coaching.md` §9)
+### Design additions approved with P04-M01 (`docs/design/live-coaching.md` §9)
 Second-team light markers and team swatches; direction pointer; accuracy rings for everyone; group filter row replacing "Everyone / Needs attention"; header changes (drill chip, End session moved to the session log, Replay after the end); reorganised detail card; new Comparison and Session log cards; roster additions; "Not on the field" moved under the field.
 
 ## Carried over

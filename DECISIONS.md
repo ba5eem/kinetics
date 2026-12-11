@@ -265,7 +265,7 @@ Owner approvals are recorded only when given explicitly.
 - **Styling.** The lab pages use the walking-skeleton styling, not the approved production design. They are a development and demonstration tool. Restyling them can follow P04 if the owner wants it.
 
 ## D-028 — P04-M01 live coaching view
-- **Date:** 2026-12-11 · **Status:** Proposed (awaiting owner approval of P04-M01, including the design additions in `docs/design/live-coaching.md` §9)
+- **Date:** 2026-12-11 · **Status:** Accepted (owner approved P04-M01 on 2026-12-11, "Approved. Continue", in reply to the milestone report that asked for approval of the design additions in `docs/design/live-coaching.md` §9)
 - **The approved P02-M03 design becomes the production view at `/sessions/<id>`** (`apps/web/src/components/live/`). The P01 device table moves to `/sessions/<id>/data`. The P02 previews stay as the design record and share the data layer.
 - **Team membership and playing position are registration data**: optional `team` (≤ 40) and `playingPosition` (≤ 8) on the device registration, `null` when not given. The simulator registers "Offense" / "Defense" in two-sided scenarios (7-on-7, scrimmage) and otherwise the virtual team's name. Plain phantoms register none. Registration labels do not affect telemetry, so lab reproducibility is unchanged (tested).
   - Alternative: a separate roster/team model with athletes. Deferred: it needs real athlete records, which wait for P07.
