@@ -177,10 +177,23 @@ Owner approvals are recorded only when given explicitly.
 
 
 ## D-022 — P02-M02 design concept previews
-- **Date:** 2026-12-11 · **Status:** Proposed (awaiting the owner's selection)
+- **Date:** 2026-12-11 · **Status:** Accepted with P02-M02 (owner approved 2026-12-11 and selected **A + B**: Concept A's layout with Concept B's rich field, large markers and optional trails)
 - **Three concepts, one data layer.** The live WebSocket handling moved out of `LiveSession` into a pure reducer (`apps/web/src/lib/live-state.ts`, unit-tested) and a `useLiveSession` hook. The skeleton live view and all three concepts use it, so they show identical facts; only presentation differs. The reducer also keeps a short per-athlete history (last 180 received samples, appended only for newer samples) for sparklines and trails.
 - **Concepts:** A Coaching instrument (attention strip, quiet field, roster tower with sparklines), B Tactical board (rich field, large markers, optional 10 s trails, tap for one card), C Session lab (locator field, small multiples on shared axes). Write-up and screenshots: `docs/design/concepts.md`.
 - **Preview routes, not production UI.** `/concepts/<session>/<concept>`, reached from "Design concepts" on in-progress sessions. Every page is labelled PREVIEW and SYNTHETIC DATA. Per the design approval process, none of this becomes production UI until the owner selects and approves a direction (P02-M03).
 - **Themes as CSS tokens** on `.concept[data-theme=light|dark|outdoor]`, chosen by `?theme=`, then the device's saved choice, then system settings (dark, `prefers-contrast: more` → outdoor).
 - **Rules kept:** no interpolation or marker animation (D-007); unknown shown as "—"; status by shape + glyph + text, not colour alone; trails labelled "not a prediction"; "By current value" ordering shows no ranks.
 - **Recommendation to the owner:** A as the base, with B's rich field and markers and optional trails; C's small multiples for replay/review. The owner decides.
+
+## D-023 — P02-M03 refined live-session design (A + B)
+- **Date:** 2026-12-11 · **Status:** Proposed (awaiting owner approval)
+- **Specification:** `docs/design/live-session.md`; working preview at `/concepts/<session>/live` (`LiveRefined.tsx`).
+- **Layout:** Concept A's structure (attention strip, roster tower, detail under the field) around Concept B's rich field with large markers. The field takes 68–71% of the width at iPad, Chromebook and desktop sizes; below 1024 px everything stacks.
+- **Labels never overlap.** A pure, tested greedy placement (`apps/web/src/lib/field-layout.ts`) puts the selected plate, then attention tags, then speed labels below, above, right or left of the marker, avoiding markers, other labels and painted yard numbers. A label with no space is hidden and counted in the legend.
+  - Alternative: force-directed label layout. Rejected for now, because labels would move every sample and the result is harder to test.
+- **Trails off by default**; when on, the last 10 s of received positions, straight segments that fade with age, broken at gaps.
+- **The field is identical in every theme** (README §4), so the P02-M02 dark-field variant is dropped. New tokens (selection, plate, attention outline, accuracy ring) are listed with measured contrast. `apps/web/src/lib/tokens.test.ts` checks the pairs from the stylesheet: text ≥ 4.5:1 (≥ 7:1 in Outdoor), graphics ≥ 3:1.
+- **Fonts self-hosted:** Inter (variable) and IBM Plex Mono from Fontsource npm packages (OFL-1.1), bundled by Next; no third-party font requests at run time. Before this, the app named these fonts but never loaded them.
+- **Received rate** in the detail: 1 / median interval of the last 30 received samples. It is labelled "Received", because it is not the sensor's sampling rate (D-007).
+- **Keyboard:** the roster is the keyboard and screen-reader path (↑/↓ move the selection, Escape clears it). Field markers are pointer-only targets with a 3.2 m invisible hit area.
+- **Differences from Direction D** that need approval are listed in live-session.md §10: a roster tower instead of a bottom strip, the detail card under the field, roster rows of about 33 px (below the 44 pt guideline), and trails off by default.

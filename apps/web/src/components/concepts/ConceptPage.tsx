@@ -4,16 +4,17 @@ import { useLiveSession } from "@/lib/use-live-session";
 import { Instrument } from "./Instrument";
 import { Lab } from "./Lab";
 import type { ConceptId } from "./catalog";
-import { ConceptHeader, useTheme } from "./shared";
+import { ConceptHeader, PreviewNav, useTheme } from "./shared";
+import { LiveRefined } from "./LiveRefined";
 import { Tactical } from "./Tactical";
 
 export interface ConceptProps {
   live: ReturnType<typeof useLiveSession>;
 }
 
-const BODY: Record<ConceptId, (p: ConceptProps) => React.ReactNode> = { instrument: Instrument, tactical: Tactical, lab: Lab };
+const BODY: Record<ConceptId, (p: ConceptProps) => React.ReactNode> = { instrument: Instrument, tactical: Tactical, lab: Lab, live: LiveRefined };
 
-/** P02-M02: one design concept, driven by the real live pipeline for a session. A preview, not the final interface. */
+/** P02-M02/M03: one design preview, driven by the real live pipeline for a session. A preview, not the final interface. */
 export function ConceptPage({ sessionId, concept }: { sessionId: string; concept: ConceptId }) {
   const live = useLiveSession(sessionId);
   const [theme, setTheme] = useTheme();
@@ -21,12 +22,12 @@ export function ConceptPage({ sessionId, concept }: { sessionId: string; concept
   return (
     <div className="concept min-h-full flex-1" data-theme={theme}>
       <ConceptHeader
-        sessionId={sessionId}
         concept={concept}
         session={live.session}
         counts={live.counts}
         socket={live.socket}
         endedAt={live.endedAt}
+        now={live.now}
         theme={theme}
         setTheme={setTheme}
       />
@@ -40,6 +41,7 @@ export function ConceptPage({ sessionId, concept }: { sessionId: string; concept
       ) : (
         <Body live={live} />
       )}
+      <PreviewNav sessionId={sessionId} concept={concept} theme={theme} />
     </div>
   );
 }

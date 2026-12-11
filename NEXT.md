@@ -2,43 +2,51 @@
 
 _Last updated: 2026-12-11_
 
-## Owner approval pending: **YES** (P02-M02 — concept selection)
-Do not begin any new milestone. Wait for the owner to approve P02-M02 (or ask for revisions) and **select a concept direction** (A, B, C or a combination). P02-M03 is NOT authorized.
+## Owner approval pending: **YES** (P02-M03 — refined design)
+Do not begin any new milestone. Wait for the owner to approve the refined live-session design (or ask for revisions). Approval of P02-M03 is the design approval that allows production UI work (P04) to start once its milestone is authorized.
 
 ## Milestones
-- **INIT, P00-M01, P01-M01–M04, P02-M01:** approved and completed (owner, 2026-12-11). For P01-M04 the owner deferred the physical iPhone test ("hold off on that"); it has **not** been done.
-- **Direction D design** (D-013, D-014): approved by the owner on 2026-12-11. The design guide is `docs/design/README.md`.
+- **INIT, P00-M01, P01-M01–M04, P02-M01, P02-M02:** approved and completed (owner, 2026-12-11). For P01-M04 the owner deferred the physical iPhone test; it has **not** been done. In P02-M02 the owner selected **A + B**.
+- **Direction D design** (D-013, D-014): approved. Guide: `docs/design/README.md`.
 - **Product name:** Kinetics by Cyclebyte (D-015). **Docker-first rule** (D-017).
-- **Coming-soon public page** (D-021): `website/`. The owner's Azure workflow is **not in the repository yet**; once pushed, point it at `website/` (see `website/README.md`).
-- **P02-M02 — Three functional design concepts:** authorized by the owner on 2026-12-11. Status: **Awaiting owner approval** (and selection).
+- **Coming-soon public page** (D-021): `website/`. The owner's Azure workflow is **not in the repository yet**.
+- **P02-M03 — Design refinement:** authorized by the owner on 2026-12-11. Status: **Awaiting owner approval**.
 
 ## Currently authorized milestone
-- None. P02-M02 is awaiting approval.
+- None. P02-M03 is awaiting approval.
 
-## What P02-M02 produced (D-022)
-- Three working previews on the live pipeline at `/concepts/<sessionId>/instrument | tactical | lab` (link "Design concepts" on any in-progress session), each with Light / Dark / Outdoor themes:
-  - **A Coaching instrument** — attention strip, quiet field, roster tower with 60 s sparklines, detail card with 3 min trace.
-  - **B Tactical board** — rich field, large markers, toggles for 10 s trails, speed labels and "needs attention" filter; tap for one card.
-  - **C Session lab** — locator field plus one card per athlete on shared axes; speed or heart rate; roster or current-value order (no ranks); 60 s or 3 min.
-- `docs/design/concepts.md`: purpose, layout, screenshots (desktop and iPad; light, outdoor, dark), strengths and weaknesses for each, a comparison table against Direction D, a recommendation and limitations.
-- Shared live-state reducer `apps/web/src/lib/live-state.ts` (+6 unit tests); the skeleton live view now uses it too.
-- Screenshots: `docs/screenshots/p02-m02-*.webp` (12).
+## What P02-M03 produced (D-023)
+- **Refined live-session preview** at `/concepts/<sessionId>/live` (the default for `/concepts/<sessionId>` and the "Design preview" link on in-progress sessions). It combines A's attention strip, roster tower and detail with B's rich field and large markers.
+- **Field:** selected-athlete plate and real-radius accuracy ring; attention tags; labels placed without overlapping markers, other labels or yard numbers (hidden ones are counted); edge chip for athletes not drawn; trails off by default, fading with age.
+- **Interaction:** selection from field, roster or attention chip; ↑/↓ in the roster, Escape to clear; field controls under the field.
+- **Specification:** `docs/design/live-session.md` covers layout and breakpoints, typography, colour tokens with measured contrast, field rules, navigation, charts, the detail card, motion, accessibility, five differences from Direction D that need approval (§10) and limitations.
+- **Fonts:** Inter and IBM Plex Mono are now actually loaded, self-hosted from Fontsource packages (OFL-1.1).
+- **Screenshots:** `docs/screenshots/p02-m03-live-*.webp` (iPad light, outdoor and dark; iPad with trails; desktop; Chromebook; iPad portrait).
 
-## P02-M02 test results (2026-12-11, this cloud container)
+## P02-M03 test results (2026-12-11, this cloud container)
 - `pnpm lint`, `pnpm typecheck`: passed.
-- `pnpm test`: 105 passed (telemetry 12, field 17, web 27 (+6), simulator 19, server 30), against a real local PostgreSQL 16.
-- `pnpm test:e2e`: 8 passed (Chromium), including the new `concepts.spec.ts`: redirect to concept A; 3 phantoms appear as 3 markers and 3 tower rows; selecting a row opens its detail; the Outdoor theme is applied and kept in the address across concepts; B opens #2's card from its marker; C shows 3 cards and the heart-rate test-signal note; after the phantoms stop, A shows "Needs attention · 3".
-- Screenshot run against a 22-phantom faulted session: all 12 views showed 22 markers, 0 console or page errors.
-- Docker Compose (images rebuilt with the sandbox proxy CA via temporary Dockerfile copies; committed Dockerfiles unchanged): `up --wait` → postgres, server, web healthy; `docker compose run --rm simulator --count 40` → a 22-phantom session; all three concept routes 200; in Chromium the concepts connected over WebSocket and drew the squad, 0 page errors.
+- `pnpm test`: 176 passed. Web went from 27 to 98:
+  - +11 for label placement, received rate and trail segments;
+  - +60 contrast checks read from the stylesheet (3 themes × 20 pairs).
+- `pnpm test:e2e`: 8 passed (Chromium). The concepts test now drives the refined preview first: redirect to `/live`, 3 markers and rows, roster click opens the detail and the plate, ↓ moves to #2, Escape clears, trails start off and appear when switched on, a marker click selects #3. Then it continues through concepts A–C as before.
+- Screenshot run (22 faulted phantoms): every view drew 22 markers with 0 console or page errors. Measured field share of width: 68% on iPad landscape, 69% on the Chromebook, 71% on desktop.
+- Docker Compose (images rebuilt; temporary Dockerfile copies add the sandbox proxy CA; committed Dockerfiles unchanged): postgres, server and web came up healthy, and the simulator ran a 22-phantom session.
+  - In Chromium the preview drew 22 markers and the selected plate.
+  - `document.fonts` showed Inter Variable and IBM Plex Mono 400/600/700 loaded.
+  - **0 requests left localhost.**
 
-## Limitations (P02-M02)
-- Previews only, not production UI; no coach has seen them. iPad views are emulated in Chromium, not Safari on an iPad; no real-sunlight test.
-- History (sparklines, trails, traces) starts when the page opens; no backfill from stored telemetry.
-- B: labels and tags collide when athletes cluster. C: does not fit 22 athletes on an iPad without scrolling.
-- Phantom heart rate is a test signal, not physiology.
+## Limitations (P02-M03)
+- **Devices and conditions:** emulated in Chromium only; no Safari, no real iPad, no sunlight test.
+- **Validation:** no coach has seen it.
+- **Data:** synthetic data only, and history starts when the page opens.
+- **Chromebook (1366 × 768):** the page scrolls by about 70 px.
+- **Overlapping athletes:** markers can still overlap when athletes stand together; only labels are kept apart.
+- **Touch:** roster rows are about 33 px tall, below the 44 pt guideline. This is a listed difference that needs approval.
+- **Not designed yet:** offense/defense markers, drill zoom, the mini-map, line of scrimmage and target lines (they need roster roles and drill set-up).
+- **Performance:** rendering is not measured.
 
 ## Recommended next task (only after owner approval)
-**P02-M03 — Design refinement** of the owner's selected concept (recommendation: A as the base with B's rich field and optional trails; C for replay/review).
+After approval, record the approved design in DECISIONS.md (D-023 → Accepted) and fold `live-session.md` into the design guide. The next milestone in order is **P03-M01 — Deterministic phantom devices**. P04-M01, the production live experience, depends on P02-M03 approval and P03.
 
 ## Record: what P01-M04 added (D-020)
 - **Phone publisher page `/publish`** (mobile-first, foreground only):
@@ -95,7 +103,7 @@ Do not begin any new milestone. Wait for the owner to approve P02-M02 (or ask fo
 - After PR #1 merges, remove the temporary session-branch trigger from `.github/workflows/wiki.yml`.
 
 ## Blockers
-- None for P02-M02.
+- None for P02-M03.
 
 ## Deferred
 - The physical iPhone test (`docs/iphone-testing.md`), whenever the owner is ready.

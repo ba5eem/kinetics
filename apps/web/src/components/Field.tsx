@@ -29,7 +29,7 @@ export function Field({ label, children }: { label: string; children?: ReactNode
         ))}
       </g>
       <rect x={0} y={0} width={FIELD_LENGTH_M} height={FIELD_WIDTH_M} fill="none" stroke="#FEFEFE" strokeWidth={0.5} />
-      <g fill="#FEFEFE" fillOpacity={0.9} fontSize={3.2} fontWeight={800} textAnchor="middle" fontFamily="Inter, system-ui, sans-serif">
+      <g fill="#FEFEFE" fillOpacity={0.9} fontSize={3.2} fontWeight={800} textAnchor="middle" fontFamily="Inter Variable, Inter, system-ui, sans-serif">
         {numbers.map((n, i) => (
           <text key={i} x={(20 + i * 10) * YARD_M} y={FIELD_WIDTH_M - 3}>
             {n}

@@ -34,11 +34,11 @@ export function AthleteMarker(p: {
         strokeWidth={0.3}
         strokeDasharray={current ? undefined : "0.5 0.4"}
       />
-      <text x={p.x} y={p.y + 0.6} fontSize={1.6} fontWeight={800} textAnchor="middle" fill="#FEFEFE" fontFamily="Inter, system-ui, sans-serif">
+      <text x={p.x} y={p.y + 0.6} fontSize={1.6} fontWeight={800} textAnchor="middle" fill="#FEFEFE" fontFamily="Inter Variable, Inter, system-ui, sans-serif">
         {p.marker}
       </text>
       {p.tag && (
-        <text x={p.x} y={p.y - 2.1} fontSize={1.2} fontWeight={700} textAnchor="middle" fill="#FEFEFE" fontFamily="Inter, system-ui, sans-serif">
+        <text x={p.x} y={p.y - 2.1} fontSize={1.2} fontWeight={700} textAnchor="middle" fill="#FEFEFE" fontFamily="Inter Variable, Inter, system-ui, sans-serif">
           {p.tag}
         </text>
       )}

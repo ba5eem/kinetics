@@ -76,58 +76,86 @@ export function Segmented<T extends string>(p: {
 
 
 export function ConceptHeader(p: {
-  sessionId: string;
   concept: ConceptId;
   session: SessionSummary | null;
   counts: Counts;
   socket: Socket;
   endedAt: string | null;
+  now: number;
   theme: Theme;
   setTheme: (t: Theme) => void;
 }) {
   const c = CONCEPTS.find((x) => x.id === p.concept)!;
-  const q = `?theme=${p.theme}`;
+  const started = p.session ? Date.parse(p.session.startedAt) : null;
   return (
-    <header className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 pt-3 pb-2">
+    <header className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 pt-2.5 pb-2">
       <Link href="/" className="font-bold text-[17px] no-underline" style={{ color: "var(--text)" }}>Kinetics</Link>
       <h1 className="text-[17px] font-semibold">{p.session?.name ?? "Loading session…"}</h1>
       {p.session?.synthetic && <SyntheticChip label="SYNTHETIC DATA" />}
       {p.session && !p.session.synthetic && <SyntheticChip label="DEVELOPER TEST · REAL LOCATION" />}
       <span className="text-xs font-bold tracking-wider rounded-full px-2.5 py-1" style={{ border: "var(--border-w) solid var(--border)" }} data-testid="concept-label">
-        CONCEPT {c.letter} · {c.name.toUpperCase()} · PREVIEW
+        {c.label}
       </span>
       <span className="flex-1" />
-      <nav aria-label="Design concepts" className="flex gap-1 text-sm">
-        {CONCEPTS.map((x) => (
-          <Link
-            key={x.id}
-            href={`/concepts/${p.sessionId}/${x.id}${q}`}
-            aria-current={x.id === p.concept ? "page" : undefined}
-            className="min-h-9 inline-flex items-center px-3 rounded-full no-underline font-semibold"
-            style={x.id === p.concept ? { background: "var(--text)", color: "var(--page)" } : { color: "var(--text)", border: "var(--border-w) solid var(--border)" }}
-          >
-            {x.letter} {x.name}
-          </Link>
-        ))}
-        <Link href={`/sessions/${p.sessionId}`} className="min-h-9 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }}>
-          Skeleton view
-        </Link>
-      </nav>
-      <Segmented label="Theme" options={THEMES} value={p.theme} onChange={p.setTheme} />
-      <span className="num text-sm muted w-full sm:w-auto" aria-live="polite" data-testid="socket-state">
-        <span style={{ color: "var(--up)" }}>● {p.counts.live}</span>
-        {" · "}
-        <span style={{ color: "var(--attn)" }}>◌ {p.counts.stale}</span>
-        {" · "}
-        <span style={{ color: "var(--attn)" }}>✕ {p.counts.offline}</span>
-        {" · "}
-        {p.endedAt ? `ended ${fmtTime(p.endedAt)}` : p.socket === "open" ? "connected" : p.socket === "connecting" ? "connecting…" : "disconnected, retrying"}
+      <span className="num text-sm font-semibold" data-testid="session-clock">
+        {p.endedAt ? (
+          <span className="muted">ENDED {fmtTime(p.endedAt)}</span>
+        ) : started !== null && p.now > 0 ? (
+          <><span style={{ color: "var(--up)" }}>● LIVE</span> {fmtClock(p.now - started)}</>
+        ) : null}
       </span>
+      <span className="num text-sm muted" aria-live="polite" data-testid="socket-state">
+        {p.concept !== "live" && (
+          <>
+            <span style={{ color: "var(--up)" }}>● {p.counts.live}</span>
+            {" · "}
+            <span style={{ color: "var(--attn)" }}>◌ {p.counts.stale}</span>
+            {" · "}
+            <span style={{ color: "var(--attn)" }}>✕ {p.counts.offline}</span>
+            {" · "}
+          </>
+        )}
+        {p.endedAt ? "ended" : p.socket === "open" ? "connected" : p.socket === "connecting" ? "connecting…" : "disconnected, retrying"}
+      </span>
+      <Segmented label="Theme" options={THEMES} value={p.theme} onChange={p.setTheme} />
     </header>
   );
 }
 
-const PAD = 3;
+/** Elapsed time as m:ss or h:mm:ss. */
+export function fmtClock(ms: number) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const ss = String(s % 60).padStart(2, "0");
+  return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
+}
+
+/** Links between the design previews. Not part of any design: it sits in the page footer. */
+export function PreviewNav(p: { sessionId: string; concept: ConceptId; theme: Theme }) {
+  const q = `?theme=${p.theme}`;
+  return (
+    <nav aria-label="Design previews" className="flex flex-wrap items-center gap-1 text-sm px-4 pb-4">
+      <span className="muted text-xs mr-1">Design previews:</span>
+      {CONCEPTS.map((x) => (
+        <Link
+          key={x.id}
+          href={`/concepts/${p.sessionId}/${x.id}${q}`}
+          aria-current={x.id === p.concept ? "page" : undefined}
+          className="min-h-9 inline-flex items-center px-3 rounded-full no-underline font-semibold"
+          style={x.id === p.concept ? { background: "var(--text)", color: "var(--page)" } : { color: "var(--text)", border: "var(--border-w) solid var(--border)" }}
+        >
+          {x.letter} {x.name}
+        </Link>
+      ))}
+      <Link href={`/sessions/${p.sessionId}`} className="min-h-9 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }}>
+        Skeleton view
+      </Link>
+    </nav>
+  );
+}
+
+export const PAD = 3;
 
 /** Field drawing in field-frame metres. "quiet" recedes behind the athletes; "rich" is the full turf look. */
 export function ConceptField(p: { tone: "quiet" | "rich"; label: string; children?: ReactNode; className?: string; numbers?: boolean }) {
@@ -160,7 +188,7 @@ export function ConceptField(p: { tone: "quiet" | "rich"; label: string; childre
       </g>
       <rect x={0} y={0} width={FIELD_LENGTH_M} height={FIELD_WIDTH_M} fill="none" stroke={`var(--${v}-line)`} strokeWidth={0.5} />
       {p.numbers !== false && (
-        <g fill={`var(--${v}-num)`} fontSize={3} fontWeight={800} textAnchor="middle" fontFamily="Inter, system-ui, sans-serif">
+        <g fill={`var(--${v}-num)`} fontSize={3} fontWeight={800} textAnchor="middle" fontFamily="Inter Variable, Inter, system-ui, sans-serif">
           {numbers.map((n, i) => (
             <text key={i} x={(20 + i * 10) * YARD_M} y={FIELD_WIDTH_M - 3.2}>{n}</text>
           ))}
@@ -240,7 +268,7 @@ export function ConceptMarker(p: {
         fontWeight={800}
         textAnchor="middle"
         fill={current ? `var(--${v}-mk-text)` : `var(--${v}-mk-fill)`}
-        fontFamily="Inter, system-ui, sans-serif"
+        fontFamily="Inter Variable, Inter, system-ui, sans-serif"
       >
         {p.d.marker}
       </text>
@@ -263,7 +291,7 @@ export function ConceptMarker(p: {
       {p.tag && (
         <g>
           <rect x={fix.x - p.tag.length * 0.36 - 0.5} y={fix.y - p.r - 2.3} width={p.tag.length * 0.72 + 1} height={1.8} rx={0.9} fill="var(--warn-bg)" />
-          <text x={fix.x} y={fix.y - p.r - 1.0} fontSize={1.15} fontWeight={700} textAnchor="middle" fill="var(--warn-fg)" fontFamily="Inter, system-ui, sans-serif">
+          <text x={fix.x} y={fix.y - p.r - 1.0} fontSize={1.15} fontWeight={700} textAnchor="middle" fill="var(--warn-fg)" fontFamily="Inter Variable, Inter, system-ui, sans-serif">
             {p.tag}
           </text>
         </g>

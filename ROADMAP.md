@@ -17,8 +17,8 @@ Statuses: Not started · Authorized · Researching · In progress · Testing · 
 | P01-M03 | First recorded replay | Approved and completed | Owner, 2026-12-11 |
 | P01-M04 | Early iPhone proof of concept | Approved and completed | Owner, 2026-12-11 (physical iPhone test deferred by owner) |
 | P02-M01 | Visual research | Approved and completed | Owner, 2026-12-11 |
-| P02-M02 | Three functional design concepts | Awaiting owner approval | Pending (owner selection) |
-| P02-M03 | Design refinement | Not started | — |
+| P02-M02 | Three functional design concepts | Approved and completed | Owner, 2026-12-11 (selected A + B) |
+| P02-M03 | Design refinement | Awaiting owner approval | Pending |
 | P03-M01 | Deterministic phantom devices | Not started | — |
 | P03-M02 | Realistic American football movement | Not started | — |
 | P03-M03 | Synthetic physiology | Not started | — |
@@ -175,14 +175,15 @@ Dependencies default to "previous milestone approved" unless listed otherwise.
 - STOP.
 
 ### P02-M02 — Three functional design concepts
-- **Status:** Awaiting owner approval and concept selection (authorized 2026-12-11; previews built 2026-12-11)
+- **Status:** Approved and completed (owner, 2026-12-11). Owner selection: **A + B** — Concept A's layout with Concept B's rich field, large markers and optional trails.
 - **Result:** `docs/design/concepts.md`; routes `/concepts/<session>/instrument|tactical|lab`; DECISIONS.md D-022.
 - **Requirements:** Three substantially different interface concepts using the working telemetry pipeline. Starting points (not prescribed): (1) Coaching instrument — restrained, precise, immediately understandable; (2) Tactical command center — field-first, spatial, movement-driven; (3) Sports science laboratory — analytical, exploratory, data-rich. Actual working previews. Evaluate desktop and tablet layouts, typography, motion, data density, athlete inspection and outdoor usability. Present screenshots, strengths and weaknesses.
 - **Acceptance criteria** *(derived)*: Three working previews driven by live pipeline data; screenshots for desktop and tablet; written strengths/weaknesses.
 - STOP — wait for owner selection.
 
 ### P02-M03 — Design refinement
-- **Status:** Not started · **Depends on:** P02-M02 (owner selection)
+- **Status:** Awaiting owner approval (authorized by the owner 2026-12-11, direction A + B; refined preview built 2026-12-11)
+- **Result:** `docs/design/live-session.md`; preview at `/concepts/<session>/live`; DECISIONS.md D-023.
 - **Requirements:** Refine the selected concept per owner feedback. Establish approved typography, colors, layout, spacing, field rendering, navigation, interaction patterns, chart styling, motion, responsive behavior, accessibility standards. Repeat revisions until explicitly approved. Record approved direction in DECISIONS.md. No production interface implementation without approval.
 - **Acceptance criteria:** Explicit owner design approval recorded in DECISIONS.md.
 - STOP — wait for final design approval.

@@ -9,7 +9,7 @@ const API = `http://127.0.0.1:${API_PORT}`;
 const target = { baseUrl: API, token: TOKEN };
 const field = SYNTHETIC_DEMO_FIELD;
 
-test("all three concepts show the live squad, flag stopped athletes and switch theme", async ({ page }) => {
+test("design previews (refined A+B and concepts A–C) show the live squad, flag stopped athletes and switch theme", async ({ page }) => {
   // Three phantoms at 5 Hz, no injected faults.
   const roster = buildRoster(3, field, 5, "none");
   const session = await createSyntheticSession(target, { field, hz: 5, name: `E2E concepts ${Date.now()}`, roster });
@@ -17,12 +17,32 @@ test("all three concepts show the live squad, flag stopped athletes and switch t
   const view = page.locator(".concept").filter({ visible: true });
 
   await page.goto(`/concepts/${session.id}`);
-  await expect(page).toHaveURL(new RegExp(`/concepts/${session.id}/instrument`));
-  await expect(view.getByTestId("concept-label")).toContainText("CONCEPT A");
+  await expect(page).toHaveURL(new RegExp(`/concepts/${session.id}/live`));
+  await expect(view.getByTestId("concept-label")).toContainText("A+B REFINED");
 
   const run = runPhantomSquad({ target, sessionId: session.id, roster, field, hz: 5, count: 15 });
   await expect(view.getByTestId("athlete-dot")).toHaveCount(3, { timeout: 10_000 });
   await expect(view.getByTestId("tower-row")).toHaveCount(3);
+
+  // P02-M03 refined preview: roster selection, plate on the field, keyboard, trails.
+  await view.getByTestId("tower-row").first().click();
+  await expect(view.getByTestId("athlete-detail")).toContainText("#1");
+  await expect(view.getByTestId("selected-plate")).toContainText("#1");
+  await view.getByRole("button", { name: /^#1 / }).focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(view.getByTestId("athlete-detail")).toContainText("#2");
+  await page.keyboard.press("Escape");
+  await expect(view.getByTestId("athlete-detail")).toHaveCount(0);
+  await expect(view.getByTestId("trail")).toHaveCount(0); // trails start off
+  await view.getByRole("radio", { name: "Trails 10 s" }).click();
+  await expect(view.getByTestId("trail").first()).toBeAttached();
+  await view.locator('[data-testid=athlete-dot][data-device="phantom-03"]').click();
+  await expect(view.getByTestId("athlete-detail")).toContainText("#3");
+
+  // Concept A (P02-M02) still works.
+  await view.getByRole("link", { name: "A Coaching instrument" }).click();
+  await expect(view.getByTestId("concept-label")).toContainText("CONCEPT A");
+  await expect(view.getByTestId("athlete-dot")).toHaveCount(3);
   await view.getByTestId("tower-row").first().click();
   await expect(view.getByTestId("athlete-detail")).toContainText("#1");
   await run;
