@@ -1,0 +1,123 @@
+# Telemetry schema `kinetics.telemetry/1`
+
+**Status:** P01-M02, 2026-12-11. Source of truth: `packages/telemetry/src/schema.ts` (zod) and `packages/telemetry/src/api.ts` (response types). This page explains them; if they disagree, the code wins and this page is a bug.
+
+All units are SI. All times are ISO 8601 with an offset and are stored as UTC. Unknown is `null` (or omitted, which becomes `null`). Unknown is never `0` (D-008).
+
+## 1. Versioning
+
+Every telemetry batch names its schema: `"schema": "kinetics.telemetry/1"`. The server accepts exactly one version. A breaking change bumps the number. `/0` (P01-M01) is no longer accepted: its device registration had no athlete identifier.
+
+## 2. Session and device registration
+
+Telemetry is accepted only from a device registered to an open session (D-016).
+
+`POST /v1/sessions/:id/devices`
+
+| Field | Type | Notes |
+|---|---|---|
+| `deviceId` | id | `[A-Za-z0-9_-]{1,64}`. Unique per session. |
+| `athleteId` | id | Opaque athlete identifier, unique per session. **No personal data** (no names or emails). One device per athlete per session. |
+| `athleteLabel` | string 1–80 | Display label. Synthetic sessions use "Synthetic athlete NN". |
+| `marker` | string 1–3 | Short marker drawn on the field, e.g. a jersey number. |
+| `capabilities` | `{position, speed, heading, hr, battery}` booleans | What the device can ever report. It distinguishes "not capable" (no sensor) from "capable, no reading". |
+| `expectedIntervalS` | number > 0 | Expected seconds between transmissions. It drives the stale and offline states. |
+| `synthetic` | boolean | Must match the session. Synthetic and real data never mix. |
+
+Errors:
+- 400: invalid body.
+- 404: unknown session.
+- 409 `session_ended`.
+- 409 `device_already_registered`.
+- 409 `athlete_already_registered`.
+- 422 `synthetic_mismatch`.
+
+New registrations are pushed to live viewers as `device_registered`.
+
+## 3. Telemetry batch
+
+`POST /v1/telemetry` with `Authorization: Bearer <token>`. One request carries 1–500 samples from one device.
+
+```jsonc
+{
+  "schema": "kinetics.telemetry/1",
+  "sessionId": "ses_…",
+  "deviceId": "phantom-04",
+  "samples": [{
+    "seq": 1042,                      // per-device sequence number, the dedupe key with session + device
+    "t": "2026-12-11T15:04:05.123Z",  // device-measured time (UTC)
+    // Position: EITHER geographic…
+    "lat": 39.1, "lon": -95.6,        // WGS84 degrees
+    // …OR local field coordinates, never both (e.g. phantoms, local positioning systems)
+    // "x": 30.5, "y": 12.0,          // metres in the field frame
+    "hAcc": 3.0,                      // horizontal accuracy radius, m
+    "speed": 4.2, "speedAcc": null,   // m/s
+    "heading": 87.0, "headingAcc": null, // degrees true [0, 360); null when stationary
+    "hr": null,                       // bpm [20, 260]
+    "battery": 0.82,                  // 0–1
+    "source": { "position": "phantom.gnss", "hr": null }, // provenance per measurement
+    "synthetic": true
+  }]
+}
+```
+
+### Validation
+
+The whole batch is rejected with 400 and nothing is stored if any of these is true:
+- the body has unknown fields;
+- `seq` is negative or not an integer;
+- `t` has no timezone;
+- `lat` or `lon` is out of range;
+- `x` or `y` is outside ±1000 m;
+- `hr` is outside 20–260;
+- `battery` is outside 0–1;
+- `heading` is outside [0, 360);
+- the batch has half a coordinate pair (`lat` without `lon`, or `x` without `y`);
+- a sample carries both geographic and local coordinates;
+- the batch has no samples or more than 500;
+- the schema id is wrong.
+
+Other errors:
+- 422 `sample_time_in_future`: any sample is more than 5 minutes ahead of server time (device clock fault). The response lists up to 20 offending `seq`s. Without this check, a bad clock would pin "newest" forever.
+- 422 `synthetic_mismatch`.
+- 404: unknown session or unregistered device.
+- 409: the session has ended.
+- 401: bad token.
+
+### Handling imperfect telemetry
+
+| Case | Behaviour |
+|---|---|
+| **Missing** values | Stored as `NULL`. Rendered as "—" with a reason: "no sensor" (not capable), "no reading", "not reported" (battery not capable), or "! no fix" (no position). |
+| **Duplicate** (same session, device and `seq`) | Ignored (`ON CONFLICT DO NOTHING`) and counted in the device's `duplicates`. Stored data and metrics are unaffected. |
+| **Delayed / out-of-order** (`t` older than the newest stored sample from that device, or older than an earlier sample in the same batch) | Stored, flagged `late = true`, counted in `late`. It is never shown as the current live position. Replay orders by `device_time, seq`. Detection runs under a row lock on the device, so concurrent batches are counted exactly. |
+| **Stale** | No data for more than 3× `expectedIntervalS`: the device is `stale`. After 10× it is `offline`. Its last-known position is drawn hollow and dashed, and its values are marked "last known", never as live. |
+| **Invalid** | Rejected as above. A phantom drops a rejected batch instead of retrying it forever. |
+
+Response: `202 {"accepted": n, "duplicates": m}`.
+
+## 4. What the server adds
+
+| Stored field | Meaning |
+|---|---|
+| `received_at` | Server receive time (UTC). Device time and receive time are both kept. |
+| `x_m`, `y_m` | Field-frame metres. They come from `lat`/`lon` through the session's field calibration, or straight from `x`/`y`. |
+| `position_input` | `geographic`, `field`, or `NULL` (no position). |
+| `late` | Whether the sample arrived after a newer one. |
+| Device counters | `accepted`, `duplicates`, `late` on `session_device`. |
+
+## 5. Live stream (`GET /v1/sessions/:id/live`, WebSocket)
+
+| Message | When |
+|---|---|
+| `snapshot` | First message on every (re)connect. Holds every device's registration, counters, state (`live` / `stale` / `offline`), `lastReceivedAt` and newest sample. |
+| `updates` | Coalesced every ~100 ms. It holds one entry per device that sent data: the newest *current* sample (or `null` if only late samples arrived), the counters and `lastReceivedAt`. One message serves 22 athletes, whatever the sensor rate. |
+| `connection` | A device changed state. |
+| `device_registered` | A device joined the session. |
+| `session_ended` | The session ended. Pending updates are flushed first. |
+
+## 6. Known limitations
+- The stale (3×) and offline (10×) multipliers, the 5-minute clock tolerance and the 100 ms coalescing interval are assumptions. Tune them with real devices.
+- "Last seen" ages in the browser compare server receive time with the browser clock. Clock skew between the two shifts the displayed age.
+- Phantom heart rate is a labelled test signal (`source.hr = "phantom.test-signal"`), not physiology.
+- Authentication is a single development token until P07.

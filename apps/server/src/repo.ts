@@ -3,6 +3,8 @@ import { randomBytes } from "node:crypto";
 import type {
   CreateSessionInput,
   DeviceCapabilities,
+  DeviceCounters,
+  RegisterDevice,
   SessionDevice,
   SessionSummary,
   StoredSample,
@@ -64,29 +66,44 @@ export async function endSession(pool: Pool, id: string): Promise<string | null>
 
 interface DeviceRow {
   device_id: string;
+  athlete_id: string;
   athlete_label: string;
+  athlete_marker: string;
+  capabilities: DeviceCapabilities;
   expected_interval_s: number;
   synthetic: boolean;
+  accepted_count: string;
+  duplicate_count: string;
+  late_count: string;
 }
 const toDevice = (r: DeviceRow): SessionDevice => ({
   deviceId: r.device_id,
+  athleteId: r.athlete_id,
   athleteLabel: r.athlete_label,
+  marker: r.athlete_marker,
+  capabilities: r.capabilities,
   expectedIntervalS: r.expected_interval_s,
   synthetic: r.synthetic,
+  counters: { accepted: Number(r.accepted_count), duplicates: Number(r.duplicate_count), late: Number(r.late_count) },
 });
 
-/** Registers a device for a session. Returns null if it was already registered. */
-export async function registerDevice(
-  pool: Pool,
-  sessionId: string,
-  d: { deviceId: string; athleteLabel: string; capabilities: DeviceCapabilities; expectedIntervalS: number; synthetic: boolean },
-): Promise<SessionDevice | null> {
-  const { rows } = await pool.query<DeviceRow>(
-    `INSERT INTO session_device (session_id, device_id, athlete_label, capabilities, expected_interval_s, synthetic)
-     VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING RETURNING *`,
-    [sessionId, d.deviceId, d.athleteLabel, JSON.stringify(d.capabilities), d.expectedIntervalS, d.synthetic],
-  );
-  return rows[0] ? toDevice(rows[0]) : null;
+export type RegisterResult = { device: SessionDevice } | { conflict: "device" | "athlete" };
+
+/** Registers a device for a session, bound to one athlete. Device and athlete must each be unregistered. */
+export async function registerDevice(pool: Pool, sessionId: string, d: RegisterDevice): Promise<RegisterResult> {
+  try {
+    const { rows } = await pool.query<DeviceRow>(
+      `INSERT INTO session_device (session_id, device_id, athlete_id, athlete_label, athlete_marker, capabilities,
+         expected_interval_s, synthetic)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
+      [sessionId, d.deviceId, d.athleteId, d.athleteLabel, d.marker, JSON.stringify(d.capabilities), d.expectedIntervalS, d.synthetic],
+    );
+    return { device: toDevice(rows[0]!) };
+  } catch (e) {
+    const err = e as { code?: string; constraint?: string };
+    if (err.code === "23505") return { conflict: err.constraint === "session_device_athlete_unique" ? "athlete" : "device" };
+    throw e;
+  }
 }
 
 export async function getDevice(pool: Pool, sessionId: string, deviceId: string): Promise<SessionDevice | null> {
@@ -112,6 +129,7 @@ export interface SampleRow {
   lon: number | null;
   x: number | null;
   y: number | null;
+  positionInput: "geographic" | "field" | null;
   hAcc: number | null;
   speed: number | null;
   speedAcc: number | null;
@@ -123,9 +141,18 @@ export interface SampleRow {
   synthetic: boolean;
 }
 
+export interface InsertResult {
+  /** Sequence numbers newly stored. */
+  inserted: Set<number>;
+  /** Of those, the ones that arrived after a newer sample from this device was already stored. */
+  late: Set<number>;
+  counters: DeviceCounters;
+}
+
 /**
- * Inserts samples; duplicates (same session, device, seq) are ignored.
- * Returns the sequence numbers that were newly stored.
+ * Inserts samples in one transaction; duplicates (same session, device, seq) are ignored.
+ * The device row is locked so that late detection and counters are exact even
+ * when batches for one device arrive concurrently.
  */
 export async function insertSamples(
   pool: Pool,
@@ -133,25 +160,66 @@ export async function insertSamples(
   deviceId: string,
   receivedAt: Date,
   samples: SampleRow[],
-): Promise<Set<number>> {
-  const col = <K extends keyof SampleRow>(k: K) => samples.map((s) => s[k]);
-  const { rows } = await pool.query<{ seq: string }>(
-    `INSERT INTO telemetry_sample (session_id, device_id, received_at, seq, device_time, lat, lon, x_m, y_m,
-        h_acc_m, speed_mps, speed_acc_mps, heading_deg, heading_acc_deg, hr_bpm, battery, source, synthetic)
-     SELECT $1, $2, $3, * FROM unnest(
-        $4::bigint[], $5::timestamptz[], $6::float8[], $7::float8[], $8::float8[], $9::float8[],
-        $10::float8[], $11::float8[], $12::float8[], $13::float8[], $14::float8[], $15::float8[], $16::float8[],
-        $17::jsonb[], $18::boolean[])
-     ON CONFLICT (session_id, device_id, seq) DO NOTHING
-     RETURNING seq`,
-    [
-      sessionId, deviceId, receivedAt,
-      col("seq"), col("deviceTime"), col("lat"), col("lon"), col("x"), col("y"),
-      col("hAcc"), col("speed"), col("speedAcc"), col("heading"), col("headingAcc"), col("hr"), col("battery"),
-      samples.map((s) => JSON.stringify(s.source)), col("synthetic"),
-    ],
-  );
-  return new Set(rows.map((r) => Number(r.seq)));
+): Promise<InsertResult> {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const { rows: lock } = await client.query<{ max_device_time: Date | null }>(
+      "SELECT max_device_time FROM session_device WHERE session_id = $1 AND device_id = $2 FOR UPDATE",
+      [sessionId, deviceId],
+    );
+    const before = lock[0]?.max_device_time?.getTime() ?? null;
+    // Late = older than the newest sample stored before this batch, or older than one earlier in this batch.
+    const lateFlags: boolean[] = [];
+    let running = before;
+    for (const s of samples) {
+      const t = s.deviceTime.getTime();
+      lateFlags.push(running !== null && t < running);
+      running = running === null ? t : Math.max(running, t);
+    }
+    const col = <K extends keyof SampleRow>(k: K) => samples.map((s) => s[k]);
+    const { rows } = await client.query<{ seq: string; late: boolean; device_time: Date }>(
+      `INSERT INTO telemetry_sample (session_id, device_id, received_at, seq, device_time, lat, lon, x_m, y_m,
+          position_input, h_acc_m, speed_mps, speed_acc_mps, heading_deg, heading_acc_deg, hr_bpm, battery, source,
+          synthetic, late)
+       SELECT $1, $2, $3, * FROM unnest(
+          $4::bigint[], $5::timestamptz[], $6::float8[], $7::float8[], $8::float8[], $9::float8[], $10::text[],
+          $11::float8[], $12::float8[], $13::float8[], $14::float8[], $15::float8[], $16::float8[], $17::float8[],
+          $18::jsonb[], $19::boolean[], $20::boolean[])
+       ON CONFLICT (session_id, device_id, seq) DO NOTHING
+       RETURNING seq, late, device_time`,
+      [
+        sessionId, deviceId, receivedAt,
+        col("seq"), col("deviceTime"), col("lat"), col("lon"), col("x"), col("y"), col("positionInput"),
+        col("hAcc"), col("speed"), col("speedAcc"), col("heading"), col("headingAcc"), col("hr"), col("battery"),
+        samples.map((s) => JSON.stringify(s.source)), col("synthetic"), lateFlags,
+      ],
+    );
+    const inserted = new Set(rows.map((r) => Number(r.seq)));
+    const late = new Set(rows.filter((r) => r.late).map((r) => Number(r.seq)));
+    const maxT = rows.reduce<number | null>((m, r) => Math.max(m ?? -Infinity, r.device_time.getTime()), null);
+    const { rows: c } = await client.query<{ accepted_count: string; duplicate_count: string; late_count: string }>(
+      `UPDATE session_device SET
+         accepted_count = accepted_count + $3,
+         duplicate_count = duplicate_count + $4,
+         late_count = late_count + $5,
+         max_device_time = GREATEST(max_device_time, $6::timestamptz)
+       WHERE session_id = $1 AND device_id = $2
+       RETURNING accepted_count, duplicate_count, late_count`,
+      [sessionId, deviceId, inserted.size, samples.length - inserted.size, late.size, maxT === null ? null : new Date(maxT)],
+    );
+    await client.query("COMMIT");
+    return {
+      inserted,
+      late,
+      counters: { accepted: Number(c[0]!.accepted_count), duplicates: Number(c[0]!.duplicate_count), late: Number(c[0]!.late_count) },
+    };
+  } catch (e) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw e;
+  } finally {
+    client.release();
+  }
 }
 
 interface StoredRow {
@@ -163,6 +231,7 @@ interface StoredRow {
   lon: number | null;
   x_m: number | null;
   y_m: number | null;
+  position_input: "geographic" | "field" | null;
   h_acc_m: number | null;
   speed_mps: number | null;
   heading_deg: number | null;
@@ -178,6 +247,7 @@ export const toStored = (r: StoredRow): StoredSample => ({
   lat: r.lat,
   lon: r.lon,
   x: r.x_m,
+  positionInput: r.position_input,
   y: r.y_m,
   hAcc: r.h_acc_m,
   speed: r.speed_mps,
@@ -187,7 +257,7 @@ export const toStored = (r: StoredRow): StoredSample => ({
   synthetic: r.synthetic,
 });
 
-const STORED_COLS = `device_id, seq, device_time, received_at, lat, lon, x_m, y_m, h_acc_m, speed_mps,
+const STORED_COLS = `device_id, seq, device_time, received_at, lat, lon, x_m, y_m, position_input, h_acc_m, speed_mps,
   heading_deg, hr_bpm, battery, synthetic`;
 
 export const MAX_TRAJECTORY_ROWS = 200_000;

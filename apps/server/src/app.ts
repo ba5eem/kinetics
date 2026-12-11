@@ -27,6 +27,8 @@ export interface AppDeps {
 }
 
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+/** Samples timestamped more than this ahead of server time are rejected (device clock fault). */
+export const MAX_CLOCK_AHEAD_MS = 5 * 60 * 1000;
 
 export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const { pool, config } = deps;
@@ -112,9 +114,12 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     if (!session) return reply.code(404).send({ error: "session_not_found" });
     if (session.endedAt) return reply.code(409).send({ error: "session_ended" });
     if (body.synthetic !== session.synthetic) return reply.code(422).send({ error: "synthetic_mismatch" });
-    const device = await repo.registerDevice(pool, id, body);
-    if (!device) return reply.code(409).send({ error: "device_already_registered" });
-    return reply.code(201).send(device);
+    const r = await repo.registerDevice(pool, id, body);
+    if ("conflict" in r) {
+      return reply.code(409).send({ error: r.conflict === "athlete" ? "athlete_already_registered" : "device_already_registered" });
+    }
+    hub.announce({ type: "device_registered", sessionId: id, device: r.device });
+    return reply.code(201).send(r.device);
   });
 
   app.post("/v1/telemetry", { preHandler: requireToken }, async (req, reply) => {
@@ -132,8 +137,24 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     }
 
     const receivedAt = now();
+    // Device clocks may drift, but a sample far in the future would pin "newest" forever.
+    const futureSeqs = batch.samples
+      .filter((s) => Date.parse(s.t) - receivedAt.getTime() > MAX_CLOCK_AHEAD_MS)
+      .map((s) => s.seq);
+    if (futureSeqs.length > 0) {
+      return reply.code(422).send({ error: "sample_time_in_future", seqs: futureSeqs.slice(0, 20) });
+    }
+
     const rows: repo.SampleRow[] = batch.samples.map((s) => {
-      const xy = s.lat !== null && s.lon !== null ? geoToField({ lat: s.lat, lon: s.lon }, session.field) : null;
+      let xy: { x: number; y: number } | null = null;
+      let positionInput: repo.SampleRow["positionInput"] = null;
+      if (s.lat !== null && s.lon !== null) {
+        xy = geoToField({ lat: s.lat, lon: s.lon }, session.field);
+        positionInput = "geographic";
+      } else if (s.x !== null && s.y !== null) {
+        xy = { x: s.x, y: s.y };
+        positionInput = "field";
+      }
       return {
         seq: s.seq,
         deviceTime: new Date(s.t),
@@ -141,6 +162,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
         lon: s.lon,
         x: xy ? xy.x : null,
         y: xy ? xy.y : null,
+        positionInput,
         hAcc: s.hAcc,
         speed: s.speed,
         speedAcc: s.speedAcc,
@@ -152,16 +174,16 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
         synthetic: s.synthetic,
       };
     });
-    const inserted = await repo.insertSamples(pool, batch.sessionId, batch.deviceId, receivedAt, rows);
+    const { inserted, counters } = await repo.insertSamples(pool, batch.sessionId, batch.deviceId, receivedAt, rows);
 
     const stored: StoredSample[] = rows
       .filter((r) => inserted.has(r.seq))
       .map((r) => ({
         seq: r.seq, t: r.deviceTime.toISOString(), receivedAt: receivedAt.toISOString(),
-        lat: r.lat, lon: r.lon, x: r.x, y: r.y, hAcc: r.hAcc, speed: r.speed, heading: r.heading,
-        hr: r.hr, battery: r.battery, synthetic: r.synthetic,
+        lat: r.lat, lon: r.lon, positionInput: r.positionInput, x: r.x, y: r.y, hAcc: r.hAcc, speed: r.speed,
+        heading: r.heading, hr: r.hr, battery: r.battery, synthetic: r.synthetic,
       }));
-    hub.publish(batch.sessionId, batch.deviceId, device.expectedIntervalS, stored);
+    hub.publish(batch.sessionId, batch.deviceId, device.expectedIntervalS, stored, counters);
 
     const res: IngestResponse = { accepted: inserted.size, duplicates: rows.length - inserted.size };
     return reply.code(202).send(res);
@@ -179,7 +201,10 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       sessionId: id,
       devices: devices
         .filter((d) => deviceId === undefined || d.deviceId === deviceId)
-        .map((d) => ({ deviceId: d.deviceId, athleteLabel: d.athleteLabel, samples: byDevice.get(d.deviceId) ?? [] })),
+        .map((d) => ({
+          deviceId: d.deviceId, athleteId: d.athleteId, athleteLabel: d.athleteLabel,
+          samples: byDevice.get(d.deviceId) ?? [],
+        })),
     };
     return res;
   });
@@ -201,8 +226,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       const l = latest.get(d.deviceId) ?? null;
       hub.ensureDevice(id, d.deviceId, d.expectedIntervalS, { latest: l, lastReceivedAt: lastReceivedAt?.getTime() ?? null });
       return {
-        deviceId: d.deviceId,
-        athleteLabel: d.athleteLabel,
+        ...d,
         state: session.endedAt ? "offline" : (hub.deviceState(id, d.deviceId) ?? "offline"),
         lastReceivedAt: lastReceivedAt ? lastReceivedAt.toISOString() : null,
         latest: l,

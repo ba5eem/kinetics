@@ -2,7 +2,7 @@
 
 Free, open-source sports intelligence for schools, amateur teams and sporting organisations that cannot afford professional athlete monitoring. It is self-hosted, with no accounts, ads or tracking.
 
-> **Status: walking skeleton (P01-M01).** One phantom (simulated) athlete is streamed through the real API and drawn on a deliberately basic field. Everything shown is **synthetic**. This is not ready for real athletes. See `ROADMAP.md` and `NEXT.md`.
+> **Status: walking skeleton (P01-M02).** A squad of 22 phantom (simulated) athletes is streamed through the real API and drawn on a deliberately basic field, with injected faults (disconnects, delays, duplicates, position gaps, a malformed packet) to show how imperfect telemetry is handled. Everything shown is **synthetic**. This is not ready for real athletes. See `ROADMAP.md` and `NEXT.md`.
 
 ## What works today
 
@@ -24,13 +24,13 @@ docker compose up --build
 
 This starts PostgreSQL, the API (http://localhost:4000) and the web app (http://localhost:3000). The first build takes a few minutes.
 
-In a second terminal, start a phantom athlete. It sends **synthetic** telemetry at 1 Hz:
+In a second terminal, start the phantom squad. It sends **synthetic** telemetry for 22 athletes at 1 Hz, five of them with injected faults:
 
 ```bash
 docker compose run --rm simulator
 ```
 
-Open the "Watch live" link it prints. Add `--count 60` to stop after 60 samples.
+Open the "Watch live" link it prints. Options: `--count 60` (stop after 60 samples per athlete), `--athletes 11`, `--faults none`, `--hz 2`. The wire format is described in [`docs/telemetry-schema.md`](docs/telemetry-schema.md).
 
 Stop everything with `docker compose down`. Add `-v` to also delete the database.
 
@@ -84,7 +84,7 @@ psql postgres -c "CREATE ROLE kinetics LOGIN PASSWORD 'kinetics'" -c "CREATE DAT
 pnpm dev               # API on :4000 (runs migrations on start) + web on :3000
 ```
 
-In a second terminal, start a phantom device. It sends synthetic telemetry at 1 Hz:
+In a second terminal, start the phantom squad (22 synthetic athletes at 1 Hz):
 
 ```bash
 pnpm simulate

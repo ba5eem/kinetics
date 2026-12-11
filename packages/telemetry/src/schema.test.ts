@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { TELEMETRY_SCHEMA_ID, telemetryBatchSchema } from "./schema";
+import { registerDeviceSchema, TELEMETRY_SCHEMA_ID, telemetryBatchSchema } from "./schema";
 
 const base = {
   schema: TELEMETRY_SCHEMA_ID,
@@ -49,5 +49,37 @@ describe("telemetryBatchSchema", () => {
   it("requires the synthetic flag on every sample", () => {
     const { synthetic: _s, ...noFlag } = base.samples[0]!;
     expect(telemetryBatchSchema.safeParse({ ...base, samples: [noFlag] }).success).toBe(false);
+  });
+
+  it("is versioned", () => {
+    expect(TELEMETRY_SCHEMA_ID).toBe("kinetics.telemetry/1");
+  });
+
+  it("accepts local field coordinates instead of geographic ones", () => {
+    const r = telemetryBatchSchema.parse({ ...base, samples: [{ seq: 1, t: base.samples[0]!.t, x: 10, y: 5, synthetic: true }] });
+    expect(r.samples[0]).toMatchObject({ x: 10, y: 5, lat: null, lon: null });
+  });
+
+  it("rejects both coordinate kinds at once, and half a local coordinate", () => {
+    expect(telemetryBatchSchema.safeParse({ ...base, samples: [{ ...base.samples[0], x: 1, y: 1 }] }).success).toBe(false);
+    const t = base.samples[0]!.t;
+    expect(telemetryBatchSchema.safeParse({ ...base, samples: [{ seq: 1, t, y: 1, synthetic: true }] }).success).toBe(false);
+  });
+});
+
+describe("registerDeviceSchema", () => {
+  const reg = {
+    deviceId: "dev_1", athleteId: "ath_1", athleteLabel: "Phantom 1", marker: "12",
+    capabilities: { position: true, speed: true, heading: true, hr: false, battery: true },
+    expectedIntervalS: 1, synthetic: true,
+  };
+  it("binds a device to an opaque athlete id and a short marker", () => {
+    expect(registerDeviceSchema.parse(reg)).toMatchObject({ athleteId: "ath_1", marker: "12" });
+  });
+  it("rejects missing athlete ids, long markers and personal-data-shaped ids", () => {
+    const { athleteId: _a, ...noAthlete } = reg;
+    expect(registerDeviceSchema.safeParse(noAthlete).success).toBe(false);
+    expect(registerDeviceSchema.safeParse({ ...reg, marker: "1234" }).success).toBe(false);
+    expect(registerDeviceSchema.safeParse({ ...reg, athleteId: "jane@school.edu" }).success).toBe(false);
   });
 });

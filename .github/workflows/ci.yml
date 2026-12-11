@@ -57,7 +57,7 @@ jobs:
       - name: Start the stack
         run: docker compose up -d --wait
       - name: Phantom device through the stack
-        run: docker compose run --rm simulator --count 3 | tee sim.log && grep -q "3 accepted" sim.log
+        run: docker compose run --rm simulator --count 3 | tee sim.log && grep -q "66 accepted" sim.log
       - name: Web app responds
         run: curl -fsS -o /dev/null http://localhost:3000
       - name: Logs on failure

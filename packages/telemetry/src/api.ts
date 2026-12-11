@@ -10,6 +10,8 @@ export interface StoredSample {
   receivedAt: string;
   lat: number | null;
   lon: number | null;
+  /** How the device reported its position: geographic (lat/lon), local field (x/y), or not at all. */
+  positionInput: "geographic" | "field" | null;
   /** Field-frame position, metres (null when position unknown). */
   x: number | null;
   y: number | null;
@@ -31,15 +33,38 @@ export interface SessionSummary {
   field: { originLat: number; originLon: number; bearingDeg: number };
 }
 
+export interface DeviceCapabilities {
+  position: boolean;
+  speed: boolean;
+  heading: boolean;
+  hr: boolean;
+  battery: boolean;
+}
+
+/** Per-device data-quality counters, persisted with the device registration. */
+export interface DeviceCounters {
+  /** Samples stored. */
+  accepted: number;
+  /** Resent samples ignored (same session, device and seq). */
+  duplicates: number;
+  /** Samples stored after a newer one had already arrived (delayed / out of order). */
+  late: number;
+}
+
 export interface SessionDevice {
   deviceId: string;
+  athleteId: string;
   athleteLabel: string;
+  marker: string;
+  capabilities: DeviceCapabilities;
   expectedIntervalS: number;
   synthetic: boolean;
+  counters: DeviceCounters;
 }
 
 export interface DeviceTrajectory {
   deviceId: string;
+  athleteId: string;
   athleteLabel: string;
   samples: StoredSample[];
 }
@@ -54,16 +79,23 @@ export interface IngestResponse {
   duplicates: number;
 }
 
-export interface LiveDeviceState {
-  deviceId: string;
-  athleteLabel: string;
+export interface LiveDeviceState extends SessionDevice {
   state: ConnectionState;
   lastReceivedAt: string | null;
   latest: StoredSample | null;
 }
 
+/** A coalesced update for one device: newest current sample (if any) and counters. */
+export interface LiveDeviceUpdate {
+  deviceId: string;
+  sample: StoredSample | null;
+  counters: DeviceCounters;
+  lastReceivedAt: string;
+}
+
 export type LiveMessage =
   | { type: "snapshot"; sessionId: string; endedAt: string | null; devices: LiveDeviceState[] }
-  | { type: "sample"; sessionId: string; deviceId: string; sample: StoredSample }
+  | { type: "updates"; sessionId: string; updates: LiveDeviceUpdate[] }
+  | { type: "device_registered"; sessionId: string; device: SessionDevice }
   | { type: "connection"; sessionId: string; deviceId: string; state: ConnectionState; lastReceivedAt: string | null }
   | { type: "session_ended"; sessionId: string; endedAt: string };

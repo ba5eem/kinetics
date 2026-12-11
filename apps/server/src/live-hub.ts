@@ -1,4 +1,4 @@
-import type { ConnectionState, LiveMessage, StoredSample } from "@kinetics/telemetry";
+import type { ConnectionState, DeviceCounters, LiveDeviceUpdate, LiveMessage, StoredSample } from "@kinetics/telemetry";
 
 /** Anything that can receive a serialised message (a WebSocket in production, a fake in tests). */
 export interface Subscriber {
@@ -12,6 +12,12 @@ export interface LiveHubOptions {
   /** A device is "offline" after this many expected intervals without data (assumption: 10). */
   offlineFactor?: number;
   tickMs?: number;
+  /**
+   * Updates are coalesced per device and flushed at this interval (assumption:
+   * 100 ms ≈ 10 updates/s per subscriber, regardless of athlete count or
+   * sensor rate). 0 flushes immediately (tests).
+   */
+  flushMs?: number;
 }
 
 interface DeviceState {
@@ -26,6 +32,8 @@ interface DeviceState {
 interface SessionState {
   subs: Set<Subscriber>;
   devices: Map<string, DeviceState>;
+  /** Coalesced, not yet broadcast updates (newest per device). */
+  pending: Map<string, LiveDeviceUpdate>;
 }
 
 /**
@@ -43,13 +51,16 @@ export class LiveHub {
   private readonly staleFactor: number;
   private readonly offlineFactor: number;
   private readonly tickMs: number;
+  private readonly flushMs: number;
   private timer: NodeJS.Timeout | null = null;
+  private flushTimer: NodeJS.Timeout | null = null;
 
   constructor(opts: LiveHubOptions = {}) {
     this.now = opts.now ?? Date.now;
     this.staleFactor = opts.staleFactor ?? 3;
     this.offlineFactor = opts.offlineFactor ?? 10;
     this.tickMs = opts.tickMs ?? 500;
+    this.flushMs = opts.flushMs ?? 100;
   }
 
   classify(lastReceivedAt: number | null, expectedIntervalS: number): ConnectionState {
@@ -63,7 +74,7 @@ export class LiveHub {
   private session(id: string): SessionState {
     let s = this.sessions.get(id);
     if (!s) {
-      s = { subs: new Set(), devices: new Map() };
+      s = { subs: new Set(), devices: new Map(), pending: new Map() };
       this.sessions.set(id, s);
     }
     return s;
@@ -113,29 +124,54 @@ export class LiveHub {
     return this.sessions.get(sessionId)?.subs.size ?? 0;
   }
 
-  /** Called after samples are persisted. `samples` are the newly stored ones (duplicates excluded). */
-  publish(sessionId: string, deviceId: string, expectedIntervalS: number, samples: StoredSample[]): void {
+  /**
+   * Called after samples are persisted. `samples` are the newly stored ones
+   * (duplicates excluded); `counters` are the device's totals after this batch.
+   * The update is coalesced with others for the same device until the next flush.
+   */
+  publish(
+    sessionId: string,
+    deviceId: string,
+    expectedIntervalS: number,
+    samples: StoredSample[],
+    counters: DeviceCounters,
+  ): void {
     const d = this.ensureDevice(sessionId, deviceId, expectedIntervalS);
     d.lastReceivedAt = this.now();
+    const lastReceivedAt = new Date(d.lastReceivedAt).toISOString();
     if (d.state !== "live") {
       d.state = "live";
-      this.broadcast(sessionId, {
-        type: "connection", sessionId, deviceId, state: "live",
-        lastReceivedAt: new Date(d.lastReceivedAt).toISOString(),
-      });
+      this.broadcast(sessionId, { type: "connection", sessionId, deviceId, state: "live", lastReceivedAt });
     }
     let newest: StoredSample | null = null;
     for (const s of samples) {
-      const t = Date.parse(s.t);
-      const nt = newest ? Date.parse(newest.t) : null;
-      if (newest === null || t > nt! || (t === nt && s.seq > newest.seq)) newest = s;
+      if (newest === null || isNewer(s, newest)) newest = s;
     }
-    if (!newest) return;
-    const t = Date.parse(newest.t);
-    if (d.lastT !== null && (t < d.lastT || (t === d.lastT && newest.seq <= d.lastSeq))) return; // late sample
-    d.lastT = t;
-    d.lastSeq = newest.seq;
-    this.broadcast(sessionId, { type: "sample", sessionId, deviceId, sample: newest });
+    let current: StoredSample | null = null;
+    if (newest && (d.lastT === null || isNewer(newest, { t: new Date(d.lastT).toISOString(), seq: d.lastSeq }))) {
+      d.lastT = Date.parse(newest.t);
+      d.lastSeq = newest.seq;
+      current = newest; // late / out-of-order samples are persisted but never shown as current
+    }
+    const s = this.session(sessionId);
+    const prev = s.pending.get(deviceId);
+    s.pending.set(deviceId, { deviceId, sample: current ?? prev?.sample ?? null, counters, lastReceivedAt });
+    if (this.flushMs === 0) this.flush();
+  }
+
+  /** Sends all coalesced updates, one message per session. */
+  flush(): void {
+    for (const [sessionId, s] of this.sessions) {
+      if (s.pending.size === 0) continue;
+      const updates = [...s.pending.values()];
+      s.pending.clear();
+      this.broadcast(sessionId, { type: "updates", sessionId, updates });
+    }
+  }
+
+  /** Tells subscribers about a newly registered device. */
+  announce(msg: Extract<LiveMessage, { type: "device_registered" }>): void {
+    this.broadcast(msg.sessionId, msg);
   }
 
   /** Re-evaluates connection states and broadcasts changes. */
@@ -158,6 +194,7 @@ export class LiveHub {
   }
 
   endSession(sessionId: string, endedAt: string): void {
+    this.flush();
     this.broadcast(sessionId, { type: "session_ended", sessionId, endedAt });
     this.sessions.get(sessionId)?.devices.clear();
   }
@@ -165,11 +202,18 @@ export class LiveHub {
   start(): void {
     if (!this.timer) this.timer = setInterval(() => this.tick(), this.tickMs);
     this.timer.unref?.();
+    if (this.flushMs > 0 && !this.flushTimer) {
+      this.flushTimer = setInterval(() => this.flush(), this.flushMs);
+      this.flushTimer.unref?.();
+    }
   }
 
   stop(): void {
+    this.flush();
     if (this.timer) clearInterval(this.timer);
+    if (this.flushTimer) clearInterval(this.flushTimer);
     this.timer = null;
+    this.flushTimer = null;
   }
 
   private broadcast(sessionId: string, msg: LiveMessage): void {
@@ -188,4 +232,10 @@ export class LiveHub {
   private sendTo(sub: Subscriber, msg: LiveMessage): void {
     sub.send(JSON.stringify(msg));
   }
+}
+
+/** Newer by device time, ties broken by sequence number. */
+function isNewer(a: Pick<StoredSample, "t" | "seq">, b: Pick<StoredSample, "t" | "seq">): boolean {
+  const ta = Date.parse(a.t), tb = Date.parse(b.t);
+  return ta > tb || (ta === tb && a.seq > b.seq);
 }

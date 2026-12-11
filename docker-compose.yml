@@ -58,8 +58,8 @@ services:
     ports:
       - "127.0.0.1:${WEB_PORT:-3000}:3000"
 
-  # Phantom device: sends SYNTHETIC telemetry through the real ingestion API.
-  # Not started by `up`; run it with `docker compose run --rm simulator [--count N]`.
+  # Phantom squad: 22 SYNTHETIC athletes (five with injected faults) sent through the real ingestion API.
+  # Not started by `up`; run it with `docker compose run --rm simulator [--athletes N] [--faults none] [--count N]`.
   simulator:
     profiles: ["tools"]
     build:

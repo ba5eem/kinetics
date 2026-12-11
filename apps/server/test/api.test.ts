@@ -37,6 +37,16 @@ beforeEach(async () => {
   await pool.query("TRUNCATE telemetry_sample, session_device, session CASCADE");
 });
 
+const CAPS = { position: true, speed: true, heading: true, hr: false, battery: true };
+const register = (id: string, deviceId: string, extra: Record<string, unknown> = {}) =>
+  app.inject({
+    method: "POST", url: `/v1/sessions/${id}/devices`, headers: auth,
+    payload: {
+      deviceId, athleteId: `ath-${deviceId}`, athleteLabel: `Phantom ${deviceId}`, marker: "1",
+      expectedIntervalS: 1, synthetic: true, capabilities: CAPS, ...extra,
+    },
+  });
+
 async function newSession(synthetic = true) {
   const s = await app.inject({
     method: "POST", url: "/v1/sessions", headers: auth,
@@ -47,8 +57,8 @@ async function newSession(synthetic = true) {
   const d = await app.inject({
     method: "POST", url: `/v1/sessions/${id}/devices`, headers: auth,
     payload: {
-      deviceId: "dev-1", athleteLabel: "Phantom 1", expectedIntervalS: 1, synthetic,
-      capabilities: { position: true, speed: true, heading: true, hr: false, battery: true },
+      deviceId: "dev-1", athleteId: "ath-1", athleteLabel: "Phantom 1", marker: "12", expectedIntervalS: 1, synthetic,
+      capabilities: CAPS,
     },
   });
   expect(d.statusCode).toBe(201);
@@ -57,10 +67,10 @@ async function newSession(synthetic = true) {
 
 const at = (x: number, y: number) => fieldToGeo({ x, y }, SYNTHETIC_DEMO_FIELD);
 const sample = (seq: number, x = 50, y = 20, extra: Record<string, unknown> = {}) => ({
-  seq, t: new Date(Date.UTC(2026, 11, 11, 15, 0, seq)).toISOString(), ...at(x, y), hAcc: 3, speed: 3.2, synthetic: true, ...extra,
+  seq, t: new Date(Date.UTC(2026, 0, 11, 15, 0, seq)).toISOString(), ...at(x, y), hAcc: 3, speed: 3.2, synthetic: true, ...extra,
 });
-const ingest = (sessionId: string, samples: unknown[], headers: Record<string, string> = auth) =>
-  app.inject({ method: "POST", url: "/v1/telemetry", headers, payload: { schema: TELEMETRY_SCHEMA_ID, sessionId, deviceId: "dev-1", samples } });
+const ingest = (sessionId: string, samples: unknown[], headers: Record<string, string> = auth, deviceId = "dev-1") =>
+  app.inject({ method: "POST", url: "/v1/telemetry", headers, payload: { schema: TELEMETRY_SCHEMA_ID, sessionId, deviceId, samples } });
 
 describe("ingestion → persistence → retrieval", () => {
   it("requires the ingestion token", async () => {
@@ -91,7 +101,7 @@ describe("ingestion → persistence → retrieval", () => {
     expect(rows[0].battery).toBeNull();
     expect(rows[0].h_acc_m).toBe(3);
     expect(rows[0].synthetic).toBe(true);
-    expect(rows[0].device_time.toISOString()).toBe("2026-12-11T15:00:00.000Z");
+    expect(rows[0].device_time.toISOString()).toBe("2026-01-11T15:00:00.000Z");
     expect(rows[0].received_at).toBeInstanceOf(Date);
 
     const t = await app.inject({ method: "GET", url: `/v1/sessions/${id}/trajectory` });
@@ -154,6 +164,78 @@ describe("ingestion → persistence → retrieval", () => {
     expect((await app.inject({ method: "GET", url: "/v1/sessions/bad!id" })).statusCode).toBe(400);
   });
 
+  it("registers many athletes; device and athlete identifiers are each unique per session", async () => {
+    const id = await newSession();
+    for (let i = 2; i <= 22; i++) expect((await register(id, `dev-${i}`)).statusCode).toBe(201);
+    const dupDevice = await register(id, "dev-2", { athleteId: "someone-else" });
+    expect(dupDevice.statusCode).toBe(409);
+    expect(dupDevice.json().error).toBe("device_already_registered");
+    const dupAthlete = await register(id, "dev-99", { athleteId: "ath-1" });
+    expect(dupAthlete.statusCode).toBe(409);
+    expect(dupAthlete.json().error).toBe("athlete_already_registered");
+    const bad = await register(id, "dev-100", { marker: "1234" });
+    expect(bad.statusCode).toBe(400);
+    const detail = (await app.inject({ method: "GET", url: `/v1/sessions/${id}` })).json();
+    expect(detail.devices).toHaveLength(22);
+  });
+
+  it("accepts local field coordinates (x/y) and records how position was reported", async () => {
+    const id = await newSession();
+    const local = { seq: 0, t: "2026-01-11T15:00:00Z", x: 12.5, y: 30, synthetic: true };
+    expect((await ingest(id, [local, sample(1, 40, 20)])).statusCode).toBe(202);
+    const t = (await app.inject({ method: "GET", url: `/v1/sessions/${id}/trajectory` })).json() as TrajectoryResponse;
+    const [a, b] = t.devices[0]!.samples;
+    expect(a).toMatchObject({ x: 12.5, y: 30, lat: null, lon: null, positionInput: "field" });
+    expect(b!.positionInput).toBe("geographic");
+    expect(t.devices[0]!.athleteId).toBe("ath-1");
+  });
+
+  it("rejects invalid packets: both coordinate kinds, half a coordinate, out-of-range, future time, old schema", async () => {
+    const id = await newSession();
+    const t = "2026-01-11T15:00:00Z";
+    const bad = [
+      { seq: 0, t, ...at(1, 1), x: 1, y: 1, synthetic: true },
+      { seq: 0, t, x: 1, synthetic: true },
+      { seq: 0, t, lat: 91, lon: 0, synthetic: true },
+      { seq: 0, t, hr: 0, synthetic: true },
+      { seq: 0, t, battery: 1.5, synthetic: true },
+      { seq: -1, t, synthetic: true },
+      { seq: 0, t, synthetic: true, extra: 1 },
+    ];
+    for (const b of bad) expect((await ingest(id, [b])).statusCode, JSON.stringify(b)).toBe(400);
+    const future = await ingest(id, [{ seq: 0, t: new Date(Date.now() + 3_600_000).toISOString(), synthetic: true }]);
+    expect(future.statusCode).toBe(422);
+    expect(future.json()).toMatchObject({ error: "sample_time_in_future", seqs: [0] });
+    const oldSchema = await app.inject({
+      method: "POST", url: "/v1/telemetry", headers: auth,
+      payload: { schema: "kinetics.telemetry/0", sessionId: id, deviceId: "dev-1", samples: [sample(0)] },
+    });
+    expect(oldSchema.statusCode).toBe(400);
+    expect((await pool.query("SELECT count(*)::int AS n FROM telemetry_sample")).rows[0].n).toBe(0);
+  });
+
+  it("counts duplicates and late arrivals per device without distorting stored data", async () => {
+    const id = await newSession();
+    await ingest(id, [sample(0), sample(1), sample(3)]);
+    await ingest(id, [sample(1), sample(3)]); // resends
+    await ingest(id, [sample(2)]); // delayed: newer seq 3 already stored
+    await ingest(id, [sample(5), sample(4)]); // out of order within a batch
+    const detail = (await app.inject({ method: "GET", url: `/v1/sessions/${id}` })).json();
+    expect(detail.devices[0].counters).toEqual({ accepted: 6, duplicates: 2, late: 2 });
+    const { rows } = await pool.query("SELECT seq FROM telemetry_sample WHERE late ORDER BY seq");
+    expect(rows.map((r) => Number(r.seq))).toEqual([2, 4]);
+    expect((await pool.query("SELECT count(*)::int AS n FROM telemetry_sample")).rows[0].n).toBe(6);
+  });
+
+  it("keeps late detection exact under concurrent batches for one device", async () => {
+    const id = await newSession();
+    await Promise.all(Array.from({ length: 10 }, (_, i) => ingest(id, [sample(i)])));
+    const detail = (await app.inject({ method: "GET", url: `/v1/sessions/${id}` })).json();
+    const { rows } = await pool.query("SELECT count(*)::int AS n FROM telemetry_sample WHERE late");
+    expect(detail.devices[0].counters.accepted).toBe(10);
+    expect(detail.devices[0].counters.late).toBe(rows[0].n);
+  });
+
   it("reports health", async () => {
     expect((await app.inject({ method: "GET", url: "/health" })).json()).toEqual({ ok: true });
   });
@@ -194,14 +276,43 @@ describe("WebSocket live stream", () => {
     expect(snap.type === "snapshot" && snap.devices[0]!.latest!.seq).toBe(0);
     expect(snap.type === "snapshot" && snap.devices[0]!.state).toBe("live");
 
+    const seqOf = (m: LiveMessage) => (m.type === "updates" ? m.updates.map((u) => u.sample?.seq ?? null) : []);
     await ingest(id, [sample(3, 40, 20)]);
-    const live = await c.waitFor((m) => m.type === "sample" && m.sample.seq === 3);
-    expect(live.type === "sample" && live.sample.x).toBeCloseTo(40, 3);
+    const live = await c.waitFor((m) => seqOf(m).includes(3));
+    expect(live.type === "updates" && live.updates[0]!.sample!.x).toBeCloseTo(40, 3);
 
     await ingest(id, [sample(2, 12, 12)]); // arrives late
+    await c.waitFor((m) => m.type === "updates" && m.updates[0]!.counters.late === 1);
     await ingest(id, [sample(4, 41, 21)]);
-    await c.waitFor((m) => m.type === "sample" && m.sample.seq === 4);
-    expect(c.messages.some((m) => m.type === "sample" && m.sample.seq === 2)).toBe(false);
+    await c.waitFor((m) => seqOf(m).includes(4));
+    expect(c.messages.some((m) => seqOf(m).includes(2))).toBe(false);
+    c.ws.close();
+  });
+
+  it("snapshot carries athlete, marker, capabilities and counters; new devices are announced", async () => {
+    const id = await newSession();
+    await ingest(id, [sample(0), sample(0)]);
+    const c = connect(id);
+    const snap = await c.waitFor((m) => m.type === "snapshot");
+    expect(snap.type === "snapshot" && snap.devices[0]).toMatchObject({
+      deviceId: "dev-1", athleteId: "ath-1", marker: "12", capabilities: CAPS,
+      counters: { accepted: 1, duplicates: 1, late: 0 },
+    });
+    expect((await register(id, "dev-2", { marker: "7" })).statusCode).toBe(201);
+    const reg = await c.waitFor((m) => m.type === "device_registered");
+    expect(reg.type === "device_registered" && reg.device).toMatchObject({ deviceId: "dev-2", marker: "7" });
+    c.ws.close();
+  });
+
+  it("marks a silent device stale, then offline, while others stay live", async () => {
+    const id = await newSession();
+    expect((await register(id, "fast", { expectedIntervalS: 0.1 })).statusCode).toBe(201);
+    const c = connect(id);
+    await c.waitFor((m) => m.type === "snapshot");
+    await ingest(id, [sample(0)], auth, "fast");
+    await c.waitFor((m) => m.type === "connection" && m.deviceId === "fast" && m.state === "live");
+    await c.waitFor((m) => m.type === "connection" && m.deviceId === "fast" && m.state === "stale", 2000);
+    await c.waitFor((m) => m.type === "connection" && m.deviceId === "fast" && m.state === "offline", 3000);
     c.ws.close();
   });
 

@@ -100,7 +100,7 @@ Owner approvals are recorded only when given explicitly.
 
 ## D-015 — Product name: Kinetics by Cyclebyte
 - **Date:** 2026-12-11 · **Status:** Approved (owner instruction: "update on project/app name: Kinetics by Cyclebyte")
-- **Decision:** The product is **Kinetics**, presented as "Kinetics by Cyclebyte". Cyclebyte remains the organisation. Package scope `@kinetics/*`; telemetry wire format id `kinetics.telemetry/0`.
+- **Decision:** The product is **Kinetics**, presented as "Kinetics by Cyclebyte". Cyclebyte remains the organisation. Package scope `@kinetics/*`; telemetry wire format id `kinetics.telemetry/0` (bumped to `/1` in D-018).
 - **Not done:** the naming research in P11-M01 (collisions, trademarks, domains) has not been carried out. "Kinetics" is a common word and may collide with existing products; no trademark or domain search was performed.
 
 ## D-016 — P01-M01 walking-skeleton implementation choices
@@ -119,6 +119,16 @@ Owner approvals are recorded only when given explicitly.
 - **Decision:** `docker compose up --build` is the standard way to run Kinetics; the simulator is a Compose service (`docker compose run --rm simulator`). Every service and tool ships a Dockerfile and Compose entry. CI builds the images and smoke-tests the running stack. Rule added to CLAUDE.md.
 - **Details:** Compose works without a `.env` file: `DEV_INGEST_TOKEN` defaults to a public, development-only placeholder, acceptable only because all ports bind to 127.0.0.1 and the data is synthetic (replaced in P07). Host ports are configurable (`POSTGRES_PORT`, `API_PORT`, `WEB_PORT`) to avoid clashes with a local PostgreSQL.
 - **Tradeoff:** the images run the production build, so there is no hot reload in Docker; contributors who want hot reload can still use `pnpm dev` on the host.
+
+## D-018 — P01-M02 multi-athlete telemetry choices
+- **Date:** 2026-12-11 · **Status:** Proposed (P01-M02)
+- **Schema `kinetics.telemetry/1`** (documented in `docs/telemetry-schema.md`). Breaking change from `/0`: device registration now requires an opaque `athleteId` (unique per session, no personal data) and a 1–3 character field `marker`. Samples may carry local field coordinates `x`/`y` instead of `lat`/`lon` (never both), for phantoms and future local positioning systems. The server records `position_input` (`geographic` / `field` / null). Only one schema version is accepted. Alternative: accept `/0` and `/1` side by side. Rejected because nothing outside this repository sends `/0`.
+- **Late detection at ingestion:** a sample is `late` when its device time is older than the newest already stored for that device, or older than an earlier sample in the same batch. The check runs in a transaction holding a row lock on `session_device`, so concurrent batches from one device are counted exactly. Per-device `accepted / duplicates / late` counters are stored with the registration. Alternative: compute late counts at read time with window functions. Rejected as slower, and it would lose the "arrived after" fact if the newest sample were later deleted.
+- **Clock guard:** samples more than 5 minutes ahead of server time are rejected (422), because a future timestamp would pin "newest" and hide every later sample. 5 minutes is an assumption.
+- **Coalesced live updates:** the live hub buffers the newest current sample and counters per device and flushes one `updates` message per session every 100 ms (assumption). The broadcast rate is then bounded regardless of athlete count or sensor rate (D-007). Connection-state changes are sent immediately; pending updates are flushed before `session_ended`.
+- **Invalid batches are dropped by devices:** the phantom drops a batch refused with 400/422 (it can never succeed) and keeps resending batches that failed transiently (network, 5xx).
+- **Phantom squad:** 22 synthetic athletes on simple kinematic paths (ovals and shuttles, peak ≤ ~7 m/s). These are pipeline test patterns, not football movement (P03-M02). One in three has heart-rate capability and sends a deterministic **test signal** labelled `phantom.test-signal`, not physiology (P03-M03). One in four reports local x/y. The `demo` fault preset (default; `--faults none` disables it) gives the last five devices one fault each: no battery reporting plus one malformed packet, intermittent position gaps, duplicate resends, delayed samples, and a permanent disconnect after 15 s.
+- **Display of imperfect data (walking skeleton, not the final design):** an accessible athlete table lists the same data as the field. A last-known position is drawn as a hollow dashed marker with "stale N s", "✕ offline" or "no fix", and table values of stale or offline devices are faded and labelled "values are last known". Missing values show "—" with a reason: "no sensor", "no reading", "not reported" or "! no fix".
 
 ---
 

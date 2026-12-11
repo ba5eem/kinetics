@@ -12,8 +12,8 @@ Statuses: Not started · Authorized · Researching · In progress · Testing · 
 |---|---|---|---|
 | INIT | Repository initialization (project-management files) | Approved and completed | Approved 2026-12-11 |
 | P00-M01 | Initial domain discovery | Approved and completed | Approved 2026-12-11 |
-| P01-M01 | First live athlete | Awaiting owner approval | Pending |
-| P01-M02 | Multi-athlete telemetry | Not started | — |
+| P01-M01 | First live athlete | Approved and completed | Owner, 2026-12-11 |
+| P01-M02 | Multi-athlete telemetry | Awaiting owner approval | Pending |
 | P01-M03 | First recorded replay | Not started | — |
 | P01-M04 | Early iPhone proof of concept | Not started | — |
 | P02-M01 | Visual research | Not started | — |
@@ -121,7 +121,7 @@ Dependencies default to "previous milestone approved" unless listed otherwise.
 ## PHASE 1 — Walking skeleton
 
 ### P01-M01 — First live athlete
-- **Status:** Awaiting owner approval (authorized 2026-12-11; implemented and tested 2026-12-11) · **Depends on:** P00-M01
+- **Status:** Approved and completed · **Approval:** Owner, 2026-12-11 · **Depends on:** P00-M01
 - **Requirements:** One virtual athlete; one phantom device; one American football field; one HTTP ingestion endpoint; PostgreSQL persistence; WebSocket streaming; one browser displaying the moving athlete. The virtual device transmits at 1 Hz through the actual backend. Deliberately simple SVG field.
 - **Acceptance criteria:**
   - Local startup succeeds.
@@ -134,7 +134,8 @@ Dependencies default to "previous milestone approved" unless listed otherwise.
 - Present a working preview. STOP.
 
 ### P01-M02 — Multi-athlete telemetry
-- **Status:** Not started · **Depends on:** P01-M01
+- **Status:** Awaiting owner approval (authorized 2026-12-11; implemented and tested 2026-12-11) · **Depends on:** P01-M01
+- **Result:** see NEXT.md, D-018 and `docs/telemetry-schema.md`. Screenshot: `docs/screenshots/p01-m02-squad.png`.
 - **Requirements:** Expand to 22 phantom athletes. Versioned telemetry schema supporting: device and athlete identifiers; session identifiers; UTC timestamps; sequence numbers; geographic and local coordinates; position accuracy; speed and heading; optional heart rate; optional battery; device capabilities; connection state; measurement provenance. Handle missing, invalid, duplicate, delayed, out-of-order and stale measurements.
 - **Acceptance criteria:**
   - All athletes appear through the real telemetry pipeline.

@@ -111,7 +111,7 @@ Metric definitions live in `docs/metrics.md`.
 ```
  Phantom devices ─┐                      ┌──────────── apps/server (Fastify) ─────────────┐
  iPhone (Safari) ─┼── HTTPS POST ───────▶│ ingest ─▶ validate ─▶ persist ─▶ live hub      │
- iOS app (later) ─┤   /v1/telemetry      │   (zod schema v0)   (PostgreSQL)   │           │
+ iOS app (later) ─┤   /v1/telemetry      │   (zod schema v1)   (PostgreSQL)   │           │
  3rd-party ───────┘                      │ query API (sessions, trajectories) │           │
                                          └────────────────────────────────────┼───────────┘
                                                                   WebSocket   ▼
@@ -143,32 +143,11 @@ Candidate versions checked against the npm registry on 2026-12-11 (to be pinned 
 | Server → browser broadcast | Server live hub; latest-sample-per-device, coalesced | ≤ 10 Hz per session (assumption; benchmark in P10) |
 | Rendering | Browser `requestAnimationFrame`, interpolating between samples | display refresh; reduced-motion users get no interpolation |
 
-### 6.4 Telemetry schema v0 (draft, finalized in P01-M02)
-One HTTP request carries a batch of samples from one device:
-
-```jsonc
-{
-  "schema": "kinetics.telemetry/0",
-  "deviceId": "dev_…",            // registered device
-  "sessionId": "ses_…",
-  "samples": [{
-    "seq": 1042,                     // per-device monotonic; dedupe key with deviceId+sessionId
-    "t": "2026-12-11T15:04:05.123Z", // device-measured UTC time
-    "lat": 21.30, "lon": -157.85,    // WGS84, nullable
-    "hAcc": 4.8,                     // metres, nullable (unknown ≠ 0)
-    "speed": 3.2, "speedAcc": 0.4,   // m/s, nullable
-    "heading": 87.0, "headingAcc": 10,// degrees true, nullable
-    "hr": null,                      // bpm, nullable
-    "battery": 0.82,                 // 0–1, nullable
-    "source": { "position": "gnss.ios.web", "hr": null },
-    "synthetic": false
-  }]
-}
-```
-Server adds `receivedAt` and computed field coordinates `(x, y)`. Capabilities (which fields a device can ever provide) are registered per device, so "not reported" can be distinguished from "not capable".
+### 6.4 Telemetry schema
+Finalized in P01-M02 as `kinetics.telemetry/1`. See [telemetry-schema.md](telemetry-schema.md) for fields, validation, handling of missing, duplicate, late, invalid and stale data, and live-stream messages.
 
 ### 6.5 Storage
-- `telemetry_sample` table, one row per sample: `session_id, device_id, athlete_id, seq, device_time, received_at, lat, lon, x_m, y_m, h_acc_m, speed_mps, speed_acc_mps, heading_deg, hr_bpm, battery, source jsonb, synthetic bool`.
+- `telemetry_sample` table, one row per sample (the athlete is bound via `session_device.athlete_id`): `session_id, device_id, seq, device_time, received_at, lat, lon, x_m, y_m, h_acc_m, speed_mps, speed_acc_mps, heading_deg, hr_bpm, battery, source jsonb, synthetic bool, position_input, late`.
 - `UNIQUE (session_id, device_id, seq)` → idempotent ingestion (`ON CONFLICT DO NOTHING`); duplicates never distort metrics.
 - Index `(session_id, device_time)` for replay. Out-of-order samples are stored and ordered by `device_time, seq` at read time.
 - Partitioning/compression deferred to P10-M03 if measured growth requires it. Rough size estimate (assumption): ~150 B/row → 22 athletes × 1 Hz × 2 h ≈ 158 k rows ≈ 24 MB/session before indexes.

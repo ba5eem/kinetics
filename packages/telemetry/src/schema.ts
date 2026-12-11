@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 /** Identifier of the telemetry wire format. Bump on breaking changes. */
-export const TELEMETRY_SCHEMA_ID = "kinetics.telemetry/0";
+export const TELEMETRY_SCHEMA_ID = "kinetics.telemetry/1";
 
 /** Maximum samples accepted in one request (one device). */
 export const MAX_SAMPLES_PER_BATCH = 500;
@@ -25,6 +25,13 @@ export const sampleSchema = z
     /** WGS84 degrees. */
     lat: measured(z.number().min(-90).max(90)),
     lon: measured(z.number().min(-180).max(180)),
+    /**
+     * Local field-frame position in metres, for devices that position themselves
+     * on the field directly (e.g. phantoms, local positioning systems). A sample
+     * carries geographic OR local coordinates, never both.
+     */
+    x: measured(z.number().min(-1000).max(1000)),
+    y: measured(z.number().min(-1000).max(1000)),
     /** Horizontal accuracy radius reported by the device, metres. */
     hAcc: measured(z.number().nonnegative().max(100_000)),
     /** Ground speed, m/s. */
@@ -52,6 +59,14 @@ export const sampleSchema = z
   .refine((s) => (s.lat === null) === (s.lon === null), {
     message: "lat and lon must both be present or both be null",
     path: ["lat"],
+  })
+  .refine((s) => (s.x === null) === (s.y === null), {
+    message: "x and y must both be present or both be null",
+    path: ["x"],
+  })
+  .refine((s) => s.lat === null || s.x === null, {
+    message: "send geographic (lat/lon) or local (x/y) coordinates, not both",
+    path: ["x"],
   });
 
 export const telemetryBatchSchema = z
@@ -78,7 +93,6 @@ export const capabilitiesSchema = z
     battery: z.boolean(),
   })
   .strict();
-export type DeviceCapabilities = z.output<typeof capabilitiesSchema>;
 
 export const fieldCalibrationSchema = z
   .object({
@@ -100,7 +114,11 @@ export type CreateSessionInput = z.input<typeof createSessionSchema>;
 export const registerDeviceSchema = z
   .object({
     deviceId: id,
+    /** Opaque athlete identifier, unique within the session (no personal data). */
+    athleteId: id,
     athleteLabel: z.string().trim().min(1).max(80),
+    /** Short marker drawn on the field, e.g. a jersey number (1–3 characters). */
+    marker: z.string().trim().min(1).max(3),
     capabilities: capabilitiesSchema,
     /** Expected seconds between transmissions; drives stale/offline detection. */
     expectedIntervalS: z.number().positive().max(3600),
@@ -108,3 +126,4 @@ export const registerDeviceSchema = z
   })
   .strict();
 export type RegisterDeviceInput = z.input<typeof registerDeviceSchema>;
+export type RegisterDevice = z.output<typeof registerDeviceSchema>;
