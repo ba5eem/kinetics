@@ -1,21 +1,23 @@
 {
   "name": "kinetics",
   "private": true,
-  "description": "Kinetics by Cyclebyte — free, open-source sports intelligence for schools and amateur teams",
+  "description": "Kinetics by Cyclebyte \u2014 free, open-source sports intelligence for schools and amateur teams",
   "packageManager": "pnpm@10.28.0",
   "engines": {
     "node": ">=22"
   },
   "scripts": {
-    "dev": "pnpm --parallel --filter @kinetics/server --filter @kinetics/web dev",
-    "dev:server": "pnpm --filter @kinetics/server dev",
+    "dev": "node scripts/ensure-env.mjs && pnpm --parallel --filter @kinetics/server --filter @kinetics/web dev",
+    "dev:server": "node scripts/ensure-env.mjs && pnpm --filter @kinetics/server dev",
     "dev:web": "pnpm --filter @kinetics/web dev",
     "db:migrate": "pnpm --filter @kinetics/server migrate",
-    "simulate": "pnpm --filter @kinetics/simulator start",
+    "simulate": "node scripts/ensure-env.mjs && pnpm --filter @kinetics/simulator start",
     "lint": "pnpm -r --if-present lint",
     "typecheck": "pnpm -r --if-present typecheck",
     "test": "pnpm -r --if-present test",
     "test:e2e": "pnpm --filter @kinetics/e2e e2e",
-    "build": "pnpm -r --if-present build"
+    "build": "pnpm -r --if-present build",
+    "setup:env": "node scripts/ensure-env.mjs",
+    "db:up": "node scripts/ensure-env.mjs && docker compose up -d postgres"
   }
 }

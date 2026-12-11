@@ -42,9 +42,19 @@ rm -rf node_modules apps/*/node_modules packages/*/node_modules e2e/node_modules
 pnpm install
 ```
 
+**Database.** Either start PostgreSQL in Docker:
+
 ```bash
-cp .env.example .env   # set DEV_INGEST_TOKEN (16+ characters) and DATABASE_URL
+pnpm db:up
 ```
+
+or use your own PostgreSQL 16 (for example `brew install postgresql@16`) and create the role and database once:
+
+```bash
+psql postgres -c "CREATE ROLE kinetics LOGIN PASSWORD 'kinetics'" -c "CREATE DATABASE kinetics OWNER kinetics"
+```
+
+**Run.** The first `pnpm dev` creates `.env` from `.env.example` with a random development token:
 
 ```bash
 pnpm dev               # API on :4000 (runs migrations on start) + web on :3000

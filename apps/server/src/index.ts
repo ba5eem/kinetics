@@ -5,7 +5,18 @@ import { migrate } from "./migrate";
 
 const config = loadConfig();
 const pool = new pg.Pool({ connectionString: config.DATABASE_URL });
-await migrate(pool, (m) => console.log(m));
+try {
+  await migrate(pool, (m) => console.log(m));
+} catch (e) {
+  const err = e as { code?: string; message?: string };
+  const safeUrl = config.DATABASE_URL.replace(/:\/\/([^:@/]+):[^@/]*@/, "://$1:***@");
+  console.error(`\nCannot use the database at ${safeUrl}\n  ${err.code ?? ""} ${err.message ?? e}`);
+  console.error(
+    "\nStart PostgreSQL first, e.g. `pnpm db:up` (Docker), or point DATABASE_URL in .env at your own server." +
+      "\nThe database and role must exist (see README → Quick start).\n",
+  );
+  process.exit(1);
+}
 const app = await buildApp({ pool, config });
 
 const shutdown = async () => {
