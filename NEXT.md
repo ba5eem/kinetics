@@ -2,21 +2,22 @@
 
 _Last updated: 2026-12-11_
 
-## Owner approval pending: **YES** (P03-M04 — Simulation Lab)
-Do not begin any new milestone. Wait for the owner to approve P03-M04 (or ask for revisions).
+## Owner approval pending: **NO** — P04-M01 (Live coaching experience) is authorized and in progress.
 
 ## Milestones
-- **INIT, P00-M01, P01-M01–M04, P02-M01–M03, P03-M01–M03:** approved and completed (owner, 2026-12-11).
+- **INIT, P00-M01, P01-M01–M04, P02-M01–M03, P03-M01–M04:** approved and completed (owner, 2026-12-11).
   - For P01-M04 the owner deferred the physical iPhone test; it has **not** been done.
   - P02-M03 (D-023, `docs/design/live-session.md`) is the design approval that production UI (P04) builds on.
 - **Direction D design** (D-013, D-014): approved. **Product name:** Kinetics by Cyclebyte (D-015). **Docker-first rule** (D-017).
 - **Coming-soon public page** (D-021): `website/`. The owner's Azure workflow is **not in the repository yet**.
-- **P03-M04 — Simulation Lab:** authorized by the owner on 2026-12-11 ("approved, go ahead with P03-M04"). Status: **Awaiting owner approval**.
+- **P04-M01 — Live coaching experience:** authorized by the owner on 2026-12-11 ("approved, go ahead with P04-M01"). Status: **In progress**.
 
 ## Currently authorized milestone
-- None. P03-M04 is awaiting approval.
+- **P04-M01 — Live coaching experience** (ROADMAP.md). Build the approved P02-M03 design (`docs/design/live-session.md`) as the production live view.
 
-## What P03-M04 produced (D-027, `docs/simulation-lab.md`)
+## Record: P03-M04 (approved 2026-12-11, D-027)
+
+### What P03-M04 produced (D-027, `docs/simulation-lab.md`)
 - **`/lab` in the web app:** a new-simulation form (team, scenario, length, athletes, seed, device profile, sampling rate, impairments, planned per-device failures, speed), with a preview of who runs and for how long; a list of runs; a list of virtual teams.
 - **Virtual teams** (`/lab/teams/<id>`): 28 generated synthetic athletes; edit numbers, names, positions and five optional characteristics (top speed, acceleration, maximal and resting HR, VO2max; blank = drawn from the cited distributions). Teams fill scenario slots by position.
 - **Run page** (`/lab/runs/<id>`): simulated clock and progress; pause, resume, speed 0.5×–10×, stop; disconnect any device now (10 s, 30 s, 2 min, for good); links to the live view and replay; CSV and JSON export; **Reproduce this run**.
@@ -25,7 +26,7 @@ Do not begin any new milestone. Wait for the owner to approve P03-M04 (or ask fo
 - **Simulator:** `SimClock`, virtual-team casting (`football/team.ts`), lab specification and work budget (`lab.ts`), `PhantomDevice.addOutage()`.
 - **Reproducibility:** a run is stored with its full specification (with a copy of the team) and its simulated start; injected disconnects are recorded. A reproduction stores identical telemetry apart from receive times and session id.
 
-## P03-M04 test results (2026-12-11, this cloud container)
+### P03-M04 test results (2026-12-11, this cloud container)
 - `pnpm lint`, `pnpm typecheck`: passed.
 - `pnpm test`: 296 passed (field 17, telemetry 13, web 105, server 40, simulator 121). New: simulator clock 5 and lab 12; server lab 9 (real PostgreSQL, real HTTP); web lab helpers 7.
   - **Reproducibility (server):** team run with three planned failures, a live disconnect, a pause and speed changes, the team edited afterwards → the reproduction's stored telemetry (every column except receive time) and result are identical; a different seed differs.
@@ -36,7 +37,7 @@ Do not begin any new milestone. Wait for the owner to approve P03-M04 (or ask fo
 - Docker Hub rate limiting (HTTP 429) delayed the image builds once; they succeeded on retry.
 - Screenshots: `docs/screenshots/p03-m04-lab-*.webp`.
 
-## Limitations (P03-M04)
+### Limitations (P03-M04)
 - Everything is synthetic; the lab demonstrates the platform and says nothing about real athletes or devices.
 - Runs live in the API process: a restart ends them as "interrupted" (no resume); at most two at once.
 - The work budget was measured on one machine only.
@@ -45,9 +46,6 @@ Do not begin any new milestone. Wait for the owner to approve P03-M04 (or ask fo
 - Lab pages use the walking-skeleton styling (light theme), not the approved production design, and have not had the P04-M03 accessibility review.
 - No login: like all changes until P07, the lab works only on the computer running Kinetics with the development token.
 - In one Docker screenshot script, two clicks on "Start simulation" did not submit the form (no request was sent). It could not be reproduced afterwards (4 of 4 clicks, the e2e test twice, the full scripted flow all worked). Cause not found; noted in case it recurs.
-
-## Recommended next milestone (only after owner approval)
-**P04-M01 — Live coaching experience:** build the approved P02-M03 live-session design as the production view (locations, jersey numbers, teams, direction, speed, available heart rate, trails, accuracy, connection state, duration, drill info, inspection, filtering, comparison, event marking, stale vs live), using lab sessions as test data.
 
 ## Record: P03-M03 (approved 2026-12-11, D-026)
 

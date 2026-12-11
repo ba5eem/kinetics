@@ -245,7 +245,7 @@ Owner approvals are recorded only when given explicitly.
 
 
 ## D-027 — P03-M04 Simulation Lab
-- **Date:** 2026-12-11 · **Status:** Proposed (awaiting owner approval of P03-M04)
+- **Date:** 2026-12-11 · **Status:** Accepted (owner approved P03-M04 on 2026-12-11)
 - **The lab runs phantom devices inside the API process**, but they still send through the production ingestion API over HTTP with the token.
   - Alternatives: a separate lab service (rejected: one more container and an internal control channel for no measured need); the browser driving the phantoms (rejected: the token would reach the browser, and runs would stop when the tab closes).
   - Cost: an API restart ends active runs as "interrupted"; they are not resumed.

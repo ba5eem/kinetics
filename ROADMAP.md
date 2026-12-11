@@ -22,8 +22,8 @@ Statuses: Not started · Authorized · Researching · In progress · Testing · 
 | P03-M01 | Deterministic phantom devices | Approved and completed | Owner, 2026-12-11 |
 | P03-M02 | Realistic American football movement | Approved and completed | Owner, 2026-12-11 |
 | P03-M03 | Synthetic physiology | Approved and completed | Owner, 2026-12-11 |
-| P03-M04 | Simulation Lab | Awaiting owner approval | Pending |
-| P04-M01 | Live coaching experience | Not started | — |
+| P03-M04 | Simulation Lab | Approved and completed | Owner, 2026-12-11 |
+| P04-M01 | Live coaching experience | In progress | — |
 | P04-M02 | Field interactions | Not started | — |
 | P04-M03 | Visual and accessibility review | Not started | — |
 | P05-M01 | Foundational metrics | Not started | — |
@@ -214,7 +214,7 @@ Dependencies default to "previous milestone approved" unless listed otherwise.
 - STOP.
 
 ### P03-M04 — Simulation Lab
-- **Status:** Awaiting owner approval (authorized by the owner 2026-12-11; built and tested 2026-12-11) · **Depends on:** P03-M03
+- **Status:** Approved and completed (owner, 2026-12-11: "approved, go ahead with P04-M01") · **Depends on:** P03-M03
 - **Result:** `/lab` in the web app; `apps/server/src/lab/` (runs inside the API, through the production ingestion API); `SimClock`, virtual teams and lab specification in `packages/simulator`; export `GET /v1/sessions/:id/export`; `docs/simulation-lab.md`; DECISIONS.md D-027.
 - **Requirements:** Users can create virtual teams, configure devices, select scenarios, start/pause/stop simulations, change simulation speed, change sampling frequencies, introduce device failures, adjust athlete characteristics, export telemetry, reproduce seeded sessions.
 - **Acceptance criteria:** Reproducibility verified; synthetic-data isolation verified.
@@ -225,7 +225,7 @@ Dependencies default to "previous milestone approved" unless listed otherwise.
 ## PHASE 4 — Production coaching dashboard (implements the approved design)
 
 ### P04-M01 — Live coaching experience
-- **Status:** Not started · **Depends on:** P02-M03 approval, P03
+- **Status:** In progress (authorized by the owner 2026-12-11: "approved, go ahead with P04-M01") · **Depends on:** P02-M03 approval, P03
 - **Requirements:** Display athlete locations, jersey numbers, team membership, movement direction, current speed, available heart rate, movement trails, accuracy, device connection state, session duration, drill information. Contextual athlete inspection, group filtering, player comparisons, event marking. Clearly distinguish stale from live information.
 - **Acceptance criteria** *(derived)*: All listed elements rendered from live pipeline data; unavailable data shown as unavailable; stale state indicated without relying on color alone; e2e tests cover inspection, filtering, comparison, event marking.
 - STOP.
