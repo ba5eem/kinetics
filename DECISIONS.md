@@ -61,6 +61,12 @@ Owner approvals are recorded only when given explicitly.
 - **Decision:** Prioritize the open Bluetooth SIG Heart Rate Service (0x180D / 0x2A37) relayed through the athlete's iPhone; Apple Watch HR is secondary (~5 s sampling).
 - **Reason:** open documented protocol supported by inexpensive straps; strong validity evidence for chest straps (S18).
 
+## D-012 — Exploratory screen mockups before Phase 2
+- **Date:** 2026-12-11 · **Status:** Proposed (owner requested mockups; direction not approved)
+- **Context:** While P00-M01 awaited approval, the owner asked to see mockups of the dashboard and other screens (landing, login, main, setup, etc.) based on the research.
+- **What was made:** One direction, "Coaching instrument" — light, high-contrast, field-first; Inter + IBM Plex Mono (tabular figures); ink #0F1419, single blue accent #1D4ED8, amber for warnings; status never shown by color alone (filled/outlined/dashed markers, text labels). Seven screens: public landing, coach sign-in, session setup (pre-flight check, join code, safety checklist), live session, session report and replay, iPhone join, iPhone recording. All data synthetic. Canvas: https://claude.ai/artifact/XzvvreNXrGDkKChgZTbZDf (private to the owner).
+- **Not:** the three-concept review required by P02-M02, nor an approved visual identity. Owner feedback should be recorded here.
+
 ---
 
 ## Pending owner decisions (not yet decided)
