@@ -4,7 +4,8 @@ name: Wiki
 # The wiki must exist first: create any page once in the Wiki tab.
 on:
   push:
-    branches: [main]
+    # The PR branch is listed until PR #1 merges, so the wiki shows the current status now.
+    branches: [main, claude/dreamy-brahmagupta-i1q8do]
     paths: [ROADMAP.md, NEXT.md, DECISIONS.md, scripts/wiki/**, .github/workflows/wiki.yml]
   workflow_dispatch:
 
