@@ -25,8 +25,8 @@ Statuses: Not started · Authorized · Researching · In progress · Testing · 
 | P03-M04 | Simulation Lab | Approved and completed | Owner, 2026-12-11 |
 | P04-M01 | Live coaching experience | Approved and completed | Owner, 2026-12-11 |
 | P04-M02 | Field interactions | Approved and completed | Owner, 2026-12-11 |
-| P04-M03 | Visual and accessibility review | Awaiting owner approval | Pending |
-| P05-M01 | Foundational metrics | Not started | — |
+| P04-M03 | Visual and accessibility review | Approved and completed | Owner, 2026-12-11 |
+| P05-M01 | Foundational metrics | In progress | Authorized by owner, 2026-12-11 |
 | P05-M02 | Individual athlete analysis | Not started | — |
 | P05-M03 | Team analytics | Not started | — |
 | P05-M04 | Explainable coaching observations | Not started | — |
@@ -239,7 +239,7 @@ Dependencies default to "previous milestone approved" unless listed otherwise.
 - STOP.
 
 ### P04-M03 — Visual and accessibility review
-- **Status:** Awaiting owner approval (authorized by the owner 2026-12-11: "Approved, continue", after the P04-M02 report recommended P04-M03; done 2026-12-11) · **Depends on:** P04-M02
+- **Status:** Approved and completed (owner, 2026-12-11: "Approve, continue", including the changes in `docs/design/review-p04-m03.md` §4; the portrait phone field was proposed, not built, and not requested) · **Depends on:** P04-M02
 - **Result:** `docs/design/review-p04-m03.md`: screenshots at five form factors; axe-core, 44 px target, layout and reduced-motion checks on every coaching screen kept as `e2e/tests/a11y.spec.ts`; 13 confirmed problems fixed (touch targets, phone selection, zoom anchoring, contrast of stale values, accessible names, list semantics, keyboard-scrollable tables, phone layout overflow, radio-group keyboard). DECISIONS.md D-030. Changes needing approval: review §4.
 - **Requirements:** Review rendered desktop, laptop, tablet and smartphone layouts. Test accessibility, visual consistency, contrast, touch targets, reduced motion, interaction efficiency. Resolve confirmed problems. Present completed interface for owner review.
 - **Acceptance criteria** *(derived)*: Screenshots at each form factor; automated accessibility checks pass; confirmed issues resolved or documented.
@@ -252,7 +252,7 @@ Dependencies default to "previous milestone approved" unless listed otherwise.
 ## PHASE 5 — Sports performance intelligence
 
 ### P05-M01 — Foundational metrics
-- **Status:** Not started
+- **Status:** In progress (authorized by the owner 2026-12-11: "Approve, continue", after the P04-M03 report recommended P05-M01)
 - **Requirements:** Research and implement defensible versions of distance, maximum speed, average speed, moving time, rest time, sprint count, sprint duration, sprint distance, high-speed running, heart rate statistics, heart rate zones, heart rate recovery, training workload. Investigate acceleration, deceleration and change of direction before implementing them. Maintain `docs/metrics.md`. Account for GPS noise, stationary drift, irregular sampling and missing information. Every metric has documented formulas and automated tests.
 - **Acceptance criteria** *(derived)*: Every implemented metric has a complete `docs/metrics.md` entry and passing tests including noise, drift, gaps and irregular sampling cases; metric versions recorded with outputs.
 - STOP.

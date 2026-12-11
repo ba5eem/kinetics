@@ -300,7 +300,7 @@ Owner approvals are recorded only when given explicitly.
   - Not done: response compression (adds a dependency; measure on a school network first).
 
 ## D-030 — P04-M03 visual and accessibility review
-- **Date:** 2026-12-11 · **Status:** Proposed (awaiting owner approval of P04-M03, including the changes in `docs/design/review-p04-m03.md` §4)
+- **Date:** 2026-12-11 · **Status:** Accepted (owner approved P04-M03 on 2026-12-11, "Approve, continue", in reply to the milestone report that asked for approval of the changes in `docs/design/review-p04-m03.md` §4)
 - **The review is a regression check, not a one-off.** `e2e/tests/a11y.spec.ts` runs axe-core (WCAG 2.0/2.1/2.2 A and AA, plus best practices) on every coaching screen at five form factors (1440, 1366, 1194 landscape, 834 portrait, 390 phone), with the live view in all three themes and several states. It also checks 44 px touch targets on touch form factors, no sideways page scroll, and no animations with reduced motion. A second test checks keyboard radio groups and phone tap selection.
   - New dev dependency: `@axe-core/playwright` 4.14.1 (e2e only, not shipped). Alternative: Lighthouse. Rejected: one page at a time, with no state set-up, and a heavier tool.
 - **44 px everywhere for option buttons; taller roster rows only on touch screens** (`pointer: coarse`), so a laptop roster keeps its density.

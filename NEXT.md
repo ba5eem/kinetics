@@ -2,34 +2,36 @@
 
 _Last updated: 2026-12-11_
 
-## Owner approval pending: **YES** — P04-M03 (Visual and accessibility review) is done and awaits the owner's approval. Do not start the next milestone until the owner approves.
+## Owner approval pending: **NO** — P05-M01 (Foundational metrics) is authorized and in progress.
 
 ## Milestones
-- **INIT, P00-M01, P01-M01–M04, P02-M01–M03, P03-M01–M04, P04-M01, P04-M02:** approved and completed (owner, 2026-12-11).
+- **INIT, P00-M01, P01-M01–M04, P02-M01–M03, P03-M01–M04, P04-M01–M03:** approved and completed (owner, 2026-12-11).
   - For P01-M04 the owner deferred the physical iPhone test; it has **not** been done.
   - P02-M03 (D-023, `docs/design/live-session.md`) is the design approval that production UI (P04) builds on; P04-M01 (D-028) added the approved additions in `docs/design/live-coaching.md` §9.
 - **Direction D design** (D-013, D-014): approved. **Product name:** Kinetics by Cyclebyte (D-015). **Docker-first rule** (D-017).
 - **Coming-soon public page** (D-021): `website/`. The owner's Azure workflow is **not in the repository yet**.
 - **P04-M02 — Field interactions:** approved 2026-12-11 ("Approved, continue"), with the design additions in `docs/design/field-interactions.md` §8 (D-029, Accepted).
-- **P04-M03 — Visual and accessibility review:** authorized 2026-12-11 ("Approved, continue", after the P04-M02 report recommended P04-M03). Status: **Awaiting owner approval** (D-030, Proposed).
+- **P04-M03 — Visual and accessibility review:** authorized 2026-12-11 ("Approved, continue", after the P04-M02 report recommended P04-M03). Approved 2026-12-11 ("Approve, continue"), with the changes in review §4 (D-030, Accepted). The portrait phone field stays a proposal.
+- **P05-M01 — Foundational metrics:** authorized 2026-12-11 ("Approve, continue", after the P04-M03 report recommended P05-M01). Status: **In progress**.
 
 ## Exact next task
-- Wait for the owner's decision on P04-M03, including the changes in `docs/design/review-p04-m03.md` §4 and the proposed (not built) portrait field for phones.
-- If revisions are asked for, make them inside P04-M03. If approved: mark P04-M03 approved (ROADMAP.md, D-030 Accepted, review status line); Release checkpoint B needs P05–P06, so the next milestone would be **P05-M01 (Foundational metrics)**, only if the owner authorizes it.
+- P05-M01: research and implement the foundational metrics in `docs/metrics.md` (distance, speeds, moving/rest time, HSR, sprints, HR statistics, zones, recovery, workload), investigate acceleration, deceleration and change of direction, with tests for noise, drift, gaps and irregular sampling; expose them through the API and a view.
 
-## P04-M03 — what was produced (D-030, `docs/design/review-p04-m03.md`)
+## Record: P04-M03 (approved 2026-12-11, D-030)
+
+### P04-M03 — what was produced (D-030, `docs/design/review-p04-m03.md`)
 - Review of every coaching screen (live view in three themes and several states, device data, replay, Lab, start page) at 1440 × 900, 1366 × 768, 1194 × 834, 834 × 1194 and 390 × 844.
 - `e2e/tests/a11y.spec.ts` (kept in the suite): axe-core 4.14 (WCAG 2.0/2.1/2.2 A and AA plus best practices) with zero violations; 44 px targets on touch form factors; no sideways page scroll; no animations with reduced motion; radio-group keyboard behaviour; phone tap selection. `REVIEW_OUT=<dir>` writes 65 screenshots and a JSON report.
 - 13 confirmed problems fixed: 36 px option buttons and other small targets → 44 px; roster rows 44 px on touch screens; tap selects the nearest athlete within 22 px (phone markers were ~19 px); zoom and pinch anchoring wrong when the field is letterboxed; faded stale values below 4.5:1; roster button name not matching its visible text; `ol role=log`; keyboard-unreachable scrolling tables; phone pages scrolling sideways (comparison table, positioned screen-reader text, grid column); replay ±5 s names; 26 tab stops in the option groups (now one per group, arrows choose).
 - Screenshots: `docs/screenshots/p04-m03-*.webp` (Docker stack, 28-athlete scrimmage, deviceScaleFactor 2).
 
-## P04-M03 test results (2026-12-11, this cloud container)
+### P04-M03 test results (2026-12-11, this cloud container)
 - `pnpm lint`, `pnpm typecheck`: passed.
 - `pnpm test`: 380 passed (field 18, telemetry 15, web 179, server 45, simulator 123); no unit tests changed.
 - `pnpm test:e2e`: 24 passed (the 22 earlier tests and the 2 new `a11y.spec.ts` tests).
 - Docker Compose: web image rebuilt (temporary Dockerfile copy with the sandbox proxy CA; committed Dockerfiles unchanged); postgres, server and web healthy; `docker compose run --rm simulator --scenario scrimmage --profile watch-gnss-hr --hz 2` streamed 28 athletes; screenshots taken in Chromium against the web container; stack taken down.
 
-## P04-M03 limitations
+### P04-M03 limitations
 - Chromium only; no Safari, no real iPad or iPhone; no screen-reader pass (VoiceOver, NVDA, JAWS). Automated checks find only part of accessibility problems.
 - Outdoor readability judged by contrast ratios, not in sunlight. Synthetic data only.
 - Not reviewed: the P02 design previews (design record) and the developer publisher page.

@@ -1,6 +1,6 @@
 # Visual and accessibility review (P04-M03)
 
-_Done 2026-12-11. Status: **awaiting owner approval** (P04-M03, D-030)._
+_Done 2026-12-11. Status: **approved by the owner 2026-12-11** (P04-M03, D-030)._
 
 This review covers the coaching screens built so far: the live view (`/sessions/<id>`) in its three themes, the device data table (`/sessions/<id>/data`), replay (`/sessions/<id>/replay`), the Simulation Lab (`/lab`) and the start page (`/`). The P02 design previews (`/concepts/…`) are the design record and were not reviewed. Their shared controls received the same fixes.
 
