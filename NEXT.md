@@ -89,6 +89,7 @@ Do not begin any new milestone. Wait for the owner to approve P01-M02 and author
     - the malformed packet rejected with 400;
     - the stored sample count equal to the accepted count, each seq stored once;
     - no browser console errors.
+- **GitHub Actions** (commit 064f505): CI `test` and `docker` jobs both passed, and the Wiki workflow succeeded.
 - **Docker Compose:**
   - The server, web and simulator images were built. As before, this sandbox needed its proxy CA injected through temporary Dockerfile copies; the committed Dockerfiles are unchanged.
   - The stack came up healthy and web returned 200.
@@ -105,7 +106,6 @@ Do not begin any new milestone. Wait for the owner to approve P01-M02 and author
 - **Markers can overlap** on the field. Selection, zoom and trails are P04 work.
 - **No-fix devices after a reload:** after a page reload, an athlete whose newest sample has no position fix is listed in the table but not drawn until its next fix. The snapshot does not yet carry a last fix.
 - **No performance measurements:** 22 athletes at 1–2 Hz were exercised only. Rendering on older iPads and Chromebooks has not been measured (P10).
-- **CI:** the updated CI workflow has not yet run on GitHub for this commit. Check it after the push.
 
 ## Outstanding issues (carried over)
 - Coaching workflow needs are inferred, not validated with coaches.
