@@ -311,7 +311,7 @@ Owner approvals are recorded only when given explicitly.
 
 
 ## D-031 — P05-M01 foundational metrics
-- **Date:** 2026-12-11 · **Status:** Proposed (awaiting owner approval of P05-M01)
+- **Date:** 2026-12-11 · **Status:** Accepted (owner approved P05-M01 on 2026-12-11, "Approved, continue", in reply to the milestone report)
 - **Metrics are computed on request from persisted telemetry, not stored** (`packages/metrics`, shared by server and web; `GET /v1/sessions/:id/metrics`). Changing a threshold recomputes everything, and there is no stale stored value to migrate when a definition changes. Every response carries the definitions version (`p05-m01`), each value's version (`v0`), all parameters, and per-athlete data quality.
   - Measured: 28 athletes × 1 h at 10 Hz in about 2.6 s of computation (database read not measured).
   - Alternative: a stored metrics table written at session end. Rejected for now: it needs versioned recomputation and is not needed at this speed. Revisit with measurements (P10).

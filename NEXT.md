@@ -2,22 +2,23 @@
 
 _Last updated: 2026-12-11_
 
-## Owner approval pending: **YES** — P05-M01 (Foundational metrics) is complete and awaiting owner approval. Do not start P05-M02 until the owner approves.
+## Owner approval pending: **NO** — P05-M02 (Individual athlete analysis) is authorized and in progress.
 
 ## Milestones
-- **INIT, P00-M01, P01-M01–M04, P02-M01–M03, P03-M01–M04, P04-M01–M03:** approved and completed (owner, 2026-12-11).
+- **INIT, P00-M01, P01-M01–M04, P02-M01–M03, P03-M01–M04, P04-M01–M03, P05-M01:** approved and completed (owner, 2026-12-11).
   - For P01-M04 the owner deferred the physical iPhone test; it has **not** been done.
   - P02-M03 (D-023, `docs/design/live-session.md`) is the design approval that production UI (P04) builds on; P04-M01 (D-028) added the approved additions in `docs/design/live-coaching.md` §9.
 - **Direction D design** (D-013, D-014): approved. **Product name:** Kinetics by Cyclebyte (D-015). **Docker-first rule** (D-017).
 - **Coming-soon public page** (D-021): `website/`. The owner's Azure workflow is **not in the repository yet**.
 - **P04-M02 — Field interactions:** approved 2026-12-11 ("Approved, continue"), with the design additions in `docs/design/field-interactions.md` §8 (D-029, Accepted).
 - **P04-M03 — Visual and accessibility review:** authorized 2026-12-11 ("Approved, continue", after the P04-M02 report recommended P04-M03). Approved 2026-12-11 ("Approve, continue"), with the changes in review §4 (D-030, Accepted). The portrait phone field stays a proposal.
-- **P05-M01 — Foundational metrics:** authorized 2026-12-11 ("Approve, continue", after the P04-M03 report recommended P05-M01). Status: **Awaiting owner approval** (D-031 Proposed).
+- **P05-M01 — Foundational metrics:** authorized 2026-12-11 ("Approve, continue", after the P04-M03 report recommended P05-M01). Approved 2026-12-11 ("Approved, continue"; D-031 Accepted).
+- **P05-M02 — Individual athlete analysis:** authorized 2026-12-11 ("Approved, continue", after the P05-M01 report recommended P05-M02). Status: **In progress**.
 
 ## Exact next task
-- Wait for the owner's decision on P05-M01. If approved: mark P05-M01 "Approved and completed" in ROADMAP.md, D-031 Accepted, and start only the milestone the owner authorizes (recommended: P05-M02 Individual athlete analysis).
+- P05-M02: athlete history across sessions (by the opaque athlete id), performance timelines, session, drill and sprint comparisons, personal records, recovery measurements, trends and position context, with comparisons flagged or blocked when sensors or conditions differ; every value traceable to persisted telemetry.
 
-## Record: P05-M01 (awaiting owner approval, D-031)
+## Record: P05-M01 (approved 2026-12-11, D-031)
 
 ### P05-M01 — what was produced (D-031, `docs/metrics.md`)
 - `packages/metrics` (`@kinetics/metrics`, shared by server and web): input preparation (`series.ts`: ordering, duplicates, accuracy gating, segments at gaps, device speed first, ±0.5 s position differencing otherwise, window-clipped intervals); `metrics.ts`: distance, moving/rest time, maximum speed (best 1 s), average moving and overall speed, high-speed distance, sprint count/duration/distance (with per-sprint detail), acceleration and deceleration counts (device speed at ≥ 9.5 Hz on ≥ 90 % of samples; otherwise null `rate_too_low`), HR mean/max/min (time-weighted, artefacts dropped), HR zones and Edwards load (coach-entered max HR), HR recovery over 60 s (only when resting is verified); per-athlete data quality; `session.ts`: session and drill windows.
