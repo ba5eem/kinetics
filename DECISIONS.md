@@ -285,7 +285,7 @@ Owner approvals are recorded only when given explicitly.
 - **Not done:** marks in the replay (P05), editing or deleting marks, loading the last minutes of history when the page opens.
 
 ## D-029 — P04-M02 field interactions
-- **Date:** 2026-12-11 · **Status:** Proposed (awaiting owner approval of P04-M02, including the design additions in `docs/design/field-interactions.md` §8)
+- **Date:** 2026-12-11 · **Status:** Accepted (owner approved P04-M02 on 2026-12-11, "Approved, continue", in reply to the milestone report that asked for approval of the design additions in `docs/design/field-interactions.md` §8)
 - **Pan and zoom are a view over the same SVG field** (viewBox; `apps/web/src/lib/field-view.ts`), 1×–6×, same aspect ratio at every zoom, never outside the drawn field. Markers, labels and lines keep their screen size, so zooming separates athletes standing together.
   - Mouse: drag when zoomed, Ctrl/⌘ + wheel. Touch: pinch, drag when zoomed; at 1× a drag still scrolls the page. Keyboard on the focused field: arrows, + / −, 0, `[` / `]` to select, C to centre. Buttons for all of it.
   - Alternative: a map library (pan/zoom with tiles). Rejected: a new dependency for one SVG, and the field is not a map.

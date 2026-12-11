@@ -1,8 +1,8 @@
 # Field interactions (P04-M02)
 
-_Written 2026-12-11. Status: **built, awaiting owner approval** (P04-M02, D-029)._
+_Written 2026-12-11. Status: **approved by the owner 2026-12-11** (P04-M02, D-029)._
 
-This adds the P04-M02 interactions to the live field of the production view (`/sessions/<id>`, [`live-coaching.md`](live-coaching.md)). Everything is drawn from the live pipeline. Additions to the approved design are listed in §8 and need the owner's approval.
+This adds the P04-M02 interactions to the live field of the production view (`/sessions/<id>`, [`live-coaching.md`](live-coaching.md)). Everything is drawn from the live pipeline. Additions to the approved design are listed in §8; the owner approved them with the milestone.
 
 ## Screenshots
 
@@ -81,7 +81,7 @@ The API does not compress responses; that and the size on school networks are op
 - `GET /v1/sessions/:id/trajectory?since=<ISO time>` returns only samples at or after that device time (400 `invalid_since` otherwise); `stepMs=<50–60000>` keeps the first sample of each device in every step of device time (400 `invalid_step` otherwise).
 - Client action `backfill` in `live-state.ts` merges stored samples older than the live history, in order, without repeats, within the 3-minute window.
 
-## 8. Additions to the approved design (need owner approval)
+## 8. Additions to the approved design (approved by the owner with P04-M02)
 
 1. Zoom row under the field (−, level, +, Whole field, Fit shown/isolated, Centre on #n) and its keyboard/gesture hint.
 2. **Mode** row (Positions, Speed, Heart rate, Coverage, Spacing) and the "Not available now" line; struck-through unavailable options.
