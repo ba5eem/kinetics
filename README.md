@@ -1,13 +1,13 @@
 # Sport Dashboard Concept
 
-A sports dashboard concept app built with React 19, TypeScript, and Vite.
+A sports dashboard concept app built with Next.js (App Router), React 19, TypeScript, and Tailwind CSS.
 
 ## Getting started
 
 ```bash
 npm install
-npm run dev      # start dev server at http://localhost:5173
-npm run build    # type-check and build for production
-npm run lint     # lint with oxlint
-npm run preview  # preview the production build
+npm run dev      # start dev server at http://localhost:3000
+npm run build    # production build
+npm run start    # serve the production build
+npm run lint     # lint with ESLint
 ```
