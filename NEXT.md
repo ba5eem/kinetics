@@ -2,7 +2,7 @@
 
 _Last updated: 2026-12-11_
 
-## Owner approval pending: **NO** — P04-M02 (Field interactions) is authorized and in progress.
+## Owner approval pending: **YES** — P04-M02 (Field interactions) is built and tested, and awaits the owner's approval. Do not start P04-M03 until the owner approves.
 
 ## Milestones
 - **INIT, P00-M01, P01-M01–M04, P02-M01–M03, P03-M01–M04, P04-M01:** approved and completed (owner, 2026-12-11).
@@ -10,10 +10,47 @@ _Last updated: 2026-12-11_
   - P02-M03 (D-023, `docs/design/live-session.md`) is the design approval that production UI (P04) builds on; P04-M01 (D-028) added the approved additions in `docs/design/live-coaching.md` §9.
 - **Direction D design** (D-013, D-014): approved. **Product name:** Kinetics by Cyclebyte (D-015). **Docker-first rule** (D-017).
 - **Coming-soon public page** (D-021): `website/`. The owner's Azure workflow is **not in the repository yet**.
-- **P04-M02 — Field interactions:** authorized by the owner on 2026-12-11 ("Approved. Continue", after the P04-M01 report recommended P04-M02). Status: **In progress**.
+- **P04-M02 — Field interactions:** authorized 2026-12-11 ("Approved. Continue", after the P04-M01 report recommended P04-M02). Status: **Awaiting owner approval** (D-029, Proposed).
 
-## Currently authorized milestone
-- **P04-M02 — Field interactions** (ROADMAP.md): pan and zoom, athlete selection, position-group filtering, athlete isolation, movement history, speed and heart-rate visualisation, field coverage, accuracy indicators, formation spacing where supported; modes enabled only when the measurements exist. Every interaction must work with mouse, touch and keyboard.
+## Exact next task
+- Wait for the owner's decision on P04-M02, including the design additions in `docs/design/field-interactions.md` §8.
+- If revisions are asked for, make them inside P04-M02. If approved: mark P04-M02 approved in ROADMAP.md, D-029 Accepted, and start **P04-M03 (Visual and accessibility review)** only if the owner authorizes it.
+
+## P04-M02 — what was produced (D-029, `docs/design/field-interactions.md`)
+- **Pan and zoom** of the live field, 1×–6× (`apps/web/src/lib/field-view.ts`): mouse drag and Ctrl/⌘ + wheel, touch pinch and drag, keyboard on the focused field (arrows, + / −, 0, C), and a zoom row (−, level, +, Whole field, Fit shown/isolated, Centre on #n). Markers and labels keep their size on screen, so zoom separates athletes.
+- **Athlete selection:** click or tap (a drag never selects); `]` / `[` on the focused field, announced to screen readers; roster arrows as before.
+- **Position-group filtering:** Backs, Receivers, Offensive line, Defensive line, Linebackers, Defensive backs, Specialists (only groups present), plus single positions; others dimmed or hidden.
+- **Athlete isolation:** Isolate (detail) and Isolate on field (comparison); a note above the field with Show everyone.
+- **Movement history:** off, 10 s, 1 min, 3 min; the last 3 minutes are loaded from storage when the page opens (`trajectory?since&stepMs`, new).
+- **Modes**, each offered only when its measurements exist, otherwise struck through with the reason: **Speed** and **Heart rate** (display bands by colour and line width on the history; bpm labelled simulated), **Coverage** (time per 5-yard square), **Spacing** (outline, width, depth, nearest teammate, with the error the reported accuracy allows).
+- **Accuracy indicators:** rings (selected or all) and a line under the field with the median, best and worst reported accuracy.
+- `docs/metrics.md`: `field.coverage.v0`, `spacing.*.v0`, display bands. `docs/telemetry-schema.md`: trajectory parameters.
+
+## P04-M02 test results (2026-12-11, this cloud container)
+- `pnpm lint`, `pnpm typecheck`: passed.
+- `pnpm test`: 380 passed (field 18, telemetry 15, web 179, server 45, simulator 123). New: web `field-view.test.ts` (10: zoom limits and anchoring, pan, fit, keys, keyboard selection), `field-modes.test.ts` (bands, history runs with gaps and thinning, coverage, spacing, accuracy, availability), position groups, history merge from storage; server: `since` and `stepMs`.
+- `pnpm test:e2e`: 22 passed. New `field.spec.ts` (2 tests): heart-rate mode disabled with its reason on devices without HR; zoom and pan by buttons, mouse drag, Ctrl + wheel; touch pinch and drag; keyboard zoom, pan and `[ ]` selection with announcement; tap selection; position group (Defensive backs); others hidden; isolation; 1-minute history; speed bands and labels; coverage; spacing per team with accuracy; accuracy summary; fallback when the athletes stop; heart-rate mode with HR devices and the SIMULATED note; history loaded from storage on open.
+- **History load measured** (28 athletes, 3 minutes): 10 Hz vest devices 13.8 MB unthinned → 2.8 MB with 0.5 s steps; 5 Hz watch devices 8.3 MB → 3.3 MB.
+- **Docker Compose** (images rebuilt with temporary Dockerfile copies that add the sandbox proxy CA; committed Dockerfiles unchanged): postgres, server and web healthy. Two Simulation Lab scrimmages (28 vest devices at 10 Hz; 28 watch devices at 5 Hz with simulated HR, an outage on one device each) ran through the containers; in Chromium against the web container: zoom and fit, speed bands with two isolated athletes, defense coverage, offense spacing with accuracy rings, heart-rate bands with the SIMULATED note, heart rate struck through on the vest session. The container API answered `trajectory?since&stepMs=500` (11,190 → 2,238 samples at that point) and refused `stepMs=1` (400). `docker compose run --rm simulator --scenario coverage --count 10`: 70 taken, 70 accepted.
+- Screenshots: `docs/screenshots/p04-m02-field-*.webp` (from the Docker stack).
+- Spacing leaves out athletes on the sideline or in the team area (found while checking the Docker screenshots: substitutes at the sideline made the offense look 36 yd wide).
+
+## P04-M02 limitations
+- Chromium only. Touch gestures tested with synthesised pointer events and Playwright taps, not a real iPad or iPhone; no Safari.
+- Synthetic data only; accuracy values come from simulated device profiles.
+- Coverage is not accuracy-gated yet; spacing uses the latest positions and is only as good as their accuracy (shown with it).
+- Opening the view loads about 3 MB for 28 athletes, uncompressed; not measured on a school network or older iPads.
+- The simulated watch-class positions jump by metres between samples, so long histories of a whole team become a tangle; filters, isolation and short windows keep it readable. The simulator's noise model was not changed (P03).
+- History from storage loads once per page open; a long disconnection leaves a gap.
+
+## P04-M02 design additions that need owner approval (`docs/design/field-interactions.md` §8)
+Zoom row and gesture hint; Mode row with struck-through unavailable modes and the "Not available now" line; movement history control (replaces trails); band colours, widths and legend; coverage squares; spacing outline, brackets and summary; position groups and Others dimmed/hidden; Isolate buttons and the isolation note; the accuracy line.
+
+## Carried over
+- The owner's Azure workflow for `website/` is not in the repository.
+- After PR #1 merges, remove the branch trigger from `.github/workflows/wiki.yml`.
+- Physical iPhone test (P01-M04) still deferred.
+- The P03-M04 "Start simulation" click flake has not recurred.
 
 ## Record: P04-M01 (approved 2026-12-11, D-028)
 
@@ -56,12 +93,6 @@ _Last updated: 2026-12-11_
 
 ### Design additions approved with P04-M01 (`docs/design/live-coaching.md` §9)
 Second-team light markers and team swatches; direction pointer; accuracy rings for everyone; group filter row replacing "Everyone / Needs attention"; header changes (drill chip, End session moved to the session log, Replay after the end); reorganised detail card; new Comparison and Session log cards; roster additions; "Not on the field" moved under the field.
-
-## Carried over
-- The owner's Azure workflow for `website/` is not in the repository.
-- After PR #1 merges, remove the branch trigger from `.github/workflows/wiki.yml`.
-- Physical iPhone test (P01-M04) still deferred.
-- The unexplained "Start simulation" click flake from P03-M04 did not recur in P04-M01.
 
 ## Record: P03-M04 (approved 2026-12-11, D-027)
 

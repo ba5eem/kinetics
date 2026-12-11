@@ -281,13 +281,22 @@ export async function trajectory(
   sessionId: string,
   deviceId?: string,
   limit = MAX_TRAJECTORY_ROWS,
+  since?: string,
+  /** P04-M02: keep only the first sample of each device in every `stepMs` of device time (thinning for the live view). */
+  stepMs?: number,
 ): Promise<{ byDevice: Map<string, StoredSample[]>; truncated: boolean }> {
+  const where = `session_id = $1 AND ($2::text IS NULL OR device_id = $2) AND ($4::timestamptz IS NULL OR device_time >= $4)`;
   // Ordered by time first, so a truncated result is a complete prefix of the session for every device.
   const { rows } = await pool.query<StoredRow>(
-    `SELECT ${STORED_COLS} FROM telemetry_sample
-     WHERE session_id = $1 AND ($2::text IS NULL OR device_id = $2)
-     ORDER BY device_time, seq, device_id LIMIT $3`,
-    [sessionId, deviceId ?? null, limit + 1],
+    stepMs === undefined
+      ? `SELECT ${STORED_COLS} FROM telemetry_sample WHERE ${where}
+         ORDER BY device_time, seq, device_id LIMIT $3`
+      : `SELECT * FROM (
+           SELECT DISTINCT ON (device_id, floor(extract(epoch FROM device_time) * 1000 / $5)) ${STORED_COLS}
+           FROM telemetry_sample WHERE ${where}
+           ORDER BY device_id, floor(extract(epoch FROM device_time) * 1000 / $5), device_time, seq
+         ) thinned ORDER BY device_time, seq, device_id LIMIT $3`,
+    stepMs === undefined ? [sessionId, deviceId ?? null, limit + 1, since ?? null] : [sessionId, deviceId ?? null, limit + 1, since ?? null, stepMs],
   );
   const truncated = rows.length > limit;
   if (truncated) rows.length = limit;

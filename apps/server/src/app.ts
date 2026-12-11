@@ -3,7 +3,7 @@ import cors from "@fastify/cors";
 import websocket from "@fastify/websocket";
 import { timingSafeEqual } from "node:crypto";
 import type { Pool } from "pg";
-import type { z } from "zod";
+import { z } from "zod";
 import { geoToField } from "@kinetics/field";
 import {
   createSessionEventSchema,
@@ -229,11 +229,16 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   app.get("/v1/sessions/:id/trajectory", async (req, reply) => {
     const id = sessionIdParam(req, reply);
     if (!id) return;
-    const deviceId = (req.query as { deviceId?: string }).deviceId;
+    const { deviceId, since, stepMs: step } = req.query as { deviceId?: string; since?: string; stepMs?: string };
     if (deviceId !== undefined && !ID_RE.test(deviceId)) return reply.code(400).send({ error: "invalid_device_id" });
+    // P04-M02, for the live view's recent history: `since` keeps samples at or after this device time;
+    // `stepMs` keeps one sample per device per step of device time (thinning, never averaging).
+    if (since !== undefined && !z.iso.datetime().safeParse(since).success) return reply.code(400).send({ error: "invalid_since" });
+    const stepMs = step === undefined ? undefined : Number(step);
+    if (stepMs !== undefined && (!Number.isInteger(stepMs) || stepMs < 50 || stepMs > 60_000)) return reply.code(400).send({ error: "invalid_step" });
     const session = await repo.getSession(pool, id);
     if (!session) return reply.code(404).send({ error: "session_not_found" });
-    const [devices, { byDevice, truncated }] = await Promise.all([repo.listDevices(pool, id), repo.trajectory(pool, id, deviceId)]);
+    const [devices, { byDevice, truncated }] = await Promise.all([repo.listDevices(pool, id), repo.trajectory(pool, id, deviceId, undefined, since, stepMs)]);
     const res: TrajectoryResponse = {
       sessionId: id,
       devices: devices

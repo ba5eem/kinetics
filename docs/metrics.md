@@ -80,5 +80,26 @@ Each metric must document: definition · formula · required sensors · sampling
 ### Deferred: acceleration, deceleration, change of direction
 Per the roadmap these require investigation first. Evidence shows these are sensitive to sampling rate and filtering [S2][S3]; at phone rates (~1 Hz) they are likely not defensible. Decision in P05-M01.
 
+## Live field visualisations (P04-M02, implemented)
+Shown on the live field only; not stored or exported. Code: `apps/web/src/lib/field-modes.ts`; tests: `field-modes.test.ts`. Design: `docs/design/field-interactions.md`.
+
+### Field coverage — `field.coverage.v0`
+- **Definition:** time the shown athletes spent in each 5-yard square of the playing surface (end zones included) during the movement-history window (10 s, 1 min or 3 min; 3 min when no history is chosen).
+- **Formula:** for consecutive received samples a, b of one athlete with `0 < t_b − t_a ≤ 3 s`, both in the window, add `t_b − t_a` to the square containing `p_a`. Per square: seconds; shown as the share of the group's total.
+- **Sensors:** position. **Sampling:** any; intervals over 3 s are gaps and are not counted. **Units:** s, share 0–1.
+- **Limitations:** no accuracy gating yet (rule 4 above is proposed for P05): a square near an edge can receive time from position noise; time off the playing surface is not counted; the live history starts at most 3 minutes back.
+- **Tests:** per-square sums, gaps and off-field time ignored, window respected, square naming by yard lines.
+
+### Formation spacing — `spacing.width.v0`, `spacing.depth.v0`, `spacing.nearest.v0`
+- **Definition:** geometry of one group (one team, optionally narrowed by position or isolation) at this moment: width = spread across the field (y), depth = spread along it (x), each athlete's distance to the nearest teammate in the group, and the convex hull drawn around them.
+- **Formula:** `width = max y − min y`, `depth = max x − min x` over live athletes with a position on the playing surface (end zones included; athletes on the sideline or in the team area are not part of a formation); `nearest_i = min_j ‖p_i − p_j‖`; summary = median of `nearest_i`. Convex hull: monotone chain.
+- **Sensors:** position. **Requires:** at least 3 live athletes with a position. **Units:** m (shown in yards).
+- **Uncertainty shown with it:** the median and largest reported `hAcc` of the group; a distance between two athletes can be off by up to about `2 × max hAcc` (both ends wrong in opposite directions). Devices that report no accuracy are counted.
+- **Limitations:** a snapshot of the latest positions, which may be up to one transmission interval old; no formation is recognised and nothing is judged; phone-grade positions (metres) make short distances unreliable.
+- **Tests:** fewer than 3 → none; width, depth, hull, nearest teammate and accuracy summary on known layouts; stale and no-fix athletes left out.
+
+### Display bands (speed, heart rate)
+Equal steps (4 mph; 30 bpm from 100) used only to colour and thicken the movement history so differences are visible. They are **not** physiological, training or heart-rate zones (those depend on the individual; `hr.zones.v0` above is separate and not implemented).
+
 ## Out of scope (permanently)
 Injury prediction, fatigue diagnosis, concussion detection, heat-illness detection, any clinical monitoring claim.

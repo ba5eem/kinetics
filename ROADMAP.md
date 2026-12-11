@@ -24,7 +24,7 @@ Statuses: Not started · Authorized · Researching · In progress · Testing · 
 | P03-M03 | Synthetic physiology | Approved and completed | Owner, 2026-12-11 |
 | P03-M04 | Simulation Lab | Approved and completed | Owner, 2026-12-11 |
 | P04-M01 | Live coaching experience | Approved and completed | Owner, 2026-12-11 |
-| P04-M02 | Field interactions | In progress | — |
+| P04-M02 | Field interactions | Awaiting owner approval | Pending |
 | P04-M03 | Visual and accessibility review | Not started | — |
 | P05-M01 | Foundational metrics | Not started | — |
 | P05-M02 | Individual athlete analysis | Not started | — |
@@ -232,7 +232,8 @@ Dependencies default to "previous milestone approved" unless listed otherwise.
 - STOP.
 
 ### P04-M02 — Field interactions
-- **Status:** In progress (authorized by the owner 2026-12-11: "Approved. Continue", after the P04-M01 report recommended P04-M02) · **Depends on:** P04-M01
+- **Status:** Awaiting owner approval (authorized by the owner 2026-12-11: "Approved. Continue", after the P04-M01 report recommended P04-M02; built and tested 2026-12-11) · **Depends on:** P04-M01
+- **Result:** pan and zoom (mouse, touch, keyboard), keyboard selection, position groups, isolation, 10 s–3 min movement history loaded from storage on open, Speed / Heart rate / Coverage / Spacing modes offered only when their measurements exist, accuracy summary (`apps/web/src/lib/field-view.ts`, `field-modes.ts`, `components/live/LiveField.tsx`); `trajectory?since&stepMs`; `docs/design/field-interactions.md`; `docs/metrics.md` coverage and spacing; DECISIONS.md D-029. Design additions needing approval: field-interactions.md §8.
 - **Requirements:** Pan and zoom; athlete selection; position-group filtering; athlete isolation; movement history; speed visualization; heart rate visualization; field coverage; accuracy indicators; formation spacing where supported. Enable visualization modes only when relevant measurements exist.
 - **Acceptance criteria** *(derived)*: Each interaction works with mouse, touch and keyboard; modes disabled (with explanation) when measurements are absent.
 - STOP.

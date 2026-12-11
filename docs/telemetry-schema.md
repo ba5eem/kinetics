@@ -147,6 +147,11 @@ Response: `202 {"accepted": n, "duplicates": m}`.
 
 Returns every stored sample per device, ordered by device time, then `seq`. `truncated: true` means the 200 000-row limit was reached. The result is then the complete time-ordered prefix of the session for every device, and the replay view says so. The replay view steps between stored samples without interpolating. It applies the same stale (3×) and offline (10×) thresholds to gaps in device time (D-019).
 
+Optional query parameters (P04-M02, used by the live view to load its recent history on open):
+- `since=<ISO 8601 time>`: only samples at or after this **device** time. 400 `invalid_since` if not a valid timestamp.
+- `stepMs=<50–60000>`: keep only the first sample of each device in every `stepMs` of device time (thinning; nothing is averaged or interpolated). 400 `invalid_step` otherwise.
+- The live view asks for the last 3 minutes with `stepMs=500`: about 3 MB for 28 athletes (measured in `docs/design/field-interactions.md` §5).
+
 Measured payload (2026-12-11, Docker stack): 262 772 bytes for 855 samples (about 307 bytes per sample, uncompressed JSON). Extrapolated, 22 athletes at 1 Hz produce about 24 MB per hour, which is too much for a long session on an iPad. A compact format or windowed loading is a P10 item once measured on real hardware.
 
 ## 6a. Export (`GET /v1/sessions/:id/export?format=csv|json`, P03-M04)

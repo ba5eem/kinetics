@@ -45,6 +45,9 @@ body {
   --r-sel: #ffffff; --r-plate-bg: #ffffff; --r-plate-fg: #0a0a0a; --r-attn: #fdba74; --r-acc: #facc15;
   /* production live view (P04-M01): second team's markers, direction pointer */
   --r-mk2-fill: #ffffff; --r-mk2-text: #0a0a0a; --r-mk2-ring: #0a0a0a; --r-dir: #ffffff;
+  /* field interactions (P04-M02): speed and heart-rate display bands (also told apart by line width), coverage, spacing */
+  --r-band-0: #cfd8d3; --r-band-1: #a6f0ff; --r-band-2: #fff27a; --r-band-3: #ffb54d; --r-band-4: #ff9ccf; --r-band-none: #b8c4bd;
+  --r-cover: #ffffff; --r-space: #ffffff;
   background: var(--page); color: var(--text);
 }
 .concept[data-theme="dark"] {

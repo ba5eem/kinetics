@@ -60,6 +60,14 @@ const GRAPHICS: [string, string][] = [
   ["r-mk2-fill", "r-turf"], // second team's marker (P04-M01)
   ["r-dir", "r-turf"], // direction pointer
   ["r-mk-fill", "r-mk2-fill"], // the two teams' markers differ in lightness, not hue
+  // P04-M02: speed / heart-rate bands on the movement history, coverage and spacing outlines
+  ["r-band-0", "r-turf"],
+  ["r-band-1", "r-turf"],
+  ["r-band-2", "r-turf"],
+  ["r-band-3", "r-turf"],
+  ["r-band-4", "r-turf"],
+  ["r-band-none", "r-turf"],
+  ["r-space", "r-turf"],
   ["sel", "surface"], // roster selection bar, focus outline
   ["attn", "surface"], // roster attention bar
 ];

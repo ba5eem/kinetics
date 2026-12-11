@@ -34,10 +34,27 @@ export function positionsOf(list: Pick<DeviceView, "playingPosition">[]): string
   return set.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
 }
 
-/** Group filter: a team, a playing position, and whether to show only athletes needing attention. "all" = no restriction. */
+/**
+ * Football position groups (P04-M02), as coaches group units in practice. Only
+ * groups with at least one athlete in the session are offered.
+ */
+export const POSITION_GROUPS: { id: string; label: string; positions: string[] }[] = [
+  { id: "group:backs", label: "Backs", positions: ["QB", "RB", "FB", "HB"] },
+  { id: "group:receivers", label: "Receivers", positions: ["WR", "TE"] },
+  { id: "group:ol", label: "Offensive line", positions: ["OL", "C", "G", "T"] },
+  { id: "group:dl", label: "Defensive line", positions: ["DL", "DE", "DT", "NT"] },
+  { id: "group:lb", label: "Linebackers", positions: ["LB", "ILB", "OLB", "MLB"] },
+  { id: "group:db", label: "Defensive backs", positions: ["CB", "S", "FS", "SS", "DB"] },
+  { id: "group:st", label: "Specialists", positions: ["K", "P", "LS"] },
+];
+
+/** Position groups that have at least one of the session's positions. */
+export const positionGroupsOf = (positions: string[]) => POSITION_GROUPS.filter((g) => g.positions.some((p) => positions.includes(p)));
+
+/** Group filter: a team, a playing position or position group, and whether to show only athletes needing attention. "all" = no restriction. */
 export interface GroupFilter {
   team: string; // "all" or a team name
-  position: string; // "all" or a playing position
+  position: string; // "all", a playing position, or a POSITION_GROUPS id
   attentionOnly: boolean;
 }
 export const NO_FILTER: GroupFilter = { team: "all", position: "all", attentionOnly: false };
@@ -46,14 +63,18 @@ export const isFiltering = (f: GroupFilter) => f.team !== "all" || f.position !=
 
 export function matchesFilter(d: DeviceView, f: GroupFilter): boolean {
   if (f.team !== "all" && d.team !== f.team) return false;
-  if (f.position !== "all" && d.playingPosition !== f.position) return false;
+  if (f.position !== "all") {
+    const g = POSITION_GROUPS.find((x) => x.id === f.position);
+    if (g ? d.playingPosition === null || !g.positions.includes(d.playingPosition) : d.playingPosition !== f.position) return false;
+  }
   if (f.attentionOnly && attentionOf(d) === null) return false;
   return true;
 }
 
 /** Words for the active filter, e.g. "Offense · WR · needs attention". */
 export function filterText(f: GroupFilter): string {
-  const parts = [f.team !== "all" ? f.team : null, f.position !== "all" ? f.position : null, f.attentionOnly ? "needs attention" : null];
+  const pos = f.position === "all" ? null : (POSITION_GROUPS.find((g) => g.id === f.position)?.label ?? f.position);
+  const parts = [f.team !== "all" ? f.team : null, pos, f.attentionOnly ? "needs attention" : null];
   return parts.filter((p) => p !== null).join(" · ") || "everyone";
 }
 

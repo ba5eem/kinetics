@@ -283,3 +283,18 @@ Owner approvals are recorded only when given explicitly.
   - Client history became 3 minutes of device time (≤ 1,800 samples), and charts draw at most about one point per unit of width.
   - Alternative: lowering the stream to one sample per device per flush (as before). Rejected: trails at 10 Hz would show one point per second.
 - **Not done:** marks in the replay (P05), editing or deleting marks, loading the last minutes of history when the page opens.
+
+## D-029 — P04-M02 field interactions
+- **Date:** 2026-12-11 · **Status:** Proposed (awaiting owner approval of P04-M02, including the design additions in `docs/design/field-interactions.md` §8)
+- **Pan and zoom are a view over the same SVG field** (viewBox; `apps/web/src/lib/field-view.ts`), 1×–6×, same aspect ratio at every zoom, never outside the drawn field. Markers, labels and lines keep their screen size, so zooming separates athletes standing together.
+  - Mouse: drag when zoomed, Ctrl/⌘ + wheel. Touch: pinch, drag when zoomed; at 1× a drag still scrolls the page. Keyboard on the focused field: arrows, + / −, 0, `[` / `]` to select, C to centre. Buttons for all of it.
+  - Alternative: a map library (pan/zoom with tiles). Rejected: a new dependency for one SVG, and the field is not a map.
+  - Alternative: markers that grow with zoom. Rejected: zoom would not separate overlapping athletes.
+- **One field mode at a time:** Positions, Speed, Heart rate, Coverage, Spacing. A mode is offered only when its measurements exist in the session (a capable device and at least one reading; spacing needs 3 live positions). Otherwise it stays in place, struck through, and says why; a mode whose data disappears falls back to Positions.
+- **Speed and heart rate are drawn as display bands on the movement history** (equal steps: 4 mph, 30 bpm), each with its own colour and line width. They are explicitly not training or heart-rate zones, which need each athlete's maxima that Kinetics does not have.
+  - Alternative: zones from age-predicted maximum heart rate. Rejected: invented per-athlete physiology (CLAUDE.md: do not invent sports science).
+- **Coverage and spacing are geometry from received positions** (`docs/metrics.md` `field.coverage.v0`, `spacing.*.v0`), live-only, not stored. Spacing measures one team and always shows the distance error the reported accuracies allow (up to 2 × worst `hAcc`). No formation recognition and no judgement.
+- **Isolation** hides everyone but chosen athletes on the field (detail or comparison); "Others hidden" does the same for a group filter. The roster always lists everyone.
+- **The live view loads its recent history from storage on open**: `GET /v1/sessions/:id/trajectory?since=…&stepMs=500` (new parameters), merged in front of the live history. Measured: about 3 MB for 28 athletes over 3 minutes (13.8 MB unthinned at 10 Hz).
+  - Alternative: stream history over the WebSocket snapshot. Rejected: it would delay every reconnect, which needs only current state.
+  - Not done: response compression (adds a dependency; measure on a school network first).

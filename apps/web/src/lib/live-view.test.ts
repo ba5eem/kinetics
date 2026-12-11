@@ -13,6 +13,7 @@ import {
   isFiltering,
   lastDrill,
   matchesFilter,
+  positionGroupsOf,
   positionsOf,
   teamStyle,
   teamsOf,
@@ -141,4 +142,16 @@ it("formats elapsed time", () => {
   expect(fmtElapsed(61_900)).toBe("1:01");
   expect(fmtElapsed(3_725_000)).toBe("1:02:05");
   expect(fmtElapsed(-5)).toBe("0:00");
+});
+
+describe("position groups (P04-M02)", () => {
+  it("offers only groups present and filters by group", () => {
+    const list = [dev("1", { playingPosition: "CB" }), dev("2", { playingPosition: "S" }), dev("3", { playingPosition: "WR" }), dev("4")];
+    const groups = positionGroupsOf(positionsOf(list));
+    expect(groups.map((g) => g.label)).toEqual(["Receivers", "Defensive backs"]);
+    const db = { ...NO_FILTER, position: "group:db" };
+    expect(list.filter((d) => matchesFilter(d, db)).map((d) => d.deviceId)).toEqual(["1", "2"]);
+    expect(filterText(db)).toBe("Defensive backs");
+    expect(list.filter((d) => matchesFilter(d, { ...NO_FILTER, position: "WR" })).map((d) => d.deviceId)).toEqual(["3"]);
+  });
 });

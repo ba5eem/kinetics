@@ -11,6 +11,7 @@ import {
   fmtElapsed,
   isFiltering,
   matchesFilter,
+  positionGroupsOf,
   positionsOf,
   teamsOf,
   toggleCompare,
@@ -21,7 +22,8 @@ import { EndSessionButton } from "../EndSessionButton";
 import { HrDisclaimer, showsSimulatedHr } from "../HrProvenance";
 import { SyntheticChip } from "../SyntheticChip";
 import { ATTENTION, Segmented, THEMES, attentionText, historyEnd, useTheme } from "../concepts/shared";
-import { LiveField, type Accuracy, type Labels, type Trails } from "./LiveField";
+import { availability, type FieldMode, type HistoryWindow } from "@/lib/field-modes";
+import { LiveField, type Accuracy, type Labels, type Others } from "./LiveField";
 import { Compare, Detail, Roster } from "./Panels";
 import { DrillChip, SessionLog } from "./SessionLog";
 
@@ -37,7 +39,10 @@ export function LiveView({ sessionId }: { sessionId: string }) {
   const [theme, setTheme] = useTheme();
   const { session, list, now, history, events, endedAt, socket } = live;
   const [sel, setSel] = useState<string | null>(null);
-  const [trails, setTrails] = useState<Trails>("off");
+  const [historyWindow, setHistoryWindow] = useState<HistoryWindow>("off");
+  const [mode, setModeRaw] = useState<FieldMode>("positions");
+  const [others, setOthers] = useState<Others>("dim");
+  const [isolated, setIsolated] = useState<string[] | null>(null);
   const [labels, setLabels] = useState<Labels>("number");
   const [accuracy, setAccuracy] = useState<Accuracy>("selected");
   const [filter, setFilter] = useState<GroupFilter>(NO_FILTER);
@@ -47,6 +52,18 @@ export function LiveView({ sessionId }: { sessionId: string }) {
   const end = historyEnd(history);
   const teams = useMemo(() => teamsOf(list), [list]);
   const positions = useMemo(() => positionsOf(list), [list]);
+  const groups = useMemo(() => positionGroupsOf(positions), [positions]);
+  const avail = useMemo(() => availability(list, history), [list, history]);
+  const unavailable: Record<FieldMode, string | null> = { positions: null, speed: avail.speed, hr: avail.hr, coverage: avail.coverage, spacing: avail.spacing };
+  // A mode whose measurements disappear (or never existed) falls back to positions.
+  const activeMode: FieldMode = unavailable[mode] ? "positions" : mode;
+  const setMode = (m: FieldMode) => {
+    setModeRaw(m);
+    // Speed and heart rate are drawn along the movement history: show some if none is shown.
+    if ((m === "speed" || m === "hr") && historyWindow === "off") setHistoryWindow("10s");
+  };
+  const isolatedOn = isolated?.filter((id) => list.some((d) => d.deviceId === id)) ?? null;
+  const isolate = (ids: string[] | null) => setIsolated(ids && ids.length ? ids : null);
   const shown = list.filter((d) => matchesFilter(d, filter));
   const attention = list.filter((d) => attentionOf(d) !== null);
   const selected = list.find((d) => d.deviceId === sel) ?? null;
@@ -120,6 +137,14 @@ export function LiveView({ sessionId }: { sessionId: string }) {
               )}
             </section>
 
+            {isolatedOn && (
+              <p className="card px-3 py-1.5 flex flex-wrap items-center gap-2 text-sm" data-testid="isolation-note" role="status">
+                <b>Isolated:</b> {isolatedOn.map((id) => `#${markerOf(id)}`).join(", ")} · everyone else is hidden on the field (the roster still lists them).
+                <button type="button" className="min-h-11 rounded-full px-4 font-semibold" style={{ border: "var(--border-w) solid var(--border)", color: "var(--text)" }} onClick={() => setIsolated(null)}>
+                  Show everyone
+                </button>
+              </p>
+            )}
             <LiveField
               list={list}
               history={history}
@@ -127,19 +152,66 @@ export function LiveView({ sessionId }: { sessionId: string }) {
               now={now}
               sel={sel}
               onSelect={toggle}
-              trails={trails}
               labels={labels}
-              accuracy={accuracy}
+              accuracy={avail.accuracy ? "selected" : accuracy}
               inFilter={(d) => matchesFilter(d, filter)}
+              others={others}
+              isolated={isolatedOn}
+              mode={activeMode}
+              historyWindow={historyWindow}
+              avail={avail}
+              simulatedHr={showsSimulatedHr(session?.synthetic, list)}
               teams={teams}
               calibration={session?.field ?? null}
             />
 
-            <div className="flex flex-wrap items-center gap-2" aria-label="Field view" role="group">
-              <Segmented label="Trails" options={[{ id: "off", label: "No trails" }, { id: "on", label: "Trails 10 s" }]} value={trails} onChange={setTrails} />
-              <Segmented label="Marker labels" options={[{ id: "number", label: "Numbers" }, { id: "speed", label: "+ Speed" }]} value={labels} onChange={setLabels} />
-              <Segmented label="Accuracy rings" options={[{ id: "selected", label: "Accuracy: selected" }, { id: "all", label: "Accuracy: all" }]} value={accuracy} onChange={setAccuracy} />
+            <div className="flex flex-wrap items-center gap-2" aria-label="Field mode" role="group" data-testid="field-modes">
+              <span className="text-sm font-semibold">Mode</span>
+              <Segmented
+                label="Field mode"
+                options={[
+                  { id: "positions", label: "Positions" },
+                  { id: "speed", label: "Speed", unavailable: avail.speed },
+                  { id: "hr", label: "Heart rate", unavailable: avail.hr },
+                  { id: "coverage", label: "Coverage", unavailable: avail.coverage },
+                  { id: "spacing", label: "Spacing", unavailable: avail.spacing },
+                ]}
+                value={activeMode}
+                onChange={setMode}
+              />
             </div>
+            <div className="flex flex-wrap items-center gap-2" aria-label="Field view" role="group">
+              <Segmented
+                label="Movement history"
+                options={[
+                  { id: "off", label: "No history" },
+                  { id: "10s", label: "10 s" },
+                  { id: "1m", label: "1 min" },
+                  { id: "3m", label: "3 min" },
+                ]}
+                value={historyWindow}
+                onChange={setHistoryWindow}
+              />
+              {activeMode === "positions" && (
+                <Segmented label="Marker labels" options={[{ id: "number", label: "Numbers" }, { id: "speed", label: "+ Speed", unavailable: avail.speed }]} value={avail.speed ? "number" : labels} onChange={setLabels} />
+              )}
+              <Segmented
+                label="Accuracy rings"
+                options={[
+                  { id: "selected", label: "Accuracy: selected" },
+                  { id: "all", label: "Accuracy: all", unavailable: avail.accuracy },
+                ]}
+                value={avail.accuracy ? "selected" : accuracy}
+                onChange={setAccuracy}
+              />
+            </div>
+            <UnavailableNote items={[
+              ["Speed", avail.speed],
+              ["Heart rate", avail.hr],
+              ["Coverage", avail.coverage],
+              ["Spacing", avail.spacing],
+              ["Accuracy rings", avail.accuracy],
+            ]} />
             <div className="flex flex-wrap items-center gap-2" aria-label="Group filter" role="group" data-testid="group-filter">
               <span className="text-sm font-semibold">Show</span>
               {teams.length > 0 && (
@@ -154,15 +226,25 @@ export function LiveView({ sessionId }: { sessionId: string }) {
                 <label className="inline-flex items-center gap-2 text-sm">
                   Position
                   <select
-                    className="min-h-9 rounded-full px-3 font-semibold"
+                    className="min-h-11 rounded-full px-3 font-semibold"
                     style={{ background: "var(--subtle)", border: "var(--border-w) solid var(--border)", color: "var(--text)" }}
                     value={filter.position}
                     onChange={(e) => setFilter((f) => ({ ...f, position: e.target.value }))}
+                    data-testid="position-filter"
                   >
                     <option value="all">All positions</option>
-                    {positions.map((p) => (
-                      <option key={p} value={p}>{p}</option>
-                    ))}
+                    {groups.length > 0 && (
+                      <optgroup label="Position groups">
+                        {groups.map((g) => (
+                          <option key={g.id} value={g.id}>{g.label} ({g.positions.filter((x) => positions.includes(x)).join(", ")})</option>
+                        ))}
+                      </optgroup>
+                    )}
+                    <optgroup label="Positions">
+                      {positions.map((p) => (
+                        <option key={p} value={p}>{p}</option>
+                      ))}
+                    </optgroup>
                   </select>
                 </label>
               )}
@@ -171,6 +253,15 @@ export function LiveView({ sessionId }: { sessionId: string }) {
                 options={[{ id: "everyone", label: "Everyone" }, { id: "attention", label: "Needs attention" }]}
                 value={filter.attentionOnly ? "attention" : "everyone"}
                 onChange={(v) => setFilter((f) => ({ ...f, attentionOnly: v === "attention" }))}
+              />
+              <Segmented
+                label="Athletes outside the filter"
+                options={[
+                  { id: "dim", label: "Others dimmed", unavailable: isFiltering(filter) ? null : "Choose a team, position or attention filter first." },
+                  { id: "hide", label: "Others hidden", unavailable: isFiltering(filter) ? null : "Choose a team, position or attention filter first." },
+                ]}
+                value={others}
+                onChange={setOthers}
               />
             </div>
 
@@ -185,10 +276,12 @@ export function LiveView({ sessionId }: { sessionId: string }) {
               compareFull={compare.length >= MAX_COMPARE}
               onCompare={() => selected && setCompare((c) => toggleCompare(c, selected.deviceId))}
               onMark={() => setMarkRequest((n) => n + 1)}
+              isolated={selected !== null && isolatedOn?.length === 1 && isolatedOn[0] === selected.deviceId}
+              onIsolate={() => selected && isolate(isolatedOn?.length === 1 && isolatedOn[0] === selected.deviceId ? null : [selected.deviceId])}
               canMark={!endedAt}
               onClose={() => setSel(null)}
             />
-            <Compare ids={compare} list={list} history={history} end={end} now={now} teams={teams} onRemove={(id) => setCompare((c) => c.filter((x) => x !== id))} onClear={() => setCompare([])} />
+            <Compare ids={compare} list={list} history={history} end={end} now={now} teams={teams} onRemove={(id) => setCompare((c) => c.filter((x) => x !== id))} onClear={() => setCompare([])} onIsolate={() => isolate(compare)} />
             <SessionLog
               sessionId={sessionId}
               events={events}
@@ -222,5 +315,16 @@ export function LiveView({ sessionId }: { sessionId: string }) {
         <Link href={`/concepts/${sessionId}/live?theme=${theme}`} className="min-h-9 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }}>Design previews</Link>
       </nav>
     </div>
+  );
+}
+
+/** Says in words which modes and views cannot be used now, and why (P04-M02: disabled with an explanation). */
+function UnavailableNote({ items }: { items: [string, string | null][] }) {
+  const off = items.filter(([, why]) => why !== null);
+  if (off.length === 0) return null;
+  return (
+    <p className="text-xs muted" data-testid="mode-unavailable">
+      Not available now: {off.map(([name, why]) => `${name}: ${why!.replace(/\.$/, "")}`).join(" · ")}.
+    </p>
   );
 }

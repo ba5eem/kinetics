@@ -139,6 +139,21 @@ describe("ingestion → persistence → retrieval", () => {
     expect(t.devices[0]!.samples.map((s) => s.seq)).toEqual([1, 2, 5, 9]);
   });
 
+  it("returns only samples since a device time when asked (P04-M02 live history)", async () => {
+    const id = await newSession();
+    await ingest(id, [sample(1), sample(5), sample(9), sample(3)]);
+    const since = new Date(Date.UTC(2026, 0, 11, 15, 0, 3)).toISOString();
+    const t = (await app.inject({ method: "GET", url: `/v1/sessions/${id}/trajectory?since=${encodeURIComponent(since)}` })).json() as TrajectoryResponse;
+    expect(t.devices[0]!.samples.map((s) => s.seq)).toEqual([3, 5, 9]);
+    // Thinned: one sample per device per 4 s of device time (seq = seconds here), the first of each step.
+    const thin = (await app.inject({ method: "GET", url: `/v1/sessions/${id}/trajectory?stepMs=4000` })).json() as TrajectoryResponse;
+    expect(thin.devices[0]!.samples.map((s) => s.seq)).toEqual([1, 5, 9]);
+    expect((await app.inject({ method: "GET", url: `/v1/sessions/${id}/trajectory?stepMs=0` })).statusCode).toBe(400);
+    const bad = await app.inject({ method: "GET", url: `/v1/sessions/${id}/trajectory?since=yesterday` });
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json().error).toBe("invalid_since");
+  });
+
   it("rejects telemetry for unknown sessions, unregistered devices and mixed synthetic/real data", async () => {
     const id = await newSession();
     expect((await ingest("ses_nope", [sample(0)])).statusCode).toBe(404);

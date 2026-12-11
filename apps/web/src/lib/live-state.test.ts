@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { LiveDeviceState, StoredSample } from "@kinetics/telemetry";
-import { HISTORY_LIMIT, attentionOf, initialLiveState, insertEvent, liveReducer, type LiveState } from "./live-state";
+import { HISTORY_LIMIT, HISTORY_WINDOW_MS, attentionOf, initialLiveState, insertEvent, liveReducer, mergeBackfill, type LiveState } from "./live-state";
 
 const sample = (seq: number, sec: number, over: Partial<StoredSample> = {}): StoredSample => ({
   seq,
@@ -122,5 +122,23 @@ describe("batched transmissions (P04-M01)", () => {
     st = liveReducer(st, { type: "updates", sessionId: "s", updates: [{ deviceId: "1", sample: batch[2]!, recent: [sample(0, 0), ...batch], counters: { accepted: 4, duplicates: 0, late: 0 }, lastReceivedAt: batch[2]!.receivedAt }] });
     expect(st.history["1"]!.map((h) => h.t)).toEqual([0, 1, 2, 3].map((k) => Date.parse(sample(k, k).t)));
     expect(st.devices["1"]!.latest!.seq).toBe(3);
+  });
+});
+
+describe("history loaded from storage (P04-M02)", () => {
+  it("adds stored samples older than the live history, in order and without repeats", () => {
+    let st = snap([device("1", sample(10, 10))]);
+    st = update(st, "1", sample(11, 11));
+    const stored = [sample(5, 5), sample(3, 3), sample(10, 10), sample(11, 11), sample(4, 4), sample(4, 4)];
+    st = liveReducer(st, { type: "backfill", devices: [{ deviceId: "1", samples: stored }, { deviceId: "unknown", samples: stored }] });
+    expect(st.history["1"]!.map((h) => (h.t - Date.parse(sample(0, 0).t)) / 1000)).toEqual([3, 4, 5, 10, 11]);
+    expect(st.history["unknown"]).toBeUndefined();
+  });
+
+  it("keeps only the history window", () => {
+    const base = Date.parse(sample(0, 0).t);
+    const h = mergeBackfill([{ t: base + 200_000, speed: 1, hr: null, x: 1, y: 1 }], [sample(0, 0), sample(1, 100)]);
+    expect(HISTORY_WINDOW_MS).toBe(180_000);
+    expect(h.map((p) => p.t - base)).toEqual([100_000, 200_000]);
   });
 });

@@ -49,6 +49,9 @@ export function Detail(p: {
   onCompare: () => void;
   onMark: () => void;
   canMark: boolean;
+  /** Athlete isolation (P04-M02): only this athlete drawn on the field. */
+  isolated: boolean;
+  onIsolate: () => void;
   onClose: () => void;
 }) {
   const { d } = p;
@@ -99,6 +102,9 @@ export function Detail(p: {
         >
           {p.compared ? "✓ Comparing" : "Compare"}
         </button>
+        <button type="button" className={btn} style={p.isolated ? { background: "var(--text)", color: "var(--page)" } : outline} aria-pressed={p.isolated} onClick={p.onIsolate}>
+          {p.isolated ? "✓ Isolated" : "Isolate"}
+        </button>
         <button type="button" className={btn} style={outline} onClick={p.onMark} disabled={!p.canMark}>
           Mark #{d.marker}
         </button>
@@ -129,6 +135,7 @@ export function Compare(p: {
   teams: string[];
   onRemove: (id: string) => void;
   onClear: () => void;
+  onIsolate: () => void;
 }) {
   const rows = p.ids.map((id) => p.list.find((d) => d.deviceId === id)).filter((d): d is DeviceView => d !== undefined);
   if (rows.length === 0) return null;
@@ -138,7 +145,8 @@ export function Compare(p: {
         <h2 className="text-sm font-semibold">Comparison · {rows.length} of {MAX_COMPARE}</h2>
         <span className="text-xs muted">Same scales for everyone: speed 0–18 mph and heart rate {HR_MIN}–{HR_MAX} bpm over the last 3 min. Measured values only; not a ranking.</span>
         <span className="flex-1" />
-        <button type="button" className="min-h-9 rounded-full px-3 text-sm font-semibold" style={outline} onClick={p.onClear}>Clear comparison</button>
+        <button type="button" className="min-h-11 rounded-full px-3 text-sm font-semibold" style={outline} onClick={p.onIsolate}>Isolate on field</button>
+        <button type="button" className="min-h-11 rounded-full px-3 text-sm font-semibold" style={outline} onClick={p.onClear}>Clear comparison</button>
       </div>
       <table className="w-full text-sm table-fixed">
         <caption className="sr-only">Compared athletes, one per row: status, speed now in mph, heart rate now, speed and heart rate over the last 3 minutes on shared scales.</caption>

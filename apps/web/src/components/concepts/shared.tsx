@@ -2,7 +2,7 @@
 
 import { END_ZONE_M, FIELD_LENGTH_M, FIELD_WIDTH_M, YARD_M, mpsToMph } from "@kinetics/field";
 import Link from "next/link";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode, type Ref } from "react";
 import { SyntheticChip } from "../SyntheticChip";
 import { DASH, fmtTime } from "@/lib/format";
 import { attentionOf, type Attention, type Counts, type DeviceView, type HistoryPoint } from "@/lib/live-state";
@@ -48,23 +48,29 @@ export function useTheme(): [Theme, (t: Theme) => void] {
 
 export function Segmented<T extends string>(p: {
   label: string;
-  options: { id: T; label: string }[];
+  /** `unavailable`: why the option cannot be chosen now (P04-M02). It stays focusable, and its accessible name says why. */
+  options: { id: T; label: string; unavailable?: string | null }[];
   value: T;
   onChange: (v: T) => void;
 }) {
   return (
-    <div role="radiogroup" aria-label={p.label} className="inline-flex rounded-full p-1 gap-1" style={{ background: "var(--subtle)", border: "var(--border-w) solid var(--border)" }}>
+    <div role="radiogroup" aria-label={p.label} className="inline-flex flex-wrap rounded-full p-1 gap-1" style={{ background: "var(--subtle)", border: "var(--border-w) solid var(--border)" }}>
       {p.options.map((o) => {
         const on = o.id === p.value;
+        const off = !!o.unavailable;
         return (
           <button
             key={o.id}
             type="button"
             role="radio"
             aria-checked={on}
-            onClick={() => p.onChange(o.id)}
+            aria-disabled={off || undefined}
+            aria-label={off ? `${o.label} (not available: ${o.unavailable})` : undefined}
+            title={o.unavailable ?? undefined}
+            data-unavailable={off ? "true" : undefined}
+            onClick={() => !off && p.onChange(o.id)}
             className="min-h-9 px-3 rounded-full text-sm font-semibold"
-            style={on ? { background: "var(--text)", color: "var(--page)" } : { color: "var(--text)" }}
+            style={on ? { background: "var(--text)", color: "var(--page)" } : off ? { color: "var(--text-2)", textDecoration: "line-through", cursor: "not-allowed" } : { color: "var(--text)" }}
           >
             {o.label}
           </button>
@@ -158,14 +164,24 @@ export function PreviewNav(p: { sessionId: string; concept: ConceptId; theme: Th
 export const PAD = 3;
 
 /** Field drawing in field-frame metres. "quiet" recedes behind the athletes; "rich" is the full turf look. */
-export function ConceptField(p: { tone: "quiet" | "rich"; label: string; children?: ReactNode; className?: string; numbers?: boolean }) {
+export function ConceptField({ svgRef, ...p }: {
+  tone: "quiet" | "rich";
+  label: string;
+  children?: ReactNode;
+  className?: string;
+  numbers?: boolean;
+  /** Visible part of the field (P04-M02 pan and zoom); the whole field when absent. */
+  viewBox?: { x: number; y: number; w: number; h: number };
+  svgRef?: Ref<SVGSVGElement>;
+}) {
   const v = p.tone === "quiet" ? "q" : "r";
   const lines: number[] = [];
   for (let yd = 10; yd <= 110; yd += 5) lines.push(yd * YARD_M);
   const numbers = [10, 20, 30, 40, 50, 40, 30, 20, 10];
   return (
     <svg
-      viewBox={`${-PAD} ${-PAD} ${FIELD_LENGTH_M + 2 * PAD} ${FIELD_WIDTH_M + 2 * PAD}`}
+      ref={svgRef}
+      viewBox={p.viewBox ? `${p.viewBox.x} ${p.viewBox.y} ${p.viewBox.w} ${p.viewBox.h}` : `${-PAD} ${-PAD} ${FIELD_LENGTH_M + 2 * PAD} ${FIELD_WIDTH_M + 2 * PAD}`}
       role="img"
       aria-label={p.label}
       className={`block w-full h-auto ${p.className ?? ""}`}

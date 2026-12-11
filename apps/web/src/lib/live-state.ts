@@ -63,8 +63,42 @@ function appendHistory(h: HistoryPoint[] | undefined, s: StoredSample): HistoryP
   return from > 0 ? next.slice(from) : next;
 }
 
-export function liveReducer(state: LiveState, m: LiveMessage): LiveState {
+/**
+ * Client-side action (P04-M02): stored samples loaded from the API when the page
+ * opens, so movement history and traces cover the last few minutes at once
+ * instead of filling up from the moment the page opened.
+ */
+export interface BackfillAction {
+  type: "backfill";
+  devices: { deviceId: string; samples: StoredSample[] }[];
+}
+export type LiveAction = LiveMessage | BackfillAction;
+
+/**
+ * Merges stored samples into a device's history: only those older than the first
+ * point already received live (the live stream stays the source for what is
+ * newer), in device-time order, then trimmed to the history window.
+ */
+export function mergeBackfill(h: HistoryPoint[] | undefined, samples: StoredSample[]): HistoryPoint[] {
+  const first = h?.[0]?.t ?? Infinity;
+  const older = samples.map(point).filter((p) => p.t < first);
+  older.sort((a, b) => a.t - b.t);
+  const dedup = older.filter((p, i) => i === 0 || p.t !== older[i - 1]!.t);
+  const next = [...dedup, ...(h ?? [])];
+  if (next.length === 0) return next;
+  const newest = next[next.length - 1]!.t;
+  let from = Math.max(0, next.length - HISTORY_LIMIT);
+  while (from < next.length && next[from]!.t < newest - HISTORY_WINDOW_MS) from++;
+  return from > 0 ? next.slice(from) : next;
+}
+
+export function liveReducer(state: LiveState, m: LiveAction): LiveState {
   switch (m.type) {
+    case "backfill": {
+      const history = { ...state.history };
+      for (const d of m.devices) if (state.devices[d.deviceId] && d.samples.length) history[d.deviceId] = mergeBackfill(history[d.deviceId], d.samples);
+      return { ...state, history };
+    }
     case "snapshot": {
       // On (re)connect the snapshot replaces device state; no reliance on missed messages.
       const devices = Object.fromEntries(
