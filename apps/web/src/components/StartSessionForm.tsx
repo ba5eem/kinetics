@@ -28,8 +28,10 @@ export function StartSessionForm() {
         </button>
       </div>
       <p className="text-xs" style={{ color: "var(--text-2)" }}>
-        Sessions are <b>synthetic only</b> until security work (P07) is approved: they use a fictional demo field and
-        accept phantom devices. After starting, connect the phantom squad with the command shown on the session page.
+        Team sessions are <b>synthetic only</b> until security work (P07) is approved: they use a fictional demo field and
+        accept phantom devices. After starting, connect the phantom squad with the command shown on the session page. An
+        adult developer can test a real phone on themselves from <a className="underline" href="/publish">/publish</a>{" "}
+        (see docs/iphone-testing.md).
       </p>
       {state?.error && <p role="alert" className="text-sm" style={{ color: "var(--down)" }}>{state.error}</p>}
     </form>

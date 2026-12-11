@@ -51,7 +51,9 @@ const register = (id: string, deviceId: string, extra: Record<string, unknown> =
 async function newSession(synthetic = true) {
   const s = await app.inject({
     method: "POST", url: "/v1/sessions", headers: auth,
-    payload: { name: "Test", synthetic, field: SYNTHETIC_DEMO_FIELD },
+    payload: synthetic
+      ? { name: "Test", synthetic, field: SYNTHETIC_DEMO_FIELD }
+      : { name: "Test", synthetic, field: SYNTHETIC_DEMO_FIELD, purpose: "developer_test", adultDeveloperConsent: true },
   });
   expect(s.statusCode).toBe(201);
   const id = s.json().id as string;
@@ -248,6 +250,18 @@ describe("ingestion → persistence → retrieval", () => {
     expect(byDevice.get("dev-2")!.map((s) => s.seq)).toEqual([0, 1]);
     const full = (await app.inject({ method: "GET", url: `/v1/sessions/${id}/trajectory` })).json() as TrajectoryResponse;
     expect(full.truncated).toBe(false);
+  });
+
+  it("allows real sessions only as consented adult developer tests (no athlete data before P07)", async () => {
+    const create = (payload: Record<string, unknown>) =>
+      app.inject({ method: "POST", url: "/v1/sessions", headers: auth, payload: { name: "Real", field: SYNTHETIC_DEMO_FIELD, ...payload } });
+    expect((await create({ synthetic: false })).statusCode).toBe(400);
+    expect((await create({ synthetic: false, purpose: "developer_test" })).statusCode).toBe(400);
+    expect((await create({ synthetic: true, purpose: "developer_test", adultDeveloperConsent: true })).statusCode).toBe(400);
+    const ok = await create({ synthetic: false, purpose: "developer_test", adultDeveloperConsent: true });
+    expect(ok.statusCode).toBe(201);
+    expect(ok.json()).toMatchObject({ synthetic: false, purpose: "developer_test" });
+    expect((await create({ synthetic: true })).json().purpose).toBe("synthetic_demo");
   });
 
   it("reports health", async () => {

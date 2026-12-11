@@ -47,3 +47,6 @@ next-env.d.ts
 e2e/test-results/
 e2e/playwright-report/
 !.env.example
+
+# local HTTPS certificate authority exported for phone testing (docs/iphone-testing.md)
+kinetics-local-ca.crt

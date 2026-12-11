@@ -1,7 +1,7 @@
 import type { Pool } from "pg";
 import { randomBytes } from "node:crypto";
 import type {
-  CreateSessionInput,
+  CreateSession,
   DeviceCapabilities,
   DeviceCounters,
   RegisterDevice,
@@ -19,6 +19,7 @@ interface SessionRow {
   name: string;
   sport: string;
   synthetic: boolean;
+  purpose: "synthetic_demo" | "developer_test";
   field_origin_lat: number;
   field_origin_lon: number;
   field_bearing_deg: number;
@@ -31,16 +32,17 @@ const toSession = (r: SessionRow): SessionSummary => ({
   name: r.name,
   sport: r.sport,
   synthetic: r.synthetic,
+  purpose: r.purpose,
   startedAt: r.started_at.toISOString(),
   endedAt: r.ended_at ? r.ended_at.toISOString() : null,
   field: { originLat: r.field_origin_lat, originLon: r.field_origin_lon, bearingDeg: r.field_bearing_deg },
 });
 
-export async function createSession(pool: Pool, input: Required<CreateSessionInput>): Promise<SessionSummary> {
+export async function createSession(pool: Pool, input: CreateSession): Promise<SessionSummary> {
   const { rows } = await pool.query<SessionRow>(
-    `INSERT INTO session (id, name, synthetic, field_origin_lat, field_origin_lon, field_bearing_deg)
-     VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
-    [newSessionId(), input.name, input.synthetic, input.field.originLat, input.field.originLon, input.field.bearingDeg],
+    `INSERT INTO session (id, name, synthetic, purpose, field_origin_lat, field_origin_lon, field_bearing_deg)
+     VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+    [newSessionId(), input.name, input.synthetic, input.purpose, input.field.originLat, input.field.originLon, input.field.bearingDeg],
   );
   return toSession(rows[0]!);
 }

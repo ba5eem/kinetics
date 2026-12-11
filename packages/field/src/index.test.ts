@@ -46,12 +46,14 @@ describe("geoToField / fieldToGeo", () => {
     }
   });
 
-  it("preserve distances: field diagonal matches haversine within 0.1%", () => {
+  // Haversine uses a sphere; the transform uses the WGS84 ellipsoid (exact check: geodesic.test.ts).
+  // Sphere and ellipsoid distances differ by up to ~0.5 %, so this is only a coarse sanity check.
+  it("preserve distances: field diagonal matches spherical haversine within 0.6%", () => {
     for (const cal of cals) {
       const a = fieldToGeo({ x: 0, y: 0 }, cal);
       const b = fieldToGeo({ x: FIELD_LENGTH_M, y: FIELD_WIDTH_M }, cal);
       const diag = Math.hypot(FIELD_LENGTH_M, FIELD_WIDTH_M);
-      expect(Math.abs(haversineM(a, b) - diag) / diag).toBeLessThan(0.001);
+      expect(Math.abs(haversineM(a, b) - diag) / diag).toBeLessThan(0.006);
     }
   });
 

@@ -154,7 +154,7 @@ Finalized in P01-M02 as `kinetics.telemetry/1`. See [telemetry-schema.md](teleme
 
 ### 6.6 Coordinate frames
 - Internal units SI. Field frame: origin at the back-left corner of the field including end zones; `x` along the length (0–109.73 m = 120 yd), `y` across (0–48.77 m = 53⅓ yd).
-- Geographic → field: local tangent-plane projection around the field centre (equirectangular approximation; error is negligible at field scale — **assumption** to be confirmed by tests against surveyed points in P01-M04/P07-M03), then rotation + translation from field calibration (two surveyed corners minimum).
+- Geographic → field: local tangent-plane projection using the WGS84 meridian and prime-vertical radii of curvature at the field's mid-latitude, then rotation by the field bearing (origin + bearing calibration). **Tested (P01-M04, D-020)** against GeographicLib WGS84 geodesics: corners and centre within 5 cm from the equator to 61°. The earlier spherical version was off by up to 0.62 m. Calibration from surveyed corners (P07-M03) is still to come; today the origin is one phone fix and the bearing is entered by hand.
 - Display converts to yards for American football.
 
 ### 6.7 Real-time streaming

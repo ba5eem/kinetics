@@ -166,6 +166,7 @@ export function LiveSession({ sessionId }: { sessionId: string }) {
         <Link href="/" className="font-bold text-[17px] no-underline" style={{ color: "var(--text)" }}>Kinetics</Link>
         <h1 className="text-lg font-semibold">{session?.name ?? "Loading session…"}</h1>
         {session?.synthetic && <SyntheticChip label="SYNTHETIC DATA" />}
+        {session && !session.synthetic && <SyntheticChip label="DEVELOPER TEST · REAL LOCATION" />}
         <span className="flex-1" />
         <span className="num text-sm" style={{ color: "var(--text-2)" }} data-testid="status-counts">
           <span style={{ color: STATE_TEXT.live.color }}>● {counts.live} live</span>

@@ -12,6 +12,16 @@ Every telemetry batch names its schema: `"schema": "kinetics.telemetry/1"`. The 
 
 Telemetry is accepted only from a device registered to an open session (D-016).
 
+`POST /v1/sessions` (token required) creates a session. Besides `name`, `sport` and `field` (`originLat`, `originLon`, `bearingDeg`), it takes:
+
+| Field | Type | Notes |
+|---|---|---|
+| `synthetic` | boolean, default `true` | Synthetic sessions accept only synthetic devices and samples. |
+| `purpose` | `synthetic_demo` (default) or `developer_test` | Since P01-M04 (D-020). `synthetic_demo` must be synthetic; `developer_test` must not be. |
+| `adultDeveloperConsent` | `true` | Required for `developer_test`: an adult developer testing on themselves. Any real session without it is rejected (400). Real athlete data remains out of scope until P07. |
+
+Session responses include `purpose`.
+
 `POST /v1/sessions/:id/devices`
 
 | Field | Type | Notes |

@@ -1,0 +1,69 @@
+import { describe, expect, it } from "vitest";
+import { telemetryBatchSchema } from "@kinetics/telemetry";
+import { batch, classifySendFailure, Outbox, positionToSample, randomId, type PositionLike } from "./publisher";
+
+const fix = (coords: Partial<PositionLike["coords"]> = {}, timestamp = Date.UTC(2026, 0, 1, 15, 0, 0, 250)): PositionLike => ({
+  timestamp,
+  coords: { latitude: 21.3, longitude: -157.85, accuracy: 4.8, speed: 3.1, heading: 87, ...coords },
+});
+
+describe("positionToSample", () => {
+  it("maps a full fix and keeps the device timestamp (UTC)", () => {
+    const s = positionToSample(fix(), 7)!;
+    expect(s).toMatchObject({ seq: 7, t: "2026-01-01T15:00:00.250Z", lat: 21.3, lon: -157.85, hAcc: 4.8, speed: 3.1, heading: 87, synthetic: false });
+    expect(telemetryBatchSchema.safeParse(batch("ses_x", "dev_x", [s])).success).toBe(true);
+  });
+  it("sends unavailable speed and heading as null, never 0", () => {
+    const s = positionToSample(fix({ speed: null, heading: null }), 1)!;
+    expect(s.speed).toBeNull();
+    expect(s.heading).toBeNull();
+    const nan = positionToSample(fix({ speed: Number.NaN, heading: Number.NaN }), 2)!;
+    expect(nan.speed).toBeNull();
+    expect(nan.heading).toBeNull();
+    expect(positionToSample(fix({ speed: -1 }), 3)!.speed).toBeNull(); // iOS uses -1 for "invalid" in native APIs
+  });
+  it("drops heading when stationary (course undefined) but keeps a real zero speed", () => {
+    const s = positionToSample(fix({ speed: 0, heading: 0 }), 4)!;
+    expect(s.speed).toBe(0);
+    expect(s.heading).toBeNull();
+  });
+  it("rejects unusable fixes", () => {
+    expect(positionToSample(fix({ latitude: Number.NaN }), 0)).toBeNull();
+    expect(positionToSample(fix({ longitude: 200 }), 0)).toBeNull();
+    expect(positionToSample(fix({}, Number.NaN), 0)).toBeNull();
+  });
+  it("never reports heart rate or battery from a browser", () => {
+    const s = positionToSample(fix(), 0)!;
+    expect(s.hr).toBeNull();
+    expect(s.battery).toBeNull();
+  });
+});
+
+describe("classifySendFailure", () => {
+  it("retries transient failures, drops invalid batches, stops on auth or session problems", () => {
+    expect(classifySendFailure(null)).toBe("retry");
+    expect(classifySendFailure(503)).toBe("retry");
+    expect(classifySendFailure(400)).toBe("drop");
+    expect(classifySendFailure(422)).toBe("drop");
+    expect(classifySendFailure(401)).toBe("stop-unauthorized");
+    expect(classifySendFailure(409)).toBe("stop-session");
+  });
+});
+
+describe("Outbox", () => {
+  it("keeps order until acknowledged and caps its size, counting overflow", () => {
+    const o = new Outbox(3);
+    for (let i = 0; i < 5; i++) o.push(positionToSample(fix(), i)!);
+    expect(o.size).toBe(3);
+    expect(o.overflowed).toBe(2);
+    expect(o.peek(2).map((s) => s.seq)).toEqual([2, 3]);
+    o.ack(2);
+    expect(o.peek().map((s) => s.seq)).toEqual([4]);
+  });
+});
+
+it("randomId gives opaque, schema-valid ids", () => {
+  const id = randomId("iphone");
+  expect(id).toMatch(/^iphone-[0-9a-f]{12}$/);
+  expect(id).not.toBe(randomId("iphone"));
+});

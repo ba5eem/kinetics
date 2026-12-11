@@ -104,7 +104,7 @@ Owner approvals are recorded only when given explicitly.
 - **Not done:** the naming research in P11-M01 (collisions, trademarks, domains) has not been carried out. "Kinetics" is a common word and may collide with existing products; no trademark or domain search was performed.
 
 ## D-016 — P01-M01 walking-skeleton implementation choices
-- **Date:** 2026-12-11 · **Status:** Proposed (P01-M01)
+- **Date:** 2026-12-11 · **Status:** Accepted with P01-M01 (owner approved the milestone 2026-12-11)
 - **TypeScript at runtime via `tsx`:** server, simulator and shared packages run from TypeScript source; no separate compile step. Next.js compiles the workspace packages (`transpilePackages`). Alternative: emit JS with `tsc` per package, which adds build orchestration; revisit if start-up time or image size matters (P10).
 - **Sessions and devices are explicit:** a device must be registered to a session before its telemetry is accepted; telemetry for an ended session is rejected (HTTP 409), so tracking stops when the session ends. Synthetic and real data cannot mix in one session (HTTP 422).
 - **Dedupe and ordering:** primary key `(session_id, device_id, seq)` with `ON CONFLICT DO NOTHING`; replay orders by `device_time, seq`. Late samples are stored but never shown as the current live position.
@@ -121,7 +121,7 @@ Owner approvals are recorded only when given explicitly.
 - **Tradeoff:** the images run the production build, so there is no hot reload in Docker; contributors who want hot reload can still use `pnpm dev` on the host.
 
 ## D-018 — P01-M02 multi-athlete telemetry choices
-- **Date:** 2026-12-11 · **Status:** Proposed (P01-M02)
+- **Date:** 2026-12-11 · **Status:** Accepted with P01-M02 (owner approved the milestone 2026-12-11)
 - **Schema `kinetics.telemetry/1`** (documented in `docs/telemetry-schema.md`). Breaking change from `/0`: device registration now requires an opaque `athleteId` (unique per session, no personal data) and a 1–3 character field `marker`. Samples may carry local field coordinates `x`/`y` instead of `lat`/`lon` (never both), for phantoms and future local positioning systems. The server records `position_input` (`geographic` / `field` / null). Only one schema version is accepted. Alternative: accept `/0` and `/1` side by side. Rejected because nothing outside this repository sends `/0`.
 - **Late detection at ingestion:** a sample is `late` when its device time is older than the newest already stored for that device, or older than an earlier sample in the same batch. The check runs in a transaction holding a row lock on `session_device`, so concurrent batches from one device are counted exactly. Per-device `accepted / duplicates / late` counters are stored with the registration. Alternative: compute late counts at read time with window functions. Rejected as slower, and it would lose the "arrived after" fact if the newest sample were later deleted.
 - **Clock guard:** samples more than 5 minutes ahead of server time are rejected (422), because a future timestamp would pin "newest" and hide every later sample. 5 minutes is an assumption.
@@ -131,7 +131,7 @@ Owner approvals are recorded only when given explicitly.
 - **Display of imperfect data (walking skeleton, not the final design):** an accessible athlete table lists the same data as the field. A last-known position is drawn as a hollow dashed marker with "stale N s", "✕ offline" or "no fix", and table values of stale or offline devices are faded and labelled "values are last known". Missing values show "—" with a reason: "no sensor", "no reading", "not reported" or "! no fix".
 
 ## D-019 — P01-M03 session control and replay choices
-- **Date:** 2026-12-11 · **Status:** Proposed (P01-M03)
+- **Date:** 2026-12-11 · **Status:** Accepted with P01-M03 (owner approved the milestone 2026-12-11)
 - **Session start and stop in the web app** use Next.js Server Functions. These run on the web server with the development token (`DEV_INGEST_TOKEN`), which never reaches the browser. In Docker the web service receives the token and `INTERNAL_API_URL=http://server:4000`. In host development the web server reads only that key from the root `.env`.
   - Started sessions are always **synthetic** on the fictional demo field: no real athlete data before P07.
   - Server Functions are reachable by direct POST, so anyone who can reach the web app can start or end a session. That matches the current loopback-only exposure of the API. Coach authentication replaces it in P07.
@@ -151,3 +151,20 @@ Owner approvals are recorded only when given explicitly.
 ## Pending owner decisions (not yet decided)
 - Whether the approved Direction D design (D-013, D-014) satisfies the formal Phase 2 milestones (P02-M01–M03). The walking skeleton field is not the design.
 - Open-source license (P12-M04). Note: until chosen, the repository has no license.
+
+## D-020 — P01-M04 phone publisher, developer test sessions and local HTTPS
+- **Date:** 2026-12-11 · **Status:** Proposed (P01-M04)
+- **A web page, not an app, for the proof of concept.** `/publish` uses the browser Geolocation API (`watchPosition`, high accuracy, `maximumAge: 0`) in the foreground only. It sends through the production ingestion API (D-016) like a phantom does. The native iOS app remains P05.
+  - Unknown stays `null`: speed and heading are sent only when the browser gives finite, valid values (heading is `null` when speed is 0); heart rate and battery are always `null`. Accuracy is sent as `hAcc`.
+  - Sensor rate (whatever Safari delivers), transmission (a batch every 1 s) and display are separate. Unsent samples wait in an in-memory queue (up to 3600) and are resent after network errors; the server deduplicates by `seq`, which is kept per session in the browser's storage so a reload does not reuse sequence numbers.
+  - Screen Wake Lock is requested where available. When the page is hidden, Safari stops location updates; the page measures and reports the hidden period instead of pretending it tracked it.
+- **Session purpose.** Sessions now carry `purpose`: `synthetic_demo` or `developer_test` (migration 003, enforced by a database CHECK and by the API schema). A real (non-synthetic) session must be a `developer_test` with `adultDeveloperConsent: true`. This keeps the "no real student data before P07" rule visible in the data model. The coach UI labels such sessions **DEVELOPER TEST · REAL LOCATION**.
+- **Publish gateway.** The phone cannot reach the API directly (it is published on 127.0.0.1 only), so the web app forwards `/api/publish/*` to the API, but only for the publisher's five routes (create session, read one session, register device, send telemetry, end session), only with a matching bearer token (constant-time compare), and with a 1 MB body limit. Everything else answers 404 without contacting the API.
+  - Alternative: publish the API on the LAN. Rejected, because the read API has no login until P07.
+  - The token is typed in by the developer on the phone (optionally remembered on that phone). It is the same development-only shared token, replaced by per-device credentials in P07.
+- **Loopback guard for coach controls.** The Server Functions that start and end sessions now refuse unless the request's host is loopback (`localhost`, `127.0.0.1`, `::1`). Once the web app is reachable on the LAN through HTTPS, this stops other devices on the network from using the server-held token.
+- **WGS84 geo → field transform.** The spherical approximation was replaced by WGS84 radii of curvature at the mid-latitude. Tests compare against GeographicLib (`geographiclib-geodesic`, a dev dependency of `packages/field`): error < 5 cm at five latitudes (it was up to 0.62 m).
+- **Local HTTPS with Caddy** (`caddy:2.10-alpine`, Compose profile `https`). Browsers expose location only to secure pages. Caddy's internal CA issues a certificate for `KINETICS_HTTPS_HOST` (an IP or hostname); the developer installs the CA on their phone once (docs/iphone-testing.md). It is the only port published beyond 127.0.0.1, and only when the profile is enabled. Nothing is exposed publicly.
+  - Alternative: a tunnel (public HTTPS address). Documented, but it counts as public exposure and needs owner approval.
+  - Alternative: self-signed certificate without a CA. Rejected: iOS will not grant location to a page whose certificate it doesn't trust.
+

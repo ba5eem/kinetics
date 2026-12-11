@@ -2,16 +2,16 @@
 
 Free, open-source sports intelligence for schools, amateur teams and sporting organisations that cannot afford professional athlete monitoring. It is self-hosted, with no accounts, ads or tracking.
 
-> **Status: walking skeleton (P01-M03).** Start and end a session in the web app, stream a squad of 22 phantom (simulated) athletes through the real API onto a deliberately basic field, then replay the stored session with play, pause, scrubbing and speed controls. Injected faults (disconnects, delays, duplicates, position gaps, a malformed packet) show how imperfect telemetry is handled. Everything shown is **synthetic**. This is not ready for real athletes. See `ROADMAP.md` and `NEXT.md`.
+> **Status: walking skeleton (P01-M04).** Start and end a session in the web app, stream a squad of 22 phantom (simulated) athletes through the real API onto a deliberately basic field, then replay the stored session with play, pause, scrubbing and speed controls. Injected faults (disconnects, delays, duplicates, position gaps, a malformed packet) show how imperfect telemetry is handled. Team sessions are **synthetic**. An adult developer can also send their own phone's browser location from `/publish` as a labelled **developer test** ([`docs/iphone-testing.md`](docs/iphone-testing.md)). This is not ready for real athletes. See `ROADMAP.md` and `NEXT.md`.
 
 ## What works today
 
 ```
-phantom device ──HTTP POST /v1/telemetry──▶ Fastify server ──▶ PostgreSQL
-                                                │
-                       WebSocket /v1/sessions/:id/live
-                                                ▼
-                                   Next.js web app (start/end session, live field, replay)
+phantom device ───────── HTTP POST /v1/telemetry ─────────▶ Fastify server ──▶ PostgreSQL
+phone browser (/publish) ─HTTPS─▶ web /api/publish (allowlist) ─▶     │
+                                                                      │ WebSocket /v1/sessions/:id/live
+                                                                      ▼
+                                       Next.js web app (start/end session, live field, replay)
 ```
 
 ## Quick start (Docker)
@@ -35,6 +35,16 @@ Press **End session** when done (tracking stops for every device), then **Replay
 Without `--session`, the simulator creates a new session of its own and prints a "Watch live" link. Options: `--count 60` (stop after 60 samples per athlete), `--athletes 11`, `--faults none`, `--hz 2`. The wire format is described in [`docs/telemetry-schema.md`](docs/telemetry-schema.md).
 
 Stop everything with `docker compose down`. Add `-v` to also delete the database.
+
+### Testing with your own iPhone (adult developer only)
+
+Safari only shares location with HTTPS pages, so an optional Caddy service adds HTTPS on your local network:
+
+```bash
+KINETICS_HTTPS_HOST=192.168.1.20 docker compose --profile https up --build
+```
+
+Then open `https://192.168.1.20:8443/publish` on the phone (your computer's address). The one-time certificate setup, safety rules and the full test procedure are in [`docs/iphone-testing.md`](docs/iphone-testing.md). Only the session creator's own location, outdoors and non-contact; never athletes or students.
 
 If port 5432, 4000 or 3000 is already in use, set `POSTGRES_PORT`, `API_PORT` or `WEB_PORT`, for example `WEB_PORT=3001 docker compose up --build`. Ports are published on 127.0.0.1 only, because the read API has no login until the security phase (P07).
 
@@ -120,10 +130,11 @@ The test databases must be disposable: the integration tests drop and recreate t
 |---|---|
 | `apps/server` | Fastify API: ingestion, query API, WebSocket live hub, SQL migrations |
 | `apps/web` | Next.js coaching web app |
-| `packages/telemetry` | Telemetry schema v0 (zod) and API types |
+| `packages/telemetry` | Telemetry schema `kinetics.telemetry/1` (zod) and API types |
 | `packages/field` | Field geometry, geographic ↔ field transforms, unit conversion |
 | `packages/simulator` | Phantom devices that use the production ingestion API |
 | `e2e` | Playwright end-to-end tests |
+| `deploy/caddy` | Optional local HTTPS (Compose profile `https`) for phone testing |
 | `docs/` | Architecture, metrics and design guide (`docs/design/README.md`) |
 
 ## Principles

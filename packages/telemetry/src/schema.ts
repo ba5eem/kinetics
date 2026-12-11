@@ -102,14 +102,32 @@ export const fieldCalibrationSchema = z
   })
   .strict();
 
+/**
+ * Why a session exists. Until P07 security work is approved, the only real
+ * (non-synthetic) sessions allowed are an adult developer's own tests.
+ */
+export const SESSION_PURPOSES = ["synthetic_demo", "developer_test"] as const;
+
 export const createSessionSchema = z
   .object({
     name: z.string().trim().min(1).max(120),
     synthetic: z.boolean(),
     field: fieldCalibrationSchema,
+    purpose: z.enum(SESSION_PURPOSES).default("synthetic_demo"),
+    /** Required for a developer test: the tracked person is the adult developer, on themselves, non-contact. */
+    adultDeveloperConsent: z.literal(true).optional(),
   })
-  .strict();
+  .strict()
+  .refine((s) => s.synthetic === (s.purpose === "synthetic_demo"), {
+    message: "synthetic sessions have purpose synthetic_demo; real sessions must be developer_test (no athlete data before P07)",
+    path: ["purpose"],
+  })
+  .refine((s) => s.purpose !== "developer_test" || s.adultDeveloperConsent === true, {
+    message: "a developer test requires adultDeveloperConsent: true (adult developer testing on themselves only)",
+    path: ["adultDeveloperConsent"],
+  });
 export type CreateSessionInput = z.input<typeof createSessionSchema>;
+export type CreateSession = z.output<typeof createSessionSchema>;
 
 export const registerDeviceSchema = z
   .object({

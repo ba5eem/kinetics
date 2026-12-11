@@ -1,8 +1,10 @@
 "use server";
 
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { SYNTHETIC_DEMO_FIELD } from "@kinetics/field";
 import type { SessionSummary } from "@kinetics/telemetry";
+import { isLoopbackHost } from "@/lib/net-guard";
 import { serverApiConfig } from "@/lib/server-config";
 
 /**
@@ -16,6 +18,11 @@ export type ActionResult = { error: string } | null;
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
 async function callApi(method: "POST", path: string, body?: unknown): Promise<Response | { error: string }> {
+  // Coach actions are for the machine the stack runs on, never for the LAN/HTTPS publisher endpoint (D-020).
+  const h = await headers();
+  if (!isLoopbackHost(h.get("x-forwarded-host") ?? h.get("host"))) {
+    return { error: "Sessions can only be started or ended from the computer running Kinetics (http://localhost)." };
+  }
   const { baseUrl, token } = serverApiConfig();
   if (!token) {
     return { error: "The web server has no DEV_INGEST_TOKEN, so it cannot start or end sessions. Set it (see README) and restart." };

@@ -32,7 +32,7 @@ export function SessionList() {
           style={{ background: "var(--surface)", borderColor: "var(--border)" }}
         >
           <b>{s.name}</b>
-          {s.synthetic && <SyntheticChip />}
+          {s.synthetic ? <SyntheticChip /> : <SyntheticChip label="DEVELOPER TEST" />}
           <span className="num text-sm" style={{ color: s.endedAt ? "var(--text-2)" : "var(--up)" }}>
             {s.endedAt ? `Ended ${fmtTime(s.endedAt)}` : `● In progress since ${fmtTime(s.startedAt)}`}
           </span>

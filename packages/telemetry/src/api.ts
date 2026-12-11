@@ -28,6 +28,8 @@ export interface SessionSummary {
   name: string;
   sport: string;
   synthetic: boolean;
+  /** synthetic_demo, or developer_test (real data from an adult developer testing on themselves). */
+  purpose: "synthetic_demo" | "developer_test";
   startedAt: string;
   endedAt: string | null;
   field: { originLat: number; originLon: number; bearingDeg: number };

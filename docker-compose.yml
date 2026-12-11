@@ -2,6 +2,8 @@
 #
 #   docker compose up --build                 # postgres + API (:4000) + web (:3000)
 #   docker compose run --rm simulator         # a phantom athlete (synthetic data)
+#   KINETICS_HTTPS_HOST=192.168.1.20 docker compose --profile https up --build
+#                                             # + HTTPS on your LAN for phone testing (docs/iphone-testing.md)
 #
 # Optional: copy .env.example to .env to override DEV_INGEST_TOKEN or ports.
 # Ports are published on 127.0.0.1 only: the read API has no login until P07.
@@ -77,5 +79,23 @@ services:
       server:
         condition: service_healthy
 
+  # Optional HTTPS for testing the phone publisher (/publish) from an iPhone on the same Wi-Fi.
+  # Browsers only allow location on secure pages. This is the one service published beyond
+  # 127.0.0.1: set KINETICS_HTTPS_HOST to this computer's LAN IP or hostname. Development only.
+  https:
+    profiles: ["https"]
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    environment:
+      KINETICS_HTTPS_HOST: ${KINETICS_HTTPS_HOST:-localhost}
+    volumes:
+      - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    depends_on:
+      - web
+    ports:
+      - "${HTTPS_PORT:-8443}:443"
+
 volumes:
   pgdata:
+  caddy-data:

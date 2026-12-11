@@ -143,6 +143,7 @@ export function Replay({ sessionId }: { sessionId: string }) {
         <Link href="/" className="font-bold text-[17px] no-underline" style={{ color: "var(--text)" }}>Kinetics</Link>
         <h1 className="text-lg font-semibold">{session.name} · Replay</h1>
         {session.synthetic && <SyntheticChip label="SYNTHETIC DATA" />}
+        {!session.synthetic && <SyntheticChip label="DEVELOPER TEST · REAL LOCATION" />}
         <span className="flex-1" />
         <span className="text-sm num" style={{ color: "var(--text-2)" }} data-testid="replay-source">
           {data.sampleCount} stored samples · {session.endedAt ? `ended ${fmtTime(session.endedAt)}` : "session still in progress"}
