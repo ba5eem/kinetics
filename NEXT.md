@@ -59,6 +59,7 @@ Do not begin any new milestone. Wait for the owner to approve P01-M03 and author
     - playing to the end at 16× stops at the end;
     - the speed survives a reload;
     - no page errors.
+- **GitHub Actions** (commit 3c58faa): the CI `test` and `docker` jobs passed, and the wiki was published.
 - **Docker Compose:** the three images were built, again with the sandbox proxy CA injected through temporary Dockerfile copies. The committed Dockerfiles are unchanged.
   - Session start and end used the browser UI against the running stack.
   - Started a session in the browser, then `docker compose run --rm simulator --session <id> --count 40`: 880 taken, 855 accepted, 39 duplicates, 25 unsent (#22's disconnect).
@@ -75,7 +76,6 @@ Do not begin any new milestone. Wait for the owner to approve P01-M03 and author
 - **No trails or event markers:** replay has no trails, event marks, zoom or selection (P04, P06-M01).
 - **No measured iPad or Chromebook performance.**
 - **Restart after refresh:** after a refresh, playback opens paused at the saved position rather than continuing to play.
-- **CI:** the updated CI workflow has not yet run on GitHub for this commit. Check it after the push.
 
 ## Outstanding issues (carried over)
 - Coaching workflow needs are inferred, not validated with coaches.
