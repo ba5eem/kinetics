@@ -16,6 +16,8 @@ export interface MetricsWindow {
 
 export interface AthleteMetricsRow extends AthleteMetrics {
   deviceId: string;
+  /** The opaque athlete id the device is bound to (P05-M02: links to the athlete's history). */
+  athleteId: string;
   athleteLabel: string;
   marker: string;
   team: string | null;
@@ -76,6 +78,7 @@ export function sessionMetrics(o: {
       const hrMaxBpm = o.hrMax.get(d.deviceId) ?? null;
       return {
         deviceId: d.deviceId,
+        athleteId: d.athleteId,
         athleteLabel: d.athleteLabel,
         marker: d.marker,
         team: d.team,

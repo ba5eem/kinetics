@@ -170,6 +170,18 @@ Foundational metrics computed on request from stored samples; definitions in [`m
 
 Response: `sessionId`, `version` (definitions, `p05-m01`), `computedAt`, `window` and all `windows` (session, then drills), `params` (every parameter used), `truncated`, and `athletes[]` with device and athlete labels, `synthetic`, `hrMaxBpm`, `quality`, `metrics[]` (`id`, `version`, `value` in SI or `null`, `unit`, `reason`, `flags`), `sprints[]` and `hrZones`. A request reads at most 1.8 million samples; `truncated: true` says some were left out. 404 `session_not_found` for an unknown session.
 
+## 6c. Athlete analysis (`/v1/athletes…`, P05-M02)
+
+One athlete's history across sessions, by the opaque `athleteId` of `session_device`; definitions and comparison rules in [`athlete-analysis.md`](athlete-analysis.md). No token yet (P07 adds authentication and athlete-level access control).
+
+| Route | Returns | Errors |
+|---|---|---|
+| `GET /v1/athletes` | `athletes[]`: `athleteId`, latest `label` and `marker`, `positions`, `sessions`, `firstAt`, `lastAt`, `data` (`synthetic`, `measured`, `mixed`) | — |
+| `GET /v1/athletes/:id/history?hrMax=&vHsr=&vSprint=` | `athleteId`, `version` (`p05-m02`), `metricsVersion`, `computedAt`, `params`, `hrMaxBpm`, `entries[]` (one per session window: session, window, device, labels and position as recorded, `sensor` class, `durationS`, `quality`, `metrics[]`, `sprints[]`, `truncated`), `sessionsOmitted` | 400 `invalid_athlete_id`, `invalid_hr_max` (one value, 100–240), `invalid_vHsr`, `invalid_vSprint`, `sprint_below_hsr`; 404 `athlete_not_found` |
+| `GET /v1/athletes/:id/sessions/:sessionId/timeline` | `session`, `device`, `windows`, `events` (drills, and marks for this device or none), `sprints`, `timeline` (`speed[]`, `hr[]` as `{t, v}` with `v: null` at a gap, `bucketS`), `params`, `truncated` | 400 `invalid_id`; 404 `session_not_found`, `athlete_not_in_session` |
+
+At most the 50 most recent sessions are read for a history, within the same sample budget as the session metrics.
+
 ## 7. Known limitations
 - `recent` raises the live stream's volume to the received sample rate. Measured 2026-12-11 on this machine (Simulation Lab scrimmage, 28 vest-profile devices at 10 Hz, one viewer, 15 s): 271 samples/s, 98.7 KB/s of uncompressed JSON (373 bytes per sample including the update envelope). Not measured on a school network or an older iPad; compression or a compact format is a P10 item.
 - The stale (3×) and offline (10×) multipliers, the 5-minute clock tolerance and the 100 ms coalescing interval are assumptions. Tune them with real devices.

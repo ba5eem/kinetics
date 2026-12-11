@@ -14,6 +14,10 @@ export default function Home() {
         <Link href="/lab" className="underline font-semibold">Simulation Lab</Link>: virtual teams, scenarios, simulated
         devices and failures, speed control, export and reproducible runs (synthetic data only).
       </p>
+      <p className="text-sm">
+        <Link href="/athletes" className="underline font-semibold">Athletes</Link>: each athlete&apos;s own history across sessions, records, sprints
+        and comparisons.
+      </p>
       <section aria-labelledby="sessions" className="flex flex-col gap-3">
         <h2 id="sessions" className="text-lg font-semibold">Sessions</h2>
         <SessionList />

@@ -369,13 +369,13 @@ export function accelEfforts(sp: readonly SpeedPoint[], from: number, to: number
 
 // ---- Heart rate helpers ----
 
-interface HrPoint {
+export interface HrPoint {
   t: number;
   hr: number;
   segment: number;
 }
 
-function hrSeries(points: readonly Point[], P: MetricParams, from: number, to: number) {
+export function hrSeries(points: readonly Point[], P: MetricParams, from: number, to: number) {
   const kept = points.filter((p) => p.hr !== null && p.hr >= P.hrMin && p.hr <= P.hrMax);
   // Gap rule for heart rate: 3 × the median interval between readings, at least 2 s (watches report every few seconds).
   const dts: number[] = [];

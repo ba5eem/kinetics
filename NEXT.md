@@ -2,7 +2,7 @@
 
 _Last updated: 2026-12-11_
 
-## Owner approval pending: **NO** — P05-M02 (Individual athlete analysis) is authorized and in progress.
+## Owner approval pending: **YES** — P05-M02 (Individual athlete analysis) is complete and awaiting the owner's approval. Do not start another milestone.
 
 ## Milestones
 - **INIT, P00-M01, P01-M01–M04, P02-M01–M03, P03-M01–M04, P04-M01–M03, P05-M01:** approved and completed (owner, 2026-12-11).
@@ -13,10 +13,81 @@ _Last updated: 2026-12-11_
 - **P04-M02 — Field interactions:** approved 2026-12-11 ("Approved, continue"), with the design additions in `docs/design/field-interactions.md` §8 (D-029, Accepted).
 - **P04-M03 — Visual and accessibility review:** authorized 2026-12-11 ("Approved, continue", after the P04-M02 report recommended P04-M03). Approved 2026-12-11 ("Approve, continue"), with the changes in review §4 (D-030, Accepted). The portrait phone field stays a proposal.
 - **P05-M01 — Foundational metrics:** authorized 2026-12-11 ("Approve, continue", after the P04-M03 report recommended P05-M01). Approved 2026-12-11 ("Approved, continue"; D-031 Accepted).
-- **P05-M02 — Individual athlete analysis:** authorized 2026-12-11 ("Approved, continue", after the P05-M01 report recommended P05-M02). Status: **In progress**.
+- **P05-M02 — Individual athlete analysis:** authorized 2026-12-11 ("Approved, continue", after the P05-M01 report recommended P05-M02). Status: **Awaiting owner approval** (D-032 Proposed).
 
 ## Exact next task
-- P05-M02: athlete history across sessions (by the opaque athlete id), performance timelines, session, drill and sprint comparisons, personal records, recovery measurements, trends and position context, with comparisons flagged or blocked when sensors or conditions differ; every value traceable to persisted telemetry.
+- Wait for the owner's decision on P05-M02. If approved: mark it approved in ROADMAP.md, set D-032 to Accepted, and start only the milestone the owner authorizes (recommended: P05-M03 Team analytics). If revisions are requested: make them within P05-M02.
+
+## Record: P05-M02 (awaiting approval, D-032 Proposed)
+
+### P05-M02 — what was produced (`docs/athlete-analysis.md`, D-032)
+- `packages/metrics/src/athlete.ts` (version `p05-m02`) contains:
+  - history entries per session window;
+  - sensor classes (data kind, position input, *observed* sampling-rate band, device speed);
+  - `compareMetric` (blocking and caution reasons);
+  - comparison groups and trends;
+  - "vs own median" (up to 4 earlier values);
+  - personal records (whole sessions, per group);
+  - own medians by position (movement metrics only);
+  - the session timeline (bucketed, breaks at gaps).
+- API (`docs/telemetry-schema.md` §6c):
+  - `GET /v1/athletes`
+  - `GET /v1/athletes/:id/history?hrMax=&vHsr=&vSprint=`
+  - `GET /v1/athletes/:id/sessions/:sessionId/timeline`
+- Pages: `/athletes` (linked from the start page) and `/athletes/<id>`. Athlete names on the session metrics page link to their history. `/athletes/<id>` has:
+  - a device and activity choice;
+  - a max HR kept in the browser;
+  - thresholds;
+  - latest cards against the athlete's own median;
+  - a trend chart with a table alternative;
+  - the session timeline (speed and HR panels, drills shaded, sprints marked);
+  - personal records;
+  - comparison of two windows with a verdict per metric (✓ / ! / ✕ plus words);
+  - a sortable sprint list;
+  - recovery measurements;
+  - own medians by position;
+  - every session and drill;
+  - notes.
+- **Fixed P05-M01 defect:** Simulation Lab sessions had an empty whole-session window, because lab samples carry simulated time before the wall-clock start. Both the session metrics and the history now use the run's data timeline. There is a regression test in `lab.test.ts`.
+- **Found by the new e2e test:** the timeline bucketed by the registered (transmission) interval, so a 2 Hz watch that sends every 5 s was drawn in 5 s steps. It now buckets by the observed sampling interval, with a unit test.
+- Screenshots (Docker stack, Simulation Lab runs, deviceScaleFactor 2):
+  - `docs/screenshots/p05-m02-athlete.webp` (10 Hz vest history and timeline)
+  - `p05-m02-compare.webp` (vest against watch: not comparable, with reasons)
+  - `p05-m02-phone-dark.webp`
+  - `p05-m02-athletes.webp`
+
+### P05-M02 test results (2026-12-11, this cloud container)
+- `pnpm lint`, `pnpm typecheck`: pass.
+- `pnpm test`: 440 passed.
+  - metrics: 45 (19 new in `athlete.test.ts`)
+  - server: 50 (3 new athlete API tests; the lab test now checks the lab window)
+  - web: 189 (7 new)
+  - simulator: 123, field: 18, telemetry: 15
+- `pnpm test:e2e`: 26 passed on the final run. An earlier full run had 24 passed and 2 failed: `a11y` found the small targets now fixed, and `field.spec.ts` failed one phone tap selection. `field.spec.ts` passed on both reruns and its code was not changed, so the tap failure was not reproduced and is not explained.
+  - New `athlete.spec.ts`: three sessions (two watch, one phone) for one athlete. It checks:
+    - the API list, history and errors;
+    - the athlete page;
+    - the latest card against the own median;
+    - comparable and not-comparable verdicts;
+    - opening a timeline;
+    - the link from the metrics page.
+  - `a11y.spec.ts` now also checks `/athletes` and `/athletes/<id>` at every form factor and theme. It found 37 px "Show" buttons and a 24 px header link; both were fixed.
+- Docker (server, web and simulator images rebuilt; postgres, server and web healthy):
+  - 5 Simulation Lab runs with a 28-athlete team: 4 runs with 10 Hz vests, 1 with 1 Hz watches.
+  - The history of one athlete (43 windows across 29 sessions, including older sessions in the Docker volume) took about 0.3 s.
+  - API errors checked: max HR 500 → 400, unknown athlete → 404, sprint below high-speed → 400.
+  - The stack was taken down.
+  - The first `up` after starting the Docker daemon in this container failed DNS for `postgres`. `down` then `up` worked. This was seen only in this sandbox.
+
+### P05-M02 limitations
+- The 20 % duration, 90 % coverage and rate-band limits, and "median of 4", are assumptions.
+- Conditions (weather, surface, temperature, fatigue) are not recorded and are not part of the verdict.
+- Training content is known only from drill labels.
+- Position-specific performance is the athlete's own medians by position. There is no comparison with other players (design guide §8). Peer and group views are P05-M03.
+- Recovery inherits the P05-M01 limits. In the synthetic sessions used here it was almost never measurable (no rest of 60 s after a window, or no data after it), so the recovery list shows mostly reasons.
+- 1 Hz watch data still inflates maximum speed and distance (P05-M01 limitation). It is grouped separately, never corrected.
+- Chart tooltips are pointer-only; keyboard and screen-reader users use the tables.
+- Synthetic data only; no real-world validity is claimed. Chromium only.
 
 ## Record: P05-M01 (approved 2026-12-11, D-031)
 

@@ -510,3 +510,69 @@ describe("foundational metrics (P05-M01)", () => {
     expect((await get("ses_none")).statusCode).toBe(404);
   });
 });
+
+describe("individual athlete analysis (P05-M02)", () => {
+  const post = (id: string, payload: unknown) =>
+    app.inject({ method: "POST", url: `/v1/sessions/${id}/events`, headers: auth, payload: payload as Record<string, unknown> });
+
+  /** A session on 2026-01-<day> 15:00 UTC: 40 s at `speed` m/s (1 Hz), with a drill over the first 30 s. */
+  async function practice(day: number, speed: number) {
+    const id = await newSession();
+    const t0 = Date.UTC(2026, 0, day, 15, 0, 0);
+    const samples = [];
+    for (let s = 0; s <= 40; s++) samples.push({ ...sample(s, 10 + speed * s, 20, { speed }), t: new Date(t0 + s * 1000).toISOString() });
+    await ingest(id, samples);
+    await pool.query("UPDATE session SET started_at = $2 WHERE id = $1", [id, new Date(t0)]);
+    expect((await post(id, { kind: "drill_start", label: "Gassers", t: new Date(t0).toISOString() })).statusCode).toBe(201);
+    expect((await post(id, { kind: "drill_end", label: "Gassers", t: new Date(t0 + 30_000).toISOString() })).statusCode).toBe(201);
+    await pool.query("UPDATE session SET ended_at = $2 WHERE id = $1", [id, new Date(t0 + 40_000)]);
+    return id;
+  }
+
+  it("lists athletes and returns one athlete's sessions and drills, newest first, with versions and device class", async () => {
+    const first = await practice(10, 3);
+    const second = await practice(12, 4);
+    const list = (await app.inject({ method: "GET", url: "/v1/athletes" })).json();
+    expect(list.athletes).toEqual([
+      expect.objectContaining({ athleteId: "ath-1", label: "Phantom 1", sessions: 2, data: "synthetic", positions: [] }),
+    ]);
+
+    const r = await app.inject({ method: "GET", url: "/v1/athletes/ath-1/history?hrMax=195" });
+    expect(r.statusCode).toBe(200);
+    const body = r.json();
+    expect(body).toMatchObject({ athleteId: "ath-1", version: "p05-m02", metricsVersion: "p05-m01", hrMaxBpm: 195, sessionsOmitted: 0 });
+    expect(body.entries.map((e: { key: string }) => e.key)).toEqual([
+      `${second}/session`, expect.stringMatching(new RegExp(`^${second}/`)), `${first}/session`, expect.stringMatching(new RegExp(`^${first}/`)),
+    ]);
+    const drill = body.entries[1];
+    expect(drill.window).toMatchObject({ kind: "drill", label: "Gassers" });
+    expect(drill.sensor).toMatchObject({ key: "syn|geographic|1|spd", synthetic: true });
+    expect(drill.durationS).toBe(30);
+    expect(drill.metrics.find((m: { id: string }) => m.id === "distance").value).toBeCloseTo(120, 3);
+    expect(body.entries[3].metrics.find((m: { id: string }) => m.id === "distance").value).toBeCloseTo(90, 3);
+  });
+
+  it("returns a session timeline from the same cleaned series, with drills and sprints", async () => {
+    const id = await practice(10, 7);
+    const r = await app.inject({ method: "GET", url: `/v1/athletes/ath-1/sessions/${id}/timeline` });
+    expect(r.statusCode).toBe(200);
+    const body = r.json();
+    expect(body.device.deviceId).toBe("dev-1");
+    expect(body.timeline.speed.length).toBeGreaterThan(30);
+    expect(body.timeline.speed.every((p: { v: number | null }) => p.v === null || Math.abs(p.v - 7) < 1e-9)).toBe(true);
+    expect(body.events.map((e: { kind: string }) => e.kind)).toEqual(["drill_start", "drill_end"]);
+    expect(body.sprints).toHaveLength(1);
+    expect(body.windows).toHaveLength(2);
+  });
+
+  it("rejects bad input and unknown athletes", async () => {
+    const id = await practice(10, 3);
+    const get = (u: string) => app.inject({ method: "GET", url: u });
+    expect((await get("/v1/athletes/nobody/history")).statusCode).toBe(404);
+    expect((await get("/v1/athletes/ath-1/history?hrMax=90")).json().error).toBe("invalid_hr_max");
+    expect((await get("/v1/athletes/ath-1/history?vHsr=1")).json().error).toBe("invalid_vHsr");
+    expect((await get("/v1/athletes/bad id/history")).statusCode).toBe(400);
+    expect((await get(`/v1/athletes/nobody/sessions/${id}/timeline`)).json().error).toBe("athlete_not_in_session");
+    expect((await get("/v1/athletes/ath-1/sessions/ses_none/timeline")).statusCode).toBe(404);
+  });
+});

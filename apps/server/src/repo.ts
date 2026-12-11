@@ -395,3 +395,83 @@ export async function listEvents(pool: Pool, sessionId: string, limit = 100_000)
   );
   return rows.map(toEvent);
 }
+
+// ---- P05-M02: one athlete across sessions (the opaque athlete id a device is bound to) ----
+
+export interface AthleteRow {
+  athleteId: string;
+  label: string;
+  marker: string;
+  positions: string[];
+  sessions: number;
+  firstAt: string;
+  lastAt: string;
+  data: "synthetic" | "measured" | "mixed";
+}
+
+/** Every athlete id that appears in a session, with the label and marker of their latest session. */
+export async function listAthletes(pool: Pool, limit = 500): Promise<AthleteRow[]> {
+  const { rows } = await pool.query<{
+    athlete_id: string;
+    label: string;
+    marker: string;
+    positions: (string | null)[];
+    sessions: string;
+    first_at: Date;
+    last_at: Date;
+    any_syn: boolean;
+    all_syn: boolean;
+  }>(
+    `SELECT d.athlete_id,
+            (array_agg(d.athlete_label ORDER BY s.started_at DESC))[1] AS label,
+            (array_agg(d.athlete_marker ORDER BY s.started_at DESC))[1] AS marker,
+            array_agg(DISTINCT d.playing_position) AS positions,
+            count(DISTINCT d.session_id) AS sessions,
+            min(s.started_at) AS first_at, max(s.started_at) AS last_at,
+            bool_or(d.synthetic) AS any_syn, bool_and(d.synthetic) AS all_syn
+     FROM session_device d JOIN session s ON s.id = d.session_id
+     GROUP BY d.athlete_id ORDER BY label, d.athlete_id LIMIT $1`,
+    [limit],
+  );
+  return rows.map((r) => ({
+    athleteId: r.athlete_id,
+    label: r.label,
+    marker: r.marker,
+    positions: r.positions.filter((p): p is string => p !== null).sort(),
+    sessions: Number(r.sessions),
+    firstAt: r.first_at.toISOString(),
+    lastAt: r.last_at.toISOString(),
+    data: r.all_syn ? "synthetic" : r.any_syn ? "mixed" : "measured",
+  }));
+}
+
+/** The athlete's sessions, newest first, with the device bound to them in each. */
+export async function athleteSessions(pool: Pool, athleteId: string, limit: number): Promise<{ session: SessionSummary; device: SessionDevice }[]> {
+  const { rows } = await pool.query<SessionRow & { device: DeviceRow }>(
+    `SELECT s.*, row_to_json(d) AS device
+     FROM session_device d JOIN session s ON s.id = d.session_id
+     WHERE d.athlete_id = $1 ORDER BY s.started_at DESC, s.id LIMIT $2`,
+    [athleteId, limit],
+  );
+  return rows.map((r) => ({ session: toSession(r), device: toDevice({ ...r.device, accepted_count: String(r.device.accepted_count), duplicate_count: String(r.device.duplicate_count), late_count: String(r.device.late_count) }) }));
+}
+
+/** One device's samples with device time in [from, to], in device-time order (index: session, device, time, seq). */
+export async function deviceSamplesBetween(
+  pool: Pool,
+  sessionId: string,
+  deviceId: string,
+  from: Date,
+  to: Date,
+  limit: number,
+): Promise<{ samples: StoredSample[]; truncated: boolean }> {
+  const { rows } = await pool.query<StoredRow>(
+    `SELECT ${STORED_COLS} FROM telemetry_sample
+     WHERE session_id = $1 AND device_id = $2 AND device_time >= $3 AND device_time <= $4
+     ORDER BY device_time, seq LIMIT $5`,
+    [sessionId, deviceId, from, to, limit + 1],
+  );
+  const truncated = rows.length > limit;
+  if (truncated) rows.length = limit;
+  return { samples: rows.map(toStored), truncated };
+}

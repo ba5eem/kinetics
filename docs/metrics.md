@@ -22,7 +22,7 @@ Each metric documents: definition · formula · required sensors · sampling req
 | `sprintMergeS` | 1 s | **Assumption**: dips shorter than this (same data segment) are merged into one effort. |
 | `maxSpeedSpanS` | 1 s | **Assumption**: maximum speed is the best mean held for 1 s, so one bad reading cannot set it. |
 | `maxAccuracyM` | 10 m | **Assumption** (architecture §4); positions with a worse reported accuracy are excluded and counted. |
-| gap rule | `max(2 s, 3 × expected interval)` | **Assumption**; intervals longer than this are not bridged. |
+| gap rule | `max(2 s, 3 × expected interval)` | **Assumption**; intervals longer than this are not bridged. The expected interval is the one the device registered, which is its *transmission* interval (a watch sampling at 1 Hz that sends every 5 s registers 5 s), so for batching devices the rule is looser than the sampling rate would suggest. Athlete analysis groups devices by the *observed* sampling interval instead ([`athlete-analysis.md`](athlete-analysis.md)). |
 | `accelThreshold` | 2.5 m/s² | "High-intensity" acceleration/deceleration in the team-sport meta-analysis [S31]; [S29] used 2.78 m/s²; [S14] reports > 3.5 m/s² as "maximal". |
 | `accelMinS` | 0.5 s | The most common minimum duration in studies that reported one [S30]. |
 | `accelMinHz` | 9.5 Hz | 10 Hz judged most valid, 5 Hz disadvantageous [S30][S2]. Device speed must also be present on ≥ 90 % of samples (assumption). |
@@ -53,7 +53,7 @@ Each metric documents: definition · formula · required sensors · sampling req
 Flags on movement values: `low_rate` when `effectiveHz` < 5 Hz [S2][S30]; `partial_coverage` when coverage < 90 %.
 
 ## Windows
-The whole session, and each drill: from a `drill_start` event to the next drill event or the session end (`session.ts`, `windowsOf`). Samples are read from 5 s before the window to `hrrSpanS + 10` s after it, so speed at the edges and heart-rate recovery can be computed; values themselves only count time inside the window.
+The whole session, and each drill: from a `drill_start` event to the next drill event or the session end (`session.ts`, `windowsOf`). For a Simulation Lab run, whose samples carry simulated device time, the whole session is the run's data timeline `[sim_start, sim_start + duration]` (fixed in P05-M02; before that, lab sessions had an empty whole-session window). Samples are read from 5 s before the window to `hrrSpanS + 10` s after it, so speed at the edges and heart-rate recovery can be computed; values themselves only count time inside the window.
 
 ## Foundational metrics (P05-M01, implemented)
 All movement metrics need position or speed (any GNSS device) and are null with `no_movement_data` when no interval exists in the window. Sampling: any rate; below 5 Hz values carry `low_rate`.

@@ -255,7 +255,18 @@ function MetricsTable({ rows, onHrMax }: { rows: AthleteMetricsRow[]; onHrMax: (
               <tr key={a.deviceId} style={{ borderTop: "1px solid var(--border)" }} data-testid="metrics-row" data-device={a.deviceId}>
                 <th scope="row" className="text-left px-3 py-1.5 font-normal whitespace-nowrap">
                   <span className="num font-bold">#{a.marker}</span> {a.playingPosition && <span className="text-xs muted">{a.playingPosition}</span>}
-                  <span className="block text-xs muted">{a.athleteLabel}{a.team ? ` · ${a.team}` : ""}</span>
+                  <span className="block text-xs muted">
+                    <Link
+                      href={`/athletes/${encodeURIComponent(a.athleteId)}`}
+                      className="inline-flex min-h-11 items-center underline"
+                      style={{ color: "var(--text-2)" }}
+                      title="This athlete's history across sessions"
+                      data-testid="athlete-link"
+                    >
+                      {a.athleteLabel}
+                    </Link>
+                    {a.team ? ` · ${a.team}` : ""}
+                  </span>
                 </th>
                 {COLUMNS.map((c) => (
                   <Cell key={c.id} m={get(c.id)} testid={`m-${c.id}`} />

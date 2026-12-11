@@ -22,6 +22,7 @@ import { exportFilename, exportStream } from "./export";
 import type { LabManager } from "./lab/manager";
 import { getRunBySession } from "./lab/repo";
 import { registerLabRoutes } from "./lab/routes";
+import { registerAthleteRoutes, sessionOnDataTimeline } from "./athletes";
 import { LiveHub } from "./live-hub";
 import * as repo from "./repo";
 
@@ -278,8 +279,9 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       params[k] = n;
     }
     if (params.vSprint < params.vHsr) return reply.code(400).send({ error: "sprint_below_hsr" });
-    const session = await repo.getSession(pool, id);
-    if (!session) return reply.code(404).send({ error: "session_not_found" });
+    const stored = await repo.getSession(pool, id);
+    if (!stored) return reply.code(404).send({ error: "session_not_found" });
+    const session = await sessionOnDataTimeline(pool, stored);
     const t = now().getTime();
     const [devices, events] = await Promise.all([repo.listDevices(pool, id), repo.listEvents(pool, id)]);
     const windows = windowsOf(session, events, t);
@@ -339,6 +341,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       .header("x-kinetics-synthetic", String(session.synthetic))
       .send(exportStream(pool, format, session, devices, run, events));
   });
+
+  registerAthleteRoutes(app, { pool, now });
 
   if (deps.lab) registerLabRoutes(app, { pool, lab: deps.lab, requireToken, parse });
 

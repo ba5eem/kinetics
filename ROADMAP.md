@@ -27,7 +27,7 @@ Statuses: Not started · Authorized · Researching · In progress · Testing · 
 | P04-M02 | Field interactions | Approved and completed | Owner, 2026-12-11 |
 | P04-M03 | Visual and accessibility review | Approved and completed | Owner, 2026-12-11 |
 | P05-M01 | Foundational metrics | Approved and completed | Owner, 2026-12-11 |
-| P05-M02 | Individual athlete analysis | In progress | Authorized by owner, 2026-12-11 |
+| P05-M02 | Individual athlete analysis | Awaiting owner approval | Authorized by owner, 2026-12-11 |
 | P05-M03 | Team analytics | Not started | — |
 | P05-M04 | Explainable coaching observations | Not started | — |
 | P06-M01 | Advanced replay | Not started | — |
@@ -259,8 +259,24 @@ Dependencies default to "previous milestone approved" unless listed otherwise.
 - STOP.
 
 ### P05-M02 — Individual athlete analysis
-- **Status:** In progress (authorized by the owner 2026-12-11: "Approved, continue", after the P05-M01 report recommended P05-M02)
-- **Requirements:** Performance timelines, session comparisons, drill comparisons, sprint comparisons, personal records, recovery measurements, historical trends, position-specific performance. Avoid misleading comparisons between different sensors or training conditions.
+- **Status:** Awaiting owner approval (authorized by the owner 2026-12-11: "Approved, continue", after the P05-M01 report recommended P05-M02)
+- **Result (2026-12-11, D-032 Proposed, `docs/athlete-analysis.md`):**
+  - **API:** `GET /v1/athletes`, `/v1/athletes/:id/history` and `/v1/athletes/:id/sessions/:sessionId/timeline`. Everything is computed on request from stored telemetry, keyed by the opaque athlete id.
+  - **Pages:** `/athletes` and `/athletes/<id>`, with:
+    - latest values against the athlete's own median;
+    - a trend per metric;
+    - a session timeline (speed and HR panels, drills, sprints);
+    - personal records;
+    - a two-window comparison with a verdict per metric;
+    - a sprint list;
+    - recovery measurements;
+    - own medians by position;
+    - every session and drill.
+  - **Like-for-like rules:**
+    - Values are grouped by sensor class: data kind, position input, *observed* rate band, device speed.
+    - Comparisons are blocked for a different data kind, sensor, HR source or max HR, or an unknown value.
+    - They are flagged for whole sessions, different drills, window lengths more than 20 % apart, coverage under 90 %, or a low sampling rate.
+  - **Fixed:** the empty whole-session window of Simulation Lab sessions (a P05-M01 defect). session comparisons, drill comparisons, sprint comparisons, personal records, recovery measurements, historical trends, position-specific performance. Avoid misleading comparisons between different sensors or training conditions.
 - **Acceptance criteria** *(derived)*: Comparisons flag or block mismatched sensor types/conditions; all values traceable to persisted telemetry.
 - STOP.
 

@@ -284,6 +284,16 @@ describe("Simulation Lab: runs", () => {
     const c = (await post("/v1/lab/runs", runBody({ teamId: team.id, athletes: null, seed: 12 }))).json() as LabRun;
     await until(c.id, ended);
     expect(await stored(c.sessionId)).not.toEqual(ra);
+
+    // P05-M02 regression: a lab run's whole-session metrics use its simulated span, not the wall-clock session start.
+    const m = (await app.inject({ method: "GET", url: `/v1/sessions/${a.sessionId}/metrics` })).json();
+    expect(m.window).toMatchObject({ kind: "session", from: a.simStart });
+    expect(m.athletes[0].metrics.find((x: { id: string }) => x.id === "distance").value).toBeGreaterThan(0);
+    // The same athlete across the three runs (same team): one history, newest first.
+    const athleteId = (await app.inject({ method: "GET", url: `/v1/sessions/${a.sessionId}` })).json().devices[0].athleteId as string;
+    const h = (await app.inject({ method: "GET", url: `/v1/athletes/${athleteId}/history` })).json();
+    expect(new Set(h.entries.map((e: { sessionId: string }) => e.sessionId)).size).toBe(3);
+    expect(h.entries.find((e: { window: { kind: string } }) => e.window.kind === "session").metrics.find((x: { id: string }) => x.id === "distance").value).toBeGreaterThan(0);
   }, 90_000);
 
   it("runs left active by a previous server process are marked interrupted and their sessions ended", async () => {
