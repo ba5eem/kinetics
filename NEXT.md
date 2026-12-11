@@ -19,7 +19,8 @@ Do not begin any new implementation. Wait for the owner to explicitly approve IN
 
 ## Owner-requested exploratory mockups (2026-12-11)
 - Owner asked for mockups before approving P00-M01. Directions A (A1–A7), B (B1), C (C1) and D (D1, prediction-market-inspired) built as a private design canvas: https://claude.ai/artifact/XzvvreNXrGDkKChgZTbZDf (see DECISIONS.md D-012). Static mockups with synthetic data; not wired to any code; not an approved design.
-- Awaiting owner feedback on the mockups and approval of P00-M01.
+- Owner selected direction D (Market board); full D screen set built in light and dark (DECISIONS.md D-013). Not final design approval.
+- Awaiting owner feedback on the D screens and approval of P00-M01.
 
 ## Relevant files
 `CLAUDE.md` · `ROADMAP.md` · `DECISIONS.md` · `docs/architecture.md` · `docs/metrics.md` · `src/app/*` (starter scaffold)

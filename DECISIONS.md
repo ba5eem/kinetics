@@ -68,6 +68,14 @@ Owner approvals are recorded only when given explicitly.
 - **Labels (owner request):** screens are numbered by direction and page — A1–A7 Coaching instrument; B1 Tactical command center (dark, field-first, timing-tower list); C1 Sports science lab (small multiples, dense metrics, analysis parameters); D1 Market board (layout patterns from prediction-market apps such as Kalshi and Robinhood: card grid, big number with change, time-range tabs, biggest changes, activity feed — deliberately with no odds, probabilities or predictions about athletes).
 - **Not:** the formal P02 process (no design research document yet), nor an approved visual identity. Owner feedback should be recorded here.
 
+## D-013 — Owner selected direction D (Market board) with dark mode
+- **Date:** 2026-12-11 · **Status:** Owner-selected direction; **not final design approval** (refinement and explicit approval still required per the design approval process)
+- **Owner instruction:** "go with D, build out the full set of screens, include a dark mode".
+- **Built:** D1 Live session · D2 Public landing · D3 Coach sign-in · D4 Session setup · D5 Report & replay · D6 iPhone join · D7 iPhone recording, each in light and dark (14 artboards, page D of the canvas; every screen links to its twin via a Dark mode / Light mode control).
+- **Design tokens (exploratory):** Inter + IBM Plex Mono (tabular figures); pill buttons and tabs; 16–20 px card radius. Light: ground #F9FAFB, surface #FFFFFF, ink #111827, muted #4B5563, up #047857, down #C2410C, warning #92400E on #FEF3C7. Dark: ground #0B0E13, surface #141922, ink #F3F4F6, muted #A8B0BD, up #34D399, down #FB923C, warning #FCD34D on #3A2A0A. Up/down always carry ▲/▼ as well as colour.
+- **Guardrails kept from the inspiration:** no odds, probabilities, predictions or betting framing; changes compare an athlete with their own history, not with teammates; no published rankings of minors.
+- **Known tradeoff:** the field is a side panel in D1, which departs from the "field is the central interface" principle; owner to confirm or ask for a larger field during refinement.
+
 ---
 
 ## Pending owner decisions (not yet decided)
