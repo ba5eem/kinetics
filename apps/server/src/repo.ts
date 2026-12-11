@@ -238,6 +238,7 @@ interface StoredRow {
   speed_mps: number | null;
   heading_deg: number | null;
   hr_bpm: number | null;
+  hr_source: string | null;
   battery: number | null;
   synthetic: boolean;
 }
@@ -255,12 +256,13 @@ export const toStored = (r: StoredRow): StoredSample => ({
   speed: r.speed_mps,
   heading: r.heading_deg,
   hr: r.hr_bpm,
+  hrSource: r.hr_bpm === null ? null : r.hr_source,
   battery: r.battery,
   synthetic: r.synthetic,
 });
 
 const STORED_COLS = `device_id, seq, device_time, received_at, lat, lon, x_m, y_m, position_input, h_acc_m, speed_mps,
-  heading_deg, hr_bpm, battery, synthetic`;
+  heading_deg, hr_bpm, source->>'hr' AS hr_source, battery, synthetic`;
 
 export const MAX_TRAJECTORY_ROWS = 200_000;
 

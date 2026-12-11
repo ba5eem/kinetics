@@ -226,7 +226,7 @@ pnpm simulate -- --scenario passing --seed 3
   - linemen cover less distance and reach lower top speeds than WR, CB and S (Gleason et al.; Wellman et al.).
 - **End to end** (`e2e/tests/football.spec.ts`): each scenario runs through the real API into PostgreSQL. Every sample is accepted, the stored field x/y matches the simulated motion, and `synthetic` is true.
 
-**Measured, seed 1, default lengths** (2026-12-11):
+**Measured, seed 1, default lengths** (2026-12-11, P03-M02, before P03-M03 added fatigue; with fatigue, top speeds late in hard drills are lower):
 
 | Scenario | Low / moderate / high / sprint share of time | Mean top speed per group (km/h) |
 |---|---|---|
@@ -253,8 +253,7 @@ pnpm simulate -- --scenario passing --seed 3
 - **Point masses** without body orientation: there are no backpedals or hip turns as such. Heading follows the direction of travel.
 - **Simplified football.** Alignments, route depths and coverage landmarks are illustrative (§4), and there is no play-calling logic. Passes have no flight physics, and catches and incompletions are drawn at random.
 - **Timing:** plays are shorter and less varied than observed (§6). Practice has no penalties, time-outs or injuries.
-- **Fatigue:** there is none. Athletes run the last gasser as fast as the first. Effort over time and heart rate are P03-M03.
-- **Heart rate** from phantoms is still the labelled P03-M01 test signal.
+- **Fatigue and heart rate** were added in P03-M03 (`docs/physiology.md`): top speed now falls with hard running and recovers with rest, and heart rate is synthetic.
 - **The live view** in the screenshots appeared about 2 s behind the expected event times. This was not investigated.
 - **Collegiate parameters** for high school players (§2).
 

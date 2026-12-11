@@ -181,7 +181,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       .map((r) => ({
         seq: r.seq, t: r.deviceTime.toISOString(), receivedAt: receivedAt.toISOString(),
         lat: r.lat, lon: r.lon, positionInput: r.positionInput, x: r.x, y: r.y, hAcc: r.hAcc, speed: r.speed,
-        heading: r.heading, hr: r.hr, battery: r.battery, synthetic: r.synthetic,
+        heading: r.heading, hr: r.hr, hrSource: r.hr === null ? null : r.source.hr, battery: r.battery, synthetic: r.synthetic,
       }));
     hub.publish(batch.sessionId, batch.deviceId, device.expectedIntervalS, stored, counters);
 

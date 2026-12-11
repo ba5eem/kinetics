@@ -1,5 +1,6 @@
 "use client";
 
+import { HrTag } from "../HrProvenance";
 import { useState } from "react";
 import { DASH, fmtAccuracy, fmtAge } from "@/lib/format";
 import { attentionOf } from "@/lib/live-state";
@@ -89,7 +90,7 @@ export function Tactical({ live }: ConceptProps) {
             </div>
             <div className="grid grid-cols-2 gap-x-3 num">
               <span className="muted">Status</span><span style={{ color: attentionOf(selected) ? "var(--attn)" : "var(--up)" }}>{attentionText(selected, now) ?? "live"}</span>
-              <span className="muted">Heart rate</span><span>{!selected.capabilities.hr ? `${DASH} no sensor` : selected.latest?.hr == null ? DASH : `${Math.round(selected.latest.hr)} bpm`}</span>
+              <span className="muted">Heart rate</span><span>{!selected.capabilities.hr ? `${DASH} no sensor` : selected.latest?.hr == null ? DASH : <>{Math.round(selected.latest.hr)} bpm<HrTag sample={selected.latest} /></>}</span>
               <span className="muted">Position</span><span>{selected.latest === null ? DASH : selected.latest.x === null ? "no fix" : fmtAccuracy(selected.latest.hAcc)}</span>
               <span className="muted">Last seen</span><span>{ageOf(selected, now) === null ? DASH : fmtAge(ageOf(selected, now)!)}</span>
             </div>

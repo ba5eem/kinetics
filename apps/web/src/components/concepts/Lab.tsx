@@ -54,7 +54,7 @@ export function Lab({ live }: ConceptProps) {
           <p className="text-sm muted">
             Every card uses the same axis ({m.axis}) and window, so shapes compare directly. Each athlete is compared
             only by eye with the others on screen; there are no ranks, scores or ratings.
-            {metric === "hr" && " Phantom heart rate is a labelled test signal, not physiology."}
+            {metric === "hr" && " Phantom heart rate is simulated by a model, not measured."}
           </p>
         </div>
       </div>

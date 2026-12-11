@@ -296,6 +296,25 @@ describe("WebSocket live stream", () => {
     return { ws, messages, waitFor };
   }
 
+  it("keeps heart-rate provenance (synthetic model) in storage, the trajectory, the snapshot and live updates", async () => {
+    const id = await newSession();
+    const src = { position: "phantom.gnss", hr: "synthetic.hr-model/1" };
+    await ingest(id, [sample(0, 10, 10, { hr: 131, source: src }), sample(1, 11, 10, { hr: null, source: { position: "phantom.gnss", hr: null } })]);
+    const { rows } = await pool.query("SELECT seq, hr_bpm, source FROM telemetry_sample ORDER BY seq");
+    expect(rows[0].source.hr).toBe("synthetic.hr-model/1");
+    const traj = (await app.inject({ method: "GET", url: `/v1/sessions/${id}/trajectory` })).json() as TrajectoryResponse;
+    expect(traj.devices[0]!.samples.map((s) => [s.hr, s.hrSource])).toEqual([[131, "synthetic.hr-model/1"], [null, null]]);
+
+    const c = connect(id);
+    const snap = await c.waitFor((m) => m.type === "snapshot");
+    expect(snap.type === "snapshot" && snap.devices[0]!.latest!.hrSource).toBeNull(); // latest (seq 1) has no reading
+    await ingest(id, [sample(2, 12, 10, { hr: 150, source: src })]);
+    const live = await c.waitFor((m) => m.type === "updates" && m.updates.some((u) => u.sample?.seq === 2));
+    const u = live.type === "updates" ? live.updates.find((x) => x.sample?.seq === 2)! : null;
+    expect(u!.sample).toMatchObject({ hr: 150, hrSource: "synthetic.hr-model/1", synthetic: true });
+    c.ws.close();
+  });
+
   it("sends a snapshot, then live samples; late samples are not shown as current", async () => {
     const id = await newSession();
     await ingest(id, [sample(0, 10, 10)]);

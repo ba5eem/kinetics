@@ -10,7 +10,7 @@ Phantom devices are simulated trackers. They send **synthetic** telemetry throug
   - `phantom.test.ts` (unit; the P01 faults are still covered);
   - `e2e/tests/simulator.spec.ts` (through the real API and PostgreSQL).
 
-> Without `--scenario`, the motion is a simple kinematic model (ovals and shuttles) for exercising the pipeline. With `--scenario` (P03-M02), phantoms follow synthetic football drills and scrimmages built from researched movement ranges: see [`football-movement.md`](football-movement.md). Heart rate from phantoms is a labelled test signal, not physiology; that is P03-M03.
+> Without `--scenario`, the motion is a simple kinematic model (ovals and shuttles) for exercising the pipeline. With `--scenario` (P03-M02), phantoms follow synthetic football drills and scrimmages built from researched movement ranges: see [`football-movement.md`](football-movement.md). Heart rate from phantoms is **synthetic**, from the P03-M03 physiology model ([`physiology.md`](physiology.md)): illustrative, never measured, and not for medical use.
 
 ## What a device does
 
@@ -68,7 +68,7 @@ Run `pnpm simulate -- --list-profiles` to see them.
 |---|---|---|---|---|
 | `ideal` (default) | 1 Hz (or `--hz`) | each sample | 1.5 m noise | No impairments. Mixed capabilities across the squad (the P01 phantom) |
 | `phone-gnss` | 1 Hz | each sample | 2.5 m noise, 2 m drift (τ 60 s) | 150 ± 80 ms latency, 1% loss, 2 outages/h, clock +40 ms / 20 ppm |
-| `watch-gnss-hr` | 1 Hz | 5 s | 3 m noise, 2.5 m drift | Heart-rate test signal, 400 ± 250 ms latency, 2% loss, 3 outages/h |
+| `watch-gnss-hr` | 1 Hz | 5 s | 3 m noise, 2.5 m drift | Synthetic heart rate, 400 ± 250 ms latency, 2% loss, 3 outages/h |
 | `vest-gnss-10hz` | 10 Hz | 1 s | 1 m noise, 1 m drift | 60 ± 30 ms latency, 0.5% loss |
 | `lps-20hz` | 20 Hz | 0.5 s | 0.3 m noise, field x/y | No retransmission of lost packets, no battery model |
 

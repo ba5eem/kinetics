@@ -64,7 +64,7 @@ test("design previews (refined A+B and concepts A–C) show the live squad, flag
   await view.getByRole("link", { name: "C Session lab" }).click();
   await expect(view.getByTestId("lab-card")).toHaveCount(3);
   await view.getByRole("radio", { name: "Heart rate" }).click();
-  await expect(view.getByText("Phantom heart rate is a labelled test signal")).toBeVisible();
+  await expect(view.getByText("Phantom heart rate is simulated by a model")).toBeVisible();
 
   // After the squad stops, the athletes become stale, then offline, and are flagged (not shown as live).
   await view.getByRole("link", { name: "A Coaching instrument" }).click();

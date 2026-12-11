@@ -1,5 +1,6 @@
 import { FIELD_LENGTH_M, FIELD_WIDTH_M, type FieldCalibration } from "@kinetics/field";
 import {
+  SYNTHETIC_HR_SOURCE,
   TELEMETRY_SCHEMA_ID,
   type DeviceCapabilities,
   type IngestResponse,
@@ -9,7 +10,8 @@ import {
 } from "@kinetics/telemetry";
 import { PROFILES, PhantomDevice, idealProfile, type DeviceProfile, type PhantomFaults, type StopReason, type Transmission } from "./device";
 import { FIXED_SQUAD, buildScenario, type ScenarioName } from "./football";
-import { ovalJog, shuttle, type MotionState } from "./motion";
+import { ovalJog, seededRandom, shuttle, type MotionState } from "./motion";
+import { heartRateSignal, physiologyFor } from "./physiology";
 
 export interface PhantomSpec {
   deviceId: string;
@@ -31,6 +33,11 @@ export interface PhantomSpec {
   /** For football scenarios: the simulated position and when the scenario ends (s). */
   position?: string;
   scenarioEndS?: number;
+  /**
+   * SYNTHETIC heart rate (bpm) at time t, from the scenario's physiology model. Without it,
+   * heart rate is modelled from the device's own motion with a seeded synthetic individual.
+   */
+  heartRate?: (t: number) => number | null;
 }
 
 /** A phone-class device: position, speed, heading, battery; no heart-rate strap. */
@@ -47,7 +54,8 @@ export type FaultPreset = "demo" | "none";
 /**
  * Builds a squad of synthetic athletes with varied (but simple, kinematic)
  * movement. With the "demo" preset, the last five devices each carry one fault.
- * Phantoms with `hr` capability emit a labelled TEST SIGNAL, not physiology.
+ * Phantoms with `hr` capability send SYNTHETIC heart rate from the physiology model
+ * (P03-M03), labelled `synthetic.hr-model/1`: illustrative, never measured.
  */
 export interface RosterOptions {
   /** A PROFILES name or a full profile. Default "ideal" (the P01 phantom, mixed capabilities). */
@@ -123,7 +131,7 @@ export function buildRoster(
       profile,
       seed: baseSeed * 1000 + n,
       role: a ? `${a.position}: ${a.role}` : i % 3 === 2 ? "shuttles" : "oval jog",
-      ...(sc && a ? { position: a.position, scenarioEndS: sc.durationS } : {}),
+      ...(sc && a ? { position: a.position, scenarioEndS: sc.durationS, heartRate: sc.heartRates[i]! } : {}),
     });
   }
   if (preset === "demo") {
@@ -271,8 +279,11 @@ const realSleep = (ms: number, signal?: AbortSignal) =>
     signal?.addEventListener("abort", () => { clearTimeout(t); resolve(); }, { once: true });
   });
 
-/** Deterministic test signal for heart-rate-capable phantoms. NOT physiology. */
-const hrTestSignal = (seed: number) => (t: number) => Math.round(110 + 25 * Math.sin(t / 20 + seed));
+/** SYNTHETIC heart rate from a device's own motion: a seeded synthetic individual (P03-M03). */
+export function motionHeartRate(seed: number, motion: (t: number) => MotionState): (t: number) => number {
+  const { heart } = physiologyFor(false, seededRandom(seed * 7 + 3));
+  return heartRateSignal(heart, (t) => motion(t).speed);
+}
 
 /**
  * A phantom device on the real ingestion API. The device model (device.ts)
@@ -303,7 +314,8 @@ export async function runPhantomDevice(o: PhantomOptions): Promise<PhantomResult
     startMs: o.startMs ?? now(),
     field: o.field,
     motion: o.motion ?? spec.motion,
-    hrSignal: hrTestSignal(spec.seed),
+    hrSignal: spec.heartRate && !o.motion ? spec.heartRate : motionHeartRate(spec.seed, o.motion ?? spec.motion),
+    hrSource: SYNTHETIC_HR_SOURCE,
   });
   const inflight: Transmission[] = []; // ordered by arrival, then by send order
   const result: PhantomResult = {

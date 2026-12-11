@@ -185,6 +185,13 @@ if (scenario && endS !== undefined) {
 for (const s of roster) {
   if (s.role.includes("FAULT")) console.log(`  #${s.marker} ${s.deviceId}: ${s.role}`);
 }
+const withHr = roster.filter((s) => s.capabilities.hr).length;
+if (withHr > 0) {
+  console.log(
+    `Heart rate (${withHr} devices): SIMULATED by a model (docs/physiology.md), labelled synthetic.hr-model/1. ` +
+      "Illustrative and unvalidated; not for medical, clinical or safety use.",
+  );
+}
 console.log(`Watch live: ${values.web}/sessions/${session.id}`);
 
 const ac = new AbortController();

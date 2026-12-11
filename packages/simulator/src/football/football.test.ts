@@ -23,6 +23,7 @@ import {
   type ScenarioName,
 } from "./index";
 import { buildRoster, runPhantomDevice } from "../phantom";
+import { OUTPUT_LOSS_AT_EMPTY } from "../physiology";
 
 /** Wellman et al. (2016) speed bands, km/h → m/s. */
 const KMH = 1 / 3.6;
@@ -176,18 +177,21 @@ describe.each(SCENARIO_NAMES)("scenario %s", (name) => {
 });
 
 describe("warm-up", () => {
-  it("runs build-ups at about 60, 75 and 90% of each athlete's top speed", () => {
+  it("runs build-ups at about 60, 75 and 90% of each athlete's top speed (as fatigue leaves it)", () => {
     const s = scenario("warmup");
     s.athletes.forEach((_, i) => {
-      const top = Math.max(...speeds(s, i));
-      expect(top / s.physiques[i]!.vmax).toBeGreaterThan(0.85);
+      const v = speeds(s, i);
+      const out = s.world.trace(i).output;
+      const top = Math.max(...v);
+      const topOfFatigued = Math.max(...v.map((x, k) => x / out[k]!));
+      expect(topOfFatigued / s.physiques[i]!.vmax).toBeGreaterThan(0.85);
       expect(top / s.physiques[i]!.vmax).toBeLessThanOrEqual(0.9 + 1e-9);
     });
   });
 });
 
 describe("conditioning", () => {
-  it("40-yard sprint times follow each athlete's sprint model", () => {
+  it("40-yard sprint times follow each athlete's sprint model, at the top speed fatigue leaves", () => {
     const s = scenario("conditioning");
     const sprints = s.events.filter((e): e is Extract<ScenarioEvent, { kind: "sprint" }> => e.kind === "sprint");
     expect(sprints.length).toBeGreaterThan(20);
@@ -198,9 +202,10 @@ describe("conditioning", () => {
       while (k < tr.x.length && tr.x[k]! < e.fromX + e.distanceM) k++;
       const time = (k - k0) * DT;
       const ph = s.physiques[e.athlete]!;
-      // Solve the model's 40-yard time.
+      // Solve the model's 40-yard time at the athlete's current (fatigued) top speed.
+      const vmax = ph.vmax * tr.output[k0]!;
       let t = 1;
-      while (sprintDistance(ph.vmax, ph.tau, t) < e.distanceM) t += 0.001;
+      while (sprintDistance(vmax, ph.tau, t) < e.distanceM) t += 0.001;
       expect(Math.abs(time - t)).toBeLessThan(0.15);
     }
     // And every time lies between the fastest and the slowest profile the parameters allow.
@@ -210,7 +215,7 @@ describe("conditioning", () => {
       return t;
     };
     const lo = time40(SPEED_CEILING_MPS, Math.max(...Object.values(SPRINT_PROFILE).map((g) => g.f0[0] + SD_LIMIT * g.f0[1])));
-    const hi = time40(Math.min(...Object.values(SPRINT_PROFILE).map((g) => g.v0[0] - SD_LIMIT * g.v0[1])), Math.min(...Object.values(SPRINT_PROFILE).map((g) => g.f0[0] - SD_LIMIT * g.f0[1])));
+    const hi = time40((1 - OUTPUT_LOSS_AT_EMPTY) * Math.min(...Object.values(SPRINT_PROFILE).map((g) => g.v0[0] - SD_LIMIT * g.v0[1])), Math.min(...Object.values(SPRINT_PROFILE).map((g) => g.f0[0] - SD_LIMIT * g.f0[1])));
     for (const e of sprints) {
       const tr = s.world.trace(e.athlete);
       const k0 = Math.round(e.t / DT);

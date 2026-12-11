@@ -1,5 +1,6 @@
 import { FIELD_WIDTH_M } from "@kinetics/field";
 import { seededRandom } from "../motion";
+import { physiologyFor } from "../physiology";
 import {
   BALL_SPEED_MPS,
   JOG_MPS,
@@ -95,6 +96,11 @@ function squad(positions: Position[], rand: Rand, roles: string[] = []) {
     return { position, label: `Synthetic ${position} ${counts[position]}`, role: roles[i] ?? position };
   });
   const physiques = positions.map((p) => physiqueFor(p, rand));
+  // Physiology has its own random stream (seeded by one draw), so its draws do not shift the movement draws.
+  const prand = seededRandom(Math.floor(rand() * 2 ** 31) + 1);
+  positions.forEach((p, i) => {
+    physiques[i]!.physiology = physiologyFor(p === "OL" || p === "DL", prand);
+  });
   return { athletes, physiques };
 }
 

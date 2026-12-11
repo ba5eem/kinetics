@@ -6,6 +6,7 @@ import Link from "next/link";
 import { AthleteMarker } from "./AthleteMarker";
 import { EndSessionButton } from "./EndSessionButton";
 import { Field } from "./Field";
+import { HrDisclaimer, HrTag, showsSimulatedHr } from "./HrProvenance";
 import { SyntheticChip } from "./SyntheticChip";
 import { getJson } from "@/lib/api";
 import { DASH, fmtAccuracy, fmtAge, fmtSpeedMph, fmtTime } from "@/lib/format";
@@ -71,6 +72,7 @@ export function LiveSession({ sessionId }: { sessionId: string }) {
         </Link>
         {session && !endedAt && <EndSessionButton sessionId={sessionId} />}
       </header>
+      {showsSimulatedHr(session?.synthetic, list) && <HrDisclaimer />}
 
       <section aria-label="Field">
         <Field label={fieldLabel}>
@@ -131,10 +133,10 @@ function LiveMarker({ device, now }: { device: DeviceView; now: number }) {
   );
 }
 
-function hrText(d: DeviceView): string {
+function hrText(d: DeviceView) {
   if (!d.capabilities.hr) return `${DASH} no sensor`;
   const hr = d.latest?.hr ?? null;
-  return hr === null ? `${DASH} no reading` : `${Math.round(hr)} bpm`;
+  return hr === null ? `${DASH} no reading` : <>{Math.round(hr)} bpm<HrTag sample={d.latest} /></>;
 }
 
 function batteryText(d: DeviceView): string {
@@ -158,8 +160,7 @@ function AthleteTable({ devices, now, sessionId }: { devices: DeviceView[]; now:
     <section aria-label="Athletes" className="rounded-2xl border overflow-x-auto" style={{ background: "var(--surface)", borderColor: "var(--border)" }}>
       <table className="w-full text-sm">
         <caption className="text-left px-3 pt-3 pb-1 text-xs" style={{ color: "var(--text-2)" }}>
-          Roster order. “—” means unknown, never zero. Heart rate from phantom devices is a labelled test signal, not
-          physiology. Duplicates and late arrivals are stored once and counted, never double-counted.
+          Roster order. “—” means unknown, never zero. Heart rate marked “sim” is simulated, not measured. Duplicates and late arrivals are stored once and counted, never double-counted.
         </caption>
         <thead style={{ color: "var(--text-2)" }}>
           <tr className="border-b" style={{ borderColor: "var(--border)" }}>

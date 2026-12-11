@@ -79,13 +79,15 @@ describe("runPhantomDevice faults (through the real wire schema)", () => {
     expect(server.arrivals.map((a) => a.seq)).toEqual([...Array(40).keys()]);
   });
 
-  it("heart-rate-capable phantoms label the value as a test signal; others send null", async () => {
+  it("heart-rate-capable phantoms send synthetic heart rate labelled as such; others send null", async () => {
     const server = fakeServer();
     const hrSpec = roster.find((s) => s.capabilities.hr)!;
     const noHr = roster.find((s) => !s.capabilities.hr && !s.role.includes("FAULT"))!;
     await run(hrSpec, server, 3);
     await run(noHr, server, 3);
-    expect(server.stored.get(hrSpec.deviceId)![0]!.source.hr).toBe("phantom.test-signal");
+    const hr = server.stored.get(hrSpec.deviceId)!;
+    expect(hr.every((s) => s.source.hr === "synthetic.hr-model/1" && s.synthetic)).toBe(true);
+    expect(hr.every((s) => s.hr !== null && s.hr >= 40 && s.hr <= 215)).toBe(true);
     expect(server.stored.get(noHr.deviceId)!.every((s) => s.hr === null)).toBe(true);
   });
 

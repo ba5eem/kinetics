@@ -155,3 +155,13 @@ Drawing follows README §4 (turf, 5-yard lines, high-school hash marks, yard num
 - **Overlapping athletes:** markers still overlap when athletes stand together; only labels are kept apart.
 - **Not designed yet:** offense/defense marker styles, drill zoom, the mini-map, line of scrimmage and target lines (README §4). They need roster roles and drill set-up that the data model does not have yet.
 - **Performance:** rendering has not been measured on older iPads or low-end Chromebooks.
+
+## 12. Addition in P03-M03: simulated heart rate
+
+P03-M03 requires that simulated physiology is visibly identified. Two small additions keep the approved layout:
+
+- **A "sim" tag after every simulated heart-rate value**, in the roster and the detail card. It is small uppercase text in the secondary colour, so it does not rely on colour, and it has a screen-reader description. The roster's bpm column was widened from 48 to 72 px to fit it; the speed sparkline column absorbs the difference.
+- **A one-line SIMULATED HEART RATE notice under the header** whenever a synthetic session has heart-rate devices. It states that the values are simulated, unvalidated, and not for medical, clinical or safety decisions.
+
+Screenshot: `docs/screenshots/p03-m03-live-refined-hr.webp`. Specification: `docs/physiology.md` §1.
+

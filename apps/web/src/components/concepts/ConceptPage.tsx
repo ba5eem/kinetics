@@ -1,6 +1,7 @@
 "use client";
 
 import { useLiveSession } from "@/lib/use-live-session";
+import { HrDisclaimer, showsSimulatedHr } from "../HrProvenance";
 import { Instrument } from "./Instrument";
 import { Lab } from "./Lab";
 import type { ConceptId } from "./catalog";
@@ -31,6 +32,7 @@ export function ConceptPage({ sessionId, concept }: { sessionId: string; concept
         theme={theme}
         setTheme={setTheme}
       />
+      {showsSimulatedHr(live.session?.synthetic, live.list) && <div className="px-4 pb-1"><HrDisclaimer /></div>}
       {live.error ? (
         <p role="alert" className="px-4">{live.error}</p>
       ) : live.list.length === 0 ? (

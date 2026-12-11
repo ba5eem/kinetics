@@ -220,3 +220,26 @@ Owner approvals are recorded only when given explicitly.
 - **No contact.** Blocks and tackles are proximity only. Contact physics would add a lot of complexity without making the telemetry more useful for P04–P05.
 - **Six scenarios:** warm-up, conditioning, receiver routes, 7-on-7, defensive coverage and an 11-on-11 scrimmage with substitutions. Passing, coverage and scrimmage have fixed squads (14, 7, 28); the others take any number of athletes.
 - **CLI:** `--scenario`, `--minutes`, `--list-scenarios`. With a scenario, faults default to none and the run ends with the scenario. Athletes are labelled "Synthetic POS n (#k)".
+
+## D-026 — P03-M03 synthetic physiology
+- **Date:** 2026-12-11 · **Status:** Proposed (awaiting owner approval of P03-M03)
+- **A small mechanistic model, not a statistical one.**
+  - Movement gives oxygen demand: ACSM walking and running equations, with acceleration costed by the equivalent-slope method (Minetti & Pavei 2018).
+  - Demand gives a target heart rate (%HRR = %VO2R).
+  - Heart rate follows first-order kinetics with a slow component; recovery has its own time constant.
+  - Every parameter comes from a cited group mean or is marked an assumption (`docs/physiology.md`).
+  - Alternative: replaying or fitting real heart-rate recordings. Rejected: we have none, and real student data is not allowed before P07.
+- **Fatigue through a D′ balance on critical speed**, feeding back into the movement model as a lower top speed.
+  - The loss factor (0.45 when D′ is empty) is calibrated to a published repeated-sprint decrement, and is labelled as calibrated.
+  - Alternative: no feedback (heart rate only). Rejected: the milestone asks for "gradual changes in physical output".
+- **Provenance end to end.**
+  - Synthetic heart rate carries `source.hr = "synthetic.hr-model/1"`.
+  - The API now returns `hrSource` on stored and live samples (an additive change to the read API; the wire format is unchanged).
+  - `hrProvenance()` never calls a value from a synthetic sample "measured".
+- **Visible labelling (a small visual addition to the approved P02-M03 design):**
+  - a "sim" text tag on every simulated value;
+  - a SIMULATED HEART RATE notice saying that the values are illustrative, unvalidated, and not for medical, clinical or safety decisions.
+  - The roster's bpm column was widened to fit the tag (`docs/design/live-session.md` §12).
+- **Known gap kept visible, not tuned away.** In-play scrimmage heart rate is about 40 bpm below the only American-football data found (college, in heat). Contact work, heat and arousal are not modelled, and no factor was invented to hide the difference.
+- **The old test signal remains recognisable** (`phantom.test-signal`, tagged "test") for sessions recorded before this milestone.
+

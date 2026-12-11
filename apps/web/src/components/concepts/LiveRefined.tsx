@@ -1,5 +1,6 @@
 "use client";
 
+import { HrTag } from "../HrProvenance";
 import { FIELD_LENGTH_M, FIELD_WIDTH_M, YARD_M } from "@kinetics/field";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { DASH, fmtAccuracy, fmtAge } from "@/lib/format";
@@ -41,7 +42,7 @@ const onField = (d: DeviceView) => {
 };
 
 const hrText = (d: DeviceView) =>
-  !d.capabilities.hr ? `${DASH} no sensor` : d.latest?.hr == null ? `${DASH} no reading` : `${Math.round(d.latest.hr)} bpm`;
+  !d.capabilities.hr ? `${DASH} no sensor` : d.latest?.hr == null ? `${DASH} no reading` : <>{Math.round(d.latest.hr)} bpm<HrTag sample={d.latest} /></>;
 
 export function LiveRefined({ live }: ConceptProps) {
   const { list, now, history } = live;
@@ -280,9 +281,9 @@ function Roster(p: { list: DeviceView[]; history: Record<string, HistoryPoint[]>
           <col className="w-[76px]" />
           <col className="w-[52px]" />
           <col />
-          <col className="w-12" />
+          <col className="w-[72px]" />
         </colgroup>
-        <caption className="sr-only">Roster order. Status, speed in mph, the last 60 seconds of speed on a 0 to 18 mph scale, heart rate in bpm. Arrow keys move the selection.</caption>
+        <caption className="sr-only">Roster order. Status, speed in mph, the last 60 seconds of speed on a 0 to 18 mph scale, heart rate in bpm, marked sim when simulated. Arrow keys move the selection.</caption>
         <thead className="muted text-xs sticky top-0" style={{ background: "var(--surface)" }}>
           <tr style={{ borderBottom: "var(--border-w) solid var(--border)" }}>
             <th scope="col" className="text-left px-3 py-1.5">#</th>
@@ -344,7 +345,7 @@ function Roster(p: { list: DeviceView[]; history: Record<string, HistoryPoint[]>
                     label={`#${d.marker} speed over the last 60 seconds`}
                   />
                 </td>
-                <td className="px-3 py-[3px] num text-right muted">{!d.capabilities.hr ? DASH : d.latest?.hr == null ? DASH : Math.round(d.latest.hr)}</td>
+                <td className="px-3 py-[3px] num text-right muted">{!d.capabilities.hr ? DASH : d.latest?.hr == null ? DASH : <>{Math.round(d.latest.hr)}<HrTag sample={d.latest} /></>}</td>
               </tr>
             );
           })}

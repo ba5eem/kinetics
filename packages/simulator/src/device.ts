@@ -224,8 +224,10 @@ export interface PhantomDeviceInit {
   startMs: number;
   field: FieldCalibration;
   motion: (tSeconds: number) => MotionState;
-  /** Sample sources written into provenance. */
-  hrSignal?: (tSeconds: number) => number;
+  /** Heart rate (bpm) at a time since the first sample; null = no reading. */
+  hrSignal?: (tSeconds: number) => number | null;
+  /** Provenance written into `source.hr` (default: the P01 test signal's label). */
+  hrSource?: string;
 }
 
 /**
@@ -345,7 +347,8 @@ export class PhantomDevice {
         ? null
         : (((m.heading + n[3]! * p.accuracy.headingNoiseDeg) % 360) + 360) % 360;
     const battery = !p.capabilities.battery || miss[4]! < p.missing.battery ? null : this.batteryAt(elapsedS);
-    const hrOk = p.capabilities.hr && this.init.hrSignal && miss[3]! >= p.missing.hr;
+    const hrValue = p.capabilities.hr && this.init.hrSignal && miss[3]! >= p.missing.hr ? this.init.hrSignal(elapsedS) : null;
+    const hrOk = hrValue !== null;
     const deviceMs = trueMs + p.clock.offsetMs + elapsedS * 1000 * p.clock.driftPpm * 1e-6;
     return {
       seq: this.seq,
@@ -355,10 +358,10 @@ export class PhantomDevice {
       speed,
       heading: heading === null ? null : heading >= 360 ? 0 : heading,
       battery,
-      hr: hrOk ? this.init.hrSignal!(elapsedS) : null,
+      hr: hrValue,
       source: {
         position: gap ? null : `phantom.${p.positionInput === "field" ? "local" : "gnss"}`,
-        hr: hrOk ? "phantom.test-signal" : null,
+        hr: hrOk ? (this.init.hrSource ?? "phantom.test-signal") : null,
       },
       synthetic: true,
     };

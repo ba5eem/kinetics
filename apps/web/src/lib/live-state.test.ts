@@ -15,6 +15,7 @@ const sample = (seq: number, sec: number, over: Partial<StoredSample> = {}): Sto
   speed: 2,
   heading: null,
   hr: null,
+  hrSource: null,
   battery: null,
   synthetic: true,
   ...over,

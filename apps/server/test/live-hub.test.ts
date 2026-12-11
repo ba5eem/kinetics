@@ -5,7 +5,7 @@ import { LiveHub } from "../src/live-hub";
 const sample = (seq: number, tMs: number): StoredSample => ({
   seq, t: new Date(tMs).toISOString(), receivedAt: new Date(tMs).toISOString(),
   lat: null, lon: null, positionInput: "field", x: seq, y: 0,
-  hAcc: null, speed: null, heading: null, hr: null, battery: null, synthetic: true,
+  hAcc: null, speed: null, heading: null, hr: null, hrSource: null, battery: null, synthetic: true,
 });
 const counters = (accepted = 1, duplicates = 0, late = 0): DeviceCounters => ({ accepted, duplicates, late });
 const snapshot: LiveMessage = { type: "snapshot", sessionId: "s", endedAt: null, devices: [] };

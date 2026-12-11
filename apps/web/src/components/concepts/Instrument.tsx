@@ -1,5 +1,6 @@
 "use client";
 
+import { HrTag } from "../HrProvenance";
 import { useState } from "react";
 import { DASH, fmtAccuracy, fmtAge } from "@/lib/format";
 import { attentionOf, type DeviceView } from "@/lib/live-state";
@@ -112,7 +113,7 @@ export function Instrument({ live }: ConceptProps) {
                     />
                   </td>
                   <td className="px-3 py-[3px] num text-right muted">
-                    {!d.capabilities.hr ? DASH : d.latest?.hr == null ? DASH : Math.round(d.latest.hr)}
+                    {!d.capabilities.hr ? DASH : d.latest?.hr == null ? DASH : <>{Math.round(d.latest.hr)}<HrTag sample={d.latest} /></>}
                   </td>
                 </tr>
               );
@@ -150,7 +151,7 @@ function Detail({ d, now, history, end }: { d: DeviceView | null; now: number; h
       </div>
       <div className="text-sm num grid grid-cols-2 gap-x-4">
         <span className="muted">Status</span><span style={{ color: a ? "var(--attn)" : "var(--up)" }}>{a ? attentionText(d, now) : "live"}</span>
-        <span className="muted">Heart rate</span><span>{!d.capabilities.hr ? `${DASH} no sensor` : s?.hr == null ? `${DASH} no reading` : `${Math.round(s.hr)} bpm`}</span>
+        <span className="muted">Heart rate</span><span>{!d.capabilities.hr ? `${DASH} no sensor` : s?.hr == null ? `${DASH} no reading` : <>{Math.round(s.hr)} bpm<HrTag sample={s} /></>}</span>
         <span className="muted">Position</span><span>{s === null ? DASH : s.x === null ? "no fix" : fmtAccuracy(s.hAcc)}</span>
         <span className="muted">Last seen</span><span>{age === null ? `${DASH} never` : fmtAge(age)}</span>
       </div>

@@ -21,7 +21,7 @@ Statuses: Not started · Authorized · Researching · In progress · Testing · 
 | P02-M03 | Design refinement | Approved and completed | Owner, 2026-12-11 |
 | P03-M01 | Deterministic phantom devices | Approved and completed | Owner, 2026-12-11 |
 | P03-M02 | Realistic American football movement | Approved and completed | Owner, 2026-12-11 |
-| P03-M03 | Synthetic physiology | In progress | — |
+| P03-M03 | Synthetic physiology | Awaiting owner approval | Pending |
 | P03-M04 | Simulation Lab | Not started | — |
 | P04-M01 | Live coaching experience | Not started | — |
 | P04-M02 | Field interactions | Not started | — |
@@ -207,7 +207,8 @@ Dependencies default to "previous milestone approved" unless listed otherwise.
 - STOP.
 
 ### P03-M03 — Synthetic physiology
-- **Status:** In progress (authorized by the owner 2026-12-11)
+- **Status:** Awaiting owner approval (authorized by the owner 2026-12-11; built and tested 2026-12-11)
+- **Result:** `packages/simulator/src/physiology/`, `docs/physiology.md`; heart-rate provenance (`hrSource`) in the API; "sim" tag and notice in the web app; DECISIONS.md D-026.
 - **Requirements:** Illustrative heart rate, heart rate recovery, individual performance characteristics, activity responses, gradual changes in physical output, rest and recovery behavior. Clearly identify all physiological simulation as synthetic and unvalidated for clinical use.
 - **Acceptance criteria** *(derived)*: Synthetic HR responds to simulated activity; provenance marks it synthetic end-to-end (stored, streamed, displayed); disclaimer visible.
 - STOP.

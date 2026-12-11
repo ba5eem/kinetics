@@ -1,5 +1,6 @@
 import { FIELD_LENGTH_M, FIELD_WIDTH_M, type FieldCalibration } from "@kinetics/field";
 import type { MotionState } from "../motion";
+import { DPrimeBalance, type AthletePhysiology } from "../physiology";
 
 /**
  * A small, deterministic point-mass world for synthetic football movement (P03-M02).
@@ -25,6 +26,11 @@ export interface Physique {
   dmax: number;
   /** Maximum lateral (turning) acceleration, m/s². */
   latMax: number;
+  /**
+   * SYNTHETIC physiology (P03-M03): heart-rate parameters, and fatigue — top speed falls as
+   * D′ above critical speed is used. Omit for none.
+   */
+  physiology?: AthletePhysiology;
 }
 
 export interface P {
@@ -64,19 +70,27 @@ class Agent {
   readonly ys: number[] = [];
   readonly vxs: number[] = [];
   readonly vys: number[] = [];
+  /** Top-speed multiplier at each step (1 = fresh). */
+  readonly outputs: number[] = [];
+  readonly dPrime: DPrimeBalance | null;
   constructor(
     p: P,
     readonly phys: Physique,
   ) {
     this.x = p.x;
     this.y = p.y;
+    this.dPrime = phys.physiology ? new DPrimeBalance(phys.physiology.fatigue) : null;
     this.record();
+  }
+  get output() {
+    return this.dPrime?.output ?? 1;
   }
   record() {
     this.xs.push(this.x);
     this.ys.push(this.y);
     this.vxs.push(this.vx);
     this.vys.push(this.vy);
+    this.outputs.push(this.output);
   }
 }
 
@@ -152,6 +166,7 @@ export class World {
     // Decide every athlete's desired velocity from the same state, then integrate.
     const desired = this.agents.map((a) => keepInside(a, this.desiredVelocity(a)));
     this.agents.forEach((a, i) => integrate(a, desired[i]!));
+    for (const a of this.agents) a.dPrime?.step(Math.hypot(a.vx, a.vy), DT);
     this.t = Math.round((this.t + DT) * 1e6) / 1e6;
     this.step_++;
     for (const a of this.agents) a.record();
@@ -222,7 +237,7 @@ export class World {
   /** Raw recorded trajectory (tests and analysis). */
   trace(i: number) {
     const a = this.agents[i]!;
-    return { x: a.xs, y: a.ys, vx: a.vxs, vy: a.vys };
+    return { x: a.xs, y: a.ys, vx: a.vxs, vy: a.vys, output: a.outputs };
   }
 }
 
@@ -256,7 +271,9 @@ function keepInside(a: Agent, want: P): P {
 }
 
 function integrate(a: Agent, want: P) {
-  const { vmax, tau, dmax, latMax } = a.phys;
+  const { tau, dmax, latMax } = a.phys;
+  // Fatigue lowers the top speed; τ is unchanged, so peak acceleration falls with it.
+  const vmax = a.phys.vmax * a.output;
   const sp = Math.hypot(a.vx, a.vy);
   const wantSp = Math.hypot(want.x, want.y);
   let dvx = want.x - a.vx;

@@ -65,7 +65,7 @@ New registrations are pushed to live viewers as `device_registered`.
     "heading": 87.0, "headingAcc": null, // degrees true [0, 360); null when stationary
     "hr": null,                       // bpm [20, 260]
     "battery": 0.82,                  // 0–1
-    "source": { "position": "phantom.gnss", "hr": null }, // provenance per measurement
+    "source": { "position": "phantom.gnss", "hr": null }, // provenance per measurement; synthetic heart rate: "synthetic.hr-model/1"
     "synthetic": true
   }]
 }
@@ -135,5 +135,5 @@ Measured payload (2026-12-11, Docker stack): 262 772 bytes for 855 samples (abou
 ## 7. Known limitations
 - The stale (3×) and offline (10×) multipliers, the 5-minute clock tolerance and the 100 ms coalescing interval are assumptions. Tune them with real devices.
 - "Last seen" ages in the browser compare server receive time with the browser clock. Clock skew between the two shifts the displayed age.
-- Phantom heart rate is a labelled test signal (`source.hr = "phantom.test-signal"`), not physiology.
+- Phantom heart rate is **synthetic**, from the P03-M03 physiology model (`source.hr = "synthetic.hr-model/1"`; `docs/physiology.md`). It is illustrative, never measured, and not for medical use. Sessions recorded before P03-M03 carry the older test signal (`phantom.test-signal`). Stored and live samples expose this provenance as `hrSource`, and `hrProvenance()` classifies it.
 - Authentication is a single development token until P07.

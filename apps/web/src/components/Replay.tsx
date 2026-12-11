@@ -20,6 +20,7 @@ import {
 } from "@/lib/replay";
 import { AthleteMarker, type MarkerState } from "./AthleteMarker";
 import { Field } from "./Field";
+import { HrDisclaimer, HrTag, showsSimulatedHr } from "./HrProvenance";
 import { SyntheticChip } from "./SyntheticChip";
 
 interface Loaded {
@@ -157,6 +158,7 @@ export function Replay({ sessionId }: { sessionId: string }) {
           {session.endedAt ? "Session" : "Live view"}
         </Link>
       </header>
+      {showsSimulatedHr(session.synthetic, data.devices) && <HrDisclaimer />}
 
       {data.truncated && (
         <p role="alert" className="rounded-2xl p-3 text-sm" style={{ background: "var(--warn-bg)", color: "var(--warn-fg)" }}>
@@ -266,7 +268,7 @@ function ReplayTable({ rows }: { rows: Array<{ device: SessionDevice; st: Replay
     <section aria-label="Athletes at this moment" className="rounded-2xl border overflow-x-auto" style={{ background: "var(--surface)", borderColor: "var(--border)" }}>
       <table className="w-full text-sm">
         <caption className="text-left px-3 pt-3 pb-1 text-xs" style={{ color: "var(--text-2)" }}>
-          Values of the latest stored sample at the replay time. “—” means unknown, never zero.
+          Values of the latest stored sample at the replay time. “—” means unknown, never zero. Heart rate marked “sim” is simulated, not measured.
         </caption>
         <thead style={{ color: "var(--text-2)" }}>
           <tr className="border-b" style={{ borderColor: "var(--border)" }}>
@@ -293,7 +295,7 @@ function ReplayTable({ rows }: { rows: Array<{ device: SessionDevice; st: Replay
                   {fmtSpeedMph(s?.speed ?? null)}<span style={{ color: "var(--text-2)" }}> mph</span>
                 </td>
                 <td className={`${td} num text-right`} style={faded}>
-                  {!d.capabilities.hr ? `${DASH} no sensor` : s?.hr == null ? `${DASH} no reading` : `${Math.round(s.hr)} bpm`}
+                  {!d.capabilities.hr ? `${DASH} no sensor` : s?.hr == null ? `${DASH} no reading` : <>{Math.round(s.hr)} bpm<HrTag sample={s} /></>}
                 </td>
                 <td className={`${td} num text-right`} style={faded}>
                   {s === null ? DASH : s.x === null ? "! no fix" : fmtAccuracy(s.hAcc)}

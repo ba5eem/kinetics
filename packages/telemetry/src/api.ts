@@ -19,6 +19,11 @@ export interface StoredSample {
   speed: number | null;
   heading: number | null;
   hr: number | null;
+  /**
+   * Provenance of the heart rate (the sample's `source.hr`), e.g. a sensor name, or
+   * `synthetic.hr-model/1` for simulated physiology. Null when no heart rate.
+   */
+  hrSource: string | null;
   battery: number | null;
   synthetic: boolean;
 }
@@ -103,3 +108,21 @@ export type LiveMessage =
   | { type: "device_registered"; sessionId: string; device: SessionDevice }
   | { type: "connection"; sessionId: string; deviceId: string; state: ConnectionState; lastReceivedAt: string | null }
   | { type: "session_ended"; sessionId: string; endedAt: string };
+
+/** `source.hr` of heart rate produced by the synthetic physiology model (P03-M03). */
+export const SYNTHETIC_HR_SOURCE = "synthetic.hr-model/1";
+/** `source.hr` of the older P01–P03-M02 phantom test signal (not physiology). */
+export const TEST_SIGNAL_HR_SOURCE = "phantom.test-signal";
+
+export type HrProvenance = "synthetic" | "test-signal" | "measured";
+
+/**
+ * How a heart-rate value was produced, for labelling. Anything from a synthetic
+ * sample is never "measured", whatever its source says.
+ */
+export function hrProvenance(s: Pick<StoredSample, "hr" | "hrSource" | "synthetic">): HrProvenance | null {
+  if (s.hr === null) return null;
+  if (s.hrSource === TEST_SIGNAL_HR_SOURCE) return "test-signal";
+  if (s.synthetic || (s.hrSource ?? "").startsWith("synthetic.")) return "synthetic";
+  return "measured";
+}

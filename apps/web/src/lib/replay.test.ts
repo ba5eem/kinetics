@@ -8,7 +8,7 @@ const T0 = Date.UTC(2026, 0, 1, 15, 0, 0);
 const s = (seq: number, sec: number, x: number | null = seq, y: number | null = 0): StoredSample => ({
   seq, t: new Date(T0 + sec * 1000).toISOString(), receivedAt: new Date(T0 + sec * 1000).toISOString(),
   lat: null, lon: null, positionInput: x === null ? null : "field", x, y,
-  hAcc: null, speed: null, heading: null, hr: null, battery: null, synthetic: true,
+  hAcc: null, speed: null, heading: null, hr: null, hrSource: null, battery: null, synthetic: true,
 });
 
 describe("replay engine", () => {
