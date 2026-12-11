@@ -1,0 +1,469 @@
+# ROADMAP — Cyclebyte Open Sports Intelligence
+
+Authoritative roadmap. Execute **only one explicitly authorized milestone at a time** (see CLAUDE.md).
+Every milestone ends with a completion report and **STOP — wait for owner approval**.
+
+Statuses: Not started · Authorized · Researching · In progress · Testing · Blocked · Awaiting owner approval · Approved and completed · Deferred.
+"Acceptance criteria" marked *(derived)* were not spelled out in the original specification; they restate the milestone requirements as verifiable checks and may be revised by the owner.
+
+## Status overview
+
+| ID | Title | Status | Owner approval |
+|---|---|---|---|
+| INIT | Repository initialization (project-management files) | Awaiting owner approval | Pending |
+| P00-M01 | Initial domain discovery | Awaiting owner approval | Pending |
+| P01-M01 | First live athlete | Not started | — |
+| P01-M02 | Multi-athlete telemetry | Not started | — |
+| P01-M03 | First recorded replay | Not started | — |
+| P01-M04 | Early iPhone proof of concept | Not started | — |
+| P02-M01 | Visual research | Not started | — |
+| P02-M02 | Three functional design concepts | Not started | — |
+| P02-M03 | Design refinement | Not started | — |
+| P03-M01 | Deterministic phantom devices | Not started | — |
+| P03-M02 | Realistic American football movement | Not started | — |
+| P03-M03 | Synthetic physiology | Not started | — |
+| P03-M04 | Simulation Lab | Not started | — |
+| P04-M01 | Live coaching experience | Not started | — |
+| P04-M02 | Field interactions | Not started | — |
+| P04-M03 | Visual and accessibility review | Not started | — |
+| P05-M01 | Foundational metrics | Not started | — |
+| P05-M02 | Individual athlete analysis | Not started | — |
+| P05-M03 | Team analytics | Not started | — |
+| P05-M04 | Explainable coaching observations | Not started | — |
+| P06-M01 | Advanced replay | Not started | — |
+| P06-M02 | Spatial analytics | Not started | — |
+| P06-M03 | Digital playbook | Not started | — |
+| P06-M04 | Planned versus executed plays | Not started | — |
+| P07-M01 | Organizations and security | Not started | — |
+| P07-M02 | Teams and sessions | Not started | — |
+| P07-M03 | Field configuration | Not started | — |
+| P07-M04 | Secure enrollment | Not started | — |
+| P08-M01 | iOS architecture | Not started | — |
+| P08-M02 | iOS application design | Not started | — |
+| P08-M03 | Native telemetry recording | Not started | — |
+| P08-M04 | Offline synchronization | Not started | — |
+| P08-M05 | Bluetooth sensor integration | Not started | — |
+| P08-M06 | Affordable hardware research | Not started | — |
+| P08-M07 | Apple Watch integration | Not started | — |
+| P09-M01 | Session reports | Not started | — |
+| P09-M02 | Longitudinal development | Not started | — |
+| P09-M03 | Data portability | Not started | — |
+| P10-M01 | Local and cloud deployment | Not started | — |
+| P10-M02 | Performance benchmarking | Not started | — |
+| P10-M03 | Resource optimization | Not started | — |
+| P10-M04 | Reliability and recovery | Not started | — |
+| P11-M01 | Project naming | Not started | — |
+| P11-M02 | Website design research and concepts | Not started | — |
+| P11-M03 | Public website | Not started | — |
+| P11-M04 | Interactive public demonstration | Not started | — |
+| P11-M05 | Demonstration isolation | Not started | — |
+| P12-M01 | Universal integration protocol | Not started | — |
+| P12-M02 | Hardware compatibility directory | Not started | — |
+| P12-M03 | Documentation | Not started | — |
+| P12-M04 | Open-source licensing | Not started | — |
+| P13-M01 | Sport-independent architecture | Not started | — |
+| P13-M02 | Soccer | Not started | — |
+| P13-M03 | Internationalization | Not started | — |
+| P13-M04 | Future sport readiness | Not started | — |
+| P14-M01 | Security audit | Not started | — |
+| P14-M02 | Privacy audit | Not started | — |
+| P14-M03 | Engineering audit | Not started | — |
+| P14-M04 | Design and accessibility audit | Not started | — |
+| P15-M01 | Pilot preparation | Not started | — |
+| P15-M02 | Physical validation and release readiness | Not started | — |
+
+Dependencies default to "previous milestone approved" unless listed otherwise.
+
+---
+
+## Preliminary engineering targets (not verified claims — benchmark and report actual results)
+- 50 simultaneous athletes per session.
+- Configurable 1–10 Hz positioning where hardware permits; phantom device testing up to 20 Hz.
+- Live display latency < 1 s on a healthy local network.
+- Basic server deployment < 1 GB RAM (excluding development tooling).
+- Smooth visualization of 50 moving athletes.
+- Zero mandatory paid services. Reproducible Docker Compose deployment.
+- Recoverable network interruptions. Persistent historical recording.
+- Local-network operation without mandatory internet where technically supported.
+
+---
+
+## Repository initialization (INIT)
+- **Status:** Awaiting owner approval · **Approval:** Pending
+- **Requirements:** Inspect the repository. Create `CLAUDE.md` (≤ ~150 lines), `ROADMAP.md` (complete roadmap), `DECISIONS.md`, `NEXT.md`. A future agent must be able to resume from these files alone.
+- **Acceptance criteria:** Four files exist; CLAUDE.md contains mission, principles, engineering rules, stack, platform boundaries, privacy, safety, milestone approval and design approval processes; ROADMAP.md contains every phase and milestone; NEXT.md names the authorized milestone and next task.
+
+---
+
+## PHASE 0 — Focused research
+
+### P00-M01 — Initial domain discovery
+- **Status:** Awaiting owner approval · **Approval:** Pending · **Depends on:** INIT
+- **Requirements:**
+  - Research ~10–15 high-value verified sources covering: Catapult, STATSports, PlayerData, Polar Team Pro, Hudl, relevant open-source projects, American high school football coaching workflows, scientifically defensible performance metrics, iPhone GPS capabilities, affordable Bluetooth heart rate sensors, student privacy, wearable safety.
+  - Determine what coaches need before, during and after training.
+  - Identify capabilities available from existing iPhones vs. those requiring additional hardware.
+  - No commercial revenue research.
+  - Create only `docs/architecture.md` and `docs/metrics.md` (plus the four core files).
+  - Document actionable findings, sources, limitations and the initial architecture.
+  - Present research and proposed walking skeleton.
+- **Acceptance criteria:**
+  - [x] Research is documented.
+  - [x] Sources and assumptions are distinguished.
+  - [x] Initial architecture is defined.
+  - [x] Foundational metric limitations are understood.
+  - [x] Privacy and safety constraints are identified.
+  - [x] ROADMAP.md contains the complete project roadmap.
+  *(Checked by the implementing agent; pending owner verification.)*
+
+---
+
+## PHASE 1 — Walking skeleton
+
+### P01-M01 — First live athlete
+- **Status:** Not started · **Depends on:** P00-M01
+- **Requirements:** One virtual athlete; one phantom device; one American football field; one HTTP ingestion endpoint; PostgreSQL persistence; WebSocket streaming; one browser displaying the moving athlete. The virtual device transmits at 1 Hz through the actual backend. Deliberately simple SVG field.
+- **Acceptance criteria:**
+  - Local startup succeeds.
+  - Telemetry reaches the API.
+  - Measurements are persisted.
+  - WebSocket delivers updates.
+  - The athlete visibly moves.
+  - Recorded movement can be retrieved.
+  - At least one automated end-to-end test verifies the pipeline.
+- Present a working preview. STOP.
+
+### P01-M02 — Multi-athlete telemetry
+- **Status:** Not started · **Depends on:** P01-M01
+- **Requirements:** Expand to 22 phantom athletes. Versioned telemetry schema supporting: device and athlete identifiers; session identifiers; UTC timestamps; sequence numbers; geographic and local coordinates; position accuracy; speed and heading; optional heart rate; optional battery; device capabilities; connection state; measurement provenance. Handle missing, invalid, duplicate, delayed, out-of-order and stale measurements.
+- **Acceptance criteria:**
+  - All athletes appear through the real telemetry pipeline.
+  - Missing values do not break rendering.
+  - Invalid packets are rejected.
+  - Duplicate packets do not distort measurements.
+  - Disconnected devices become visibly stale.
+- STOP.
+
+### P01-M03 — First recorded replay
+- **Status:** Not started · **Depends on:** P01-M02
+- **Requirements:** Session start and stop; persistent trajectories; playback; pause; timeline scrubbing; playback speed controls.
+- **Acceptance criteria:** Replay positions correspond to stored telemetry; replay survives browser refresh; start/stop/play/pause/scrub/speed all function against persisted data *(last item derived)*.
+- STOP.
+
+### P01-M04 — Early iPhone proof of concept
+- **Status:** Not started · **Depends on:** P01-M03
+- **Requirements:** Minimal Safari-compatible foreground location publisher supporting: location permissions; latitude and longitude; position accuracy; timestamps; speed and heading where available; session-scoped identification; start and stop controls; connection status; appropriate secure connection (HTTPS) requirements; geographic-to-field coordinate transformation. Adult developer test data only. Do not claim browser tracking works reliably in the background. Provide exact physical testing instructions if owner participation is required.
+- **Acceptance criteria** *(derived)*: Publisher works in iOS Safari over HTTPS in the foreground; measurements flow through the production ingestion API; unavailable speed/heading stay null; geographic coordinates are transformed to field coordinates with automated tests against known points; physical testing instructions documented; results honestly labeled (simulator vs. physical device).
+- STOP.
+
+**Release checkpoint A — Technical demonstration:** working ingestion, PostgreSQL persistence, WebSocket streaming, 22 virtual athletes, basic field visualization, replay and iPhone browser proof of concept. Requires owner approval.
+
+---
+
+## PHASE 2 — Design research and approval
+
+### P02-M01 — Visual research
+- **Status:** Not started
+- **Requirements:** Study professional sporting, scientific and instrument-style interfaces (professional sports analytics, live broadcast graphics, Formula One timing/telemetry, motorsport data visualization, aviation instruments, tactical planning apps, sports science labs, GIS, scientific visualization, high-quality Apple apps, relevant open-source design projects). Study real interaction patterns, not just screenshots. Collect references. Explain what makes each effective, how it communicates complex information, interaction patterns useful to coaches, what not to copy, which directions suit the mission. Attention to typography, composition, data density, hierarchy, spatial awareness, motion, color semantics, outdoor readability, chart clarity, touch, accessibility, progressive disclosure. Produce a concise design research document.
+- **Acceptance criteria** *(derived)*: Design research document exists with sourced references and lessons; presented for review.
+- STOP.
+
+### P02-M02 — Three functional design concepts
+- **Status:** Not started · **Depends on:** P02-M01
+- **Requirements:** Three substantially different interface concepts using the working telemetry pipeline. Starting points (not prescribed): (1) Coaching instrument — restrained, precise, immediately understandable; (2) Tactical command center — field-first, spatial, movement-driven; (3) Sports science laboratory — analytical, exploratory, data-rich. Actual working previews. Evaluate desktop and tablet layouts, typography, motion, data density, athlete inspection and outdoor usability. Present screenshots, strengths and weaknesses.
+- **Acceptance criteria** *(derived)*: Three working previews driven by live pipeline data; screenshots for desktop and tablet; written strengths/weaknesses.
+- STOP — wait for owner selection.
+
+### P02-M03 — Design refinement
+- **Status:** Not started · **Depends on:** P02-M02 (owner selection)
+- **Requirements:** Refine the selected concept per owner feedback. Establish approved typography, colors, layout, spacing, field rendering, navigation, interaction patterns, chart styling, motion, responsive behavior, accessibility standards. Repeat revisions until explicitly approved. Record approved direction in DECISIONS.md. No production interface implementation without approval.
+- **Acceptance criteria:** Explicit owner design approval recorded in DECISIONS.md.
+- STOP — wait for final design approval.
+
+---
+
+## PHASE 3 — Phantom hardware and simulation intelligence
+
+### P03-M01 — Deterministic phantom devices
+- **Status:** Not started
+- **Requirements:** Configurable sensor capabilities, sampling frequencies, transmission frequencies, accuracy, battery, latency, packet loss, GPS drift, clock drift, connection failures, missing measurements. Support 0.1, 1, 5, 10 and 20 Hz. Deterministic seeds. All devices use production ingestion.
+- **Acceptance criteria** *(derived)*: Same seed ⇒ identical telemetry streams (tested); every listed impairment configurable and tested; all five frequencies verified; all traffic through the ingestion API.
+- STOP.
+
+### P03-M02 — Realistic American football movement
+- **Status:** Not started · **Depends on:** P03-M01
+- **Requirements:** Research actual formations, positions, routes and drills. Simulate walking, jogging, sprinting, acceleration, deceleration, rest, coordinated formations, offensive movement, defensive reactions, substitutions. Create warm-ups, conditioning drills, passing drills, receiver routes, defensive coverage and 11-versus-11 scrimmages. Do not build a complete football video game.
+- **Acceptance criteria** *(derived)*: Each listed scenario runs through production ingestion; movement parameters documented with sources; speeds/accelerations within researched plausible ranges (tested).
+- STOP.
+
+### P03-M03 — Synthetic physiology
+- **Status:** Not started · **Depends on:** P03-M02
+- **Requirements:** Illustrative heart rate, heart rate recovery, individual performance characteristics, activity responses, gradual changes in physical output, rest and recovery behavior. Clearly identify all physiological simulation as synthetic and unvalidated for clinical use.
+- **Acceptance criteria** *(derived)*: Synthetic HR responds to simulated activity; provenance marks it synthetic end-to-end (stored, streamed, displayed); disclaimer visible.
+- STOP.
+
+### P03-M04 — Simulation Lab
+- **Status:** Not started · **Depends on:** P03-M03
+- **Requirements:** Users can create virtual teams, configure devices, select scenarios, start/pause/stop simulations, change simulation speed, change sampling frequencies, introduce device failures, adjust athlete characteristics, export telemetry, reproduce seeded sessions.
+- **Acceptance criteria:** Reproducibility verified; synthetic-data isolation verified.
+- STOP.
+
+---
+
+## PHASE 4 — Production coaching dashboard (implements the approved design)
+
+### P04-M01 — Live coaching experience
+- **Status:** Not started · **Depends on:** P02-M03 approval, P03
+- **Requirements:** Display athlete locations, jersey numbers, team membership, movement direction, current speed, available heart rate, movement trails, accuracy, device connection state, session duration, drill information. Contextual athlete inspection, group filtering, player comparisons, event marking. Clearly distinguish stale from live information.
+- **Acceptance criteria** *(derived)*: All listed elements rendered from live pipeline data; unavailable data shown as unavailable; stale state indicated without relying on color alone; e2e tests cover inspection, filtering, comparison, event marking.
+- STOP.
+
+### P04-M02 — Field interactions
+- **Status:** Not started · **Depends on:** P04-M01
+- **Requirements:** Pan and zoom; athlete selection; position-group filtering; athlete isolation; movement history; speed visualization; heart rate visualization; field coverage; accuracy indicators; formation spacing where supported. Enable visualization modes only when relevant measurements exist.
+- **Acceptance criteria** *(derived)*: Each interaction works with mouse, touch and keyboard; modes disabled (with explanation) when measurements are absent.
+- STOP.
+
+### P04-M03 — Visual and accessibility review
+- **Status:** Not started · **Depends on:** P04-M02
+- **Requirements:** Review rendered desktop, laptop, tablet and smartphone layouts. Test accessibility, visual consistency, contrast, touch targets, reduced motion, interaction efficiency. Resolve confirmed problems. Present completed interface for owner review.
+- **Acceptance criteria** *(derived)*: Screenshots at each form factor; automated accessibility checks pass; confirmed issues resolved or documented.
+- STOP.
+
+**Release checkpoint B — Professional coaching demonstration:** approved visual design, realistic simulations, live coaching dashboard, sports analytics, heatmaps, tactical replay, digital playbook (requires P05–P06). Requires owner approval.
+
+---
+
+## PHASE 5 — Sports performance intelligence
+
+### P05-M01 — Foundational metrics
+- **Status:** Not started
+- **Requirements:** Research and implement defensible versions of distance, maximum speed, average speed, moving time, rest time, sprint count, sprint duration, sprint distance, high-speed running, heart rate statistics, heart rate zones, heart rate recovery, training workload. Investigate acceleration, deceleration and change of direction before implementing them. Maintain `docs/metrics.md`. Account for GPS noise, stationary drift, irregular sampling and missing information. Every metric has documented formulas and automated tests.
+- **Acceptance criteria** *(derived)*: Every implemented metric has a complete `docs/metrics.md` entry and passing tests including noise, drift, gaps and irregular sampling cases; metric versions recorded with outputs.
+- STOP.
+
+### P05-M02 — Individual athlete analysis
+- **Requirements:** Performance timelines, session comparisons, drill comparisons, sprint comparisons, personal records, recovery measurements, historical trends, position-specific performance. Avoid misleading comparisons between different sensors or training conditions.
+- **Acceptance criteria** *(derived)*: Comparisons flag or block mismatched sensor types/conditions; all values traceable to persisted telemetry.
+- STOP.
+
+### P05-M03 — Team analytics
+- **Requirements:** Team workload, position-group comparisons, drill intensity, participation, performance distributions, session comparisons, development trends. Expose sample sizes, uncertainty and missing information.
+- **Acceptance criteria** *(derived)*: Every aggregate shows n, missing-data counts and uncertainty where applicable.
+- STOP.
+
+### P05-M04 — Explainable coaching observations
+- **Requirements:** Deterministic observations (e.g. declining sprint speed across comparable repetitions, insufficient sensor data). Show supporting measurements. No invented causes, no diagnoses, no generative AI requirement.
+- **Acceptance criteria** *(derived)*: Each observation rule documented and tested; every observation links to its supporting data.
+- STOP.
+
+---
+
+## PHASE 6 — Tactical intelligence
+
+### P06-M01 — Advanced replay
+- **Requirements:** Synchronized charts, event markers, athlete isolation, movement trails, drill segmentation, time-range selection. Uses persisted telemetry.
+- STOP.
+
+### P06-M02 — Spatial analytics
+- **Requirements:** Where accuracy permits: heatmaps, field coverage, player spacing, route visualization, movement density, regional activity, team spatial distribution. Expose measurement limitations.
+- STOP.
+
+### P06-M03 — Digital playbook
+- **Requirements:** Create formations, position athletes, draw movement routes, annotate plays, animate intended movement, save play collections.
+- STOP.
+
+### P06-M04 — Planned versus executed plays
+- **Requirements:** Research appropriate spatial and temporal alignment methods. Compare intended movement with recorded trajectories where accuracy permits. Do not fabricate ball possession, untracked opponents or unrecorded game events.
+- STOP.
+
+---
+
+## PHASE 7 — Secure real-world team management
+
+### P07-M01 — Organizations and security
+- **Requirements:** Organizations, authentication, organization isolation, role-based permissions, coach and administrator access, device authorization, session-scoped credentials, access auditing. Research FERPA, COPPA, state student privacy and international requirements. No legal compliance claims without appropriate review. No real student data before authorization and security verification.
+- STOP.
+
+### P07-M02 — Teams and sessions
+- **Requirements:** Schools, teams, seasons, rosters, jersey numbers, positions, device assignments, practices, games, drills, attendance, notes, substitutions. School-controlled athlete identifiers without requiring personal email addresses.
+- STOP.
+
+### P07-M03 — Field configuration
+- **Requirements:** Standard and custom field geometry, geographic orientation, venue management, GPS-to-field calibration. Coordinate transformations tested against known examples.
+- STOP.
+
+### P07-M04 — Secure enrollment
+- **Requirements:** QR-code enrollment, short session codes, expiring credentials, athlete identity confirmation, device registration, consent records, tracking disclosures. Prevent device impersonation and unauthorized session participation.
+- STOP.
+
+---
+
+## PHASE 8 — Native iOS application and sensors (iOS only; no Android)
+Inspect available Xcode and Apple development environments before implementation.
+
+### P08-M01 — iOS architecture
+- **Requirements:** Design the native Swift/SwiftUI app. Research Core Location, background location permissions, screen-locked recording, battery consumption, Core Bluetooth, local data protection, offline storage, relevant App Store requirements. No build claims without appropriate tools.
+- STOP.
+
+### P08-M02 — iOS application design
+- **Requirements:** Functional visual concepts for the athlete app; exceptionally simple. Workflow: open app → scan QR or enter session code → confirm athlete identity → review tracking disclosures → grant permissions → join session → record → end session → synchronize remaining measurements. Present previews; refine per feedback.
+- STOP — wait for explicit design approval.
+
+### P08-M03 — Native telemetry recording
+- **Requirements:** Supported iPhone location, speed, heading, accuracy, battery and connection measurements. Authorized background and screen-locked recording where platform permits. Visible recording indicator and accessible stop control. Tracking ends outside authorized sessions.
+- STOP.
+
+### P08-M04 — Offline synchronization
+- **Requirements:** Persistent local recording, data protection, batched uploads, retry logic, duplicate prevention, synchronization progress, storage limits, recovery after interruption.
+- STOP.
+
+### P08-M05 — Bluetooth sensor integration
+- **Requirements:** Prioritize documented Bluetooth GATT Heart Rate Service. Device discovery, connection, capability detection, live readings, reconnection, battery information where supported.
+- STOP.
+
+### P08-M06 — Affordable hardware research
+- **Requirements:** Research specific inexpensive sensors (Amazon and other accessible retailers). Document manufacturer and model; approximate price and date checked; protocol; measurements; sampling capabilities; live access; phone/gateway requirements; accuracy limitations; safety restrictions; verification status. Classify as physically verified, simulator tested, documented candidate, experimental, unsupported or unknown. No purchases without approval. No affiliate links.
+- STOP.
+
+### P08-M07 — Apple Watch integration
+- **Requirements:** Research watchOS, HealthKit, WatchConnectivity and supported live sensor capabilities. Distinguish historical health access from live telemetry. Implement supported integrations where tools and hardware permit. Clearly identify unverified functionality. No Wear OS or Android.
+- STOP.
+
+**Release checkpoint C — Functional school software:** secure team management, athlete enrollment, native iOS app, supported sensors, offline sync, reporting and athlete development (requires P09). Real-school deployment requires privacy, safety and physical-device validation. Requires owner approval.
+
+---
+
+## PHASE 9 — Reporting and athlete development
+
+### P09-M01 — Session reports
+- **Requirements:** Reports from actual recorded telemetry: participation, distance, speed, sprints, available physiological measurements, drill performance, observations, data-quality limitations.
+- STOP.
+
+### P09-M02 — Longitudinal development
+- **Requirements:** Weekly, monthly and seasonal trends; historical sessions; personal records; position-specific development. No public rankings of minor athletes.
+- STOP.
+
+### P09-M03 — Data portability
+- **Requirements:** CSV, JSON, printable and PDF reports; raw telemetry exports; derived metric exports. Preserve units, timestamps, metric versions and provenance. Enforce export permissions.
+- STOP.
+
+---
+
+## PHASE 10 — Affordable self-hosting
+
+### P10-M01 — Local and cloud deployment
+- **Requirements:** Reproducible Docker Compose deployment for existing computers, school servers and generic Linux VMs. Investigate secure local-network operation without mandatory internet. Address HTTPS, local discovery, firewall configuration and enrollment.
+- STOP.
+
+### P10-M02 — Performance benchmarking
+- **Requirements:** Benchmark 10, 22, 50, 100 and 250 athletes at 1, 5, 10 and 20 Hz. Measure CPU, RAM, disk usage, database growth, ingestion throughput, end-to-end latency, network bandwidth, browser rendering, concurrent viewers, replay performance. Publish measured infrastructure requirements.
+- STOP.
+
+### P10-M03 — Resource optimization
+- **Requirements:** Optimizations only where benchmarks justify them. Investigate batching, indexing, partitioning, compression, downsampling, asynchronous processing, backpressure, WebSocket throttling.
+- STOP.
+
+### P10-M04 — Reliability and recovery
+- **Requirements:** Test restarts, network interruptions, duplicate packets, invalid data, unauthorized access, resource exhaustion, backups and restoration. Configurable retention and deletion.
+- STOP.
+
+---
+
+## PHASE 11 — Public website and flagship demonstration
+
+### P11-M01 — Project naming
+- **Requirements:** Research memorable names suitable for multiple sports and international use. Investigate preliminary naming collisions, GitHub projects, trademarks, domains. Present options. Do not finalize without approval.
+- STOP.
+
+### P11-M02 — Website design research and concepts
+- **Requirements:** Research exceptional interactive websites, scientific visualization and sports storytelling. Three distinct functional website concepts. The website demonstrates the technology rather than merely advertising it. Refine the selected direction.
+- STOP — wait for explicit design approval.
+
+### P11-M03 — Public website
+- **Requirements:** Implement the approved design. Communicate why the project exists, who it helps, how it works, how existing iPhones can be used, how inexpensive sensors connect, how schools retain data, why it is free, how to self-host, how to contribute. No fabricated testimonials, invented adoption statistics or sales funnels.
+- STOP.
+
+### P11-M04 — Interactive public demonstration
+- **Requirements:** Visitors observe simulated practices, inspect athletes, view measurements, replay plays, explore heatmaps, compare performance, examine formations, generate sample reports. Full-stack demo using production telemetry ingestion. A lightweight introductory browser simulation is acceptable if clearly identified.
+- STOP.
+
+### P11-M05 — Demonstration isolation
+- **Requirements:** Synthetic-data isolation, resource limits, rate limiting, expiration, automatic cleanup, abuse protection. Never expose actual school records. No public deployment without owner approval.
+- STOP.
+
+---
+
+## PHASE 12 — Open-source ecosystem
+
+### P12-M01 — Universal integration protocol
+- **Requirements:** Versioned telemetry specification, OpenAPI documentation, machine-readable schemas, capability definitions, authentication examples, TypeScript and Python device publishers, synthetic datasets, integration fixtures. Third-party developers integrate without modifying the core.
+- STOP.
+
+### P12-M02 — Hardware compatibility directory
+- **Requirements:** Searchable directory of researched devices, prices, capabilities, integration instructions, limitations, verification status. Reviewed community contributions. No affiliate links or hardware sales.
+- STOP.
+
+### P12-M03 — Documentation
+- **Requirements:** Installation, coaching, athlete, administrator, developer, integration, troubleshooting, security and contribution docs, verified against actual software behavior.
+- STOP.
+
+### P12-M04 — Open-source licensing
+- **Requirements:** Research MIT, Apache 2.0 and AGPL-3.0: redistribution, hosted modifications, commercial reuse, community contributions. Recommend a license. Do not finalize without owner approval.
+- STOP.
+
+**Release checkpoint D — Open-source public release:** self-hosting, public website, interactive demo, approved licensing, integration specification, hardware directory, documentation, pre-release security review. Requires owner approval.
+
+---
+
+## PHASE 13 — Multi-sport expansion
+
+### P13-M01 — Sport-independent architecture
+- **Requirements:** Review football-specific assumptions. Separate field geometry, markings, positions, team sizes, session structures, events, formations, analytics, simulation scenarios. Refactor only where demonstrated requirements justify it.
+- STOP.
+
+### P13-M02 — Soccer
+- **Requirements:** Soccer as second fully functional outdoor sport. Validate reuse of ingestion, storage, replay, field rendering, device management, analytics. Not merely a field graphic swap.
+- STOP.
+
+### P13-M03 — Internationalization
+- **Requirements:** Metric and US customary units, localized dates and times, time zones, translation-ready strings, international team structures.
+- STOP.
+
+### P13-M04 — Future sport readiness
+- **Requirements:** Research rugby, track and field, basketball, baseball, hockey, lacrosse, tennis. Document sport-specific requirements and positioning limitations. Do not claim support for unimplemented sports.
+- STOP.
+
+---
+
+## PHASE 14 — Independent audit
+
+### P14-M01 — Security audit
+- **Requirements:** Review authentication, authorization, tenant isolation, device impersonation, enrollment security, input validation, API abuse, SQL injection, XSS, CSRF, WebSocket authorization, credentials, dependencies, exports, backups, demo isolation. Resolve confirmed critical/high issues.
+- STOP.
+
+### P14-M02 — Privacy audit
+- **Requirements:** Verify no hidden analytics, unauthorized tracking, unnecessary data collection or automatic transmission of self-hosted school information. Verify consent, retention, deletion, access controls, data exports.
+- STOP.
+
+### P14-M03 — Engineering audit
+- **Requirements:** Architecture, code quality, duplication, dead code, memory leaks, performance, database design, error handling, test coverage, deployment, documentation. Independent reviewers where available.
+- STOP.
+
+### P14-M04 — Design and accessibility audit
+- **Requirements:** Rendered applications: visual consistency, accessibility, typography, touch usability, contrast, reduced motion, data visualization, coaching workflow efficiency. Resolve confirmed issues.
+- STOP.
+
+---
+
+## PHASE 15 — School pilot readiness
+
+### P15-M01 — Pilot preparation
+- **Requirements:** Controlled pilot focused on non-contact outdoor training. Create coach onboarding, athlete onboarding, administrator instructions, hardware setup guide, privacy and consent checklist, equipment safety checklist, pilot test plan, feedback process, data accuracy validation, battery testing, connectivity testing, known limitations. Research NFHS and state athletic association requirements before supporting official football competition.
+- STOP.
+
+### P15-M02 — Physical validation and release readiness
+- **Requirements:** Measurable validation criteria: installation, session setup, telemetry completeness, positioning accuracy, sensor reliability, battery consumption, synchronization, coach comprehension, report usefulness. Identify outstanding physical-device, school, legal and App Store requirements. No invented pilot results. No unverified integrations represented as production-ready.
+- STOP — wait for final release approval.
+
+**Release checkpoint E — Multi-sport and pilot-ready platform:** American football, soccer, internationalization, independent audits, school pilot readiness. Requires owner approval.
