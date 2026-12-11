@@ -1,0 +1,42 @@
+name: Wiki
+
+# Regenerates the GitHub wiki from ROADMAP.md, NEXT.md and DECISIONS.md.
+# The wiki must exist first: create any page once in the Wiki tab.
+on:
+  push:
+    branches: [main]
+    paths: [ROADMAP.md, NEXT.md, DECISIONS.md, scripts/wiki/**, .github/workflows/wiki.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: wiki
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build pages
+        env:
+          WIKI_REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+          WIKI_SOURCE_BRANCH: ${{ github.ref_name }}
+        run: node scripts/wiki/build.mjs "$RUNNER_TEMP/pages"
+      - name: Push to the wiki
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git clone --depth 1 "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.wiki.git" "$RUNNER_TEMP/wiki"
+          cd "$RUNNER_TEMP/wiki"
+          cp "$RUNNER_TEMP"/pages/*.md .
+          git add -A
+          if git diff --cached --quiet; then echo "wiki unchanged"; exit 0; fi
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -m "Update wiki from ${GITHUB_SHA::7}"
+          git push

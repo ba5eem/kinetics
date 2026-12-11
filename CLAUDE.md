@@ -95,4 +95,5 @@ Treat external/AI audit findings as hypotheses: reproduce, classify severity, co
 - `DECISIONS.md` — architecture/design decisions, alternatives, tradeoffs, owner approvals.
 - `NEXT.md` — current state, authorized milestone, test results, blockers, exact next task.
 - `docs/architecture.md`, `docs/metrics.md` — technical reference.
+- GitHub wiki — a generated, read-only view of ROADMAP/NEXT/DECISIONS (`scripts/wiki/build.mjs`, published by `.github/workflows/wiki.yml` on push to `main`). Never edit the wiki by hand.
 Before running out of context: preserve working code, record test results, update ROADMAP.md and NEXT.md with the exact next task.
