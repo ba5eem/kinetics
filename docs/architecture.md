@@ -148,7 +148,7 @@ One HTTP request carries a batch of samples from one device:
 
 ```jsonc
 {
-  "schema": "cyclebyte.telemetry/0",
+  "schema": "kinetics.telemetry/0",
   "deviceId": "dev_…",            // registered device
   "sessionId": "ses_…",
   "samples": [{
@@ -198,7 +198,7 @@ Docker Compose with three services (postgres, server, web). Target: runs on an e
 
 ---
 
-## 7. Walking skeleton plan (P01-M01 — not authorized yet)
+## 7. Walking skeleton plan (P01-M01 — implemented 2026-12-11; see NEXT.md)
 
 1. Convert the repo to a pnpm workspace; move the existing Next.js scaffold to `apps/web`.
 2. `packages/telemetry`: v0 schema (minimal subset: deviceId, sessionId, seq, t, lat, lon, hAcc, synthetic).

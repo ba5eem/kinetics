@@ -17,29 +17,29 @@ Owner approvals are recorded only when given explicitly.
 - **Note:** Tailwind CSS came with the scaffold; whether it stays is a design decision for Phase 2.
 
 ## D-003 — Modular monolith with one server process
-- **Date:** 2026-12-11 · **Status:** Proposed (P00-M01)
+- **Date:** 2026-12-11 · **Status:** Approved with P00-M01 (owner, 2026-12-11)
 - **Decision:** One Fastify process hosts ingestion, query API and the WebSocket live hub; PostgreSQL is the only stateful dependency.
 - **Alternatives:** separate ingestion service + message broker (MQTT/Redis streams); time-series DB.
 - **Tradeoff:** simplest to self-host on school hardware and reason about; horizontal scaling deferred until benchmarks (P10-M02) show a need. Live fan-out is in-process, so multiple server replicas would need a shared bus later.
 
 ## D-004 — Monorepo layout
-- **Date:** 2026-12-11 · **Status:** Proposed (P00-M01)
+- **Date:** 2026-12-11 · **Status:** Approved with P00-M01 (owner, 2026-12-11)
 - **Decision:** `apps/web`, `apps/server`, `packages/telemetry`, `packages/field`, `packages/simulator`, `e2e/`. See `docs/architecture.md` §6.2.
 - **Tradeoff:** shared schema package prevents client/server drift; small number of packages avoids premature modularity.
 
 ## D-005 — Telemetry storage: one row per sample, idempotent by (session, device, seq)
-- **Date:** 2026-12-11 · **Status:** Proposed (P00-M01)
+- **Date:** 2026-12-11 · **Status:** Approved with P00-M01 (owner, 2026-12-11)
 - **Decision:** Plain PostgreSQL table `telemetry_sample` with `UNIQUE (session_id, device_id, seq)` and `ON CONFLICT DO NOTHING`; nullable measurement columns; device time and server receive time both stored.
 - **Alternatives:** JSONB blob per packet (flexible, harder to query); TimescaleDB hypertables (excluded by D-001 until justified).
 - **Tradeoff:** explicit columns make "unknown = null" enforceable and queries simple; schema migrations needed for new measurement types (acceptable).
 
 ## D-006 — Units and coordinate frame
-- **Date:** 2026-12-11 · **Status:** Proposed (P00-M01)
+- **Date:** 2026-12-11 · **Status:** Approved with P00-M01 (owner, 2026-12-11)
 - **Decision:** SI units internally; UTC timestamps; field frame in metres with origin at back-left corner including end zones; display layer converts to yards for American football.
 - **Tradeoff:** one internal convention across sports (needed for P13); conversion bugs isolated to display code and covered by tests.
 
 ## D-007 — Decoupled sampling, transmission, broadcast and render rates
-- **Date:** 2026-12-11 · **Status:** Proposed (P00-M01)
+- **Date:** 2026-12-11 · **Status:** Approved with P00-M01 (owner, 2026-12-11)
 - **Decision:** Devices may batch samples; server broadcasts coalesced latest state per device; browser interpolates at display refresh (disabled for reduced motion).
 - **Tradeoff:** smooth display and bounded bandwidth vs. slightly more client logic.
 
@@ -52,12 +52,12 @@ Owner approvals are recorded only when given explicitly.
 - **Decision:** Phones and consumer watches are for non-contact outdoor training only; product copy must state this. Game-day use out of scope until state association rules are researched (P15-M01).
 
 ## D-010 — Workload: exclude ACWR as an injury indicator
-- **Date:** 2026-12-11 · **Status:** Proposed (P00-M01)
+- **Date:** 2026-12-11 · **Status:** Approved with P00-M01 (owner, 2026-12-11)
 - **Decision:** Do not present the acute:chronic workload ratio as an injury-risk metric. Report external load and HR-derived internal load with documented formulas.
 - **Reason:** published critiques of ACWR's statistical validity and causal assumptions (Impellizzeri et al. 2020, `docs/architecture.md` S24); project rule against injury prediction.
 
 ## D-011 — Bluetooth Heart Rate Service as primary HR integration
-- **Date:** 2026-12-11 · **Status:** Proposed (P00-M01)
+- **Date:** 2026-12-11 · **Status:** Approved with P00-M01 (owner, 2026-12-11)
 - **Decision:** Prioritize the open Bluetooth SIG Heart Rate Service (0x180D / 0x2A37) relayed through the athlete's iPhone; Apple Watch HR is secondary (~5 s sampling).
 - **Reason:** open documented protocol supported by inexpensive straps; strong validity evidence for chest straps (S18).
 
@@ -77,7 +77,7 @@ Owner approvals are recorded only when given explicitly.
 - **Known tradeoff:** the field is a side panel in D1, which departs from the "field is the central interface" principle; owner to confirm or ask for a larger field during refinement. → Resolved in D-014 (owner asked for the field as the main focus).
 
 ## D-014 — Owner approved the Direction D screens; field-first refinement, Outdoor theme, design guide
-- **Date:** 2026-12-11 · **Status:** Owner approved the D screen set ("the screens you made are great (approved) and we should go with them"). The refinements below were made **after** that approval, at the owner's request, and are presented for the owner's confirmation.
+- **Date:** 2026-12-11 · **Status:** Approved (owner, 2026-12-11). The owner approved the D screen set ("the screens you made are great (approved) and we should go with them"), then approved the refinements below ("approved", replying to the confirmation question).
 - **Owner instructions:** make the field the main focus, with rich NFL-broadcast-style detail; add a third, high-contrast version for outdoor use on iPad; write a design README with images and rules to follow throughout the project. The owner expects most coaches to use iPads, but not at poorer schools.
 - **Changes made:**
   - **D1 Live** was rebuilt for iPad landscape (1194 px). The field now takes about 70% of the width. It shows:
@@ -98,9 +98,24 @@ Owner approvals are recorded only when given explicitly.
 - **Not verified:** Outdoor-theme legibility in real sunlight, and SVG performance on older iPads and Chromebooks (see the design guide §10).
 - **Relation to Phase 2:** this approval covers the visual direction and screen set. The formal P02 milestones (design research document, P02-M03 final approval) remain owner decisions. The owner can mark them satisfied, or ask for the formal process.
 
+## D-015 — Product name: Kinetics by Cyclebyte
+- **Date:** 2026-12-11 · **Status:** Approved (owner instruction: "update on project/app name: Kinetics by Cyclebyte")
+- **Decision:** The product is **Kinetics**, presented as "Kinetics by Cyclebyte". Cyclebyte remains the organisation. Package scope `@kinetics/*`; telemetry wire format id `kinetics.telemetry/0`.
+- **Not done:** the naming research in P11-M01 (collisions, trademarks, domains) has not been carried out. "Kinetics" is a common word and may collide with existing products; no trademark or domain search was performed.
+
+## D-016 — P01-M01 walking-skeleton implementation choices
+- **Date:** 2026-12-11 · **Status:** Proposed (P01-M01)
+- **TypeScript at runtime via `tsx`:** server, simulator and shared packages run from TypeScript source; no separate compile step. Next.js compiles the workspace packages (`transpilePackages`). Alternative: emit JS with `tsc` per package, which adds build orchestration; revisit if start-up time or image size matters (P10).
+- **Sessions and devices are explicit:** a device must be registered to a session before its telemetry is accepted; telemetry for an ended session is rejected (HTTP 409), so tracking stops when the session ends. Synthetic and real data cannot mix in one session (HTTP 422).
+- **Dedupe and ordering:** primary key `(session_id, device_id, seq)` with `ON CONFLICT DO NOTHING`; replay orders by `device_time, seq`. Late samples are stored but never shown as the current live position.
+- **Connection state:** live → stale after 3× the device's expected interval without data → offline after 10× (assumptions; to be tuned with real devices).
+- **Live hub in process** (no broker): coalesces to the newest sample per device per request. A reconnecting browser gets a fresh snapshot from the database.
+- **Security for P01 only:** one shared development ingestion token (`DEV_INGEST_TOKEN`, ≥16 chars, compared in constant time); read endpoints and the WebSocket are unauthenticated, so the server binds to 127.0.0.1 by default and Compose publishes ports on loopback only. Replaced by per-device credentials and tenant isolation in P07.
+- **No build-time font download:** the web app uses system fonts (Inter/IBM Plex Mono if installed) so self-hosted builds work offline.
+- **Synthetic field location:** `SYNTHETIC_DEMO_FIELD` is a fictional location used only for demos and tests.
+
 ---
 
 ## Pending owner decisions (not yet decided)
-- Confirm the D-014 refinements (rich field, Outdoor theme, report layout) and whether they satisfy Phase 2 design approval. The walking skeleton field is not the design.
-- Final project name (P11-M01).
+- Whether the approved Direction D design (D-013, D-014) satisfies the formal Phase 2 milestones (P02-M01–M03). The walking skeleton field is not the design.
 - Open-source license (P12-M04). Note: until chosen, the repository has no license.

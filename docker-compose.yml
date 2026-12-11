@@ -1,0 +1,50 @@
+# Local, self-hosted stack: PostgreSQL + API server + web app.
+#   cp .env.example .env   # set DEV_INGEST_TOKEN
+#   docker compose up --build
+# Then run a phantom device:  pnpm simulate
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: kinetics
+      POSTGRES_PASSWORD: kinetics
+      POSTGRES_DB: kinetics
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kinetics"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    ports:
+      - "127.0.0.1:5432:5432"
+
+  server:
+    build:
+      context: .
+      dockerfile: apps/server/Dockerfile
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://kinetics:kinetics@postgres:5432/kinetics
+      DEV_INGEST_TOKEN: ${DEV_INGEST_TOKEN:?set DEV_INGEST_TOKEN in .env}
+      WEB_ORIGIN: http://localhost:3000
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:4000:4000"
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: http://localhost:4000
+    restart: unless-stopped
+    depends_on:
+      - server
+    ports:
+      - "127.0.0.1:3000:3000"
+
+volumes:
+  pgdata:

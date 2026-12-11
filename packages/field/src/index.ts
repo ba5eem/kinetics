@@ -1,0 +1,98 @@
+/**
+ * Field geometry and geographic ↔ field coordinate transforms.
+ *
+ * Field frame (DECISIONS.md D-006, docs/architecture.md §6.6):
+ * - Units are metres (SI). Convert to yards only at the display edge.
+ * - Origin is the back-left corner of the playing surface including end zones.
+ * - +x runs along the length (0 → FIELD_LENGTH_M).
+ * - +y runs across the width (0 → FIELD_WIDTH_M) and points 90° clockwise from +x
+ *   when viewed from above. This matches SVG screen coordinates (y down).
+ */
+
+export const YARD_M = 0.9144;
+/** American football, including both end zones: 120 yd. */
+export const FIELD_LENGTH_M = 120 * YARD_M;
+/** American football: 53⅓ yd (160 ft). */
+export const FIELD_WIDTH_M = (160 / 3) * YARD_M;
+export const END_ZONE_M = 10 * YARD_M;
+
+/** Mean Earth radius (IUGG), metres. */
+const EARTH_RADIUS_M = 6_371_008.8;
+const DEG = Math.PI / 180;
+
+export interface FieldCalibration {
+  /** WGS84 position of the field-frame origin (back-left corner). */
+  originLat: number;
+  originLon: number;
+  /** Direction of +x, degrees true (clockwise from north), [0, 360). */
+  bearingDeg: number;
+}
+
+export interface FieldPoint {
+  x: number;
+  y: number;
+}
+
+export interface GeoPoint {
+  lat: number;
+  lon: number;
+}
+
+/**
+ * WGS84 → field metres using a local equirectangular (tangent-plane)
+ * approximation around the origin, then a rotation by the field bearing.
+ *
+ * Limitation (assumption, docs/architecture.md §6.6): the approximation is
+ * intended for field-scale distances (≲ 1 km). It ignores altitude and
+ * ellipsoid flattening. It is validated against haversine distances in tests,
+ * not against surveyed points (planned for P01-M04 / P07-M03).
+ */
+export function geoToField(p: GeoPoint, cal: FieldCalibration): FieldPoint {
+  const lat0 = cal.originLat * DEG;
+  const east = (p.lon - cal.originLon) * DEG * Math.cos(lat0) * EARTH_RADIUS_M;
+  const north = (p.lat - cal.originLat) * DEG * EARTH_RADIUS_M;
+  const b = cal.bearingDeg * DEG;
+  return {
+    x: east * Math.sin(b) + north * Math.cos(b),
+    y: east * Math.cos(b) - north * Math.sin(b),
+  };
+}
+
+/** Field metres → WGS84. Exact inverse of {@link geoToField}. */
+export function fieldToGeo(p: FieldPoint, cal: FieldCalibration): GeoPoint {
+  const b = cal.bearingDeg * DEG;
+  const east = p.x * Math.sin(b) + p.y * Math.cos(b);
+  const north = p.x * Math.cos(b) - p.y * Math.sin(b);
+  const lat0 = cal.originLat * DEG;
+  return {
+    lat: cal.originLat + north / EARTH_RADIUS_M / DEG,
+    lon: cal.originLon + east / (EARTH_RADIUS_M * Math.cos(lat0)) / DEG,
+  };
+}
+
+/** Great-circle distance in metres (haversine), used to validate the transform. */
+export function haversineM(a: GeoPoint, b: GeoPoint): number {
+  const dLat = (b.lat - a.lat) * DEG;
+  const dLon = (b.lon - a.lon) * DEG;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * DEG) * Math.cos(b.lat * DEG) * Math.sin(dLon / 2) ** 2;
+  return 2 * EARTH_RADIUS_M * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+export const metresToYards = (m: number): number => m / YARD_M;
+/** m/s → miles per hour (display only). */
+export const mpsToMph = (v: number): number => (v * 3600) / 1609.344;
+
+/** True when the point lies on the playing surface (end zones included). */
+export function isOnField(p: FieldPoint): boolean {
+  return p.x >= 0 && p.x <= FIELD_LENGTH_M && p.y >= 0 && p.y <= FIELD_WIDTH_M;
+}
+
+/**
+ * A fictional field location used ONLY for synthetic demonstrations and tests.
+ * It is not a real school field. Real fields are calibrated per installation.
+ */
+export const SYNTHETIC_DEMO_FIELD: FieldCalibration = {
+  originLat: 39.1,
+  originLon: -95.6,
+  bearingDeg: 75,
+};

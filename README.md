@@ -1,13 +1,89 @@
-# Sport Dashboard Concept
+# Kinetics by Cyclebyte
 
-A sports dashboard concept app built with Next.js (App Router), React 19, TypeScript, and Tailwind CSS.
+Free, open-source sports intelligence for schools, amateur teams and sporting organisations that cannot afford professional athlete monitoring. It is self-hosted, with no accounts, ads or tracking.
 
-## Getting started
+> **Status: walking skeleton (P01-M01).** One phantom (simulated) athlete is streamed through the real API and drawn on a deliberately basic field. Everything shown is **synthetic**. This is not ready for real athletes. See `ROADMAP.md` and `NEXT.md`.
+
+## What works today
+
+```
+phantom device ──HTTP POST /v1/telemetry──▶ Fastify server ──▶ PostgreSQL
+                                                │
+                       WebSocket /v1/sessions/:id/live
+                                                ▼
+                                   Next.js web app (live field + recorded path)
+```
+
+## Quick start (local development)
+
+Requirements: Node.js 22+, pnpm 10, and PostgreSQL 16 (local, or the Docker Compose service).
 
 ```bash
-npm install
-npm run dev      # start dev server at http://localhost:3000
-npm run build    # production build
-npm run start    # serve the production build
-npm run lint     # lint with ESLint
+pnpm install
 ```
+
+```bash
+cp .env.example .env   # set DEV_INGEST_TOKEN (16+ characters) and DATABASE_URL
+```
+
+```bash
+pnpm dev               # API on :4000 (runs migrations on start) + web on :3000
+```
+
+In a second terminal, start a phantom device. It sends synthetic telemetry at 1 Hz:
+
+```bash
+pnpm simulate
+```
+
+Open the "Watch live" link it prints, or http://localhost:3000.
+
+### Docker Compose (self-hosted)
+
+```bash
+cp .env.example .env
+```
+
+```bash
+docker compose up --build
+```
+
+Ports are published on 127.0.0.1 only. The read API is unauthenticated until the security phase (P07).
+
+## Tests
+
+```bash
+pnpm lint
+```
+
+```bash
+pnpm typecheck
+```
+
+```bash
+pnpm test              # unit + integration (needs PostgreSQL; TEST_DATABASE_URL, default kinetics_test)
+```
+
+```bash
+pnpm test:e2e          # Playwright: phantom → API → DB → WebSocket → browser (E2E_DATABASE_URL, default kinetics_e2e)
+```
+
+The test databases must be disposable: the integration tests drop and recreate their tables.
+
+## Repository layout
+
+| Path | What |
+|---|---|
+| `apps/server` | Fastify API: ingestion, query API, WebSocket live hub, SQL migrations |
+| `apps/web` | Next.js coaching web app |
+| `packages/telemetry` | Telemetry schema v0 (zod) and API types |
+| `packages/field` | Field geometry, geographic ↔ field transforms, unit conversion |
+| `packages/simulator` | Phantom devices that use the production ingestion API |
+| `e2e` | Playwright end-to-end tests |
+| `docs/` | Architecture, metrics and design guide (`docs/design/README.md`) |
+
+## Principles
+
+Free and open source, self-hosted, no telemetry about users, school-controlled data. Unknown measurements are shown as unknown, never as zero. Synthetic data is always labelled. Not a medical device. Full rules: `CLAUDE.md`.
+
+No open-source licence has been chosen yet (P12-M04).

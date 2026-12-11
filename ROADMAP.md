@@ -1,4 +1,4 @@
-# ROADMAP — Cyclebyte Open Sports Intelligence
+# ROADMAP — Kinetics by Cyclebyte
 
 Authoritative roadmap. Execute **only one explicitly authorized milestone at a time** (see CLAUDE.md).
 Every milestone ends with a completion report and **STOP — wait for owner approval**.
@@ -10,9 +10,9 @@ Statuses: Not started · Authorized · Researching · In progress · Testing · 
 
 | ID | Title | Status | Owner approval |
 |---|---|---|---|
-| INIT | Repository initialization (project-management files) | Awaiting owner approval | Pending |
-| P00-M01 | Initial domain discovery | Awaiting owner approval | Pending |
-| P01-M01 | First live athlete | Not started | — |
+| INIT | Repository initialization (project-management files) | Approved and completed | Approved 2026-12-11 |
+| P00-M01 | Initial domain discovery | Approved and completed | Approved 2026-12-11 |
+| P01-M01 | First live athlete | Awaiting owner approval | Pending |
 | P01-M02 | Multi-athlete telemetry | Not started | — |
 | P01-M03 | First recorded replay | Not started | — |
 | P01-M04 | Early iPhone proof of concept | Not started | — |
@@ -52,7 +52,7 @@ Statuses: Not started · Authorized · Researching · In progress · Testing · 
 | P10-M02 | Performance benchmarking | Not started | — |
 | P10-M03 | Resource optimization | Not started | — |
 | P10-M04 | Reliability and recovery | Not started | — |
-| P11-M01 | Project naming | Not started | — |
+| P11-M01 | Project naming | Not started (name chosen by owner: D-015) | — |
 | P11-M02 | Website design research and concepts | Not started | — |
 | P11-M03 | Public website | Not started | — |
 | P11-M04 | Interactive public demonstration | Not started | — |
@@ -89,7 +89,7 @@ Dependencies default to "previous milestone approved" unless listed otherwise.
 ---
 
 ## Repository initialization (INIT)
-- **Status:** Awaiting owner approval · **Approval:** Pending
+- **Status:** Approved and completed · **Approval:** Owner, 2026-12-11
 - **Requirements:** Inspect the repository. Create `CLAUDE.md` (≤ ~150 lines), `ROADMAP.md` (complete roadmap), `DECISIONS.md`, `NEXT.md`. A future agent must be able to resume from these files alone.
 - **Acceptance criteria:** Four files exist; CLAUDE.md contains mission, principles, engineering rules, stack, platform boundaries, privacy, safety, milestone approval and design approval processes; ROADMAP.md contains every phase and milestone; NEXT.md names the authorized milestone and next task.
 
@@ -98,7 +98,7 @@ Dependencies default to "previous milestone approved" unless listed otherwise.
 ## PHASE 0 — Focused research
 
 ### P00-M01 — Initial domain discovery
-- **Status:** Awaiting owner approval · **Approval:** Pending · **Depends on:** INIT
+- **Status:** Approved and completed · **Approval:** Owner, 2026-12-11 · **Depends on:** INIT
 - **Requirements:**
   - Research ~10–15 high-value verified sources covering: Catapult, STATSports, PlayerData, Polar Team Pro, Hudl, relevant open-source projects, American high school football coaching workflows, scientifically defensible performance metrics, iPhone GPS capabilities, affordable Bluetooth heart rate sensors, student privacy, wearable safety.
   - Determine what coaches need before, during and after training.
@@ -121,7 +121,7 @@ Dependencies default to "previous milestone approved" unless listed otherwise.
 ## PHASE 1 — Walking skeleton
 
 ### P01-M01 — First live athlete
-- **Status:** Not started · **Depends on:** P00-M01
+- **Status:** Awaiting owner approval (authorized 2026-12-11; implemented and tested 2026-12-11) · **Depends on:** P00-M01
 - **Requirements:** One virtual athlete; one phantom device; one American football field; one HTTP ingestion endpoint; PostgreSQL persistence; WebSocket streaming; one browser displaying the moving athlete. The virtual device transmits at 1 Hz through the actual backend. Deliberately simple SVG field.
 - **Acceptance criteria:**
   - Local startup succeeds.
@@ -375,6 +375,7 @@ Inspect available Xcode and Apple development environments before implementation
 ## PHASE 11 — Public website and flagship demonstration
 
 ### P11-M01 — Project naming
+- **Note:** the owner chose the name "Kinetics by Cyclebyte" on 2026-12-11 (DECISIONS.md D-015). The collision/trademark/domain research below is still outstanding.
 - **Requirements:** Research memorable names suitable for multiple sports and international use. Investigate preliminary naming collisions, GitHub projects, trademarks, domains. Present options. Do not finalize without approval.
 - STOP.
 

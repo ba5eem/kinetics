@@ -39,3 +39,11 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# monorepo
+**/node_modules
+**/.next/
+**/next-env.d.ts
+e2e/test-results/
+e2e/playwright-report/
+!.env.example

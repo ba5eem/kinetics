@@ -1,4 +1,4 @@
-# CLAUDE.md — Cyclebyte Open Sports Intelligence
+# CLAUDE.md — Kinetics by Cyclebyte
 
 These rules apply to every development session. They override convenience.
 
@@ -6,9 +6,10 @@ These rules apply to every development session. They override convenience.
 1. Read this file, then `NEXT.md`.
 2. Read the relevant milestone in `ROADMAP.md` and related entries in `DECISIONS.md`.
 3. Confirm which milestone is **Authorized**. If `NEXT.md` says owner approval is pending, do **not** implement anything new; wait for the owner.
-4. Frontend work: also read `AGENTS.md` (Next.js version notes; docs in `node_modules/next/dist/docs/`).
+4. Frontend work: also read `apps/web/AGENTS.md` (Next.js version notes; docs in `apps/web/node_modules/next/dist/docs/`) and follow `docs/design/README.md`.
 
 ## Mission
+Product name: **Kinetics by Cyclebyte** (D-015).
 A free, open-source sports intelligence platform for schools, amateur teams and sporting organizations that cannot afford professional athlete monitoring. Coaches observe live athlete movement and available physiological measurements, analyze performance, replay sessions, plan strategy and follow athlete development. Initial focus: American high school football; architecture must allow other sports internationally. Success = usefulness, accessibility, engineering quality, design quality, adoption — not revenue.
 
 ## Non-negotiable principles

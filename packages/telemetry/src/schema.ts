@@ -1,0 +1,110 @@
+import { z } from "zod";
+
+/** Identifier of the telemetry wire format. Bump on breaking changes. */
+export const TELEMETRY_SCHEMA_ID = "kinetics.telemetry/0";
+
+/** Maximum samples accepted in one request (one device). */
+export const MAX_SAMPLES_PER_BATCH = 500;
+
+const id = z
+  .string()
+  .regex(/^[A-Za-z0-9_-]{1,64}$/, "1–64 characters: letters, digits, _ or -");
+
+/**
+ * A measurement that may be unknown. Unknown is `null` (or omitted, which is
+ * normalised to `null`) — never 0. See DECISIONS.md D-008.
+ */
+const measured = (schema: z.ZodNumber) => schema.nullable().default(null);
+
+export const sampleSchema = z
+  .object({
+    /** Per-device monotonic sequence number; dedupe key with session + device. */
+    seq: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+    /** Device-measured time, UTC, ISO 8601 with offset. */
+    t: z.iso.datetime({ offset: true }),
+    /** WGS84 degrees. */
+    lat: measured(z.number().min(-90).max(90)),
+    lon: measured(z.number().min(-180).max(180)),
+    /** Horizontal accuracy radius reported by the device, metres. */
+    hAcc: measured(z.number().nonnegative().max(100_000)),
+    /** Ground speed, m/s. */
+    speed: measured(z.number().nonnegative().max(100)),
+    speedAcc: measured(z.number().nonnegative().max(100)),
+    /** Course over ground, degrees true [0, 360). */
+    heading: measured(z.number().min(0).lt(360)),
+    headingAcc: measured(z.number().nonnegative().max(360)),
+    /** Heart rate, beats per minute. */
+    hr: measured(z.number().min(20).max(260)),
+    /** Battery level, 0–1. */
+    battery: measured(z.number().min(0).max(1)),
+    /** Which sensor produced each measurement (provenance). */
+    source: z
+      .object({
+        position: z.string().max(64).nullable().default(null),
+        hr: z.string().max(64).nullable().default(null),
+      })
+      .strict()
+      .default({ position: null, hr: null }),
+    /** True when produced by a phantom (simulated) device. */
+    synthetic: z.boolean(),
+  })
+  .strict()
+  .refine((s) => (s.lat === null) === (s.lon === null), {
+    message: "lat and lon must both be present or both be null",
+    path: ["lat"],
+  });
+
+export const telemetryBatchSchema = z
+  .object({
+    schema: z.literal(TELEMETRY_SCHEMA_ID),
+    sessionId: id,
+    deviceId: id,
+    samples: z.array(sampleSchema).min(1).max(MAX_SAMPLES_PER_BATCH),
+  })
+  .strict();
+
+export type TelemetrySample = z.output<typeof sampleSchema>;
+export type TelemetrySampleInput = z.input<typeof sampleSchema>;
+export type TelemetryBatch = z.output<typeof telemetryBatchSchema>;
+export type TelemetryBatchInput = z.input<typeof telemetryBatchSchema>;
+
+/** What a device can ever provide — distinguishes "not reported" from "not capable". */
+export const capabilitiesSchema = z
+  .object({
+    position: z.boolean(),
+    speed: z.boolean(),
+    heading: z.boolean(),
+    hr: z.boolean(),
+    battery: z.boolean(),
+  })
+  .strict();
+export type DeviceCapabilities = z.output<typeof capabilitiesSchema>;
+
+export const fieldCalibrationSchema = z
+  .object({
+    originLat: z.number().min(-90).max(90),
+    originLon: z.number().min(-180).max(180),
+    bearingDeg: z.number().min(0).lt(360),
+  })
+  .strict();
+
+export const createSessionSchema = z
+  .object({
+    name: z.string().trim().min(1).max(120),
+    synthetic: z.boolean(),
+    field: fieldCalibrationSchema,
+  })
+  .strict();
+export type CreateSessionInput = z.input<typeof createSessionSchema>;
+
+export const registerDeviceSchema = z
+  .object({
+    deviceId: id,
+    athleteLabel: z.string().trim().min(1).max(80),
+    capabilities: capabilitiesSchema,
+    /** Expected seconds between transmissions; drives stale/offline detection. */
+    expectedIntervalS: z.number().positive().max(3600),
+    synthetic: z.boolean(),
+  })
+  .strict();
+export type RegisterDeviceInput = z.input<typeof registerDeviceSchema>;
