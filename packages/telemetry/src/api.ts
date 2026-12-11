@@ -63,6 +63,10 @@ export interface SessionDevice {
   athleteId: string;
   athleteLabel: string;
   marker: string;
+  /** Team or unit, e.g. "Offense" (null = not given). */
+  team: string | null;
+  /** Playing position, e.g. "QB" (null = not given). */
+  playingPosition: string | null;
   capabilities: DeviceCapabilities;
   expectedIntervalS: number;
   synthetic: boolean;
@@ -97,13 +101,40 @@ export interface LiveDeviceState extends SessionDevice {
 /** A coalesced update for one device: newest current sample (if any) and counters. */
 export interface LiveDeviceUpdate {
   deviceId: string;
+  /** The newest current sample (null when this update brought no newer sample). */
   sample: StoredSample | null;
+  /**
+   * Every newly current sample since the last update, oldest first, ending with
+   * `sample` (at most LIVE_RECENT_LIMIT). Lets the live view keep trails and
+   * charts complete for devices that send several samples per transmission
+   * (P04-M01). Late (out-of-order) samples are never included.
+   */
+  recent: StoredSample[];
   counters: DeviceCounters;
   lastReceivedAt: string;
 }
 
+/** Most samples one live update carries per device in `recent`. */
+export const LIVE_RECENT_LIMIT = 50;
+
+/** A moment a coach marked, or a drill starting or ending (P04-M01). */
+export interface SessionEvent {
+  id: string;
+  sessionId: string;
+  kind: "mark" | "drill_start" | "drill_end";
+  /** The moment on the session's data timeline (device time) the event refers to. */
+  t: string;
+  label: string | null;
+  /** The athlete's device a mark is about, if any. */
+  deviceId: string | null;
+  source: "coach" | "simulator";
+  /** When the server recorded it. */
+  createdAt: string;
+}
+
 export type LiveMessage =
-  | { type: "snapshot"; sessionId: string; endedAt: string | null; devices: LiveDeviceState[] }
+  | { type: "snapshot"; sessionId: string; endedAt: string | null; devices: LiveDeviceState[]; events: SessionEvent[] }
+  | { type: "event"; sessionId: string; event: SessionEvent }
   | { type: "updates"; sessionId: string; updates: LiveDeviceUpdate[] }
   | { type: "device_registered"; sessionId: string; device: SessionDevice }
   | { type: "connection"; sessionId: string; deviceId: string; state: ConnectionState; lastReceivedAt: string | null }

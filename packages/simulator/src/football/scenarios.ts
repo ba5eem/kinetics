@@ -49,6 +49,8 @@ export interface ScenarioAthlete {
   label: string;
   /** What this athlete does in the scenario (CLI output). */
   role: string;
+  /** For scenarios with two sides (7-on-7, scrimmage): which side this athlete is on (P04-M01). */
+  side?: "offense" | "defense";
 }
 
 export type ScenarioEvent =
@@ -399,7 +401,10 @@ export function passing(o: ScenarioOptions): Scenario {
   const defSlots: DefSlot[] = ["LCB", "RCB", "FS", "SS", "WILL", "MIKE", "SAM"];
   const positions: Position[] = [...offSlots.map((s) => SLOT_POSITION[s]), "CB", "CB", "S", "S", "LB", "LB", "LB"];
   const { athletes, physiques } = squad(positions, rand, o.cast);
-  athletes.forEach((a, i) => (a.role = i < 7 ? `7-on-7 offense (${offSlots[i]})` : `7-on-7 defense (${defSlots[i - 7]})`));
+  athletes.forEach((a, i) => {
+    a.role = i < 7 ? `7-on-7 offense (${offSlots[i]})` : `7-on-7 defense (${defSlots[i - 7]})`;
+    a.side = i < 7 ? "offense" : "defense";
+  });
   const formation = FORMATIONS[1]!; // 2×2, no tackles
   let ball: P = { x: yardLineX(40), y: MIDDLE_Y };
   const offSpot = (s: OffSlot) => rel(ball, formation.spots[s]![0], formation.spots[s]![1]);
@@ -528,7 +533,10 @@ export function scrimmage(o: ScenarioOptions): Scenario {
   const sparesOff = { OL: [O(12)], WR: [O(13)] as number[] };
   const sparesDef = { DL: [D(11)], LB: [D(12)], CB: [D(13)] };
   const benched = new Set<number>([O(12), O(13), D(11), D(12), D(13)]);
-  athletes.forEach((a, i) => (a.role = i < offRoster.length ? "scrimmage offense" : "scrimmage defense"));
+  athletes.forEach((a, i) => {
+    a.role = i < offRoster.length ? "scrimmage offense" : "scrimmage defense";
+    a.side = i < offRoster.length ? "offense" : "defense";
+  });
   for (const i of benched) athletes[i]!.role += " (starts as a substitute)";
 
   let ball: P = { x: yardLineX(25), y: MIDDLE_Y };

@@ -23,7 +23,7 @@ let lab: LabManager;
 
 beforeAll(async () => {
   pool = new pg.Pool({ connectionString: url });
-  await pool.query("DROP TABLE IF EXISTS lab_run, lab_team, telemetry_sample, session_device, session, schema_migration CASCADE");
+  await pool.query("DROP TABLE IF EXISTS session_event, lab_run, lab_team, telemetry_sample, session_device, session, schema_migration CASCADE");
   await pool.query("DROP FUNCTION IF EXISTS lab_run_synthetic_only CASCADE");
   await migrate(pool);
   lab = new LabManager({ pool, token: TOKEN });
@@ -175,6 +175,8 @@ describe("Simulation Lab: runs", () => {
     const session = (await app.inject({ method: "GET", url: `/v1/sessions/${run.sessionId}` })).json();
     expect(session.session).toMatchObject({ synthetic: true, purpose: "synthetic_demo" });
     expect(session.devices.every((d: { synthetic: boolean }) => d.synthetic)).toBe(true);
+    // P04-M01: the team and each athlete's position are registered with the devices.
+    expect(session.devices.find((d: { marker: string }) => d.marker === "11")).toMatchObject({ team: "Synthetic Hawks", playingPosition: "WR" });
 
     await until(run.id, (r) => (r.simElapsedS ?? 0) > 3);
     expect((await post(`/v1/lab/runs/${run.id}/control`, { action: "pause" })).json().status).toBe("paused");
@@ -191,6 +193,11 @@ describe("Simulation Lab: runs", () => {
     const s2 = (await app.inject({ method: "GET", url: `/v1/sessions/${run.sessionId}` })).json();
     expect(s2.session.endedAt).not.toBeNull();
     expect((await post(`/v1/lab/runs/${run.id}/control`, { action: "pause" })).statusCode).toBe(409);
+    // The drill is on the session's timeline: from the simulated start to where the run stopped.
+    const events = (await app.inject({ method: "GET", url: `/v1/sessions/${run.sessionId}/events` })).json().events;
+    expect(events.map((e: { kind: string }) => e.kind)).toEqual(["drill_start", "drill_end"]);
+    expect(events[0]).toMatchObject({ label: "Receiver routes on air (synthetic)", source: "simulator", t: new Date(run.simStart).toISOString() });
+    expect(Date.parse(events[1].t) - Date.parse(events[0].t)).toBeCloseTo(stopped.result!.simElapsedS * 1000, -2);
 
     // Every stored sample is synthetic, with synthetic heart-rate provenance.
     const rows = await stored(run.sessionId);
@@ -219,6 +226,8 @@ describe("Simulation Lab: runs", () => {
     expect(doc).toMatchObject({ format: "kinetics.export/1", synthetic: true, simulationLab: { runId: run.id, team: { name: "Synthetic Hawks" } } });
     expect(doc.notice).toMatch(/SYNTHETIC DATA/);
     expect(doc.simulationLab.spec.team).toHaveLength(5);
+    expect(doc.events).toHaveLength(2);
+    expect(cells.every((c) => c[col("team")] === "Synthetic Hawks")).toBe(true);
     expect(doc.samples).toHaveLength(rows.length);
     expect(doc.samples.every((s: { synthetic: boolean }) => s.synthetic)).toBe(true);
     expect((await app.inject({ method: "GET", url: `/v1/sessions/${run.sessionId}/export?format=xml`, headers: auth })).statusCode).toBe(400);

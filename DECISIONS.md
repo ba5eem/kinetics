@@ -263,3 +263,23 @@ Owner approvals are recorded only when given explicitly.
 - **Export** (`kinetics.export/1`, CSV and JSON) streams every sample with its provenance and needs the token. It is downloaded through a loopback-only web route.
 - **Work budget, measured:** 2,000 samples and 500 requests per wall-clock second per run, and two runs at once. Above that, devices fell behind (docs/simulation-lab.md §5).
 - **Styling.** The lab pages use the walking-skeleton styling, not the approved production design. They are a development and demonstration tool. Restyling them can follow P04 if the owner wants it.
+
+## D-028 — P04-M01 live coaching view
+- **Date:** 2026-12-11 · **Status:** Proposed (awaiting owner approval of P04-M01, including the design additions in `docs/design/live-coaching.md` §9)
+- **The approved P02-M03 design becomes the production view at `/sessions/<id>`** (`apps/web/src/components/live/`). The P01 device table moves to `/sessions/<id>/data`. The P02 previews stay as the design record and share the data layer.
+- **Team membership and playing position are registration data**: optional `team` (≤ 40) and `playingPosition` (≤ 8) on the device registration, `null` when not given. The simulator registers "Offense" / "Defense" in two-sided scenarios (7-on-7, scrimmage) and otherwise the virtual team's name. Plain phantoms register none. Registration labels do not affect telemetry, so lab reproducibility is unchanged (tested).
+  - Alternative: a separate roster/team model with athletes. Deferred: it needs real athlete records, which wait for P07.
+- **Session events** (`session_event`, migration 005): `mark`, `drill_start`, `drill_end`, with an optional label and athlete, on the session's **data timeline**.
+  - A coach's mark is placed at the newest sample time on the screen, so it matches what was watched, also when data is late or a lab session's clock runs behind the wall clock.
+  - Accepted only while the session runs. Coach (`coach`) vs simulator (`simulator`) source; the web app cannot claim to be the simulator.
+  - Alternative: wall-clock time. Rejected: it misplaces marks for delayed data and for every Simulation Lab session.
+- **Drill information** is the latest `drill_start` not followed by a `drill_end`. The simulator CLI and the lab record each scenario as a drill.
+- **Movement direction is only the device's reported heading**, turned into the field frame (`headingToField` in `@kinetics/field`), drawn while live at ≥ 0.5 m/s (assumption). Nothing is inferred from positions.
+- **Team styles:** the first two teams (alphabetical) get dark and light markers that differ in lightness, not hue, and are named in the legend. Other teams keep the dark style and are named in the roster.
+- **Comparison:** up to three athletes, measured values only, shared scales, no ranking. Derived metrics wait for P05-M01.
+- **Live stream completeness:** `updates` entries now carry `recent`, every newly current sample since the previous update (≤ 50).
+  - Without it, devices that batch samples (every realistic profile) showed one sample per transmission in trails and charts.
+  - Measured: 271 samples/s and 98.7 KB/s per viewer for 28 devices at 10 Hz.
+  - Client history became 3 minutes of device time (≤ 1,800 samples), and charts draw at most about one point per unit of width.
+  - Alternative: lowering the stream to one sample per device per flush (as before). Rejected: trails at 10 Hz would show one point per second.
+- **Not done:** marks in the replay (P05), editing or deleting marks, loading the last minutes of history when the page opens.

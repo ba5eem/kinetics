@@ -27,7 +27,8 @@ test("a coach starts a session in the web app, phantoms join it, and the coach e
 
   await page.getByRole("button", { name: "End session" }).click();
   await page.getByRole("button", { name: "Confirm end" }).click();
-  await expect(page.getByTestId("socket-state")).toContainText("Session ended");
+  await expect(page.getByTestId("socket-state")).toContainText("ended");
+  await expect(page.getByTestId("session-clock")).toContainText("ENDED");
   await expect(page.getByRole("button", { name: "End session" })).toHaveCount(0);
 
   const late = await request.post(`${API}/v1/telemetry`, {

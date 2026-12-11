@@ -6,6 +6,7 @@ import {
   fieldToGeo,
   geoToField,
   haversineM,
+  headingToField,
   isOnField,
   metresToYards,
   mpsToMph,
@@ -77,5 +78,26 @@ describe("helpers", () => {
     expect(isOnField({ x: 1, y: 1 })).toBe(true);
     expect(isOnField({ x: -1, y: 1 })).toBe(false);
     expect(isOnField({ x: 1, y: FIELD_WIDTH_M + 0.1 })).toBe(false);
+  });
+});
+
+describe("headingToField", () => {
+  it("turns a true heading into the field frame, matching geoToField", () => {
+    const cal = SYNTHETIC_DEMO_FIELD;
+    // Walk 10 m along each true heading and compare the field-frame direction of travel.
+    for (const h of [0, 45, 90, 180, 271.5, cal.bearingDeg]) {
+      const a = fieldToGeo({ x: 50, y: 20 }, cal);
+      const r = (h * Math.PI) / 180;
+      const north = 10 * Math.cos(r);
+      const east = 10 * Math.sin(r);
+      const b = { lat: a.lat + north / 111_320, lon: a.lon + east / (111_320 * Math.cos((a.lat * Math.PI) / 180)) };
+      const p = geoToField(b, cal);
+      const angle = ((Math.atan2(p.y - 20, p.x - 50) * 180) / Math.PI + 360) % 360;
+      const got = headingToField(h, cal);
+      expect(Math.abs(((got - angle + 540) % 360) - 180)).toBeLessThan(0.5);
+      expect(got).toBeGreaterThanOrEqual(0);
+      expect(got).toBeLessThan(360);
+    }
+    expect(headingToField(cal.bearingDeg, cal)).toBe(0); // along +x
   });
 });

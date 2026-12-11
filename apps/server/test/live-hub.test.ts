@@ -8,7 +8,7 @@ const sample = (seq: number, tMs: number): StoredSample => ({
   hAcc: null, speed: null, heading: null, hr: null, hrSource: null, battery: null, synthetic: true,
 });
 const counters = (accepted = 1, duplicates = 0, late = 0): DeviceCounters => ({ accepted, duplicates, late });
-const snapshot: LiveMessage = { type: "snapshot", sessionId: "s", endedAt: null, devices: [] };
+const snapshot: LiveMessage = { type: "snapshot", sessionId: "s", endedAt: null, devices: [], events: [] };
 
 function setup(flushMs = 0) {
   let clock = 1_000_000;
@@ -28,11 +28,12 @@ describe("LiveHub", () => {
     expect(JSON.parse(got[0]!).type).toBe("snapshot");
   });
 
-  it("broadcasts only the newest sample of a batch, with the device counters", () => {
+  it("broadcasts the newest sample of a batch as current, every new one in order as recent, with the device counters", () => {
     const { hub, updates } = setup();
     hub.publish("s", "d", 1, [sample(3, 3000), sample(5, 5000), sample(4, 4000)], counters(3, 1, 0));
     expect(updates()).toHaveLength(1);
     expect(updates()[0]!.sample!.seq).toBe(5);
+    expect(updates()[0]!.recent.map((x) => x.seq)).toEqual([3, 4, 5]);
     expect(updates()[0]!.counters).toEqual(counters(3, 1, 0));
   });
 
@@ -43,6 +44,7 @@ describe("LiveHub", () => {
     const u = updates();
     expect(u).toHaveLength(2);
     expect(u[1]!.sample).toBeNull();
+    expect(u[1]!.recent).toEqual([]);
     expect(u[1]!.counters.late).toBe(1);
   });
 
@@ -59,7 +61,18 @@ describe("LiveHub", () => {
     expect(u).toHaveLength(22);
     const d0 = u.find((x) => x.deviceId === "d0")!;
     expect(d0.sample!.seq).toBe(2);
+    expect(d0.recent.map((x) => x.seq)).toEqual([1, 2]); // the late seq 1 (1.5 s) is not in it
     expect(d0.counters).toEqual(counters(3, 0, 1));
+  });
+
+  it("caps recent samples per update", () => {
+    const { hub, got } = setup(100);
+    for (let i = 0; i < 80; i++) hub.publish("s", "d", 1, [sample(i, 1000 + i * 100)], counters(i + 1));
+    hub.flush();
+    const u = got.flatMap((m) => (m.type === "updates" ? m.updates : []))[0]!;
+    expect(u.recent).toHaveLength(50);
+    expect(u.recent[0]!.seq).toBe(30);
+    expect(u.sample!.seq).toBe(79);
   });
 
   it("marks a device stale after 3 intervals and offline after 10, then live again on data", () => {

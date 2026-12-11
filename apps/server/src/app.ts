@@ -6,6 +6,7 @@ import type { Pool } from "pg";
 import type { z } from "zod";
 import { geoToField } from "@kinetics/field";
 import {
+  createSessionEventSchema,
   createSessionSchema,
   registerDeviceSchema,
   telemetryBatchSchema,
@@ -35,6 +36,8 @@ export interface AppDeps {
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 /** Samples timestamped more than this ahead of server time are rejected (device clock fault). */
 export const MAX_CLOCK_AHEAD_MS = 5 * 60 * 1000;
+/** Most recent session events sent in a live snapshot. */
+export const LIVE_EVENTS = 200;
 
 export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const { pool, config } = deps;
@@ -126,6 +129,34 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     }
     hub.announce({ type: "device_registered", sessionId: id, device: r.device });
     return reply.code(201).send(r.device);
+  });
+
+  // Session events (P04-M01): marks and drills, on the session's data timeline.
+  app.get("/v1/sessions/:id/events", async (req, reply) => {
+    const id = sessionIdParam(req, reply);
+    if (!id) return;
+    if (!(await repo.getSession(pool, id))) return reply.code(404).send({ error: "session_not_found" });
+    return { events: await repo.listEvents(pool, id) };
+  });
+
+  app.post("/v1/sessions/:id/events", { preHandler: requireToken }, async (req, reply) => {
+    const id = sessionIdParam(req, reply);
+    if (!id) return;
+    const body = parse(createSessionEventSchema, req.body, reply);
+    if (!body) return;
+    const session = await repo.getSession(pool, id);
+    if (!session) return reply.code(404).send({ error: "session_not_found" });
+    // Events are recorded during the session, like the telemetry they annotate.
+    if (session.endedAt) return reply.code(409).send({ error: "session_ended" });
+    if (body.deviceId !== null && !(await repo.getDevice(pool, id, body.deviceId))) {
+      return reply.code(404).send({ error: "device_not_registered" });
+    }
+    const received = now();
+    const t = body.t === undefined ? received : new Date(body.t);
+    if (t.getTime() - received.getTime() > MAX_CLOCK_AHEAD_MS) return reply.code(422).send({ error: "event_time_in_future" });
+    const event = await repo.addEvent(pool, id, body, t);
+    hub.announce({ type: "event", sessionId: id, event });
+    return reply.code(201).send(event);
   });
 
   app.post("/v1/telemetry", { preHandler: requireToken }, async (req, reply) => {
@@ -223,10 +254,11 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       socket.close(4404, "session_not_found");
       return;
     }
-    const [devices, latest, received] = await Promise.all([
+    const [devices, latest, received, events] = await Promise.all([
       repo.listDevices(pool, id),
       repo.latestPerDevice(pool, id),
       repo.lastReceivedPerDevice(pool, id),
+      repo.listEvents(pool, id, LIVE_EVENTS),
     ]);
     const states: LiveDeviceState[] = devices.map((d) => {
       const lastReceivedAt = received.get(d.deviceId) ?? null;
@@ -239,7 +271,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
         latest: l,
       };
     });
-    const snapshot: LiveMessage = { type: "snapshot", sessionId: id, endedAt: session.endedAt, devices: states };
+    const snapshot: LiveMessage = { type: "snapshot", sessionId: id, endedAt: session.endedAt, devices: states, events };
     const unsubscribe = hub.subscribe(id, socket, snapshot);
     socket.on("close", unsubscribe);
     socket.on("error", unsubscribe);
@@ -254,12 +286,12 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     if (format !== "csv" && format !== "json") return reply.code(400).send({ error: "invalid_format" });
     const session = await repo.getSession(pool, id);
     if (!session) return reply.code(404).send({ error: "session_not_found" });
-    const [devices, run] = await Promise.all([repo.listDevices(pool, id), getRunBySession(pool, id)]);
+    const [devices, run, events] = await Promise.all([repo.listDevices(pool, id), getRunBySession(pool, id), repo.listEvents(pool, id)]);
     return reply
       .header("content-type", format === "csv" ? "text/csv; charset=utf-8" : "application/json; charset=utf-8")
       .header("content-disposition", `attachment; filename="${exportFilename(session, format)}"`)
       .header("x-kinetics-synthetic", String(session.synthetic))
-      .send(exportStream(pool, format, session, devices, run));
+      .send(exportStream(pool, format, session, devices, run, events));
   });
 
   if (deps.lab) registerLabRoutes(app, { pool, lab: deps.lab, requireToken, parse });

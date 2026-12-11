@@ -1,4 +1,4 @@
-import type { ConnectionState, DeviceCounters, LiveDeviceUpdate, LiveMessage, StoredSample } from "@kinetics/telemetry";
+import { LIVE_RECENT_LIMIT, type ConnectionState, type DeviceCounters, type LiveDeviceUpdate, type LiveMessage, type StoredSample } from "@kinetics/telemetry";
 
 /** Anything that can receive a serialised message (a WebSocket in production, a fake in tests). */
 export interface Subscriber {
@@ -143,19 +143,25 @@ export class LiveHub {
       d.state = "live";
       this.broadcast(sessionId, { type: "connection", sessionId, deviceId, state: "live", lastReceivedAt });
     }
-    let newest: StoredSample | null = null;
-    for (const s of samples) {
-      if (newest === null || isNewer(s, newest)) newest = s;
-    }
-    let current: StoredSample | null = null;
-    if (newest && (d.lastT === null || isNewer(newest, { t: new Date(d.lastT).toISOString(), seq: d.lastSeq }))) {
-      d.lastT = Date.parse(newest.t);
-      d.lastSeq = newest.seq;
-      current = newest; // late / out-of-order samples are persisted but never shown as current
+    // Samples newer than the last one shown, in device-time order: late / out-of-order
+    // samples are persisted but never shown as current.
+    const last = d.lastT === null ? null : { t: new Date(d.lastT).toISOString(), seq: d.lastSeq };
+    const fresh = samples.filter((x) => last === null || isNewer(x, last)).sort((a, b) => (isNewer(a, b) ? 1 : -1));
+    const current = fresh[fresh.length - 1] ?? null;
+    if (current) {
+      d.lastT = Date.parse(current.t);
+      d.lastSeq = current.seq;
     }
     const s = this.session(sessionId);
     const prev = s.pending.get(deviceId);
-    s.pending.set(deviceId, { deviceId, sample: current ?? prev?.sample ?? null, counters, lastReceivedAt });
+    const recent = [...(prev?.recent ?? []), ...fresh];
+    s.pending.set(deviceId, {
+      deviceId,
+      sample: current ?? prev?.sample ?? null,
+      recent: recent.length > LIVE_RECENT_LIMIT ? recent.slice(recent.length - LIVE_RECENT_LIMIT) : recent,
+      counters,
+      lastReceivedAt,
+    });
     if (this.flushMs === 0) this.flush();
   }
 
@@ -169,8 +175,8 @@ export class LiveHub {
     }
   }
 
-  /** Tells subscribers about a newly registered device. */
-  announce(msg: Extract<LiveMessage, { type: "device_registered" }>): void {
+  /** Tells subscribers about a newly registered device or a new session event. */
+  announce(msg: Extract<LiveMessage, { type: "device_registered" | "event" }>): void {
     this.broadcast(msg.sessionId, msg);
   }
 

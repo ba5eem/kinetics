@@ -2,7 +2,7 @@
 
 _Last updated: 2026-12-11_
 
-## Owner approval pending: **NO** — P04-M01 (Live coaching experience) is authorized and in progress.
+## Owner approval pending: **YES** — P04-M01 (Live coaching experience) is built and tested, and awaits the owner's approval. Do not start P04-M02 until the owner approves.
 
 ## Milestones
 - **INIT, P00-M01, P01-M01–M04, P02-M01–M03, P03-M01–M04:** approved and completed (owner, 2026-12-11).
@@ -10,10 +10,57 @@ _Last updated: 2026-12-11_
   - P02-M03 (D-023, `docs/design/live-session.md`) is the design approval that production UI (P04) builds on.
 - **Direction D design** (D-013, D-014): approved. **Product name:** Kinetics by Cyclebyte (D-015). **Docker-first rule** (D-017).
 - **Coming-soon public page** (D-021): `website/`. The owner's Azure workflow is **not in the repository yet**.
-- **P04-M01 — Live coaching experience:** authorized by the owner on 2026-12-11 ("approved, go ahead with P04-M01"). Status: **In progress**.
+- **P04-M01 — Live coaching experience:** authorized 2026-12-11 ("approved, go ahead with P04-M01"). Status: **Awaiting owner approval** (D-028, Proposed).
 
-## Currently authorized milestone
-- **P04-M01 — Live coaching experience** (ROADMAP.md). Build the approved P02-M03 design (`docs/design/live-session.md`) as the production live view.
+## Exact next task
+- Wait for the owner's decision on P04-M01, including the design additions in `docs/design/live-coaching.md` §9.
+- If revisions are asked for, make them inside P04-M01. If approved: mark P04-M01 approved in ROADMAP.md, D-028 Accepted, and start **P04-M02 (Field interactions)** only if the owner authorizes it.
+
+## P04-M01 — what was produced (D-028, `docs/design/live-coaching.md`)
+- **Live coaching view at `/sessions/<id>`** (`apps/web/src/components/live/`), built on the approved P02-M03 design, in the light, dark and outdoor themes:
+  - field with jersey numbers, team styles (a light second-team marker), a direction pointer (shown only at 0.5 m/s or more), trails (off, 10 s, 30 s), accuracy rings (off, selected, all), stale markers (hollow, dashed, "STALE" text, not colour alone), and a "Not on the field" line;
+  - header: session name, SYNTHETIC chip, connection state, session clock (or ENDED), current drill;
+  - group filter ("Show": team, position, needs attention) that dims the field and filters the roster;
+  - athlete detail (inspection): team, position, speed, direction, HR with "sim" tag or "— not provided", accuracy, battery, device state and last-sample age, data counters, 3-minute speed and HR traces; Compare and Mark buttons;
+  - comparison of up to 3 athletes (speed or HR traces and current values);
+  - session log: start and end drills, mark moments (optionally about one athlete, with a note), the event list, End session;
+  - roster with position, team swatch, compare marker and a filter note.
+  - The previous skeleton view moved to `/sessions/<id>/data` (device data table).
+- **Telemetry and server:**
+  - device registration takes optional `team` and `playingPosition`;
+  - migration 005: `session_device.team`, `playing_position`; table `session_event` (mark, drill_start, drill_end; coach or simulator);
+  - `GET/POST /v1/sessions/:id/events` (token for POST; 404, 409 ended, 422 future time); events in the live snapshot, as live `event` messages and in the export;
+  - live updates carry `recent` (every new sample since the last update, up to 50), so trails and traces are complete at 10 Hz.
+- **Simulator and lab:** team (Offense/Defense in 7-on-7 and the scrimmage, else the team name) and position on every phantom; scenarios post drill start and end events labelled "(synthetic)".
+
+## P04-M01 test results (2026-12-11, this cloud container)
+- `pnpm lint`, `pnpm typecheck`: passed.
+- `pnpm test`: passed — field 18, telemetry 15, web 130, server 44, simulator 123 (330). New tests cover heading to field direction, the event schema, team and events in the API and WebSocket, `recent` in the live hub, lab drill events and export, roster team and position, the live-state reducer (events, recent samples, 3-minute history) and the live-view helpers (filters, direction, comparison, drill, elapsed time).
+- `pnpm test:e2e`: 20 passed. New `live.spec.ts`: teams and direction drawn, drill shown, athlete inspection, accuracy rings, group filters (field dimming and roster), comparison of two athletes, marks and drills through the UI, events arriving from the API, stale athletes after the run ends, ended state.
+- **WebSocket volume measured:** 28 devices at 10 Hz for 15 s: 271 samples/s, 98.7 KB/s, 2 messages/s per viewer.
+- **Docker Compose** (images rebuilt with temporary Dockerfile copies that add the sandbox proxy CA; committed Dockerfiles unchanged): postgres, server and web healthy; migration 005 applied. A lab scrimmage (28 devices, vest-gnss-10hz at 10 Hz, an outage on device 4 at 45 s, position gaps on device 20) ran through the container; the live view served by the web container showed teams, direction, drill, filters, comparison, the stale and no-position athletes, and a mark posted through the API. `docker compose run --rm simulator --scenario coverage --count 10`: 70 taken, 70 accepted; drill start and end stored as "Defensive coverage drill (synthetic)".
+- Screenshots: `docs/screenshots/p04-m01-live-*.webp` (from the Docker stack).
+
+## P04-M01 limitations
+- Chromium only (desktop, emulated iPad and Chromebook sizes). No Safari, real iPad or Chromebook, sunlight test, or coach use.
+- Synthetic data only; heading, accuracy and battery come from simulated device profiles.
+- History starts when the page opens (not loaded from storage).
+- Trails at 10 Hz show unsmoothed position noise.
+- The snapshot carries the latest 200 events; an older drill start can be missed until the next drill event.
+- About 99 KB/s per viewer for 28 devices at 10 Hz; school networks and older iPads not measured.
+- Athletes just outside the sideline can be drawn partly cut off (the roster lists them).
+- Marks are not in the replay yet and cannot be edited or deleted.
+- A mark posted through the API without `t` takes the server's time; for backdated lab sessions that lies after the data on screen (the UI always sends the newest device time shown).
+- No login until P07: marking works only on the computer running Kinetics with the development token.
+
+## P04-M01 design additions that need owner approval (`docs/design/live-coaching.md` §9)
+Second-team light markers and team swatches; direction pointer; accuracy rings for everyone; group filter row replacing "Everyone / Needs attention"; header changes (drill chip, End session moved to the session log, Replay after the end); reorganised detail card; new Comparison and Session log cards; roster additions; "Not on the field" moved under the field.
+
+## Carried over
+- The owner's Azure workflow for `website/` is not in the repository.
+- After PR #1 merges, remove the branch trigger from `.github/workflows/wiki.yml`.
+- Physical iPhone test (P01-M04) still deferred.
+- The unexplained "Start simulation" click flake from P03-M04 did not recur in P04-M01.
 
 ## Record: P03-M04 (approved 2026-12-11, D-027)
 

@@ -123,6 +123,11 @@ The web app's Simulation Lab (`/lab`) runs these devices from the browser, with 
 - `generateTeam`, `castSlots`, `applyMember` (`src/football/team.ts`);
 - `buildLabRoster`, `labSimStartMs`, `maxRateFor` (`src/lab.ts`).
 
+## Teams, positions and drills in the live view (P04-M01)
+
+- Every phantom registers `team` and `playingPosition` with its device (telemetry-schema.md §2). Two-sided scenarios (7-on-7, scrimmage) register "Offense" / "Defense". Other scenarios register the virtual team's name in the lab, and nothing from the CLI. Plain (non-scenario) phantoms register neither. These labels never change the telemetry.
+- With `--scenario`, the CLI records the scenario as a drill (`postSessionEvent`, `source: simulator`) when it starts and when it ends. The Simulation Lab does the same on the simulated clock, from the run's simulated start to where it stopped.
+
 ## Limitations
 
 - **Simplified error models:**

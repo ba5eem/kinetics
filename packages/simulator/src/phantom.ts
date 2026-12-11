@@ -2,8 +2,10 @@ import { FIELD_LENGTH_M, FIELD_WIDTH_M, type FieldCalibration } from "@kinetics/
 import {
   SYNTHETIC_HR_SOURCE,
   TELEMETRY_SCHEMA_ID,
+  type CreateSessionEventInput,
   type DeviceCapabilities,
   type IngestResponse,
+  type SessionEvent,
   type SessionSummary,
   type TelemetryBatchInput,
   type TelemetrySampleInput,
@@ -19,6 +21,10 @@ export interface PhantomSpec {
   athleteLabel: string;
   /** Short field marker (a jersey-style number). */
   marker: string;
+  /** Team or unit registered with the device (P04-M01), e.g. "Offense"; null = not given. */
+  team: string | null;
+  /** Playing position registered with the device (P04-M01), e.g. "QB"; null = not given. */
+  playingPosition: string | null;
   capabilities: DeviceCapabilities;
   /** How the simulated device reports position: GNSS lat/lon, or local field x/y (e.g. a local positioning system). */
   positionInput: "geographic" | "field";
@@ -70,6 +76,11 @@ export interface RosterOptions {
   minutes?: number;
   /** A virtual team (P03-M04) to cast into the scenario's slots by position. */
   cast?: TeamMember[];
+  /**
+   * Team registered with each device (P04-M01). In scenarios with two sides the side
+   * ("Offense" / "Defense") is registered instead.
+   */
+  teamName?: string;
 }
 
 export function buildRoster(
@@ -137,6 +148,8 @@ export function buildRoster(
       athleteId: `syn-athlete-${pad}`,
       athleteLabel: a ? `${a.label} (#${marker})` : `Synthetic athlete ${pad}`,
       marker: String(marker),
+      team: a?.side ? (a.side === "offense" ? "Offense" : "Defense") : (opts.teamName ?? null),
+      playingPosition: a?.position ?? null,
       capabilities: mixed ? { ...PHANTOM_CAPABILITIES, hr: i % 3 === 0 } : profile.capabilities,
       positionInput: mixed ? (i % 4 === 3 ? "field" : "geographic") : profile.positionInput,
       motion,
@@ -190,6 +203,11 @@ async function api<T>(target: ApiTarget, method: string, path: string, body?: un
   return (text ? JSON.parse(text) : undefined) as T;
 }
 
+/** Records a session event (P04-M01), e.g. a simulated drill starting or ending, through the production API. */
+export function postSessionEvent(target: ApiTarget, sessionId: string, event: CreateSessionEventInput): Promise<SessionEvent> {
+  return api<SessionEvent>(target, "POST", `/v1/sessions/${encodeURIComponent(sessionId)}/events`, event);
+}
+
 /** Registers every phantom in the roster to an existing session. */
 export async function registerRoster(target: ApiTarget, sessionId: string, roster: PhantomSpec[], hz?: number): Promise<void> {
   for (const s of roster) {
@@ -199,6 +217,8 @@ export async function registerRoster(target: ApiTarget, sessionId: string, roste
       athleteId: s.athleteId,
       athleteLabel: s.athleteLabel,
       marker: s.marker,
+      team: s.team,
+      playingPosition: s.playingPosition,
       capabilities: s.capabilities,
       // The server calls a device stale after 3 missed intervals: use the transmission interval, not the sampling one.
       expectedIntervalS: Math.max(1 / sampling, s.profile.transmitIntervalS ?? 0),

@@ -22,7 +22,7 @@ let baseWs: string;
 
 beforeAll(async () => {
   pool = new pg.Pool({ connectionString: url });
-  await pool.query("DROP TABLE IF EXISTS lab_run, lab_team, telemetry_sample, session_device, session, schema_migration CASCADE");
+  await pool.query("DROP TABLE IF EXISTS session_event, lab_run, lab_team, telemetry_sample, session_device, session, schema_migration CASCADE");
   await pool.query("DROP FUNCTION IF EXISTS lab_run_synthetic_only CASCADE");
   await migrate(pool);
   app = await buildApp({ pool, config: { DEV_INGEST_TOKEN: TOKEN, WEB_ORIGIN: "http://localhost:3000", LOG_LEVEL: "silent" } });
@@ -36,7 +36,7 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  await pool.query("TRUNCATE telemetry_sample, session_device, session CASCADE");
+  await pool.query("TRUNCATE session_event, telemetry_sample, session_device, session CASCADE");
 });
 
 const CAPS = { position: true, speed: true, heading: true, hr: false, battery: true };
@@ -279,6 +279,54 @@ describe("ingestion → persistence → retrieval", () => {
   });
 });
 
+describe("team membership and session events (P04-M01)", () => {
+  it("registers team and playing position; both optional, unknown stays null", async () => {
+    const id = await newSession();
+    const r = await register(id, "dev-2", { marker: "7", team: " Offense ", playingPosition: "QB" });
+    expect(r.statusCode).toBe(201);
+    expect(r.json()).toMatchObject({ team: "Offense", playingPosition: "QB" });
+    const d = (await app.inject({ method: "GET", url: `/v1/sessions/${id}` })).json().devices;
+    expect(d.find((x: { deviceId: string }) => x.deviceId === "dev-1")).toMatchObject({ team: null, playingPosition: null });
+    expect(d.find((x: { deviceId: string }) => x.deviceId === "dev-2")).toMatchObject({ team: "Offense", playingPosition: "QB" });
+    expect((await register(id, "dev-3", { athleteId: "a3", playingPosition: "TOOLONGPOS" })).statusCode).toBe(400);
+    expect((await register(id, "dev-4", { athleteId: "a4", team: "" })).statusCode).toBe(400);
+  });
+
+  const post = (id: string, payload: unknown, headers: Record<string, string> = auth) =>
+    app.inject({ method: "POST", url: `/v1/sessions/${id}/events`, headers, payload: payload as Record<string, unknown> });
+
+  it("records marks and drills on the data timeline, in order, and validates them", async () => {
+    const id = await newSession();
+    expect((await post(id, { kind: "mark" }, {})).statusCode).toBe(401);
+    expect((await post(id, { kind: "drill_start" })).statusCode).toBe(400); // a drill needs a name
+    expect((await post(id, { kind: "drill_end", deviceId: "dev-1" })).statusCode).toBe(400); // only marks name athletes
+    expect((await post(id, { kind: "mark", deviceId: "nobody" })).statusCode).toBe(404);
+    expect((await post(id, { kind: "mark", extra: 1 })).statusCode).toBe(400);
+    expect((await post(id, { kind: "mark", t: new Date(Date.now() + 10 * 60_000).toISOString() })).statusCode).toBe(422);
+    expect((await post("ses_none", { kind: "mark" })).statusCode).toBe(404);
+
+    const a = await post(id, { kind: "drill_start", label: "Routes on air", t: "2026-01-11T15:00:00Z" });
+    expect(a.statusCode).toBe(201);
+    expect(a.json()).toMatchObject({ kind: "drill_start", label: "Routes on air", t: "2026-01-11T15:00:00.000Z", source: "coach", deviceId: null });
+    const m = await post(id, { kind: "mark", label: "Good rep", deviceId: "dev-1", t: "2026-01-11T15:00:42.5Z" });
+    expect(m.json()).toMatchObject({ kind: "mark", deviceId: "dev-1", t: "2026-01-11T15:00:42.500Z" });
+    await post(id, { kind: "mark", t: "2026-01-11T15:00:10Z" }); // marked late, earlier on the timeline
+    const before = Date.now();
+    const now = (await post(id, { kind: "drill_end", label: "Routes on air" })).json();
+    expect(Date.parse(now.t)).toBeGreaterThanOrEqual(before - 1000); // no t: the server's time
+
+    const list = (await app.inject({ method: "GET", url: `/v1/sessions/${id}/events` })).json().events;
+    expect(list.map((e: { kind: string; t: string }) => [e.kind, e.t.slice(11, 19)])).toEqual([
+      ["drill_start", "15:00:00"], ["mark", "15:00:10"], ["mark", "15:00:42"], ["drill_end", now.t.slice(11, 19)],
+    ]);
+    expect(list.find((e: { label: string | null }) => e.label === null)).toMatchObject({ kind: "mark", label: null });
+
+    // Events are recorded only while the session runs.
+    await app.inject({ method: "POST", url: `/v1/sessions/${id}/end`, headers: auth });
+    expect((await post(id, { kind: "mark" })).statusCode).toBe(409);
+  });
+});
+
 describe("WebSocket live stream", () => {
   function connect(id: string) {
     const ws = new WebSocket(`${baseWs}/v1/sessions/${id}/live`);
@@ -370,6 +418,22 @@ describe("WebSocket live stream", () => {
     await c.waitFor((m) => m.type === "snapshot");
     await app.inject({ method: "POST", url: `/v1/sessions/${id}/end`, headers: auth });
     await c.waitFor((m) => m.type === "session_ended");
+    c.ws.close();
+  });
+
+  it("snapshot and live messages carry session events (marks and drills, P04-M01)", async () => {
+    const id = await newSession();
+    const drill = await app.inject({
+      method: "POST", url: `/v1/sessions/${id}/events`, headers: auth,
+      payload: { kind: "drill_start", label: "Coverage drill", t: "2026-01-11T15:00:00Z", source: "simulator" },
+    });
+    expect(drill.statusCode).toBe(201);
+    const c = connect(id);
+    const snap = await c.waitFor((m) => m.type === "snapshot");
+    expect(snap.type === "snapshot" && snap.events).toMatchObject([{ kind: "drill_start", label: "Coverage drill", source: "simulator" }]);
+    await app.inject({ method: "POST", url: `/v1/sessions/${id}/events`, headers: auth, payload: { kind: "mark", label: "Good rep", deviceId: "dev-1" } });
+    const ev = await c.waitFor((m) => m.type === "event");
+    expect(ev.type === "event" && ev.event).toMatchObject({ kind: "mark", label: "Good rep", deviceId: "dev-1", source: "coach" });
     c.ws.close();
   });
 

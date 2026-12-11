@@ -163,13 +163,14 @@ export interface LabRoster {
 }
 
 /** The phantom devices of a lab run. Pure: the same spec gives the same devices. */
-export function buildLabRoster(spec: LabRunSpec, field: FieldCalibration): LabRoster {
+export function buildLabRoster(spec: LabRunSpec, field: FieldCalibration, teamName?: string): LabRoster {
   const problems = validateLabSpec(spec);
   if (problems.length) throw new Error(problems.join("; "));
   const profile = labProfile(spec.device);
   const athletes = spec.team?.length ?? spec.athletes ?? SCENARIOS[spec.scenario].defaultAthletes;
   const roster = buildRoster(Math.min(99, athletes), field, null, "none", {
     profile, seed: spec.seed, scenario: spec.scenario, minutes: spec.minutes, ...(spec.team ? { cast: spec.team } : {}),
+    ...(teamName ? { teamName } : {}),
   });
   applyLabFailures(roster, spec.failures);
   const durationS = roster[0]?.scenarioEndS ?? spec.minutes * 60;

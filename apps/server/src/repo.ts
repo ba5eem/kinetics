@@ -4,8 +4,10 @@ import type {
   CreateSession,
   DeviceCapabilities,
   DeviceCounters,
+  CreateSessionEvent,
   RegisterDevice,
   SessionDevice,
+  SessionEvent,
   SessionSummary,
   StoredSample,
 } from "@kinetics/telemetry";
@@ -71,6 +73,8 @@ interface DeviceRow {
   athlete_id: string;
   athlete_label: string;
   athlete_marker: string;
+  team: string | null;
+  playing_position: string | null;
   capabilities: DeviceCapabilities;
   expected_interval_s: number;
   synthetic: boolean;
@@ -83,6 +87,8 @@ const toDevice = (r: DeviceRow): SessionDevice => ({
   athleteId: r.athlete_id,
   athleteLabel: r.athlete_label,
   marker: r.athlete_marker,
+  team: r.team,
+  playingPosition: r.playing_position,
   capabilities: r.capabilities,
   expectedIntervalS: r.expected_interval_s,
   synthetic: r.synthetic,
@@ -96,9 +102,12 @@ export async function registerDevice(pool: Pool, sessionId: string, d: RegisterD
   try {
     const { rows } = await pool.query<DeviceRow>(
       `INSERT INTO session_device (session_id, device_id, athlete_id, athlete_label, athlete_marker, capabilities,
-         expected_interval_s, synthetic)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
-      [sessionId, d.deviceId, d.athleteId, d.athleteLabel, d.marker, JSON.stringify(d.capabilities), d.expectedIntervalS, d.synthetic],
+         expected_interval_s, synthetic, team, playing_position)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *`,
+      [
+        sessionId, d.deviceId, d.athleteId, d.athleteLabel, d.marker, JSON.stringify(d.capabilities), d.expectedIntervalS, d.synthetic,
+        d.team, d.playingPosition,
+      ],
     );
     return { device: toDevice(rows[0]!) };
   } catch (e) {
@@ -308,4 +317,44 @@ export async function lastReceivedPerDevice(pool: Pool, sessionId: string): Prom
     [sessionId],
   );
   return new Map(rows.map((r) => [r.device_id, r.last]));
+}
+
+interface EventRow {
+  id: string;
+  session_id: string;
+  kind: SessionEvent["kind"];
+  t: Date;
+  label: string | null;
+  device_id: string | null;
+  source: SessionEvent["source"];
+  created_at: Date;
+}
+const toEvent = (r: EventRow): SessionEvent => ({
+  id: String(r.id),
+  sessionId: r.session_id,
+  kind: r.kind,
+  t: r.t.toISOString(),
+  label: r.label,
+  deviceId: r.device_id,
+  source: r.source,
+  createdAt: r.created_at.toISOString(),
+});
+
+/** Records a session event (P04-M01) at data time t. */
+export async function addEvent(pool: Pool, sessionId: string, e: CreateSessionEvent, t: Date): Promise<SessionEvent> {
+  const { rows } = await pool.query<EventRow>(
+    `INSERT INTO session_event (session_id, kind, t, label, device_id, source)
+     VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
+    [sessionId, e.kind, t, e.label, e.deviceId, e.source],
+  );
+  return toEvent(rows[0]!);
+}
+
+/** A session's events in timeline order (the most recent `limit`). */
+export async function listEvents(pool: Pool, sessionId: string, limit = 100_000): Promise<SessionEvent[]> {
+  const { rows } = await pool.query<EventRow>(
+    `SELECT * FROM (SELECT * FROM session_event WHERE session_id = $1 ORDER BY t DESC, id DESC LIMIT $2) e ORDER BY t, id`,
+    [sessionId, limit],
+  );
+  return rows.map(toEvent);
 }

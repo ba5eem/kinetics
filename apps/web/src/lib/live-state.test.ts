@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { LiveDeviceState, StoredSample } from "@kinetics/telemetry";
-import { HISTORY_LIMIT, attentionOf, initialLiveState, liveReducer, type LiveState } from "./live-state";
+import { HISTORY_LIMIT, attentionOf, initialLiveState, insertEvent, liveReducer, type LiveState } from "./live-state";
 
 const sample = (seq: number, sec: number, over: Partial<StoredSample> = {}): StoredSample => ({
   seq,
@@ -26,6 +26,8 @@ const device = (id: string, latest: StoredSample | null, state: LiveDeviceState[
   athleteId: `a-${id}`,
   athleteLabel: `Synthetic athlete ${id}`,
   marker: id,
+  team: null,
+  playingPosition: null,
   capabilities: { position: true, speed: true, heading: true, hr: false, battery: false },
   expectedIntervalS: 1,
   synthetic: true,
@@ -36,10 +38,10 @@ const device = (id: string, latest: StoredSample | null, state: LiveDeviceState[
 });
 
 const snap = (devices: LiveDeviceState[]): LiveState =>
-  liveReducer(initialLiveState, { type: "snapshot", sessionId: "s", endedAt: null, devices });
+  liveReducer(initialLiveState, { type: "snapshot", sessionId: "s", endedAt: null, devices, events: [] });
 
 const update = (st: LiveState, id: string, s: StoredSample) =>
-  liveReducer(st, { type: "updates", sessionId: "s", updates: [{ deviceId: id, sample: s, counters: { accepted: s.seq + 1, duplicates: 0, late: 0 }, lastReceivedAt: s.receivedAt }] });
+  liveReducer(st, { type: "updates", sessionId: "s", updates: [{ deviceId: id, sample: s, recent: [s], counters: { accepted: s.seq + 1, duplicates: 0, late: 0 }, lastReceivedAt: s.receivedAt }] });
 
 describe("liveReducer", () => {
   it("builds per-device history from newer samples only", () => {
@@ -61,17 +63,22 @@ describe("liveReducer", () => {
     expect(attentionOf(st.devices["1"]!)).toBe("no-fix");
   });
 
-  it("caps history at the limit, keeping the newest samples", () => {
+  it("keeps the last 3 minutes of device time, and at most HISTORY_LIMIT samples", () => {
     let st = snap([device("1", null)]);
-    for (let i = 0; i < HISTORY_LIMIT + 20; i++) st = update(st, "1", sample(i, i));
-    expect(st.history["1"]).toHaveLength(HISTORY_LIMIT);
-    expect(st.history["1"]![0]!.t).toBe(Date.parse(sample(20, 20).t));
+    for (let i = 0; i < 200; i++) st = update(st, "1", sample(i, i)); // 1 Hz
+    expect(st.history["1"]).toHaveLength(181); // t − 180 s … t
+    expect(st.history["1"]![0]!.t).toBe(Date.parse(sample(19, 19).t));
+    const fast = (k: number) => sample(k, 0, { t: new Date(Date.UTC(2026, 11, 11, 10, 0, 0) + k * 50).toISOString() }); // 20 Hz
+    let f = snap([device("2", null)]);
+    for (let i = 0; i < HISTORY_LIMIT + 50; i++) f = update(f, "2", fast(i));
+    expect(f.history["2"]).toHaveLength(HISTORY_LIMIT);
+    expect(f.history["2"]![0]!.t).toBe(Date.parse(fast(50).t));
   });
 
   it("does not duplicate history when a reconnect snapshot repeats the latest sample", () => {
     let st = snap([device("1", sample(0, 0))]);
     st = update(st, "1", sample(1, 1));
-    st = liveReducer(st, { type: "snapshot", sessionId: "s", endedAt: null, devices: [device("1", sample(1, 1))] });
+    st = liveReducer(st, { type: "snapshot", sessionId: "s", endedAt: null, devices: [device("1", sample(1, 1))], events: [] });
     expect(st.history["1"]).toHaveLength(2);
   });
 
@@ -88,5 +95,32 @@ describe("attentionOf", () => {
     expect(attentionOf({ ...device("1", sample(0, 0)), lastFix: null })).toBeNull();
     expect(attentionOf({ ...device("1", sample(0, 0), "stale"), lastFix: null })).toBe("stale");
     expect(attentionOf({ ...device("1", null, "offline"), lastFix: null })).toBe("waiting");
+  });
+});
+
+describe("session events (P04-M01)", () => {
+  const ev = (id: string, sec: number) => ({
+    id, sessionId: "s", kind: "mark" as const, t: new Date(Date.UTC(2026, 0, 11, 15, 0, sec)).toISOString(), label: null, deviceId: null,
+    source: "coach" as const, createdAt: "2026-01-11T15:10:00.000Z",
+  });
+  it("keeps events in timeline order, ignores repeats, and replaces them on a new snapshot", () => {
+    let st = liveReducer(initialLiveState, { type: "snapshot", sessionId: "s", endedAt: null, devices: [], events: [ev("1", 10)] });
+    st = liveReducer(st, { type: "event", sessionId: "s", event: ev("3", 30) });
+    st = liveReducer(st, { type: "event", sessionId: "s", event: ev("2", 5) }); // marked late, earlier on the timeline
+    st = liveReducer(st, { type: "event", sessionId: "s", event: ev("3", 30) });
+    expect(st.events.map((e) => e.id)).toEqual(["2", "1", "3"]);
+    expect(insertEvent([ev("1", 10)], ev("4", 10)).map((e) => e.id)).toEqual(["1", "4"]);
+    st = liveReducer(st, { type: "snapshot", sessionId: "s", endedAt: null, devices: [], events: [ev("9", 1)] });
+    expect(st.events.map((e) => e.id)).toEqual(["9"]);
+  });
+});
+
+describe("batched transmissions (P04-M01)", () => {
+  it("adds every recent sample to the history in order, skipping ones already shown", () => {
+    let st = snap([device("1", sample(0, 0))]);
+    const batch = [sample(1, 1), sample(2, 2), sample(3, 3)];
+    st = liveReducer(st, { type: "updates", sessionId: "s", updates: [{ deviceId: "1", sample: batch[2]!, recent: [sample(0, 0), ...batch], counters: { accepted: 4, duplicates: 0, late: 0 }, lastReceivedAt: batch[2]!.receivedAt }] });
+    expect(st.history["1"]!.map((h) => h.t)).toEqual([0, 1, 2, 3].map((k) => Date.parse(sample(k, k).t)));
+    expect(st.devices["1"]!.latest!.seq).toBe(3);
   });
 });

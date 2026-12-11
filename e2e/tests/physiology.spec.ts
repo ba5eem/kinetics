@@ -51,7 +51,7 @@ test("synthetic heart rate responds to the drill, is stored with its provenance 
     await expect(note).toContainText("never use it for medical, clinical or safety decisions");
   }
   // On the live view (streamed state), heart-rate values carry the "sim" tag.
-  await page.goto(`/sessions/${session.id}`);
+  await page.goto(`/sessions/${session.id}/data`);
   const row = page.locator(`[data-testid="athlete-row"][data-device="${withHr[0]!.deviceId}"]`);
   await expect(row.getByTestId("hr")).toContainText(/\d+ bpm/);
   await expect(row.getByTestId("hr-tag")).toHaveText(/sim/i);

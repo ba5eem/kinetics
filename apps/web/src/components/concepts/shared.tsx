@@ -149,7 +149,7 @@ export function PreviewNav(p: { sessionId: string; concept: ConceptId; theme: Th
         </Link>
       ))}
       <Link href={`/sessions/${p.sessionId}`} className="min-h-9 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }}>
-        Skeleton view
+        Live view
       </Link>
     </nav>
   );
@@ -336,6 +336,7 @@ export function Sparkline(p: {
   const segs: string[] = [];
   let cur: string[] = [];
   let prevT: number | null = null;
+  let lastX = -Infinity;
   for (const h of p.points) {
     if (p.end === null || h.t < start) continue;
     const v = p.pick(h);
@@ -346,7 +347,13 @@ export function Sparkline(p: {
     if (v !== null) {
       const x = ((h.t - start) / p.windowMs) * p.width;
       const y = p.height - ((Math.min(p.max, Math.max(p.min, v)) - p.min) / (p.max - p.min)) * p.height;
-      cur.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+      // At most about one point per unit of width: a 10 Hz device would otherwise draw
+      // thousands of points into a 110-unit line. The segment's last point is always kept.
+      if (cur.length > 0 && x - lastX < 0.75) cur[cur.length - 1] = `${x.toFixed(1)},${y.toFixed(1)}`;
+      else {
+        cur.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+        lastX = x;
+      }
     }
     prevT = h.t;
   }

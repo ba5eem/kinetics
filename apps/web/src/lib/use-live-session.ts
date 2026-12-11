@@ -59,5 +59,5 @@ export function useLiveSession(sessionId: string) {
   const list = useMemo(() => Object.values(state.devices).sort(byMarker), [state.devices]);
   const counts = useMemo(() => countStates(list), [list]);
 
-  return { session, error, socket, now, list, counts, endedAt: state.endedAt, updates: state.updates, history: state.history };
+  return { session, error, socket, now, list, counts, endedAt: state.endedAt, updates: state.updates, history: state.history, events: state.events };
 }

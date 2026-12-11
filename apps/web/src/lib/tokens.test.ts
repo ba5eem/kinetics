@@ -46,6 +46,7 @@ const TEXT: [string, string][] = [
   ["r-mk-text", "r-mk-fill"], // marker number
   ["r-plate-fg", "r-plate-bg"], // selected athlete plate
   ["r-num", "r-surround"], // speed labels (drawn with a surround-coloured halo)
+  ["r-mk2-text", "r-mk2-fill"], // second team's marker number (P04-M01)
 ];
 const GRAPHICS: [string, string][] = [
   ["r-line", "r-turf"],
@@ -56,6 +57,9 @@ const GRAPHICS: [string, string][] = [
   ["r-attn", "r-surround"], // its number inside the hollow marker
   ["r-acc", "r-turf"], // accuracy ring
   ["trail", "r-turf"],
+  ["r-mk2-fill", "r-turf"], // second team's marker (P04-M01)
+  ["r-dir", "r-turf"], // direction pointer
+  ["r-mk-fill", "r-mk2-fill"], // the two teams' markers differ in lightness, not hue
   ["sel", "surface"], // roster selection bar, focus outline
   ["attn", "surface"], // roster attention bar
 ];

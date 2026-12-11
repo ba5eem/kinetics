@@ -30,6 +30,8 @@ Session responses include `purpose`.
 | `athleteId` | id | Opaque athlete identifier, unique per session. **No personal data** (no names or emails). One device per athlete per session. |
 | `athleteLabel` | string 1–80 | Display label. Synthetic sessions use "Synthetic athlete NN". |
 | `marker` | string 1–3 | Short marker drawn on the field, e.g. a jersey number. |
+| `team` | string 1–40 or `null` (default) | Since P04-M01. The team or unit the athlete belongs to in this session, e.g. `Offense` or a team name. `null` = not given; never guessed. |
+| `playingPosition` | string 1–8 or `null` (default) | Since P04-M01. Playing position, e.g. `QB`. `null` = not given. |
 | `capabilities` | `{position, speed, heading, hr, battery}` booleans | What the device can ever report. It distinguishes "not capable" (no sensor) from "capable, no reading". |
 | `expectedIntervalS` | number > 0 | Expected seconds between transmissions. It drives the stale and offline states. |
 | `synthetic` | boolean | Must match the session. Synthetic and real data never mix. |
@@ -43,6 +45,20 @@ Errors:
 - 422 `synthetic_mismatch`.
 
 New registrations are pushed to live viewers as `device_registered`.
+
+### Session events (P04-M01)
+
+`POST /v1/sessions/:id/events` (token required) records a moment a coach marks, or a drill starting or ending. `GET /v1/sessions/:id/events` lists them in timeline order.
+
+| Field | Type | Notes |
+|---|---|---|
+| `kind` | `mark`, `drill_start` or `drill_end` | |
+| `t` | ISO 8601 time, optional | The moment on the session's **data timeline** (device time) the event refers to. Omitted: the server's receive time. More than 5 minutes ahead of the server is rejected (422 `event_time_in_future`). The web app sends the newest sample time on the coach's screen, so a mark lines up with the data the coach was watching, also in Simulation Lab sessions whose clock runs behind the wall clock. |
+| `label` | string 1–80 or `null` | Required for `drill_start` (the drill's name). |
+| `deviceId` | id or `null` | The athlete's device a mark is about. Only marks name a device; it must be registered (404 `device_not_registered`). |
+| `source` | `coach` (default) or `simulator` | The web app always sends `coach`. The simulator CLI and the Simulation Lab record each scenario as a drill (`simulator`). |
+
+The response adds `id`, `sessionId` and `createdAt` (when the server recorded it). Events are accepted only while the session runs (409 `session_ended` afterwards). New events are pushed to live viewers as `event`; the live snapshot carries the latest 200.
 
 ## 3. Telemetry batch
 
@@ -120,8 +136,9 @@ Response: `202 {"accepted": n, "duplicates": m}`.
 
 | Message | When |
 |---|---|
-| `snapshot` | First message on every (re)connect. Holds every device's registration, counters, state (`live` / `stale` / `offline`), `lastReceivedAt` and newest sample. |
-| `updates` | Coalesced every ~100 ms. It holds one entry per device that sent data: the newest *current* sample (or `null` if only late samples arrived), the counters and `lastReceivedAt`. One message serves 22 athletes, whatever the sensor rate. |
+| `snapshot` | First message on every (re)connect. Holds every device's registration, counters, state (`live` / `stale` / `offline`), `lastReceivedAt` and newest sample, and (since P04-M01) the latest 200 session `events`. |
+| `updates` | Coalesced every ~100 ms. It holds one entry per device that sent data: the newest *current* sample (or `null` if only late samples arrived), the counters and `lastReceivedAt`. Since P04-M01 each entry also has `recent`: every newly current sample since the previous update, oldest first (at most 50). Without it, a device that sends 5 or 10 samples per transmission left only one of them in the live trails and charts. One message serves the whole squad, whatever the sensor rate. |
+| `event` | A session event was recorded (P04-M01). |
 | `connection` | A device changed state. |
 | `device_registered` | A device joined the session. |
 | `session_ended` | The session ended. Pending updates are flushed first. |
@@ -134,9 +151,10 @@ Measured payload (2026-12-11, Docker stack): 262 772 bytes for 855 samples (abou
 
 ## 6a. Export (`GET /v1/sessions/:id/export?format=csv|json`, P03-M04)
 
-Every stored sample of a session, ordered by device and sequence number; needs the ingestion token. Units are in the CSV column names. Unknown values are empty (CSV) or `null` (JSON), never 0. Every row carries `synthetic` and its provenance (`position_source`, `hr_source`). The JSON format `kinetics.export/1` adds the session, the devices, a notice and, for Simulation Lab sessions, the full run specification. See [`simulation-lab.md`](simulation-lab.md) §4.
+Every stored sample of a session, ordered by device and sequence number; needs the ingestion token. Units are in the CSV column names. Unknown values are empty (CSV) or `null` (JSON), never 0. Every row carries `synthetic` and its provenance (`position_source`, `hr_source`). The JSON format `kinetics.export/1` adds the session, the devices (with `team` and `playingPosition` since P04-M01), the session events, a notice and, for Simulation Lab sessions, the full run specification. Since P04-M01 the CSV ends with `team` and `playing_position` columns. See [`simulation-lab.md`](simulation-lab.md) §4.
 
 ## 7. Known limitations
+- `recent` raises the live stream's volume to the received sample rate. Measured 2026-12-11 on this machine (Simulation Lab scrimmage, 28 vest-profile devices at 10 Hz, one viewer, 15 s): 271 samples/s, 98.7 KB/s of uncompressed JSON (373 bytes per sample including the update envelope). Not measured on a school network or an older iPad; compression or a compact format is a P10 item.
 - The stale (3×) and offline (10×) multipliers, the 5-minute clock tolerance and the 100 ms coalescing interval are assumptions. Tune them with real devices.
 - "Last seen" ages in the browser compare server receive time with the browser clock. Clock skew between the two shifts the displayed age.
 - Phantom heart rate is **synthetic**, from the P03-M03 physiology model (`source.hr = "synthetic.hr-model/1"`; `docs/physiology.md`). It is illustrative, never measured, and not for medical use. Sessions recorded before P03-M03 carry the older test signal (`phantom.test-signal`). Stored and live samples expose this provenance as `hrSource`, and `hrProvenance()` classifies it.

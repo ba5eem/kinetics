@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { registerDeviceSchema, TELEMETRY_SCHEMA_ID, telemetryBatchSchema } from "./schema";
+import { createSessionEventSchema, registerDeviceSchema, TELEMETRY_SCHEMA_ID, telemetryBatchSchema } from "./schema";
 
 const base = {
   schema: TELEMETRY_SCHEMA_ID,
@@ -81,5 +81,26 @@ describe("registerDeviceSchema", () => {
     expect(registerDeviceSchema.safeParse(noAthlete).success).toBe(false);
     expect(registerDeviceSchema.safeParse({ ...reg, marker: "1234" }).success).toBe(false);
     expect(registerDeviceSchema.safeParse({ ...reg, athleteId: "jane@school.edu" }).success).toBe(false);
+  });
+});
+
+describe("P04-M01: team, position and session events", () => {
+  const reg = {
+    deviceId: "d1", athleteId: "a1", athleteLabel: "Synthetic 1", marker: "7", expectedIntervalS: 1, synthetic: true,
+    capabilities: { position: true, speed: true, heading: true, hr: false, battery: true },
+  };
+  it("team and playing position are optional and default to null (not given, never guessed)", () => {
+    expect(registerDeviceSchema.parse(reg)).toMatchObject({ team: null, playingPosition: null });
+    expect(registerDeviceSchema.parse({ ...reg, team: " Offense ", playingPosition: "QB" })).toMatchObject({ team: "Offense", playingPosition: "QB" });
+    expect(registerDeviceSchema.safeParse({ ...reg, playingPosition: "123456789" }).success).toBe(false);
+  });
+
+  it("validates events: drills need a name, only marks name an athlete, coach by default", () => {
+    expect(createSessionEventSchema.parse({ kind: "mark" })).toEqual({ kind: "mark", label: null, deviceId: null, source: "coach" });
+    expect(createSessionEventSchema.safeParse({ kind: "drill_start" }).success).toBe(false);
+    expect(createSessionEventSchema.safeParse({ kind: "drill_end", deviceId: "d1" }).success).toBe(false);
+    expect(createSessionEventSchema.safeParse({ kind: "mark", t: "yesterday" }).success).toBe(false);
+    expect(createSessionEventSchema.safeParse({ kind: "pause" }).success).toBe(false);
+    expect(createSessionEventSchema.parse({ kind: "drill_start", label: "7-on-7", t: "2026-01-11T15:00:00Z", source: "simulator" })).toMatchObject({ source: "simulator" });
   });
 });

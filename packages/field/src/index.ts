@@ -87,6 +87,15 @@ export function fieldToGeo(p: FieldPoint, cal: FieldCalibration): GeoPoint {
   return { lat, lon: cal.originLon + east / (n * Math.cos(lat0)) / DEG };
 }
 
+/**
+ * A heading in degrees true (clockwise from north, as devices report it) → the same
+ * direction in the field frame: degrees clockwise from +x when the field is drawn
+ * with x to the right and y down (P04-M01). Returns a value in [0, 360).
+ */
+export function headingToField(headingDeg: number, cal: Pick<FieldCalibration, "bearingDeg">): number {
+  return (((headingDeg - cal.bearingDeg) % 360) + 360) % 360;
+}
+
 /** Great-circle distance in metres (haversine), used to validate the transform. */
 export function haversineM(a: GeoPoint, b: GeoPoint): number {
   const dLat = (b.lat - a.lat) * DEG;

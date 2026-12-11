@@ -1,6 +1,6 @@
 import { Readable } from "node:stream";
 import type { Pool } from "pg";
-import { LAB_SYNTHETIC_NOTICE, type SessionDevice, type SessionSummary } from "@kinetics/telemetry";
+import { LAB_SYNTHETIC_NOTICE, type SessionDevice, type SessionEvent, type SessionSummary } from "@kinetics/telemetry";
 import type { RunRow } from "./lab/repo";
 
 /**
@@ -37,7 +37,7 @@ interface Row {
 export const CSV_COLUMNS = [
   "session_id", "synthetic", "device_id", "athlete_id", "athlete_label", "marker", "seq", "device_time_utc", "received_at_utc",
   "lat_deg", "lon_deg", "x_m", "y_m", "position_input", "position_source", "h_acc_m", "speed_mps", "heading_deg",
-  "hr_bpm", "hr_source", "battery_fraction", "late",
+  "hr_bpm", "hr_source", "battery_fraction", "late", "team", "playing_position",
 ] as const;
 
 async function* pages(pool: Pool, sessionId: string): AsyncGenerator<Row[]> {
@@ -77,6 +77,7 @@ export function exportStream(
   session: SessionSummary,
   devices: SessionDevice[],
   run: RunRow | null,
+  events: SessionEvent[],
 ): Readable {
   const byId = new Map(devices.map((d) => [d.deviceId, d]));
   const notice = session.synthetic
@@ -93,7 +94,7 @@ export function exportStream(
         out += [
           session.id, r.synthetic, r.device_id, d?.athleteId, d?.athleteLabel, d?.marker, r.seq, r.device_time, r.received_at,
           r.lat, r.lon, r.x_m, r.y_m, r.position_input, r.position_source, r.h_acc_m, r.speed_mps, r.heading_deg,
-          r.hr_bpm, r.hr_bpm === null ? null : r.hr_source, r.battery, r.late,
+          r.hr_bpm, r.hr_bpm === null ? null : r.hr_source, r.battery, r.late, d?.team, d?.playingPosition,
         ].map(csvCell).join(",") + "\n";
       }
       yield out;
@@ -108,6 +109,7 @@ export function exportStream(
       units: { position: "WGS84 degrees and field metres", speed: "m/s", heading: "degrees", hr: "bpm", battery: "fraction 0–1", time: "UTC" },
       session,
       devices: devices.map(({ counters: _c, ...d }) => d),
+      events,
       simulationLab: run
         ? { runId: run.id, name: run.name, spec: run.spec, team: run.team, simStart: run.sim_start.toISOString(), injections: run.injections, reproducedFrom: run.reproduced_from }
         : null,

@@ -1,11 +1,13 @@
 import type { Pool } from "pg";
 import { SYNTHETIC_DEMO_FIELD } from "@kinetics/field";
 import {
+  SCENARIOS,
   SimClock,
   buildLabRoster,
   createSyntheticSession,
   labProfile,
   labSimStartMs,
+  postSessionEvent,
   maxRateFor,
   runPhantomSquad,
   validateLabSpec,
@@ -109,7 +111,7 @@ export class LabManager {
     if (problems.length) throw new LabError(400, "invalid_run", problems.join("; "));
     let built: ReturnType<typeof buildLabRoster>;
     try {
-      built = buildLabRoster(spec, SYNTHETIC_DEMO_FIELD);
+      built = buildLabRoster(spec, SYNTHETIC_DEMO_FIELD, input.team?.name);
     } catch (e) {
       throw new LabError(400, "invalid_run", (e as Error).message);
     }
@@ -134,6 +136,12 @@ export class LabManager {
       rate: input.rate,
       reproduced_from: input.reproducedFrom ?? null,
     });
+
+    // The drill on the session's timeline (P04-M01): the scenario, from the simulated start.
+    const drill = `${SCENARIOS[spec.scenario].title} (synthetic)`;
+    await postSessionEvent(target, session.id, { kind: "drill_start", t: new Date(simStartMs).toISOString(), label: drill, source: "simulator" }).catch(
+      (e: Error) => this.log.warn(`lab ${row.id}: could not record the drill: ${e.message}`),
+    );
 
     const clock = new SimClock({ startMs: simStartMs, rate: input.rate });
     const ac = new AbortController();
@@ -165,6 +173,9 @@ export class LabManager {
       const simElapsedS = Math.min(durationS, Math.max(0, (clock.now() - simStartMs) / 1000));
       this.active.delete(row.id);
       const status: LabRunStatus = error ? "failed" : (act.ending ?? "completed");
+      await postSessionEvent(target, session.id, {
+        kind: "drill_end", t: new Date(simStartMs + simElapsedS * 1000).toISOString(), label: drill, source: "simulator",
+      }).catch((e: Error) => this.log.warn(`lab ${row.id}: could not record the end of the drill: ${e.message}`));
       try {
         await fetch(`${target.baseUrl}/v1/sessions/${session.id}/end`, { method: "POST", headers: { authorization: `Bearer ${target.token}` } });
       } catch (e) {

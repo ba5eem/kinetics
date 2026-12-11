@@ -63,6 +63,9 @@ export function LiveSession({ sessionId }: { sessionId: string }) {
         <span className="num text-sm" style={{ color: "var(--text-2)" }} data-testid="socket-state" aria-live="polite">
           {endedAt ? `Session ended ${fmtTime(endedAt)}` : socket === "open" ? "Connected" : socket === "connecting" ? "Connecting…" : "Disconnected — retrying"}
         </span>
+        <Link href={`/sessions/${sessionId}`} className="min-h-11 inline-flex items-center rounded-full px-4 font-semibold no-underline" style={{ border: "1px solid var(--border)", color: "var(--text)" }}>
+          Live view
+        </Link>
         <Link
           href={`/sessions/${sessionId}/replay`}
           className="min-h-11 inline-flex items-center rounded-full px-4 font-semibold no-underline"

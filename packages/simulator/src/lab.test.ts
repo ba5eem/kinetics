@@ -215,3 +215,23 @@ describe("runs at any speed give the same telemetry (P03-M04)", () => {
     expect(slow.stored).toEqual(fast.stored);
   });
 });
+
+describe("team membership and positions registered with the devices (P04-M01)", () => {
+  it("scenarios with two sides register Offense / Defense; others the team's name; positions always", () => {
+    const scrim = buildLabRoster(spec({ scenario: "scrimmage", athletes: null }), field, "Synthetic Hawks").roster;
+    expect(new Set(scrim.map((s) => s.team))).toEqual(new Set(["Offense", "Defense"]));
+    expect(scrim.every((s) => s.playingPosition !== null)).toBe(true);
+    expect(scrim.filter((s) => s.playingPosition === "QB").every((s) => s.team === "Offense")).toBe(true);
+    expect(scrim.filter((s) => s.playingPosition === "CB").every((s) => s.team === "Defense")).toBe(true);
+    const cond = buildLabRoster(spec(), field, "Synthetic Hawks").roster;
+    expect(cond.every((s) => s.team === "Synthetic Hawks" && s.playingPosition !== null)).toBe(true);
+    expect(buildLabRoster(spec(), field).roster.every((s) => s.team === null)).toBe(true);
+  });
+
+  it("the team name changes nothing in the telemetry", () => {
+    const a = buildLabRoster(spec(), field, "A").roster;
+    const b = buildLabRoster(spec(), field).roster;
+    const startMs = Date.UTC(2026, 0, 1);
+    expect(offline(a[3]!, startMs, 30)).toEqual(offline(b[3]!, startMs, 30));
+  });
+});

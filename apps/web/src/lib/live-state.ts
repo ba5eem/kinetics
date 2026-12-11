@@ -1,4 +1,4 @@
-import type { LiveDeviceState, LiveMessage, SessionDevice, StoredSample } from "@kinetics/telemetry";
+import type { LiveDeviceState, LiveMessage, SessionDevice, SessionEvent, StoredSample } from "@kinetics/telemetry";
 
 /**
  * Pure client-side model of a live session, fed by the WebSocket messages
@@ -27,12 +27,20 @@ export interface LiveState {
   updates: number;
   /** Per device, the most recent samples received since the page opened, oldest first. */
   history: Record<string, HistoryPoint[]>;
+  /** Session events (marks, drills) in timeline order (P04-M01). */
+  events: SessionEvent[];
 }
 
-/** History kept per device (samples). At 1 Hz this is the last 3 minutes. */
-export const HISTORY_LIMIT = 180;
+/**
+ * History kept per device: the last 3 minutes of device time (the longest chart),
+ * and never more than HISTORY_LIMIT samples (3 minutes at 10 Hz). Before P04-M01
+ * the live stream carried about one sample per transmission, so this was a count
+ * of 180; now every received sample arrives (`recent`).
+ */
+export const HISTORY_WINDOW_MS = 180_000;
+export const HISTORY_LIMIT = 1800;
 
-export const initialLiveState: LiveState = { devices: {}, endedAt: null, updates: 0, history: {} };
+export const initialLiveState: LiveState = { devices: {}, endedAt: null, updates: 0, history: {}, events: [] };
 
 export const fixOf = (s: StoredSample | null) => (s && s.x !== null && s.y !== null ? { x: s.x, y: s.y, t: s.t } : null);
 
@@ -48,8 +56,11 @@ const fromRegistration = (d: SessionDevice): DeviceView => ({ ...d, state: "offl
 const point = (s: StoredSample): HistoryPoint => ({ t: Date.parse(s.t), speed: s.speed, hr: s.hr, x: s.x, y: s.y });
 
 function appendHistory(h: HistoryPoint[] | undefined, s: StoredSample): HistoryPoint[] {
-  const next = [...(h ?? []), point(s)];
-  return next.length > HISTORY_LIMIT ? next.slice(next.length - HISTORY_LIMIT) : next;
+  const p = point(s);
+  const next = [...(h ?? []), p];
+  let from = Math.max(0, next.length - HISTORY_LIMIT);
+  while (from < next.length && next[from]!.t < p.t - HISTORY_WINDOW_MS) from++;
+  return from > 0 ? next.slice(from) : next;
 }
 
 export function liveReducer(state: LiveState, m: LiveMessage): LiveState {
@@ -65,7 +76,7 @@ export function liveReducer(state: LiveState, m: LiveMessage): LiveState {
         const last = h?.[h.length - 1];
         if (d.latest && (!last || Date.parse(d.latest.t) > last.t)) history[d.deviceId] = appendHistory(h, d.latest);
       }
-      return { ...state, devices, endedAt: m.endedAt, history };
+      return { ...state, devices, endedAt: m.endedAt, history, events: m.events };
     }
     case "updates": {
       const devices = { ...state.devices };
@@ -75,16 +86,19 @@ export function liveReducer(state: LiveState, m: LiveMessage): LiveState {
         if (u.sample) updates++;
         const d = devices[u.deviceId];
         if (!d) continue; // unknown device: the next snapshot will include it
-        const newer = u.sample && isNewer(u.sample, d.latest) ? u.sample : null;
-        devices[u.deviceId] = {
-          ...d,
-          counters: u.counters,
-          lastReceivedAt: u.lastReceivedAt,
-          latest: newer ?? d.latest,
-          lastFix: (newer && fixOf(newer)) ?? d.lastFix,
-        };
+        // Every newly current sample, oldest first (several per transmission for batching devices).
         // Late (older) samples are stored server-side but not drawn into the live history.
-        if (newer) history[u.deviceId] = appendHistory(history[u.deviceId], newer);
+        let latest = d.latest;
+        let lastFix = d.lastFix;
+        let h = history[u.deviceId];
+        for (const x of u.recent?.length ? u.recent : u.sample ? [u.sample] : []) {
+          if (!isNewer(x, latest)) continue;
+          latest = x;
+          lastFix = fixOf(x) ?? lastFix;
+          h = appendHistory(h, x);
+        }
+        devices[u.deviceId] = { ...d, counters: u.counters, lastReceivedAt: u.lastReceivedAt, latest, lastFix };
+        if (h) history[u.deviceId] = h;
       }
       return { ...state, devices, history, updates };
     }
@@ -96,6 +110,8 @@ export function liveReducer(state: LiveState, m: LiveMessage): LiveState {
       const d = state.devices[m.deviceId];
       return d ? { ...state, devices: { ...state.devices, [m.deviceId]: { ...d, state: m.state, lastReceivedAt: m.lastReceivedAt } } } : state;
     }
+    case "event":
+      return state.events.some((e) => e.id === m.event.id) ? state : { ...state, events: insertEvent(state.events, m.event) };
     case "session_ended":
       return {
         ...state,
@@ -103,6 +119,19 @@ export function liveReducer(state: LiveState, m: LiveMessage): LiveState {
         devices: Object.fromEntries(Object.entries(state.devices).map(([k, d]) => [k, { ...d, state: "offline" as const }])),
       };
   }
+}
+
+/** Keeps events in timeline order (t, then id); an event usually arrives last, so search from the end. */
+export function insertEvent(list: SessionEvent[], e: SessionEvent): SessionEvent[] {
+  const key = (x: SessionEvent) => [Date.parse(x.t), Number(x.id)] as const;
+  const [t, id] = key(e);
+  let i = list.length;
+  while (i > 0) {
+    const [pt, pid] = key(list[i - 1]!);
+    if (pt < t || (pt === t && pid < id)) break;
+    i--;
+  }
+  return [...list.slice(0, i), e, ...list.slice(i)];
 }
 
 export interface Counts {

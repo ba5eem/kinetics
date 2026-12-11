@@ -3,7 +3,7 @@ import { parseArgs } from "node:util";
 import { SYNTHETIC_DEMO_FIELD } from "@kinetics/field";
 import { PROFILES, validateProfile, type DeviceProfile } from "./device";
 import { SCENARIOS, SCENARIO_NAMES, FIXED_SQUAD, type ScenarioName } from "./football";
-import { buildRoster, createSyntheticSession, joinSyntheticSession, runPhantomSquad, type FaultPreset } from "./phantom";
+import { buildRoster, createSyntheticSession, joinSyntheticSession, postSessionEvent, runPhantomSquad, type FaultPreset } from "./phantom";
 
 const { values } = parseArgs({
   args: process.argv.slice(2).filter((a) => a !== "--"),
@@ -194,6 +194,16 @@ if (withHr > 0) {
 }
 console.log(`Watch live: ${values.web}/sessions/${session.id}`);
 
+// The drill on the session's timeline (P04-M01), shown in the live view.
+const drill = scenario ? `${SCENARIOS[scenario].title} (synthetic)` : null;
+const noteDrill = async (kind: "drill_start" | "drill_end") => {
+  if (!drill) return;
+  await postSessionEvent(target, session.id, { kind, label: drill, source: "simulator" }).catch((e: Error) =>
+    console.warn(`Could not record the drill ${kind === "drill_start" ? "start" : "end"}: ${e.message}`),
+  );
+};
+await noteDrill("drill_start");
+
 const ac = new AbortController();
 process.on("SIGINT", () => ac.abort());
 process.on("SIGTERM", () => ac.abort());
@@ -209,6 +219,7 @@ const results = await runPhantomSquad({
     console.warn(`${e.deviceId} seq ${e.seq} ${e.kind}: ${e.detail ?? ""}`);
   },
 });
+await noteDrill("drill_end");
 const sum = (k: "samplesTaken" | "samplesAccepted" | "duplicates" | "rejectedBatches" | "pending" | "lostTransmissions" | "droppedByLoss" | "outages") =>
   results.reduce((n, r) => n + r[k], 0);
 console.log(

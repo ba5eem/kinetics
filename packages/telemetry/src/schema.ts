@@ -137,6 +137,10 @@ export const registerDeviceSchema = z
     athleteLabel: z.string().trim().min(1).max(80),
     /** Short marker drawn on the field, e.g. a jersey number (1–3 characters). */
     marker: z.string().trim().min(1).max(3),
+    /** Team or unit the athlete belongs to in this session, e.g. "Offense" or a team name (P04-M01). Null = not given. */
+    team: z.string().trim().min(1).max(40).nullable().default(null),
+    /** Playing position, e.g. "QB" (P04-M01). Null = not given. */
+    playingPosition: z.string().trim().min(1).max(8).nullable().default(null),
     capabilities: capabilitiesSchema,
     /** Expected seconds between transmissions; drives stale/offline detection. */
     expectedIntervalS: z.number().positive().max(3600),
@@ -145,3 +149,26 @@ export const registerDeviceSchema = z
   .strict();
 export type RegisterDeviceInput = z.input<typeof registerDeviceSchema>;
 export type RegisterDevice = z.output<typeof registerDeviceSchema>;
+
+/** Kinds of session event (P04-M01): a moment a coach marks, and drills starting and ending. */
+export const SESSION_EVENT_KINDS = ["mark", "drill_start", "drill_end"] as const;
+
+export const createSessionEventSchema = z
+  .object({
+    kind: z.enum(SESSION_EVENT_KINDS),
+    /**
+     * The moment on the session's data timeline (device time, UTC) the event refers to.
+     * Omitted: the server's receive time.
+     */
+    t: z.iso.datetime({ offset: true }).optional(),
+    /** Required for drill_start (the drill's name); optional otherwise. */
+    label: z.string().trim().min(1).max(80).nullable().default(null),
+    /** The athlete's device a mark is about, if any. */
+    deviceId: id.nullable().default(null),
+    source: z.enum(["coach", "simulator"]).default("coach"),
+  })
+  .strict()
+  .refine((e) => e.kind !== "drill_start" || e.label !== null, { message: "a drill needs a name", path: ["label"] })
+  .refine((e) => e.kind === "mark" || e.deviceId === null, { message: "only a mark can name an athlete", path: ["deviceId"] });
+export type CreateSessionEventInput = z.input<typeof createSessionEventSchema>;
+export type CreateSessionEvent = z.output<typeof createSessionEventSchema>;

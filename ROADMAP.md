@@ -23,7 +23,7 @@ Statuses: Not started · Authorized · Researching · In progress · Testing · 
 | P03-M02 | Realistic American football movement | Approved and completed | Owner, 2026-12-11 |
 | P03-M03 | Synthetic physiology | Approved and completed | Owner, 2026-12-11 |
 | P03-M04 | Simulation Lab | Approved and completed | Owner, 2026-12-11 |
-| P04-M01 | Live coaching experience | In progress | — |
+| P04-M01 | Live coaching experience | Awaiting owner approval | Pending |
 | P04-M02 | Field interactions | Not started | — |
 | P04-M03 | Visual and accessibility review | Not started | — |
 | P05-M01 | Foundational metrics | Not started | — |
@@ -225,7 +225,8 @@ Dependencies default to "previous milestone approved" unless listed otherwise.
 ## PHASE 4 — Production coaching dashboard (implements the approved design)
 
 ### P04-M01 — Live coaching experience
-- **Status:** In progress (authorized by the owner 2026-12-11: "approved, go ahead with P04-M01") · **Depends on:** P02-M03 approval, P03
+- **Status:** Awaiting owner approval (authorized by the owner 2026-12-11: "approved, go ahead with P04-M01"; built and tested 2026-12-11) · **Depends on:** P02-M03 approval, P03
+- **Result:** the live coaching view at `/sessions/<id>` (`apps/web/src/components/live/`); team and playing position on device registration; session events (marks, drills; migration 005, `/v1/sessions/:id/events`); complete live updates (`recent`); `docs/design/live-coaching.md`; DECISIONS.md D-028. Design additions needing approval: live-coaching.md §9.
 - **Requirements:** Display athlete locations, jersey numbers, team membership, movement direction, current speed, available heart rate, movement trails, accuracy, device connection state, session duration, drill information. Contextual athlete inspection, group filtering, player comparisons, event marking. Clearly distinguish stale from live information.
 - **Acceptance criteria** *(derived)*: All listed elements rendered from live pipeline data; unavailable data shown as unavailable; stale state indicated without relying on color alone; e2e tests cover inspection, filtering, comparison, event marking.
 - STOP.

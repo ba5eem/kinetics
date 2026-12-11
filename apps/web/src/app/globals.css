@@ -30,7 +30,7 @@ body {
   outline-offset: 2px;
 }
 
-/* ---- P02-M02 design concepts (previews, not the final design). Tokens: docs/design/README.md §5. ---- */
+/* ---- Themed screens: the P02-M02/M03 design previews and the production live view (P04-M01). Tokens: docs/design/README.md §5. ---- */
 .concept {
   --page: #f9fafb; --surface: #ffffff; --subtle: #f3f4f6; --border: #e5e7eb; --border-w: 1px;
   --text: #111827; --text-2: #4b5563; --up: #047857; --down: #c2410c; --warn-fg: #92400e; --warn-bg: #fef3c7;
@@ -43,6 +43,8 @@ body {
   --r-mk-fill: #0a0a0a; --r-mk-text: #ffffff; --r-mk-ring: #ffffff; --trail: #facc15;
   /* refined live field (P02-M03): selection plate and attention outline on turf */
   --r-sel: #ffffff; --r-plate-bg: #ffffff; --r-plate-fg: #0a0a0a; --r-attn: #fdba74; --r-acc: #facc15;
+  /* production live view (P04-M01): second team's markers, direction pointer */
+  --r-mk2-fill: #ffffff; --r-mk2-text: #0a0a0a; --r-mk2-ring: #0a0a0a; --r-dir: #ffffff;
   background: var(--page); color: var(--text);
 }
 .concept[data-theme="dark"] {

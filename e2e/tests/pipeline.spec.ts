@@ -11,7 +11,7 @@ test("a phantom device's telemetry is persisted, streamed live and replayable", 
   const [spec] = buildRoster(1, SYNTHETIC_DEMO_FIELD, 1, "none");
   const session = await createSyntheticSession(target, { field: SYNTHETIC_DEMO_FIELD, hz: 1, name: "E2E phantom jog", roster: [spec!] });
 
-  await page.goto(`/sessions/${session.id}`);
+  await page.goto(`/sessions/${session.id}/data`);
   await expect(page.getByRole("heading", { name: "E2E phantom jog" })).toBeVisible();
   await expect(page.getByText("SYNTHETIC DATA")).toBeVisible();
   await expect(page.getByTestId("socket-state")).toHaveText("Connected");
@@ -62,7 +62,7 @@ test("ending the session stops tracking and is shown live", async ({ page, reque
   const session = await createSyntheticSession(target, { field: SYNTHETIC_DEMO_FIELD, hz: 5, name: "E2E end session", roster: [spec!] });
   await runPhantomDevice({ target, sessionId: session.id, spec: spec!, field: SYNTHETIC_DEMO_FIELD, hz: 5, count: 2 });
 
-  await page.goto(`/sessions/${session.id}`);
+  await page.goto(`/sessions/${session.id}/data`);
   await expect(page.getByTestId("socket-state")).toHaveText("Connected");
   await expect(page.getByTestId("athlete-dot")).toHaveAttribute("data-seq", "1");
 
@@ -90,7 +90,7 @@ test("22 phantom athletes with injected faults: all shown, faults visible, nothi
   page.on("console", (m) => { if (m.type() === "error") consoleErrors.push(m.text()); });
   page.on("pageerror", (e) => consoleErrors.push(e.message));
 
-  await page.goto(`/sessions/${session.id}`);
+  await page.goto(`/sessions/${session.id}/data`);
   await expect(page.getByTestId("socket-state")).toHaveText("Connected");
   await expect(page.getByTestId("athlete-row")).toHaveCount(22); // registered, not yet transmitting
 
