@@ -18,6 +18,20 @@ phantom device ──HTTP POST /v1/telemetry──▶ Fastify server ──▶ P
 
 Requirements: Node.js 22+, pnpm 10, and PostgreSQL 16 (local, or the Docker Compose service).
 
+**Getting pnpm.** This repository is a pnpm workspace, so `npm install` will not work. The simplest way is Corepack, which ships with Node.js 22 and 24. It installs the exact pnpm version pinned in `package.json`:
+
+```bash
+corepack enable
+```
+
+If `corepack` is not found (Node.js 25+ no longer bundles it), install pnpm with npm instead:
+
+```bash
+npm install -g pnpm@10
+```
+
+Check it with `pnpm --version`.
+
 ```bash
 pnpm install
 ```
