@@ -74,11 +74,33 @@ Owner approvals are recorded only when given explicitly.
 - **Built:** D1 Live session · D2 Public landing · D3 Coach sign-in · D4 Session setup · D5 Report & replay · D6 iPhone join · D7 iPhone recording, each in light and dark (14 artboards, page D of the canvas; every screen links to its twin via a Dark mode / Light mode control).
 - **Design tokens (exploratory):** Inter + IBM Plex Mono (tabular figures); pill buttons and tabs; 16–20 px card radius. Light: ground #F9FAFB, surface #FFFFFF, ink #111827, muted #4B5563, up #047857, down #C2410C, warning #92400E on #FEF3C7. Dark: ground #0B0E13, surface #141922, ink #F3F4F6, muted #A8B0BD, up #34D399, down #FB923C, warning #FCD34D on #3A2A0A. Up/down always carry ▲/▼ as well as colour.
 - **Guardrails kept from the inspiration:** no odds, probabilities, predictions or betting framing; changes compare an athlete with their own history, not with teammates; no published rankings of minors.
-- **Known tradeoff:** the field is a side panel in D1, which departs from the "field is the central interface" principle; owner to confirm or ask for a larger field during refinement.
+- **Known tradeoff:** the field is a side panel in D1, which departs from the "field is the central interface" principle; owner to confirm or ask for a larger field during refinement. → Resolved in D-014 (owner asked for the field as the main focus).
+
+## D-014 — Owner approved the Direction D screens; field-first refinement, Outdoor theme, design guide
+- **Date:** 2026-12-11 · **Status:** Owner approved the D screen set ("the screens you made are great (approved) and we should go with them"). The refinements below were made **after** that approval, at the owner's request, and are presented for the owner's confirmation.
+- **Owner instructions:** make the field the main focus, with rich NFL-broadcast-style detail; add a third, high-contrast version for outdoor use on iPad; write a design README with images and rules to follow throughout the project. The owner expects most coaches to use iPads, but not at poorer schools.
+- **Changes made:**
+  - **D1 Live** was rebuilt for iPad landscape (1194 px). The field now takes about 70% of the width. It shows:
+    - mowing stripes, yard lines, high-school hash marks and sideline ticks;
+    - yard numbers with direction triangles, team end zones, pylons and the team area;
+    - the line of scrimmage and target lines;
+    - fading trails, a GPS-accuracy ring, a speed vector and a broadcast name tag;
+    - an "off view" chip for athletes outside the zoom, and a mini-map.
+    The selected-athlete rail sits on the right and the athlete strip along the bottom.
+  - **D5 Report:** the replay now uses the same field as Live and is the largest panel.
+  - **Third theme "Outdoor":** a high-contrast theme for all seven screens.
+    - Black on white, 2 px borders, darker status colours; text pairs reach at least 7:1.
+    - Every screen now has a Light / Dark / Outdoor switch (21 artboards, page d of the canvas).
+    - The field keeps the same colours in every theme.
+  - **Design guide:** `docs/design/README.md`. Screenshots (local Chromium renders) are in `docs/design/screens/`, mockup sources in `docs/design/source/`.
+- **Device priority recorded:** iPad landscape first. Any laptop or Chromebook (responsive web) must work fully, because many schools have no iPads. The athlete iPhone comes third.
+- **Alternatives considered:** auto-switching to high contrast from the ambient light sensor was rejected. The web cannot read it reliably, and an automatic switch is surprising. The app instead follows `prefers-contrast: more` plus a manual switch.
+- **Not verified:** Outdoor-theme legibility in real sunlight, and SVG performance on older iPads and Chromebooks (see the design guide §10).
+- **Relation to Phase 2:** this approval covers the visual direction and screen set. The formal P02 milestones (design research document, P02-M03 final approval) remain owner decisions. The owner can mark them satisfied, or ask for the formal process.
 
 ---
 
 ## Pending owner decisions (not yet decided)
-- Final visual design (Phase 2). The walking skeleton field is not the design.
+- Confirm the D-014 refinements (rich field, Outdoor theme, report layout) and whether they satisfy Phase 2 design approval. The walking skeleton field is not the design.
 - Final project name (P11-M01).
 - Open-source license (P12-M04). Note: until chosen, the repository has no license.

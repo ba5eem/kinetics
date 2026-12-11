@@ -162,6 +162,8 @@ Dependencies default to "previous milestone approved" unless listed otherwise.
 
 ## PHASE 2 — Design research and approval
 
+> Note (2026-12-11): ahead of this phase, the owner approved the Direction D screen set (DECISIONS.md D-014; `docs/design/README.md`). Whether this satisfies P02-M01–M03 is an owner decision; statuses below are unchanged until the owner says so.
+
 ### P02-M01 — Visual research
 - **Status:** Not started
 - **Requirements:** Study professional sporting, scientific and instrument-style interfaces (professional sports analytics, live broadcast graphics, Formula One timing/telemetry, motorsport data visualization, aviation instruments, tactical planning apps, sports science labs, GIS, scientific visualization, high-quality Apple apps, relevant open-source design projects). Study real interaction patterns, not just screenshots. Collect references. Explain what makes each effective, how it communicates complex information, interaction patterns useful to coaches, what not to copy, which directions suit the mission. Attention to typography, composition, data density, hierarchy, spatial awareness, motion, color semantics, outdoor readability, chart clarity, touch, accessibility, progressive disclosure. Produce a concise design research document.

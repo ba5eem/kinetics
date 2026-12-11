@@ -19,11 +19,18 @@ Do not begin any new implementation. Wait for the owner to explicitly approve IN
 
 ## Owner-requested exploratory mockups (2026-12-11)
 - Owner asked for mockups before approving P00-M01. Directions A (A1–A7), B (B1), C (C1) and D (D1, prediction-market-inspired) built as a private design canvas: https://claude.ai/artifact/XzvvreNXrGDkKChgZTbZDf (see DECISIONS.md D-012). Static mockups with synthetic data; not wired to any code; not an approved design.
-- Owner selected direction D (Market board); full D screen set built in light and dark (DECISIONS.md D-013). Not final design approval.
-- Awaiting owner feedback on the D screens and approval of P00-M01.
+- The owner selected direction D (Market board), and the full D screen set was built in light and dark (DECISIONS.md D-013).
+- The owner **approved the D screens** (D-014). At the owner's request:
+  - D1 Live was rebuilt field-first with NFL-broadcast-style detail for iPad landscape;
+  - the D5 replay uses the same field;
+  - a third "Outdoor" high-contrast theme was added to all screens, with a Light / Dark / Outdoor switch.
+- Design guide with images and rules: `docs/design/README.md`. **All future UI work must follow it.**
+- Awaiting:
+  - owner confirmation of the D-014 refinements;
+  - owner approval of INIT + P00-M01.
 
 ## Relevant files
-`CLAUDE.md` · `ROADMAP.md` · `DECISIONS.md` · `docs/architecture.md` · `docs/metrics.md` · `src/app/*` (starter scaffold)
+`CLAUDE.md` · `ROADMAP.md` · `DECISIONS.md` · `docs/design/README.md` · `docs/architecture.md` · `docs/metrics.md` · `src/app/*` (starter scaffold)
 
 ## Actual test/verification results (2026-12-11)
 - `npm run lint` — passed (no output from ESLint).
@@ -34,6 +41,7 @@ Do not begin any new implementation. Wait for the owner to explicitly approve IN
   - 403 from catapult.com (bot blocking) — content known only via search results.
   - 403 for github.com/PySport/kloppy and github.com/floodlight-sports/floodlight — this session's GitHub access is scoped to the project repo; both projects were confirmed via PyPI/JOSS search results instead.
   - Bluetooth SIG HTML spec URL returned 403; replaced with the SIG specification page (200).
+- Design screenshots: 21 mockups rendered with local headless Chromium (not the canvas viewer) into `docs/design/screens/`. Each was inspected visually. Contrast ratios were computed from the token hex values (design guide §5).
 - No unit, integration or e2e tests exist yet (nothing to test before P01-M01).
 
 ## Outstanding issues
@@ -49,7 +57,7 @@ Do not begin any new implementation. Wait for the owner to explicitly approve IN
 **P01-M01 — First live athlete**, following `docs/architecture.md` §7:
 1. Convert to pnpm workspace; move scaffold to `apps/web`.
 2. Create `packages/telemetry` (v0 minimal schema), `apps/server` (Fastify POST `/v1/telemetry`, migration, trajectory GET, WebSocket live), `packages/simulator` (1 phantom device, 1 Hz, synthetic).
-3. Basic SVG field in `apps/web` with one moving dot.
+3. Basic SVG field in `apps/web` with one moving dot. It is a deliberately basic walking-skeleton field, but it uses the field frame and orientation from `docs/design/README.md` §4.
 4. `docker-compose.yml` with PostgreSQL.
 5. Vitest unit + integration tests; one Playwright e2e test of the full pipeline.
 6. Completion report with screenshot and actual test output; STOP.

@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>D7 iPhone recording (dark)</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#F3F4F6}a:hover{color:#34D399}
+.num{font-family:'IBM Plex Mono',ui-monospace,monospace;font-variant-numeric:tabular-nums}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; font-family: Inter, system-ui, sans-serif; color: #F3F4F6; background: #0B0E13; padding: 54px 20px 28px; display: flex; flex-direction: column; gap: 16px">
+  <div style="display: flex; justify-content: space-between; align-items: center">
+    <span style="display: inline-flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 700; color: #34D399; background: #0F2A20; padding: 8px 12px; border-radius: 999px"><svg width="10" height="10" aria-hidden="true"><circle cx="5" cy="5" r="5" fill="#34D399"></circle></svg>Recording</span>
+    <nav aria-label="Display theme" style="display: inline-flex; gap: 2px; padding: 3px; border-radius: 999px; background: #1E2530; border: none"><a href="D-Recording.dc.html" style="min-height: 38px; display: inline-flex; align-items: center; padding: 0 12px; border-radius: 999px; text-decoration: none; font-size: 13px; font-weight: 600; background: transparent; color: #A8B0BD">Light</a><a href="D-Recording-dark.dc.html" aria-current="page" style="min-height: 38px; display: inline-flex; align-items: center; padding: 0 12px; border-radius: 999px; text-decoration: none; font-size: 13px; font-weight: 700; background: #141922; color: #F3F4F6">Dark</a><a href="D-Recording-hc.dc.html" style="min-height: 38px; display: inline-flex; align-items: center; padding: 0 12px; border-radius: 999px; text-decoration: none; font-size: 13px; font-weight: 600; background: transparent; color: #A8B0BD">Outdoor</a></nav>
+  </div>
+  <div style="display: flex; flex-direction: column; gap: 6px">
+    <span style="font-size: 15px; color: #A8B0BD">Tuesday practice · #11 M. Okafor</span>
+    <span class="num" style="font-size: 64px; font-weight: 700; letter-spacing: -0.03em; line-height: 1">47:12</span>
+    <span class="num" style="font-size: 15px; font-weight: 600; color: #34D399">▲ 2,638 yd so far · 6 sprints</span>
+  </div>
+  <svg viewBox="0 0 350 90" role="img" aria-label="Your speed over the last 5 minutes" style="width: 100%; height: auto"><polyline points="0,80 25,76 50,60 70,30 85,24 100,50 125,78 150,80 170,56 185,22 200,18 215,40 240,74 265,78 285,50 300,16 320,12 350,20" fill="none" stroke="#34D399" stroke-width="3" stroke-linejoin="round"></polyline></svg>
+  <ul aria-label="Status" style="margin: 0; padding: 4px 16px; list-style: none; background: #141922; border: 1px solid #2A3240; border-radius: 18px">
+    <li style="display: flex; justify-content: space-between; padding: 12px 0; border-bottom: 1px solid #2A3240; font-size: 15px"><span>Location</span><b class="num">✓ ±3 m</b></li>
+    <li style="display: flex; justify-content: space-between; padding: 12px 0; border-bottom: 1px solid #2A3240; font-size: 15px"><span>Heart rate strap</span><b class="num">✓ 168 bpm</b></li>
+    <li style="display: flex; justify-content: space-between; padding: 12px 0; border-bottom: 1px solid #2A3240; font-size: 15px"><span>Coach's server</span><b>✓ Connected</b></li>
+    <li style="display: flex; justify-content: space-between; padding: 12px 0; border-bottom: 1px solid #2A3240; font-size: 15px"><span>Waiting to upload</span><b class="num">0</b></li>
+    <li style="display: flex; justify-content: space-between; padding: 12px 0; font-size: 15px"><span>Battery</span><b class="num">72%</b></li>
+  </ul>
+  <span style="font-size: 13px; line-height: 1.45; color: #D1D5DB">You can lock the screen. If the connection drops, readings are kept on this phone and sent later.</span>
+  <span style="flex: 1 1 0"></span>
+  <button type="button" style="min-height: 58px; border: 2px solid #F3F4F6; background: #141922; color: #F3F4F6; border-radius: 999px; font: 700 17px Inter, sans-serif">Stop sharing</button>
+  <span style="font-size: 13px; color: #A8B0BD; text-align: center">Non-contact drills only.</span>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>
