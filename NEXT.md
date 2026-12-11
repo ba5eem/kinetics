@@ -2,20 +2,28 @@
 
 _Last updated: 2026-12-11_
 
-## Owner approval pending: **YES** (P01-M04)
-Do not begin any new milestone. Wait for the owner to approve P01-M04 (or ask for revisions) and authorize the next milestone.
+## Owner approval pending: **YES** (P02-M01)
+Do not begin any new milestone. Wait for the owner to approve P02-M01 (or ask for revisions) and authorize the next milestone.
 
 ## Milestones
-- **INIT, P00-M01, P01-M01, P01-M02, P01-M03:** approved and completed. The owner approved them on 2026-12-11.
+- **INIT, P00-M01, P01-M01–M04:** approved and completed (owner, 2026-12-11). For P01-M04 the owner deferred the physical iPhone test ("hold off on that"); it has **not** been done.
 - **Direction D design** (D-013, D-014): approved by the owner on 2026-12-11. The design guide is `docs/design/README.md`.
-- **Product name:** Kinetics by Cyclebyte (D-015).
-- **Docker-first rule** (D-017, CLAUDE.md).
-- **P01-M04 — Early iPhone proof of concept:** authorized by the owner on 2026-12-11. Implemented and tested in Chromium with **emulated** location. Status: **Awaiting owner approval**. The physical iPhone test has **not** been done: it needs the owner's phone (`docs/iphone-testing.md`).
+- **Product name:** Kinetics by Cyclebyte (D-015). **Docker-first rule** (D-017).
+- **Coming-soon public page** (D-021): `website/`, a static page for the owner's Azure deployment (owner request, 2026-12-11). The owner's Azure workflow is **not in the repository yet**; once it is pushed, point it at `website/` (see `website/README.md`).
+- **P02-M01 — Visual research:** authorized by the owner on 2026-12-11. Status: **Awaiting owner approval**.
 
 ## Currently authorized milestone
-- None. P01-M04 is awaiting approval. **P02-M01 is NOT authorized.**
+- None. P02-M01 is awaiting approval. **P02-M02 is NOT authorized.**
 
-## What P01-M04 added (D-020)
+## What P02-M01 produced
+- `docs/design/research.md`: 11 reference areas (athlete-monitoring products, NFL Next Gen Stats, F1 timing, aviation alerting, Hudl Sportscode, tactical boards, GIS, scientific colour, Carbon/Grafana, Apple HIG, outdoor readability and WCAG), each with patterns worth learning, what not to copy and dated sources with evidence labels; a lessons table; three directions for P02-M02 (coaching instrument, tactical board, session lab) with Direction D as the baseline.
+- Verification: all 51 linked URLs were requested on 2026-12-11; 44 answered 200, 6 refuse automated requests (403) and 1 timed out. Those 7 came from search results and were not opened.
+- Limitations: paid products (Catapult, STATSports, Hudl, VALD) were studied from documentation and reviews, not used hands-on; FAA standards cited from their contents, not read in full; WCAG 2.3.3 wording not verified; nothing validated with coaches.
+
+## Recommended next task (only after owner approval)
+**P02-M02 — Three functional design concepts:** build the three directions in `docs/design/research.md` §3 as working previews on the live pipeline (desktop and iPad, light/dark/outdoor), with screenshots and strengths/weaknesses, compared against Direction D.
+
+## Record: what P01-M04 added (D-020)
 - **Phone publisher page `/publish`** (mobile-first, foreground only):
   - checks for a secure (HTTPS) page and the Geolocation API, and explains how to fix a denied permission on iPhone;
   - token entry (optionally remembered on that phone);
@@ -32,7 +40,7 @@ Do not begin any new milestone. Wait for the owner to approve P01-M04 (or ask fo
 - **Optional HTTPS** (`docker compose --profile https up`): Caddy with a local certificate authority, on `KINETICS_HTTPS_HOST:8443`. It is the only port published beyond 127.0.0.1, and only with that profile.
 - **`docs/iphone-testing.md`:** exact steps for the owner's physical test (certificate install, Safari permission, outdoor walk, failure checks, what to report), plus the tunnel alternative (needs approval).
 
-## Actual test/verification results (2026-12-11, this cloud container)
+## Record: P01-M04 test results (2026-12-11, this cloud container)
 - **`pnpm lint`:** passed.
 - **`pnpm typecheck`:** passed (all 6 projects).
 - **`pnpm test`:** 99 tests passed, against a real local PostgreSQL 16.
@@ -70,8 +78,7 @@ Do not begin any new milestone. Wait for the owner to approve P01-M04 (or ask fo
 - After PR #1 merges, remove the temporary session-branch trigger from `.github/workflows/wiki.yml`.
 
 ## Blockers
-- The physical iPhone test needs the owner's phone, outdoors (instructions ready).
+- None for P02-M01.
 
-## Exact recommended next task (only after owner approval)
-1. The owner runs `docs/iphone-testing.md` and reports the results; any fixes stay within P01-M04 as revisions.
-2. Then **P02-M01 — Visual research** (ROADMAP.md), the start of the design phase that leads to the production coaching interface.
+## Deferred
+- The physical iPhone test (`docs/iphone-testing.md`), whenever the owner is ready.
