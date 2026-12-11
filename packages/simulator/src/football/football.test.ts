@@ -88,12 +88,19 @@ describe.each(SCENARIO_NAMES)("scenario %s", (name) => {
     s.athletes.forEach((_, i) => {
       const ph = s.physiques[i]!;
       const v = speeds(s, i);
+      // Track the extremes and assert once: an expect() per step is slow on CI runners.
+      let maxV = v[0]!;
+      let maxA = -Infinity;
+      let minA = Infinity;
       for (let k = 1; k < v.length; k++) {
-        expect(v[k]!).toBeLessThanOrEqual(ph.vmax + 1e-9);
+        maxV = Math.max(maxV, v[k]!);
         const a = (v[k]! - v[k - 1]!) / DT;
-        expect(a).toBeLessThanOrEqual(ph.vmax / ph.tau + 1e-6);
-        expect(a).toBeGreaterThanOrEqual(-ph.dmax - 1e-6);
+        maxA = Math.max(maxA, a);
+        minA = Math.min(minA, a);
       }
+      expect(maxV).toBeLessThanOrEqual(ph.vmax + 1e-9);
+      expect(maxA).toBeLessThanOrEqual(ph.vmax / ph.tau + 1e-6);
+      expect(minA).toBeGreaterThanOrEqual(-ph.dmax - 1e-6);
       expect(ph.vmax).toBeLessThanOrEqual(SPEED_CEILING_MPS);
     });
   });
@@ -102,14 +109,16 @@ describe.each(SCENARIO_NAMES)("scenario %s", (name) => {
     const APRON = 2;
     s.athletes.forEach((_, i) => {
       const tr = s.world.trace(i);
-      for (let k = 0; k < tr.x.length; k += 2) {
-        expect(tr.x[k]!).toBeGreaterThanOrEqual(-APRON);
-        expect(tr.x[k]!).toBeLessThanOrEqual(FIELD_LENGTH_M + APRON);
-        expect(tr.y[k]!).toBeLessThanOrEqual(FIELD_WIDTH_M + APRON);
-        if (tr.y[k]! < -APRON) {
-          expect(name).toBe("scrimmage");
-          expect(tr.y[k]!).toBeGreaterThan(-8);
-        }
+      const minX = Math.min(...tr.x);
+      const maxX = Math.max(...tr.x);
+      const minY = Math.min(...tr.y);
+      const maxY = Math.max(...tr.y);
+      expect(minX).toBeGreaterThanOrEqual(-APRON);
+      expect(maxX).toBeLessThanOrEqual(FIELD_LENGTH_M + APRON);
+      expect(maxY).toBeLessThanOrEqual(FIELD_WIDTH_M + APRON);
+      if (minY < -APRON) {
+        expect(name).toBe("scrimmage");
+        expect(minY).toBeGreaterThan(-8);
       }
     });
   });
