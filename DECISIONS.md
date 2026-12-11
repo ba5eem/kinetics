@@ -130,6 +130,22 @@ Owner approvals are recorded only when given explicitly.
 - **Phantom squad:** 22 synthetic athletes on simple kinematic paths (ovals and shuttles, peak ≤ ~7 m/s). These are pipeline test patterns, not football movement (P03-M02). One in three has heart-rate capability and sends a deterministic **test signal** labelled `phantom.test-signal`, not physiology (P03-M03). One in four reports local x/y. The `demo` fault preset (default; `--faults none` disables it) gives the last five devices one fault each: no battery reporting plus one malformed packet, intermittent position gaps, duplicate resends, delayed samples, and a permanent disconnect after 15 s.
 - **Display of imperfect data (walking skeleton, not the final design):** an accessible athlete table lists the same data as the field. A last-known position is drawn as a hollow dashed marker with "stale N s", "✕ offline" or "no fix", and table values of stale or offline devices are faded and labelled "values are last known". Missing values show "—" with a reason: "no sensor", "no reading", "not reported" or "! no fix".
 
+## D-019 — P01-M03 session control and replay choices
+- **Date:** 2026-12-11 · **Status:** Proposed (P01-M03)
+- **Session start and stop in the web app** use Next.js Server Functions. These run on the web server with the development token (`DEV_INGEST_TOKEN`), which never reaches the browser. In Docker the web service receives the token and `INTERNAL_API_URL=http://server:4000`. In host development the web server reads only that key from the root `.env`.
+  - Started sessions are always **synthetic** on the fictional demo field: no real athlete data before P07.
+  - Server Functions are reachable by direct POST, so anyone who can reach the web app can start or end a session. That matches the current loopback-only exposure of the API. Coach authentication replaces it in P07.
+  - Ending a session takes two steps (End session → Confirm end), because it cannot be undone.
+  - Alternative: send the token to the browser. Rejected, because it would leak the ingestion credential.
+- **Phantoms join an existing session** with `simulator --session <id>`. The session must be open and synthetic, and phantoms use its field calibration. A repeat join is refused: re-registering the same devices would reuse sequence numbers that are already stored.
+- **Replay is computed in the browser from persisted telemetry** (`/trajectory`), in device-time order. Late arrivals therefore appear where they were measured.
+  - Positions **step** from one stored sample to the next; there is no interpolation (D-007).
+  - Gaps in device time use the live thresholds: stale after 3× the expected interval, offline after 10×. The last position stays as a hollow dashed marker.
+  - Alternative: server-side frames at fixed intervals. Rejected for now, because it adds an endpoint and resampling that would hide the real sample times.
+- **Playback** uses a requestAnimationFrame clock (rendering rate independent of data rate) at 0.5×–16×, with a 100 ms slider step and ±5 s buttons. The position (ms) and speed live in the URL (`?t=12.3&speed=4`), so a refresh or a shared link reopens the same moment. After a refresh, playback is paused.
+- **Trajectory limit:** 200 000 rows, ordered by time across devices, with a `truncated` flag. A truncated result is a consistent time prefix rather than missing whole athletes.
+- **Measured:** the payload is about 307 bytes per sample (uncompressed JSON), about 24 MB per hour for 22 athletes at 1 Hz. Not optimized yet; a P10 item once measured on real iPads and Chromebooks.
+
 ---
 
 ## Pending owner decisions (not yet decided)

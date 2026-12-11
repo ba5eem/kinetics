@@ -267,20 +267,24 @@ export async function trajectory(
   pool: Pool,
   sessionId: string,
   deviceId?: string,
-): Promise<Map<string, StoredSample[]>> {
+  limit = MAX_TRAJECTORY_ROWS,
+): Promise<{ byDevice: Map<string, StoredSample[]>; truncated: boolean }> {
+  // Ordered by time first, so a truncated result is a complete prefix of the session for every device.
   const { rows } = await pool.query<StoredRow>(
     `SELECT ${STORED_COLS} FROM telemetry_sample
      WHERE session_id = $1 AND ($2::text IS NULL OR device_id = $2)
-     ORDER BY device_id, device_time, seq LIMIT $3`,
-    [sessionId, deviceId ?? null, MAX_TRAJECTORY_ROWS],
+     ORDER BY device_time, seq, device_id LIMIT $3`,
+    [sessionId, deviceId ?? null, limit + 1],
   );
+  const truncated = rows.length > limit;
+  if (truncated) rows.length = limit;
   const out = new Map<string, StoredSample[]>();
   for (const r of rows) {
     const list = out.get(r.device_id) ?? [];
     list.push(toStored(r));
     out.set(r.device_id, list);
   }
-  return out;
+  return { byDevice: out, truncated };
 }
 
 /** Most recent sample (by device time, then seq) for each device in a session. */

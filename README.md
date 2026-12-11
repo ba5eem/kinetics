@@ -2,7 +2,7 @@
 
 Free, open-source sports intelligence for schools, amateur teams and sporting organisations that cannot afford professional athlete monitoring. It is self-hosted, with no accounts, ads or tracking.
 
-> **Status: walking skeleton (P01-M02).** A squad of 22 phantom (simulated) athletes is streamed through the real API and drawn on a deliberately basic field, with injected faults (disconnects, delays, duplicates, position gaps, a malformed packet) to show how imperfect telemetry is handled. Everything shown is **synthetic**. This is not ready for real athletes. See `ROADMAP.md` and `NEXT.md`.
+> **Status: walking skeleton (P01-M03).** Start and end a session in the web app, stream a squad of 22 phantom (simulated) athletes through the real API onto a deliberately basic field, then replay the stored session with play, pause, scrubbing and speed controls. Injected faults (disconnects, delays, duplicates, position gaps, a malformed packet) show how imperfect telemetry is handled. Everything shown is **synthetic**. This is not ready for real athletes. See `ROADMAP.md` and `NEXT.md`.
 
 ## What works today
 
@@ -11,7 +11,7 @@ phantom device ──HTTP POST /v1/telemetry──▶ Fastify server ──▶ P
                                                 │
                        WebSocket /v1/sessions/:id/live
                                                 ▼
-                                   Next.js web app (live field + recorded path)
+                                   Next.js web app (start/end session, live field, replay)
 ```
 
 ## Quick start (Docker)
@@ -24,13 +24,15 @@ docker compose up --build
 
 This starts PostgreSQL, the API (http://localhost:4000) and the web app (http://localhost:3000). The first build takes a few minutes.
 
-In a second terminal, start the phantom squad. It sends **synthetic** telemetry for 22 athletes at 1 Hz, five of them with injected faults:
+Open http://localhost:3000 and press **Start session**. The session page shows the command that connects the phantom squad to it. Run it in a second terminal; it sends **synthetic** telemetry for 22 athletes at 1 Hz, five of them with injected faults:
 
 ```bash
-docker compose run --rm simulator
+docker compose run --rm simulator --session <session id from the page>
 ```
 
-Open the "Watch live" link it prints. Options: `--count 60` (stop after 60 samples per athlete), `--athletes 11`, `--faults none`, `--hz 2`. The wire format is described in [`docs/telemetry-schema.md`](docs/telemetry-schema.md).
+Press **End session** when done (tracking stops for every device), then **Replay** to play the stored session back: play, pause, scrub the timeline, change the speed (0.5×–16×). The replay position is kept in the address, so a refresh or a shared link opens at the same moment.
+
+Without `--session`, the simulator creates a new session of its own and prints a "Watch live" link. Options: `--count 60` (stop after 60 samples per athlete), `--athletes 11`, `--faults none`, `--hz 2`. The wire format is described in [`docs/telemetry-schema.md`](docs/telemetry-schema.md).
 
 Stop everything with `docker compose down`. Add `-v` to also delete the database.
 

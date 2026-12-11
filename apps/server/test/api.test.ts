@@ -6,6 +6,7 @@ import { FIELD_LENGTH_M, FIELD_WIDTH_M, fieldToGeo, SYNTHETIC_DEMO_FIELD } from 
 import { TELEMETRY_SCHEMA_ID, type LiveMessage, type TrajectoryResponse } from "@kinetics/telemetry";
 import { buildApp } from "../src/app";
 import { migrate } from "../src/migrate";
+import { trajectory as trajectoryRepo } from "../src/repo";
 
 /**
  * Integration tests against a real PostgreSQL database.
@@ -234,6 +235,19 @@ describe("ingestion → persistence → retrieval", () => {
     const { rows } = await pool.query("SELECT count(*)::int AS n FROM telemetry_sample WHERE late");
     expect(detail.devices[0].counters.accepted).toBe(10);
     expect(detail.devices[0].counters.late).toBe(rows[0].n);
+  });
+
+  it("flags a truncated trajectory and keeps it a time-ordered prefix for every device", async () => {
+    const id = await newSession();
+    expect((await register(id, "dev-2")).statusCode).toBe(201);
+    await ingest(id, [sample(0), sample(1), sample(2)]);
+    await ingest(id, [sample(0), sample(1), sample(2)], auth, "dev-2");
+    const { byDevice, truncated } = await trajectoryRepo(pool, id, undefined, 4);
+    expect(truncated).toBe(true);
+    expect(byDevice.get("dev-1")!.map((s) => s.seq)).toEqual([0, 1]);
+    expect(byDevice.get("dev-2")!.map((s) => s.seq)).toEqual([0, 1]);
+    const full = (await app.inject({ method: "GET", url: `/v1/sessions/${id}/trajectory` })).json() as TrajectoryResponse;
+    expect(full.truncated).toBe(false);
   });
 
   it("reports health", async () => {

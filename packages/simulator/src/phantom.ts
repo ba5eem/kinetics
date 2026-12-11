@@ -147,6 +147,21 @@ async function api<T>(target: ApiTarget, method: string, path: string, body?: un
   return (text ? JSON.parse(text) : undefined) as T;
 }
 
+/** Registers every phantom in the roster to an existing session. */
+export async function registerRoster(target: ApiTarget, sessionId: string, roster: PhantomSpec[], hz: number): Promise<void> {
+  for (const s of roster) {
+    await api(target, "POST", `/v1/sessions/${sessionId}/devices`, {
+      deviceId: s.deviceId,
+      athleteId: s.athleteId,
+      athleteLabel: s.athleteLabel,
+      marker: s.marker,
+      capabilities: s.capabilities,
+      expectedIntervalS: 1 / hz,
+      synthetic: true,
+    });
+  }
+}
+
 /** Creates a synthetic session on the given field and registers every phantom in the roster. */
 export async function createSyntheticSession(
   target: ApiTarget,
@@ -157,16 +172,28 @@ export async function createSyntheticSession(
     synthetic: true,
     field: opts.field,
   });
-  for (const s of opts.roster) {
-    await api(target, "POST", `/v1/sessions/${session.id}/devices`, {
-      deviceId: s.deviceId,
-      athleteId: s.athleteId,
-      athleteLabel: s.athleteLabel,
-      marker: s.marker,
-      capabilities: s.capabilities,
-      expectedIntervalS: 1 / opts.hz,
-      synthetic: true,
-    });
+  await registerRoster(target, session.id, opts.roster, opts.hz);
+  return session;
+}
+
+/**
+ * Joins a session started elsewhere (e.g. from the web app). The session must
+ * be open and synthetic; phantoms use the session's own field calibration.
+ */
+export async function joinSyntheticSession(
+  target: ApiTarget,
+  opts: { sessionId: string; hz: number; roster: PhantomSpec[] },
+): Promise<SessionSummary> {
+  const { session } = await api<{ session: SessionSummary }>(target, "GET", `/v1/sessions/${encodeURIComponent(opts.sessionId)}`);
+  if (!session.synthetic) throw new Error(`Session ${session.id} is not synthetic; phantoms only join synthetic sessions.`);
+  if (session.endedAt) throw new Error(`Session ${session.id} has ended.`);
+  try {
+    await registerRoster(target, session.id, opts.roster, opts.hz);
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 409) {
+      throw new Error(`${e.message}\nThese phantom devices are already registered in ${session.id}. Start a new session to run them again.`);
+    }
+    throw e;
   }
   return session;
 }

@@ -38,7 +38,12 @@ export default defineConfig({
     {
       command: `pnpm --filter @kinetics/web build && pnpm --filter @kinetics/web exec next start -p ${WEB_PORT}`,
       url: `http://localhost:${WEB_PORT}`,
-      env: { NEXT_PUBLIC_API_URL: `http://localhost:${API_PORT}`, NEXT_TELEMETRY_DISABLED: "1" },
+      env: {
+        NEXT_PUBLIC_API_URL: `http://localhost:${API_PORT}`,
+        INTERNAL_API_URL: `http://127.0.0.1:${API_PORT}`,
+        DEV_INGEST_TOKEN: TOKEN,
+        NEXT_TELEMETRY_DISABLED: "1",
+      },
       reuseExistingServer: false,
       timeout: 240_000,
     },

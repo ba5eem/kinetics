@@ -1,7 +1,7 @@
 #!/usr/bin/env -S npx tsx
 import { parseArgs } from "node:util";
 import { SYNTHETIC_DEMO_FIELD } from "@kinetics/field";
-import { buildRoster, createSyntheticSession, runPhantomSquad, type FaultPreset } from "./phantom";
+import { buildRoster, createSyntheticSession, joinSyntheticSession, runPhantomSquad, type FaultPreset } from "./phantom";
 
 const { values } = parseArgs({
   args: process.argv.slice(2).filter((a) => a !== "--"),
@@ -13,6 +13,7 @@ const { values } = parseArgs({
     athletes: { type: "string", default: "22" },
     faults: { type: "string", default: "demo" },
     count: { type: "string" },
+    session: { type: "string" },
     quiet: { type: "boolean", default: false },
     help: { type: "boolean", default: false },
   },
@@ -22,7 +23,8 @@ if (values.help || !values.token) {
   console.log(`Kinetics phantom squad — sends SYNTHETIC telemetry through the real ingestion API.
 
 Usage: pnpm simulate -- [--athletes 22] [--hz 1] [--faults demo|none] [--count N]
-                        [--api URL] [--web URL] [--token TOKEN] [--quiet]
+                        [--session ID] [--api URL] [--web URL] [--token TOKEN] [--quiet]
+  --session   join a session started in the web app (default: create a new one)
   --athletes  number of phantom athletes (1–99, default 22)
   --faults    demo (default): the last five phantoms each inject one fault —
               disconnect, delayed samples, duplicate resends, position gaps,
@@ -38,11 +40,22 @@ const athletes = Number(values.athletes);
 const preset = values.faults as FaultPreset;
 if (preset !== "demo" && preset !== "none") throw new Error("--faults must be demo or none");
 
-const field = SYNTHETIC_DEMO_FIELD;
 const target = { baseUrl: values.api!, token: values.token };
-const roster = buildRoster(athletes, field, hz, preset);
-const session = await createSyntheticSession(target, { field, hz, roster });
-console.log(`SYNTHETIC session ${session.id} · ${roster.length} phantom athletes · ${hz} Hz · faults: ${preset}`);
+let session;
+let roster;
+if (values.session) {
+  // Use the joined session's own field calibration.
+  const probe = await fetch(new URL(`/v1/sessions/${encodeURIComponent(values.session)}`, target.baseUrl));
+  if (!probe.ok) throw new Error(`Session ${values.session}: ${probe.status} ${await probe.text()}`);
+  const { session: s } = (await probe.json()) as { session: { field: typeof SYNTHETIC_DEMO_FIELD } };
+  roster = buildRoster(athletes, s.field, hz, preset);
+  session = await joinSyntheticSession(target, { sessionId: values.session, hz, roster });
+} else {
+  roster = buildRoster(athletes, SYNTHETIC_DEMO_FIELD, hz, preset);
+  session = await createSyntheticSession(target, { field: SYNTHETIC_DEMO_FIELD, hz, roster });
+}
+const field = session.field;
+console.log(`SYNTHETIC session ${session.id}${values.session ? " (joined)" : ""} · ${roster.length} phantom athletes · ${hz} Hz · faults: ${preset}`);
 for (const s of roster) {
   if (s.role.includes("FAULT")) console.log(`  #${s.marker} ${s.deviceId}: ${s.role}`);
 }

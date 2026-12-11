@@ -72,6 +72,8 @@ export interface DeviceTrajectory {
 export interface TrajectoryResponse {
   sessionId: string;
   devices: DeviceTrajectory[];
+  /** True when the row limit was reached and later samples were left out. */
+  truncated: boolean;
 }
 
 export interface IngestResponse {

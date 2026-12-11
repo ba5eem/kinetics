@@ -51,6 +51,10 @@ services:
       dockerfile: apps/web/Dockerfile
       args:
         NEXT_PUBLIC_API_URL: http://localhost:${API_PORT:-4000}
+    environment:
+      # Server-side only (session start/stop); never sent to the browser.
+      INTERNAL_API_URL: http://server:4000
+      DEV_INGEST_TOKEN: *dev-token
     restart: unless-stopped
     depends_on:
       server:

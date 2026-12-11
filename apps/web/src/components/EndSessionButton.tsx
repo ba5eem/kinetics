@@ -1,0 +1,43 @@
+"use client";
+
+import { useState, useTransition } from "react";
+import { endSession } from "@/app/actions";
+
+/** Two-step stop: ending a session is irreversible (tracking stops for every device). */
+export function EndSessionButton({ sessionId }: { sessionId: string }) {
+  const [confirming, setConfirming] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [pending, start] = useTransition();
+  const pill = "min-h-11 rounded-full px-4 font-semibold";
+  if (!confirming) {
+    return (
+      <button type="button" className={`${pill} border`} style={{ borderColor: "var(--border)", color: "var(--text)" }} onClick={() => setConfirming(true)}>
+        End session
+      </button>
+    );
+  }
+  return (
+    <span className="flex flex-wrap items-center gap-2" role="group" aria-label="Confirm ending the session">
+      <span className="text-sm">End now? Tracking stops for every device and cannot be resumed.</span>
+      <button
+        type="button"
+        disabled={pending}
+        className={`${pill} text-white disabled:opacity-60`}
+        style={{ background: "var(--down)" }}
+        onClick={() =>
+          start(async () => {
+            const r = await endSession(sessionId);
+            if (r?.error) setError(r.error);
+            else setConfirming(false);
+          })
+        }
+      >
+        {pending ? "Ending…" : "Confirm end"}
+      </button>
+      <button type="button" className={`${pill} border`} style={{ borderColor: "var(--border)", color: "var(--text)" }} onClick={() => { setConfirming(false); setError(null); }}>
+        Cancel
+      </button>
+      {error && <span role="alert" className="text-sm" style={{ color: "var(--down)" }}>{error}</span>}
+    </span>
+  );
+}

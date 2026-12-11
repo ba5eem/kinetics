@@ -11,6 +11,8 @@ import type {
   TrajectoryResponse,
 } from "@kinetics/telemetry";
 import Link from "next/link";
+import { AthleteMarker } from "./AthleteMarker";
+import { EndSessionButton } from "./EndSessionButton";
 import { Field } from "./Field";
 import { SyntheticChip } from "./SyntheticChip";
 import { getJson, liveUrl } from "@/lib/api";
@@ -175,6 +177,14 @@ export function LiveSession({ sessionId }: { sessionId: string }) {
         <span className="num text-sm" style={{ color: "var(--text-2)" }} data-testid="socket-state" aria-live="polite">
           {endedAt ? `Session ended ${fmtTime(endedAt)}` : socket === "open" ? "Connected" : socket === "connecting" ? "Connecting…" : "Disconnected — retrying"}
         </span>
+        <Link
+          href={`/sessions/${sessionId}/replay`}
+          className="min-h-11 inline-flex items-center rounded-full px-4 font-semibold no-underline"
+          style={endedAt ? { background: "var(--text)", color: "var(--surface)" } : { border: "1px solid var(--border)", color: "var(--text)" }}
+        >
+          Replay
+        </Link>
+        {session && !endedAt && <EndSessionButton sessionId={sessionId} />}
       </header>
 
       <section aria-label="Field">
@@ -183,7 +193,7 @@ export function LiveSession({ sessionId }: { sessionId: string }) {
             const pts = d.samples.filter((s) => s.x !== null && s.y !== null).map((s) => `${s.x},${s.y}`).join(" ");
             return <polyline key={d.deviceId} points={pts} fill="none" stroke="#FACC15" strokeOpacity={0.8} strokeWidth={0.3} strokeLinejoin="round" data-testid="recorded-path" />;
           })}
-          {list.map((d) => <AthleteMarker key={d.deviceId} device={d} now={now} />)}
+          {list.map((d) => <LiveMarker key={d.deviceId} device={d} now={now} />)}
         </Field>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mt-2">
           <p className="text-xs flex-1 min-w-[240px]" style={{ color: "var(--text-2)" }}>
@@ -210,12 +220,12 @@ export function LiveSession({ sessionId }: { sessionId: string }) {
         </div>
       </section>
 
-      <AthleteTable devices={list} now={now} />
+      <AthleteTable devices={list} now={now} sessionId={sessionId} />
     </div>
   );
 }
 
-function AthleteMarker({ device, now }: { device: DeviceView; now: number }) {
+function LiveMarker({ device, now }: { device: DeviceView; now: number }) {
   const fix = device.lastFix;
   if (!fix) return null;
   const s = device.latest;
@@ -224,33 +234,15 @@ function AthleteMarker({ device, now }: { device: DeviceView; now: number }) {
   const tag =
     device.state === "offline" ? "✕ offline" : device.state === "stale" ? `stale ${ageS === null ? "" : Math.round(ageS) + " s"}` : !currentFix ? "no fix" : null;
   return (
-    <g
-      data-testid="athlete-dot"
-      data-device={device.deviceId}
-      data-x={fix.x.toFixed(2)}
-      data-y={fix.y.toFixed(2)}
-      data-seq={s?.seq ?? ""}
-      data-state={currentFix ? "live" : device.state === "live" ? "no-fix" : device.state}
-      opacity={currentFix ? 1 : 0.75}
-    >
-      <circle
-        cx={fix.x}
-        cy={fix.y}
-        r={1.5}
-        fill={currentFix ? "#0A0A0A" : "#16331F"}
-        stroke="#FEFEFE"
-        strokeWidth={0.3}
-        strokeDasharray={currentFix ? undefined : "0.5 0.4"}
-      />
-      <text x={fix.x} y={fix.y + 0.6} fontSize={1.6} fontWeight={800} textAnchor="middle" fill="#FEFEFE" fontFamily="Inter, system-ui, sans-serif">
-        {device.marker}
-      </text>
-      {tag && (
-        <text x={fix.x} y={fix.y - 2.1} fontSize={1.2} fontWeight={700} textAnchor="middle" fill="#FEFEFE" fontFamily="Inter, system-ui, sans-serif">
-          {tag}
-        </text>
-      )}
-    </g>
+    <AthleteMarker
+      deviceId={device.deviceId}
+      marker={device.marker}
+      x={fix.x}
+      y={fix.y}
+      seq={s?.seq ?? null}
+      state={currentFix ? "live" : device.state === "live" ? "no-fix" : device.state}
+      tag={tag}
+    />
   );
 }
 
@@ -266,11 +258,12 @@ function batteryText(d: DeviceView): string {
   return b === null ? DASH : `${Math.round(b * 100)}%`;
 }
 
-function AthleteTable({ devices, now }: { devices: DeviceView[]; now: number }) {
+function AthleteTable({ devices, now, sessionId }: { devices: DeviceView[]; now: number; sessionId: string }) {
   if (devices.length === 0) {
     return (
       <p className="rounded-2xl p-4 border" style={{ background: "var(--surface)", borderColor: "var(--border)" }}>
-        Waiting for devices. Start the phantom squad with <code className="num">docker compose run --rm simulator</code>.
+        Waiting for devices. Connect the phantom squad to this session with{" "}
+        <code className="num">docker compose run --rm simulator --session {sessionId}</code>.
       </p>
     );
   }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { isOnField, SYNTHETIC_DEMO_FIELD } from "@kinetics/field";
 import { telemetryBatchSchema, type TelemetryBatch } from "@kinetics/telemetry";
-import { buildRoster, runPhantomDevice, runPhantomSquad, type PhantomSpec } from "./phantom";
+import { buildRoster, joinSyntheticSession, runPhantomDevice, runPhantomSquad, type PhantomSpec } from "./phantom";
 
 /** A minimal in-memory stand-in for POST /v1/telemetry: validates with the real schema and dedupes by seq. */
 function fakeServer(opts: { failStatus?: (call: number) => number | null } = {}) {
@@ -153,5 +153,31 @@ describe("runPhantomDevice faults (through the real wire schema)", () => {
     });
     expect(results).toHaveLength(22);
     expect(server.stored.size).toBe(22);
+  });
+});
+
+describe("joinSyntheticSession", () => {
+  const roster = buildRoster(2, field, 1);
+  function fake(session: Record<string, unknown>, registerStatus = 201) {
+    const registered: string[] = [];
+    const fetchImpl = (async (url: URL, init?: RequestInit) => {
+      if ((init?.method ?? "GET") === "GET") return new Response(JSON.stringify({ session, devices: [] }), { status: 200 });
+      registered.push(JSON.parse(String(init!.body)).deviceId);
+      return new Response("{}", { status: registerStatus });
+    }) as typeof fetch;
+    return { target: { baseUrl: "http://fake", token: "t", fetchImpl }, registered };
+  }
+  const base = { id: "ses_web", name: "From web", sport: "american_football", startedAt: "2026-01-01T00:00:00Z", field };
+
+  it("registers the roster to an open synthetic session started elsewhere", async () => {
+    const f = fake({ ...base, synthetic: true, endedAt: null });
+    const s = await joinSyntheticSession(f.target, { sessionId: "ses_web", hz: 1, roster });
+    expect(s.id).toBe("ses_web");
+    expect(f.registered).toEqual(["phantom-01", "phantom-02"]);
+  });
+  it("refuses real or ended sessions, and explains a repeat join", async () => {
+    await expect(joinSyntheticSession(fake({ ...base, synthetic: false, endedAt: null }).target, { sessionId: "ses_web", hz: 1, roster })).rejects.toThrow(/not synthetic/);
+    await expect(joinSyntheticSession(fake({ ...base, synthetic: true, endedAt: "2026-01-01T01:00:00Z" }).target, { sessionId: "ses_web", hz: 1, roster })).rejects.toThrow(/has ended/);
+    await expect(joinSyntheticSession(fake({ ...base, synthetic: true, endedAt: null }, 409).target, { sessionId: "ses_web", hz: 1, roster })).rejects.toThrow(/already registered/);
   });
 });

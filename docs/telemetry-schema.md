@@ -116,7 +116,13 @@ Response: `202 {"accepted": n, "duplicates": m}`.
 | `device_registered` | A device joined the session. |
 | `session_ended` | The session ended. Pending updates are flushed first. |
 
-## 6. Known limitations
+## 6. Replay (`GET /v1/sessions/:id/trajectory`)
+
+Returns every stored sample per device, ordered by device time, then `seq`. `truncated: true` means the 200 000-row limit was reached. The result is then the complete time-ordered prefix of the session for every device, and the replay view says so. The replay view steps between stored samples without interpolating. It applies the same stale (3×) and offline (10×) thresholds to gaps in device time (D-019).
+
+Measured payload (2026-12-11, Docker stack): 262 772 bytes for 855 samples (about 307 bytes per sample, uncompressed JSON). Extrapolated, 22 athletes at 1 Hz produce about 24 MB per hour, which is too much for a long session on an iPad. A compact format or windowed loading is a P10 item once measured on real hardware.
+
+## 7. Known limitations
 - The stale (3×) and offline (10×) multipliers, the 5-minute clock tolerance and the 100 ms coalescing interval are assumptions. Tune them with real devices.
 - "Last seen" ages in the browser compare server receive time with the browser clock. Clock skew between the two shifts the displayed age.
 - Phantom heart rate is a labelled test signal (`source.hr = "phantom.test-signal"`), not physiology.

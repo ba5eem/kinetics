@@ -13,8 +13,8 @@ Statuses: Not started · Authorized · Researching · In progress · Testing · 
 | INIT | Repository initialization (project-management files) | Approved and completed | Approved 2026-12-11 |
 | P00-M01 | Initial domain discovery | Approved and completed | Approved 2026-12-11 |
 | P01-M01 | First live athlete | Approved and completed | Owner, 2026-12-11 |
-| P01-M02 | Multi-athlete telemetry | Awaiting owner approval | Pending |
-| P01-M03 | First recorded replay | Not started | — |
+| P01-M02 | Multi-athlete telemetry | Approved and completed | Owner, 2026-12-11 |
+| P01-M03 | First recorded replay | Awaiting owner approval | Pending |
 | P01-M04 | Early iPhone proof of concept | Not started | — |
 | P02-M01 | Visual research | Not started | — |
 | P02-M02 | Three functional design concepts | Not started | — |
@@ -134,8 +134,8 @@ Dependencies default to "previous milestone approved" unless listed otherwise.
 - Present a working preview. STOP.
 
 ### P01-M02 — Multi-athlete telemetry
-- **Status:** Awaiting owner approval (authorized 2026-12-11; implemented and tested 2026-12-11) · **Depends on:** P01-M01
-- **Result:** see NEXT.md, D-018 and `docs/telemetry-schema.md`. Screenshot: `docs/screenshots/p01-m02-squad.png`.
+- **Status:** Approved and completed · **Approval:** Owner, 2026-12-11 · **Depends on:** P01-M01
+- **Result:** see D-018 and `docs/telemetry-schema.md`. Screenshot: `docs/screenshots/p01-m02-squad.png`.
 - **Requirements:** Expand to 22 phantom athletes. Versioned telemetry schema supporting: device and athlete identifiers; session identifiers; UTC timestamps; sequence numbers; geographic and local coordinates; position accuracy; speed and heading; optional heart rate; optional battery; device capabilities; connection state; measurement provenance. Handle missing, invalid, duplicate, delayed, out-of-order and stale measurements.
 - **Acceptance criteria:**
   - All athletes appear through the real telemetry pipeline.
@@ -146,7 +146,8 @@ Dependencies default to "previous milestone approved" unless listed otherwise.
 - STOP.
 
 ### P01-M03 — First recorded replay
-- **Status:** Not started · **Depends on:** P01-M02
+- **Status:** Awaiting owner approval (authorized 2026-12-11; implemented and tested 2026-12-11) · **Depends on:** P01-M02
+- **Result:** see NEXT.md and D-019. Screenshots: `docs/screenshots/p01-m03-*.png`.
 - **Requirements:** Session start and stop; persistent trajectories; playback; pause; timeline scrubbing; playback speed controls.
 - **Acceptance criteria:** Replay positions correspond to stored telemetry; replay survives browser refresh; start/stop/play/pause/scrub/speed all function against persisted data *(last item derived)*.
 - STOP.

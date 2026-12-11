@@ -196,7 +196,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     if (deviceId !== undefined && !ID_RE.test(deviceId)) return reply.code(400).send({ error: "invalid_device_id" });
     const session = await repo.getSession(pool, id);
     if (!session) return reply.code(404).send({ error: "session_not_found" });
-    const [devices, byDevice] = await Promise.all([repo.listDevices(pool, id), repo.trajectory(pool, id, deviceId)]);
+    const [devices, { byDevice, truncated }] = await Promise.all([repo.listDevices(pool, id), repo.trajectory(pool, id, deviceId)]);
     const res: TrajectoryResponse = {
       sessionId: id,
       devices: devices
@@ -205,6 +205,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
           deviceId: d.deviceId, athleteId: d.athleteId, athleteLabel: d.athleteLabel,
           samples: byDevice.get(d.deviceId) ?? [],
         })),
+      truncated,
     };
     return res;
   });

@@ -2,110 +2,80 @@
 
 _Last updated: 2026-12-11_
 
-## Owner approval pending: **YES** (P01-M02)
-Do not begin any new milestone. Wait for the owner to approve P01-M02 and authorize the next milestone.
+## Owner approval pending: **YES** (P01-M03)
+Do not begin any new milestone. Wait for the owner to approve P01-M03 and authorize the next milestone.
 
 ## Milestones
-- **INIT, P00-M01, P01-M01:** approved and completed. The owner approved them on 2026-12-11.
+- **INIT, P00-M01, P01-M01, P01-M02:** approved and completed. The owner approved them on 2026-12-11.
 - **Direction D design** (D-013, D-014): approved by the owner on 2026-12-11. The design guide is `docs/design/README.md`.
 - **Product name:** Kinetics by Cyclebyte (D-015).
 - **Docker-first rule** (D-017, CLAUDE.md): the app runs with `docker compose up --build`; the simulator runs with `docker compose run --rm simulator`.
-- **P01-M02 — Multi-athlete telemetry:** authorized by the owner on 2026-12-11. It is implemented and tested, and its status is **Awaiting owner approval**.
+- **P01-M03 — First recorded replay:** authorized by the owner on 2026-12-11. It is implemented and tested, and its status is **Awaiting owner approval**.
 
 ## Currently authorized milestone
-- None. P01-M02 is complete and awaiting approval. **P01-M03 is NOT authorized.**
+- None. P01-M03 is complete and awaiting approval. **P01-M04 is NOT authorized.**
 
-## What P01-M02 added
-- **Schema `kinetics.telemetry/1`:** see `docs/telemetry-schema.md` and D-018.
-  - Device registration now carries an opaque `athleteId` (unique per session, no personal data), a field `marker` and `capabilities`.
-  - Samples carry either geographic (`lat`/`lon`) or local field (`x`/`y`) coordinates, never both.
-  - Provenance is kept per measurement (`source`).
-  - The server stores `position_input`, `received_at` and a `late` flag.
-- **Migration `002_multi_athlete.sql`:**
-  - `session_device` gains `athlete_id` (unique per session), `athlete_marker`, counters (`accepted_count`, `duplicate_count`, `late_count`) and `max_device_time`.
-  - `telemetry_sample` gains `position_input` and `late`.
-  - Existing P01-M01 data is backfilled. The upgrade was tested on the local dev database.
-- **Ingestion:**
-  - Duplicates are ignored and counted.
-  - Late / out-of-order samples are stored, flagged and counted, inside a transaction holding a per-device row lock.
-  - Samples more than 5 minutes in the future are rejected (422).
-  - Invalid packets are rejected (400) and nothing from the batch is stored.
-- **Live hub:**
-  - Per-device updates are coalesced into one `updates` message every 100 ms.
-  - New devices are announced with `device_registered`.
-  - The snapshot carries the full registration and counters.
-  - Pending updates are flushed before `session_ended`.
-- **Simulator:** a 22-athlete phantom squad on ovals and shuttles at plausible running speeds.
-  - One in three phantoms has a labelled HR *test signal*.
-  - One in four reports local x/y.
-  - The `demo` fault preset (the default) puts one fault on each of the last five devices:
-    - #18: no battery capability, plus one malformed packet;
-    - #19: position gaps;
-    - #20: duplicate resends;
-    - #21: delayed samples;
-    - #22: disconnects after 15 s.
-  - Options: `--athletes`, `--faults none`, `--hz`, `--count`, `--quiet`.
-  - Batches rejected with 400/422 are dropped; batches that fail transiently are resent.
-- **Web** (`/sessions/[id]`, still the walking-skeleton field, not the final design):
-  - The field shows 22 numbered markers.
-  - A last-known position (stale, offline, or no fix) is drawn as a hollow dashed marker with "stale N s", "✕ offline" or "no fix".
-  - The header counts live, stale and offline devices.
-  - An accessible athlete table shows:
-    - status (glyph and text);
-    - speed;
-    - HR ("— no sensor" or "— no reading");
-    - position ("! no fix" or ±m);
-    - battery ("— not reported");
-    - a ticking "last seen" age;
-    - samples · dup · late counters.
-  - Values of stale or offline devices are faded and labelled "values are last known".
-- **CI:** the docker smoke test now expects `66 accepted` (22 phantoms × 3 samples).
+## What P01-M03 added (D-019)
+- **Session start (web):** a "Start session" form on `/` creates a synthetic session on the demo field and opens its live page.
+  - The live page shows the exact command that connects phantoms: `docker compose run --rm simulator --session <id>`.
+  - Start and stop run as Next.js Server Functions with the development token on the web server; the token is never sent to the browser.
+- **Session stop (web):** "End session" → "Confirm end" on the live page. The API then rejects all further telemetry (409), and the page shows "Session ended" and a primary Replay link.
+- **Session list:** each session shows In progress or Ended, with Live/Open and Replay links.
+- **Simulator `--session <id>`:** joins an open synthetic session and uses its field. A repeat join is refused with an explanation.
+- **Replay** (`/sessions/[id]/replay`), built from the persisted telemetry:
+  - all athletes on the field, in device-time order;
+  - positions step between stored samples, with no interpolation;
+  - gaps are shown as "gap N s" or "✕ no data", and lost fixes as "no fix", with hollow dashed last-known markers;
+  - controls: Play/Pause (↺ Replay at the end), −5 s / +5 s, a timeline slider, and speed 0.5×, 1×, 2×, 4×, 8×, 16×;
+  - an elapsed clock and the device time;
+  - a table of each athlete's latest stored sample at that moment;
+  - the position and speed are kept in the URL, so a refresh or a shared link reopens the same moment (paused);
+  - "Load newer data" for a session that is still running.
+- **API:** `/trajectory` is now ordered by time across devices, capped at 200 000 rows, with a `truncated` flag.
+- **Web unit tests:** `apps/web` now has Vitest for the pure replay engine (`src/lib/replay.ts`).
 
 ## Actual test/verification results (2026-12-11, this cloud container)
 - **`pnpm lint`:** passed.
 - **`pnpm typecheck`:** passed (all 6 projects).
-- **`pnpm test`:** 64 tests passed, against a real local PostgreSQL 16.
+- **`pnpm test`:** 76 tests passed, against a real local PostgreSQL 16.
   - telemetry: 12 tests
   - field: 7 tests
-  - simulator: 17 tests (4 motion + 13 phantom/roster/fault)
-  - server: 28 tests (7 live-hub unit + 21 integration)
-  - The integration tests cover:
-    - 22 registrations and unique device/athlete ids;
-    - local x/y input;
-    - invalid packets (7 malformed cases, future time, old schema id);
-    - duplicate and late counters;
-    - concurrent batches;
-    - the snapshot contents;
-    - `device_registered`;
-    - stale → offline over the WebSocket.
-- **`pnpm test:e2e`:** 3 passed, in 3 separate runs. It used the pre-installed Chromium.
-  - The new test runs 22 phantoms with the demo faults, at 2 Hz for 25 s. It checks:
-    - all 22 markers and "22 live";
-    - HR shown as bpm or "— no sensor";
-    - battery "— not reported";
-    - "! no fix";
-    - the duplicate counter > 0 with late = 0, and the late counter > 0 with dup = 0;
-    - #22 going Stale, then Offline, with its marker state changing to match;
-    - the malformed packet rejected with 400;
-    - the stored sample count equal to the accepted count, each seq stored once;
-    - no browser console errors.
-- **GitHub Actions** (commit 064f505): CI `test` and `docker` jobs both passed, and the Wiki workflow succeeded.
-- **Docker Compose:**
-  - The server, web and simulator images were built. As before, this sandbox needed its proxy CA injected through temporary Dockerfile copies; the committed Dockerfiles are unchanged.
-  - The stack came up healthy and web returned 200.
-  - `docker compose run --rm simulator --count 3` reported 66 taken, 66 accepted, 2 duplicates.
-  - A 45-sample run reported 990 taken, 960 accepted, 44 duplicates, 30 unsent. The 30 unsent are the 30 samples #22 took after it went silent.
-  - The browser showed no console errors.
-  - Screenshots: `docs/screenshots/p01-m02-ipad.png` (1194×834) and `docs/screenshots/p01-m02-squad.png` (full page).
+  - web replay engine: 9 tests
+  - simulator: 19 tests (+2 for joining a session)
+  - server: 29 tests (+1 for trajectory truncation)
+- **`pnpm test:e2e`:** 5 passed, in 3 full runs. Earlier, one new test failed 3 times because it reused a session name already left in the e2e database by a previous run. The test now uses a unique name, and the 2 replay tests then passed 3 more times on their own.
+  - **Start, join and end from the web app:**
+    - start a session in the browser;
+    - phantoms join it with the simulator's join function and appear;
+    - End session → Confirm end;
+    - the API answers 409 to later telemetry;
+    - the list shows the session as Ended;
+    - Replay opens with 15 stored samples.
+  - **Replay against stored telemetry (22 athletes with faults):**
+    - open at `?t=4.2`; scrub to 12.3 s; reload the page;
+    - at each step, every marker's x, y and seq, and each row's latest sample, equal what the API's trajectory gives for that moment;
+    - #22's marker is not live after its disconnect;
+    - Play at 4× for 1 s moves 2.5–6.5 s of recording; Pause holds the position;
+    - playing to the end at 16× stops at the end;
+    - the speed survives a reload;
+    - no page errors.
+- **Docker Compose:** the three images were built, again with the sandbox proxy CA injected through temporary Dockerfile copies. The committed Dockerfiles are unchanged.
+  - Session start and end used the browser UI against the running stack.
+  - Started a session in the browser, then `docker compose run --rm simulator --session <id> --count 40`: 880 taken, 855 accepted, 39 duplicates, 25 unsent (#22's disconnect).
+  - Ended the session in the browser, opened Replay, scrubbed, played at 2× and paused. The position survived a reload. No console errors.
+  - Screenshots: `docs/screenshots/p01-m03-start-session.png`, `p01-m03-end-session.png`, `p01-m03-replay-ipad.png` (1194×834), `p01-m03-replay-full.png`.
+- **Payload measured:** the trajectory for 855 samples is 262 772 bytes (about 307 B per sample, uncompressed JSON).
 
-## Limitations (P01-M02)
-- **Security:** one shared development token; the read API and the WebSocket are unauthenticated; loopback only. **Not for real athlete data** (P07).
-- **Synthetic movement:** all data is synthetic. Movement is kinematic test patterns, not football (P03-M02). HR is a deterministic test signal, not physiology (P03-M03).
-- **Assumed thresholds:** stale 3× and offline 10× the expected interval, the 5-minute clock tolerance and the 100 ms coalescing are assumptions.
-- **Clock skew:** "last seen" compares server receive time with the browser clock, so skew shifts it.
-- **Markers can overlap** on the field. Selection, zoom and trails are P04 work.
-- **No-fix devices after a reload:** after a page reload, an athlete whose newest sample has no position fix is listed in the table but not drawn until its next fix. The snapshot does not yet carry a last fix.
-- **No performance measurements:** 22 athletes at 1–2 Hz were exercised only. Rendering on older iPads and Chromebooks has not been measured (P10).
+## Limitations (P01-M03)
+- **Replay payload is large:** the whole trajectory is downloaded at once, about 24 MB per hour for 22 athletes at 1 Hz (extrapolated from the measurement). That is fine for short demos, too heavy for a 2-hour practice on an iPad. Compact or windowed loading is a P10 item, to be measured on real hardware first.
+- **Anyone who can reach the web app can start or end sessions** (Server Functions plus the development token). The app is acceptable only because it is published on loopback with synthetic data. Coach authentication comes in P07.
+- **Synthetic sessions only.** UI-started sessions use the fictional demo field. Real field setup is P07-M03.
+- **Replay steps between samples** (no interpolation), so 1 Hz data looks jumpy at 1×. This is deliberate (D-007).
+- **Thresholds are assumptions:** gap and no-data use the live thresholds (3× and 10×).
+- **No trails or event markers:** replay has no trails, event marks, zoom or selection (P04, P06-M01).
+- **No measured iPad or Chromebook performance.**
+- **Restart after refresh:** after a refresh, playback opens paused at the saved position rather than continuing to play.
+- **CI:** the updated CI workflow has not yet run on GitHub for this commit. Check it after the push.
 
 ## Outstanding issues (carried over)
 - Coaching workflow needs are inferred, not validated with coaches.
@@ -114,11 +84,15 @@ Do not begin any new milestone. Wait for the owner to approve P01-M02 and author
 - After PR #1 merges, remove the temporary session-branch trigger from `.github/workflows/wiki.yml`.
 
 ## Blockers
-- None for P01-M03.
-- Native iOS work (P08) cannot be built or verified here (no Xcode).
+- **P01-M04** (iPhone browser proof of concept) needs:
+  - an HTTPS endpoint reachable from an iPhone. Options: a tunnel or a LAN certificate on the owner's machine, or a public deployment, which needs owner approval;
+  - the owner's (adult) physical test on a real iPhone, outdoors.
+- I can build and test the publisher here in Chromium with simulated geolocation, but I cannot claim it works on a real device.
 
 ## Exact recommended next task (only after owner approval)
-**P01-M03 — First recorded replay** (see ROADMAP.md):
-- session start and stop;
-- playback of persisted trajectories for all athletes, with play, pause, timeline scrubbing and speed controls;
-- replay positions must match stored telemetry and survive a browser refresh.
+**P01-M04 — Early iPhone proof of concept** (see ROADMAP.md):
+- a minimal Safari foreground location publisher, with permission handling, accuracy, speed/heading where available (null otherwise), session-scoped identification, start/stop, connection status and HTTPS;
+- it sends through the production ingestion API;
+- geographic → field transform tests against known points;
+- exact physical testing instructions for the owner.
+- Before starting, decide with the owner how the iPhone will reach the server over HTTPS.

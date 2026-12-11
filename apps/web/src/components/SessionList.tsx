@@ -21,22 +21,27 @@ export function SessionList() {
 
   if (error) return <p role="alert" style={{ color: "var(--down)" }}>{error}</p>;
   if (!sessions) return <p>Loading sessions…</p>;
-  if (sessions.length === 0) return <p>No sessions yet. Start a phantom device with <code className="num">pnpm simulate</code>.</p>;
+  if (sessions.length === 0) return <p>No sessions yet.</p>;
   return (
     <ul className="flex flex-col gap-2">
       {sessions.map((s) => (
-        <li key={s.id}>
-          <Link
-            href={`/sessions/${s.id}`}
-            className="flex flex-wrap items-center gap-3 rounded-2xl border p-4 min-h-11 no-underline"
-            style={{ background: "var(--surface)", borderColor: "var(--border)", color: "var(--text)" }}
-          >
-            <b>{s.name}</b>
-            {s.synthetic && <SyntheticChip />}
-            <span className="flex-1" />
-            <span className="num text-sm" style={{ color: "var(--text-2)" }}>
-              {fmtTime(s.startedAt)} · {s.endedAt ? "ended" : "in progress"}
-            </span>
+        <li
+          key={s.id}
+          data-testid="session-item"
+          className="flex flex-wrap items-center gap-3 rounded-2xl border p-3 pl-4"
+          style={{ background: "var(--surface)", borderColor: "var(--border)" }}
+        >
+          <b>{s.name}</b>
+          {s.synthetic && <SyntheticChip />}
+          <span className="num text-sm" style={{ color: s.endedAt ? "var(--text-2)" : "var(--up)" }}>
+            {s.endedAt ? `Ended ${fmtTime(s.endedAt)}` : `● In progress since ${fmtTime(s.startedAt)}`}
+          </span>
+          <span className="flex-1" />
+          <Link href={`/sessions/${s.id}`} className="min-h-11 inline-flex items-center rounded-full border px-4 font-semibold no-underline" style={{ borderColor: "var(--border)", color: "var(--text)" }}>
+            {s.endedAt ? "Open" : "Live"}
+          </Link>
+          <Link href={`/sessions/${s.id}/replay`} className="min-h-11 inline-flex items-center rounded-full border px-4 font-semibold no-underline" style={{ borderColor: "var(--border)", color: "var(--text)" }}>
+            Replay
           </Link>
         </li>
       ))}
