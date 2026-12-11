@@ -16,7 +16,7 @@ phantom device ──HTTP POST /v1/telemetry──▶ Fastify server ──▶ P
 
 ## Quick start (local development)
 
-Requirements: Node.js 22+, pnpm 10, and PostgreSQL 16 (local, or the Docker Compose service).
+Requirements: Node.js 22+ (`.nvmrc`; installs refuse older Node), pnpm 10, and PostgreSQL 16 (local, or the Docker Compose service).
 
 **Getting pnpm.** This repository is a pnpm workspace, so `npm install` will not work. The simplest way is Corepack, which ships with Node.js 22 and 24. It installs the exact pnpm version pinned in `package.json`:
 
@@ -31,6 +31,12 @@ npm install -g pnpm@10
 ```
 
 Check it with `pnpm --version`.
+
+**Switched Node versions?** Native packages (Next.js, Tailwind) are downloaded for the Node that ran `pnpm install`, including its CPU type (Apple Silicon vs Intel/Rosetta). After changing Node, reinstall from scratch:
+
+```bash
+rm -rf node_modules apps/*/node_modules packages/*/node_modules e2e/node_modules apps/web/.next && pnpm install
+```
 
 ```bash
 pnpm install
