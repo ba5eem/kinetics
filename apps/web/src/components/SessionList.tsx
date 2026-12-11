@@ -40,6 +40,11 @@ export function SessionList() {
           <Link href={`/sessions/${s.id}`} className="min-h-11 inline-flex items-center rounded-full border px-4 font-semibold no-underline" style={{ borderColor: "var(--border)", color: "var(--text)" }}>
             {s.endedAt ? "Open" : "Live"}
           </Link>
+          {!s.endedAt && (
+            <Link href={`/concepts/${s.id}/instrument`} className="min-h-11 inline-flex items-center rounded-full border px-4 font-semibold no-underline" style={{ borderColor: "var(--border)", color: "var(--text)" }}>
+              Design concepts
+            </Link>
+          )}
           <Link href={`/sessions/${s.id}/replay`} className="min-h-11 inline-flex items-center rounded-full border px-4 font-semibold no-underline" style={{ borderColor: "var(--border)", color: "var(--text)" }}>
             Replay
           </Link>

@@ -175,3 +175,12 @@ Owner approvals are recorded only when given explicitly.
 - Deployment is the owner's Azure GitHub Action (owner-initiated public deployment). Target: Azure Static Web Apps with `app_location: website`, no build. Preview locally with `docker compose --profile website up website` (D-017).
 - Alternative: a Next.js route in `apps/web`. Rejected for now: the public page must not deploy the coach app, which has no login until P07.
 
+
+## D-022 — P02-M02 design concept previews
+- **Date:** 2026-12-11 · **Status:** Proposed (awaiting the owner's selection)
+- **Three concepts, one data layer.** The live WebSocket handling moved out of `LiveSession` into a pure reducer (`apps/web/src/lib/live-state.ts`, unit-tested) and a `useLiveSession` hook. The skeleton live view and all three concepts use it, so they show identical facts; only presentation differs. The reducer also keeps a short per-athlete history (last 180 received samples, appended only for newer samples) for sparklines and trails.
+- **Concepts:** A Coaching instrument (attention strip, quiet field, roster tower with sparklines), B Tactical board (rich field, large markers, optional 10 s trails, tap for one card), C Session lab (locator field, small multiples on shared axes). Write-up and screenshots: `docs/design/concepts.md`.
+- **Preview routes, not production UI.** `/concepts/<session>/<concept>`, reached from "Design concepts" on in-progress sessions. Every page is labelled PREVIEW and SYNTHETIC DATA. Per the design approval process, none of this becomes production UI until the owner selects and approves a direction (P02-M03).
+- **Themes as CSS tokens** on `.concept[data-theme=light|dark|outdoor]`, chosen by `?theme=`, then the device's saved choice, then system settings (dark, `prefers-contrast: more` → outdoor).
+- **Rules kept:** no interpolation or marker animation (D-007); unknown shown as "—"; status by shape + glyph + text, not colour alone; trails labelled "not a prediction"; "By current value" ordering shows no ranks.
+- **Recommendation to the owner:** A as the base, with B's rich field and markers and optional trails; C's small multiples for replay/review. The owner decides.

@@ -29,3 +29,36 @@ body {
   outline: 3px solid #2563eb;
   outline-offset: 2px;
 }
+
+/* ---- P02-M02 design concepts (previews, not the final design). Tokens: docs/design/README.md §5. ---- */
+.concept {
+  --page: #f9fafb; --surface: #ffffff; --subtle: #f3f4f6; --border: #e5e7eb; --border-w: 1px;
+  --text: #111827; --text-2: #4b5563; --up: #047857; --down: #c2410c; --warn-fg: #92400e; --warn-bg: #fef3c7;
+  --sel: #2563eb; --attn: #c2410c;
+  /* quiet field (instrument, lab): the field recedes so athletes lead */
+  --q-surround: #e3e9e4; --q-turf: #d3e0d6; --q-endzone: #c8d2dd; --q-line: #ffffff; --q-num: #ffffff;
+  --q-mk-fill: #111827; --q-mk-text: #ffffff; --q-mk-ring: #ffffff;
+  /* rich field (tactical board) */
+  --r-surround: #16331f; --r-turf: #2e6b3c; --r-endzone: #1e3a5f; --r-line: #fefefe; --r-num: #fefefe;
+  --r-mk-fill: #0a0a0a; --r-mk-text: #ffffff; --r-mk-ring: #ffffff; --trail: #facc15;
+  background: var(--page); color: var(--text);
+}
+.concept[data-theme="dark"] {
+  --page: #0b0e13; --surface: #141922; --subtle: #1e2530; --border: #2a3240;
+  --text: #f3f4f6; --text-2: #a8b0bd; --up: #34d399; --down: #fb923c; --warn-fg: #fcd34d; --warn-bg: #3a2a0a;
+  --sel: #60a5fa; --attn: #fb923c;
+  --q-surround: #0f1612; --q-turf: #16231b; --q-endzone: #172231; --q-line: #34493c; --q-num: #34493c;
+  --q-mk-fill: #f3f4f6; --q-mk-text: #0b0e13; --q-mk-ring: #0b0e13;
+  --r-surround: #0c1a11; --r-turf: #1f4d2b; --r-endzone: #172c48;
+}
+.concept[data-theme="outdoor"] {
+  --page: #ffffff; --surface: #ffffff; --subtle: #e8e8e8; --border: #000000; --border-w: 2px;
+  --text: #000000; --text-2: #1a1a1a; --up: #00602e; --down: #a12a00; --warn-fg: #6b2a00; --warn-bg: #ffe58a;
+  --sel: #0033cc; --attn: #a12a00;
+  --q-surround: #ffffff; --q-turf: #ffffff; --q-endzone: #e8e8e8; --q-line: #000000; --q-num: #000000;
+  --q-mk-fill: #000000; --q-mk-text: #ffffff; --q-mk-ring: #ffffff;
+  --r-line: #ffffff; --r-mk-ring: #ffffff; --trail: #ffe500;
+}
+.concept .card { background: var(--surface); border: var(--border-w) solid var(--border); border-radius: 14px; }
+.concept .muted { color: var(--text-2); }
+/* No marker transitions: positions step from sample to sample (D-007, research §2 Motion). */

@@ -2,26 +2,43 @@
 
 _Last updated: 2026-12-11_
 
-## Owner approval pending: **YES** (P02-M01)
-Do not begin any new milestone. Wait for the owner to approve P02-M01 (or ask for revisions) and authorize the next milestone.
+## Owner approval pending: **YES** (P02-M02 — concept selection)
+Do not begin any new milestone. Wait for the owner to approve P02-M02 (or ask for revisions) and **select a concept direction** (A, B, C or a combination). P02-M03 is NOT authorized.
 
 ## Milestones
-- **INIT, P00-M01, P01-M01–M04:** approved and completed (owner, 2026-12-11). For P01-M04 the owner deferred the physical iPhone test ("hold off on that"); it has **not** been done.
+- **INIT, P00-M01, P01-M01–M04, P02-M01:** approved and completed (owner, 2026-12-11). For P01-M04 the owner deferred the physical iPhone test ("hold off on that"); it has **not** been done.
 - **Direction D design** (D-013, D-014): approved by the owner on 2026-12-11. The design guide is `docs/design/README.md`.
 - **Product name:** Kinetics by Cyclebyte (D-015). **Docker-first rule** (D-017).
-- **Coming-soon public page** (D-021): `website/`, a static page for the owner's Azure deployment (owner request, 2026-12-11). The owner's Azure workflow is **not in the repository yet**; once it is pushed, point it at `website/` (see `website/README.md`).
-- **P02-M01 — Visual research:** authorized by the owner on 2026-12-11. Status: **Awaiting owner approval**.
+- **Coming-soon public page** (D-021): `website/`. The owner's Azure workflow is **not in the repository yet**; once pushed, point it at `website/` (see `website/README.md`).
+- **P02-M02 — Three functional design concepts:** authorized by the owner on 2026-12-11. Status: **Awaiting owner approval** (and selection).
 
 ## Currently authorized milestone
-- None. P02-M01 is awaiting approval. **P02-M02 is NOT authorized.**
+- None. P02-M02 is awaiting approval.
 
-## What P02-M01 produced
-- `docs/design/research.md`: 11 reference areas (athlete-monitoring products, NFL Next Gen Stats, F1 timing, aviation alerting, Hudl Sportscode, tactical boards, GIS, scientific colour, Carbon/Grafana, Apple HIG, outdoor readability and WCAG), each with patterns worth learning, what not to copy and dated sources with evidence labels; a lessons table; three directions for P02-M02 (coaching instrument, tactical board, session lab) with Direction D as the baseline.
-- Verification: all 51 linked URLs were requested on 2026-12-11; 44 answered 200, 6 refuse automated requests (403) and 1 timed out. Those 7 came from search results and were not opened.
-- Limitations: paid products (Catapult, STATSports, Hudl, VALD) were studied from documentation and reviews, not used hands-on; FAA standards cited from their contents, not read in full; WCAG 2.3.3 wording not verified; nothing validated with coaches.
+## What P02-M02 produced (D-022)
+- Three working previews on the live pipeline at `/concepts/<sessionId>/instrument | tactical | lab` (link "Design concepts" on any in-progress session), each with Light / Dark / Outdoor themes:
+  - **A Coaching instrument** — attention strip, quiet field, roster tower with 60 s sparklines, detail card with 3 min trace.
+  - **B Tactical board** — rich field, large markers, toggles for 10 s trails, speed labels and "needs attention" filter; tap for one card.
+  - **C Session lab** — locator field plus one card per athlete on shared axes; speed or heart rate; roster or current-value order (no ranks); 60 s or 3 min.
+- `docs/design/concepts.md`: purpose, layout, screenshots (desktop and iPad; light, outdoor, dark), strengths and weaknesses for each, a comparison table against Direction D, a recommendation and limitations.
+- Shared live-state reducer `apps/web/src/lib/live-state.ts` (+6 unit tests); the skeleton live view now uses it too.
+- Screenshots: `docs/screenshots/p02-m02-*.webp` (12).
+
+## P02-M02 test results (2026-12-11, this cloud container)
+- `pnpm lint`, `pnpm typecheck`: passed.
+- `pnpm test`: 105 passed (telemetry 12, field 17, web 27 (+6), simulator 19, server 30), against a real local PostgreSQL 16.
+- `pnpm test:e2e`: 8 passed (Chromium), including the new `concepts.spec.ts`: redirect to concept A; 3 phantoms appear as 3 markers and 3 tower rows; selecting a row opens its detail; the Outdoor theme is applied and kept in the address across concepts; B opens #2's card from its marker; C shows 3 cards and the heart-rate test-signal note; after the phantoms stop, A shows "Needs attention · 3".
+- Screenshot run against a 22-phantom faulted session: all 12 views showed 22 markers, 0 console or page errors.
+- Docker Compose (images rebuilt with the sandbox proxy CA via temporary Dockerfile copies; committed Dockerfiles unchanged): `up --wait` → postgres, server, web healthy; `docker compose run --rm simulator --count 40` → a 22-phantom session; all three concept routes 200; in Chromium the concepts connected over WebSocket and drew the squad, 0 page errors.
+
+## Limitations (P02-M02)
+- Previews only, not production UI; no coach has seen them. iPad views are emulated in Chromium, not Safari on an iPad; no real-sunlight test.
+- History (sparklines, trails, traces) starts when the page opens; no backfill from stored telemetry.
+- B: labels and tags collide when athletes cluster. C: does not fit 22 athletes on an iPad without scrolling.
+- Phantom heart rate is a test signal, not physiology.
 
 ## Recommended next task (only after owner approval)
-**P02-M02 — Three functional design concepts:** build the three directions in `docs/design/research.md` §3 as working previews on the live pipeline (desktop and iPad, light/dark/outdoor), with screenshots and strengths/weaknesses, compared against Direction D.
+**P02-M03 — Design refinement** of the owner's selected concept (recommendation: A as the base with B's rich field and optional trails; C for replay/review).
 
 ## Record: what P01-M04 added (D-020)
 - **Phone publisher page `/publish`** (mobile-first, foreground only):
@@ -78,7 +95,7 @@ Do not begin any new milestone. Wait for the owner to approve P02-M01 (or ask fo
 - After PR #1 merges, remove the temporary session-branch trigger from `.github/workflows/wiki.yml`.
 
 ## Blockers
-- None for P02-M01.
+- None for P02-M02.
 
 ## Deferred
 - The physical iPhone test (`docs/iphone-testing.md`), whenever the owner is ready.

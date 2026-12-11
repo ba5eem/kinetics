@@ -1,24 +1,16 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type {
-  ConnectionState,
-  LiveDeviceState,
-  LiveMessage,
-  SessionDevice,
-  SessionSummary,
-  StoredSample,
-  TrajectoryResponse,
-} from "@kinetics/telemetry";
+import { useCallback, useState } from "react";
+import type { ConnectionState, TrajectoryResponse } from "@kinetics/telemetry";
 import Link from "next/link";
 import { AthleteMarker } from "./AthleteMarker";
 import { EndSessionButton } from "./EndSessionButton";
 import { Field } from "./Field";
 import { SyntheticChip } from "./SyntheticChip";
-import { getJson, liveUrl } from "@/lib/api";
+import { getJson } from "@/lib/api";
 import { DASH, fmtAccuracy, fmtAge, fmtSpeedMph, fmtTime } from "@/lib/format";
-
-type Socket = "connecting" | "open" | "closed";
+import type { DeviceView } from "@/lib/live-state";
+import { useLiveSession } from "@/lib/use-live-session";
 
 const STATE_TEXT: Record<ConnectionState, { glyph: string; text: string; color: string }> = {
   live: { glyph: "●", text: "Live", color: "var(--up)" },
@@ -26,109 +18,10 @@ const STATE_TEXT: Record<ConnectionState, { glyph: string; text: string; color: 
   offline: { glyph: "✕", text: "Offline", color: "var(--down)" },
 };
 
-/** Client view of one device: server state plus the last position fix seen (for "last known" drawing). */
-interface DeviceView extends LiveDeviceState {
-  lastFix: { x: number; y: number; t: string } | null;
-}
-
-const fixOf = (s: StoredSample | null) => (s && s.x !== null && s.y !== null ? { x: s.x, y: s.y, t: s.t } : null);
-const isNewer = (a: StoredSample, b: StoredSample | null) =>
-  b === null || Date.parse(a.t) > Date.parse(b.t) || (a.t === b.t && a.seq > b.seq);
-const byMarker = (a: DeviceView, b: DeviceView) =>
-  (Number(a.marker) || Infinity) - (Number(b.marker) || Infinity) || a.marker.localeCompare(b.marker) || a.deviceId.localeCompare(b.deviceId);
-
-const fromRegistration = (d: SessionDevice): DeviceView => ({ ...d, state: "offline", lastReceivedAt: null, latest: null, lastFix: null });
-
 export function LiveSession({ sessionId }: { sessionId: string }) {
-  const [session, setSession] = useState<SessionSummary | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [devices, setDevices] = useState<Record<string, DeviceView>>({});
-  const [endedAt, setEndedAt] = useState<string | null>(null);
-  const [socket, setSocket] = useState<Socket>("connecting");
-  const [updates, setUpdates] = useState(0);
+  const { session, error, socket, now, list, counts, endedAt, updates } = useLiveSession(sessionId);
   const [path, setPath] = useState<TrajectoryResponse | null>(null);
   const [pathError, setPathError] = useState<string | null>(null);
-  const [now, setNow] = useState(() => Date.now());
-  const retry = useRef(0);
-
-  // Ages ("last seen 3 s ago") tick once a second; the data itself updates only when samples arrive.
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, []);
-
-  useEffect(() => {
-    const ac = new AbortController();
-    getJson<{ session: SessionSummary; devices: SessionDevice[] }>(`/v1/sessions/${encodeURIComponent(sessionId)}`, ac.signal)
-      .then((r) => setSession(r.session))
-      .catch((e: Error) => { if (!ac.signal.aborted) setError(e.message.startsWith("404") ? "Session not found." : `Could not load the session (${e.message}).`); });
-    return () => ac.abort();
-  }, [sessionId]);
-
-  useEffect(() => {
-    let ws: WebSocket | null = null;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    let stopped = false;
-
-    const apply = (m: LiveMessage) => {
-      if (m.type === "snapshot") {
-        // On (re)connect the snapshot replaces local state; no reliance on missed messages.
-        setDevices((prev) =>
-          Object.fromEntries(
-            m.devices.map((d) => [d.deviceId, { ...d, lastFix: fixOf(d.latest) ?? prev[d.deviceId]?.lastFix ?? null }]),
-          ),
-        );
-        setEndedAt(m.endedAt);
-      } else if (m.type === "updates") {
-        setUpdates((n) => n + m.updates.filter((u) => u.sample).length);
-        setDevices((ds) => {
-          const next = { ...ds };
-          for (const u of m.updates) {
-            const d = next[u.deviceId];
-            if (!d) continue; // unknown device: the next snapshot will include it
-            const newer = u.sample && isNewer(u.sample, d.latest) ? u.sample : null;
-            next[u.deviceId] = {
-              ...d,
-              counters: u.counters,
-              lastReceivedAt: u.lastReceivedAt,
-              latest: newer ?? d.latest,
-              lastFix: (newer && fixOf(newer)) ?? d.lastFix,
-            };
-          }
-          return next;
-        });
-      } else if (m.type === "device_registered") {
-        setDevices((ds) => (ds[m.device.deviceId] ? ds : { ...ds, [m.device.deviceId]: fromRegistration(m.device) }));
-      } else if (m.type === "connection") {
-        setDevices((ds) => {
-          const d = ds[m.deviceId];
-          return d ? { ...ds, [m.deviceId]: { ...d, state: m.state, lastReceivedAt: m.lastReceivedAt } } : ds;
-        });
-      } else if (m.type === "session_ended") {
-        setEndedAt(m.endedAt);
-        setDevices((ds) => Object.fromEntries(Object.entries(ds).map(([k, d]) => [k, { ...d, state: "offline" as const }])));
-      }
-    };
-
-    const connect = () => {
-      setSocket("connecting");
-      ws = new WebSocket(liveUrl(sessionId));
-      ws.onopen = () => { retry.current = 0; setSocket("open"); };
-      ws.onmessage = (ev) => apply(JSON.parse(String(ev.data)) as LiveMessage);
-      ws.onclose = (ev) => {
-        setSocket("closed");
-        if (stopped || ev.code === 4404) return;
-        const delay = Math.min(10_000, 1000 * 2 ** retry.current++);
-        timer = setTimeout(connect, delay);
-      };
-    };
-    connect();
-    return () => {
-      stopped = true;
-      if (timer) clearTimeout(timer);
-      ws?.close();
-    };
-  }, [sessionId]);
 
   const loadPath = useCallback(async () => {
     setPathError(null);
@@ -139,15 +32,6 @@ export function LiveSession({ sessionId }: { sessionId: string }) {
     }
   }, [sessionId]);
 
-  const list = useMemo(() => Object.values(devices).sort(byMarker), [devices]);
-  const counts = useMemo(() => {
-    const c = { live: 0, stale: 0, offline: 0, noFix: 0 };
-    for (const d of list) {
-      c[d.state]++;
-      if (d.state === "live" && d.latest && d.latest.x === null) c.noFix++;
-    }
-    return c;
-  }, [list]);
   const recorded = path?.devices.reduce((n, d) => n + d.samples.length, 0) ?? 0;
   const fieldLabel =
     list.length === 0
