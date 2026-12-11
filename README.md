@@ -2,7 +2,7 @@
 
 Free, open-source sports intelligence for schools, amateur teams and sporting organisations that cannot afford professional athlete monitoring. It is self-hosted, with no accounts, ads or tracking.
 
-> **Status: phantom hardware and simulation (P03).** Start and end a session in the web app, stream a squad of 22 phantom (simulated) athletes through the real API onto a deliberately basic field, then replay the stored session with play, pause, scrubbing and speed controls. Injected faults (disconnects, delays, duplicates, position gaps, a malformed packet) show how imperfect telemetry is handled. Phantom devices can follow synthetic football drills and an 11-on-11 scrimmage, with synthetic heart rate and fatigue ([`docs/physiology.md`](docs/physiology.md); illustrative, not for medical use). Team sessions are **synthetic**. An adult developer can also send their own phone's browser location from `/publish` as a labelled **developer test** ([`docs/iphone-testing.md`](docs/iphone-testing.md)). This is not ready for real athletes. See `ROADMAP.md` and `NEXT.md`.
+> **Status: phantom hardware and simulation (P03).** Start and end a session in the web app, stream a squad of 22 phantom (simulated) athletes through the real API onto a deliberately basic field, then replay the stored session with play, pause, scrubbing and speed controls. Injected faults (disconnects, delays, duplicates, position gaps, a malformed packet) show how imperfect telemetry is handled. Phantom devices can follow synthetic football drills and an 11-on-11 scrimmage, with synthetic heart rate and fatigue ([`docs/physiology.md`](docs/physiology.md); illustrative, not for medical use). The **Simulation Lab** (`/lab`) runs all of this from the browser: virtual teams, scenarios, device settings and failures, pause and speed, export, and exact reproductions ([`docs/simulation-lab.md`](docs/simulation-lab.md)). Team sessions are **synthetic**. An adult developer can also send their own phone's browser location from `/publish` as a labelled **developer test** ([`docs/iphone-testing.md`](docs/iphone-testing.md)). This is not ready for real athletes. See `ROADMAP.md` and `NEXT.md`.
 
 ## What works today
 
@@ -33,6 +33,18 @@ docker compose run --rm simulator --session <session id from the page>
 Press **End session** when done (tracking stops for every device), then **Replay** to play the stored session back: play, pause, scrub the timeline, change the speed (0.5×–16×). The replay position is kept in the address, so a refresh or a shared link opens at the same moment.
 
 Without `--session`, the simulator creates a new session of its own and prints a "Watch live" link. Options: `--count 60` (stop after 60 samples per athlete), `--athletes 11`, `--faults none`, `--hz 2`, `--seed 7`, device profiles and impairments such as `--profile watch-gnss-hr`, `--loss 0.05` or `--outage 30:10` (`--list-profiles`; see [`docs/simulator.md`](docs/simulator.md)), and synthetic football scenarios such as `--scenario scrimmage` (warm-up, conditioning, routes, 7-on-7, coverage, 11-on-11; `--list-scenarios`; see [`docs/football-movement.md`](docs/football-movement.md)). The wire format is described in [`docs/telemetry-schema.md`](docs/telemetry-schema.md).
+
+### Simulation Lab
+
+Open http://localhost:3000/lab to run synthetic sessions without a terminal:
+- create a virtual team of synthetic athletes and adjust their characteristics;
+- choose a scenario, the device profile, sampling rate, impairments and planned failures;
+- start the run, then pause it, change its speed (0.5×–10×), disconnect a device while it runs, or stop it;
+- watch it live or replay it like any session;
+- export the telemetry as CSV or JSON (every row is marked synthetic);
+- **reproduce** a run, which stores identical telemetry.
+
+See [`docs/simulation-lab.md`](docs/simulation-lab.md).
 
 Stop everything with `docker compose down`. Add `-v` to also delete the database.
 
@@ -128,11 +140,11 @@ The test databases must be disposable: the integration tests drop and recreate t
 
 | Path | What |
 |---|---|
-| `apps/server` | Fastify API: ingestion, query API, WebSocket live hub, SQL migrations |
+| `apps/server` | Fastify API: ingestion, query API, WebSocket live hub, export, Simulation Lab runner, SQL migrations |
 | `apps/web` | Next.js coaching web app |
 | `packages/telemetry` | Telemetry schema `kinetics.telemetry/1` (zod) and API types |
 | `packages/field` | Field geometry, geographic ↔ field transforms, unit conversion |
-| `packages/simulator` | Phantom devices that use the production ingestion API |
+| `packages/simulator` | Phantom devices that use the production ingestion API; simulated clock, virtual teams and lab run specification |
 | `e2e` | Playwright end-to-end tests |
 | `website` | Static "coming soon" page for the public site (no scripts, no analytics) |
 | `deploy/caddy` | Optional local HTTPS (Compose profile `https`) for phone testing |

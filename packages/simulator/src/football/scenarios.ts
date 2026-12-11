@@ -36,10 +36,15 @@ import {
   yardLineX,
   yd,
 } from "./geometry";
+import { applyMember, castSlots, type TeamMember } from "./team";
 import { World, type Order, type P, type Physique } from "./world";
 
 export interface ScenarioAthlete {
   position: Position;
+  /** Jersey number, when the athlete comes from a virtual team (P03-M04). */
+  number?: number;
+  /** True when the scenario needed a position the team does not have and generated this athlete. */
+  filler?: boolean;
   /** e.g. "Synthetic WR 2". */
   label: string;
   /** What this athlete does in the scenario (CLI output). */
@@ -79,6 +84,11 @@ export interface ScenarioOptions {
   durationS: number;
   /** Number of athletes, for drills that take any number. */
   athletes?: number;
+  /**
+   * A virtual team (P03-M04). Slots are filled by position, in team order; a slot the team
+   * cannot fill gets a generated filler. Warm-up and conditioning take the whole team.
+   */
+  cast?: TeamMember[];
 }
 
 type Rand = () => number;
@@ -89,20 +99,32 @@ const waitUntil = (until: number): Order => ({ kind: "wait", until });
 const dist = (a: P, b: P) => Math.hypot(a.x - b.x, a.y - b.y);
 
 /** Build a squad: positions in order, each with an individual seeded physique. */
-function squad(positions: Position[], rand: Rand, roles: string[] = []) {
+function squad(positions: Position[], rand: Rand, cast?: TeamMember[]) {
   const counts: Partial<Record<Position, number>> = {};
+  const members = cast ? castSlots(positions, cast) : positions.map(() => null);
   const athletes: ScenarioAthlete[] = positions.map((position, i) => {
     counts[position] = (counts[position] ?? 0) + 1;
-    return { position, label: `Synthetic ${position} ${counts[position]}`, role: roles[i] ?? position };
+    const m = members[i];
+    if (m) return { position, label: m.name, role: position, number: m.number };
+    return { position, label: `Synthetic ${position} ${counts[position]}`, role: position, ...(cast ? { filler: true } : {}) };
   });
+  // Draws happen whether or not a team member overrides them, so a team never shifts the random streams.
   const physiques = positions.map((p) => physiqueFor(p, rand));
   // Physiology has its own random stream (seeded by one draw), so its draws do not shift the movement draws.
   const prand = seededRandom(Math.floor(rand() * 2 ** 31) + 1);
   positions.forEach((p, i) => {
     physiques[i]!.physiology = physiologyFor(p === "OL" || p === "DL", prand);
+    const m = members[i];
+    if (m) physiques[i] = applyMember(physiques[i]!, m);
   });
   return { athletes, physiques };
 }
+
+/** Positions for drills that take any squad: the whole team when there is one. */
+const openPositions = (o: ScenarioOptions, n: number) => (o.cast ? o.cast.map((m) => m.position) : mixedPositions(n));
+
+/** Positions that run the receiver-routes drill (a team's other players sit it out). */
+const ROUTE_POSITIONS: Position[] = ["QB", "WR", "TE", "RB", "FB"];
 
 /** Mixed squad for team drills: skill players first, then bigs. */
 function mixedPositions(n: number): Position[] {
@@ -136,8 +158,8 @@ function routeOrders(legs: ReturnType<typeof routeLegs>, from: P, speed: number)
 // ---------------------------------------------------------------------------
 export function warmup(o: ScenarioOptions): Scenario {
   const rand = seededRandom(o.seed * 7919 + 1);
-  const n = o.athletes ?? 22;
-  const { athletes, physiques } = squad(mixedPositions(n), rand);
+  const n = o.cast?.length ?? o.athletes ?? 22;
+  const { athletes, physiques } = squad(openPositions(o, n), rand, o.cast);
   const lanes = 5;
   const laneX = (i: number) => yardLineX(30) + (i % lanes) * yd(4);
   const near = 2;
@@ -188,8 +210,8 @@ export function warmup(o: ScenarioOptions): Scenario {
 // ---------------------------------------------------------------------------
 export function conditioning(o: ScenarioOptions): Scenario {
   const rand = seededRandom(o.seed * 7919 + 2);
-  const n = o.athletes ?? 22;
-  const { athletes, physiques } = squad(mixedPositions(n), rand);
+  const n = o.cast?.length ?? o.athletes ?? 22;
+  const { athletes, physiques } = squad(openPositions(o, n), rand, o.cast);
   athletes.forEach((a) => (a.role = "conditioning: gassers, 40-yard sprints"));
   const laneX = (i: number) => yardLineX(5) + i * yd(3.5);
   const near = 1.5;
@@ -239,9 +261,12 @@ export function conditioning(o: ScenarioOptions): Scenario {
 // ---------------------------------------------------------------------------
 export function routes(o: ScenarioOptions): Scenario {
   const rand = seededRandom(o.seed * 7919 + 3);
-  const n = Math.max(4, o.athletes ?? 12);
-  const positions: Position[] = ["QB", ...Array.from({ length: n - 1 }, (_, i): Position => (["WR", "WR", "TE", "WR", "RB", "WR", "QB"] as Position[])[i % 7]!)];
-  const { athletes, physiques } = squad(positions, rand);
+  const fromTeam = o.cast?.filter((m) => ROUTE_POSITIONS.includes(m.position)).map((m) => m.position);
+  const n = Math.max(4, fromTeam?.length ?? o.athletes ?? 12);
+  const positions: Position[] = fromTeam && fromTeam.includes("QB") && fromTeam.length >= 4
+    ? ["QB", ...fromTeam.filter((p, i) => i !== fromTeam.indexOf("QB"))]
+    : ["QB", ...Array.from({ length: n - 1 }, (_, i): Position => (["WR", "WR", "TE", "WR", "RB", "WR", "QB"] as Position[])[i % 7]!)];
+  const { athletes, physiques } = squad(positions, rand, o.cast);
   const ball: P = { x: yardLineX(35), y: MIDDLE_Y };
   const qbs = positions.map((p, i) => (p === "QB" ? i : -1)).filter((i) => i >= 0);
   const receivers = positions.map((p, i) => (p === "QB" ? -1 : i)).filter((i) => i >= 0);
@@ -373,7 +398,7 @@ export function passing(o: ScenarioOptions): Scenario {
   const offSlots: OffSlot[] = ["C", "QB", "RB", "TE", "X", "Z", "H"];
   const defSlots: DefSlot[] = ["LCB", "RCB", "FS", "SS", "WILL", "MIKE", "SAM"];
   const positions: Position[] = [...offSlots.map((s) => SLOT_POSITION[s]), "CB", "CB", "S", "S", "LB", "LB", "LB"];
-  const { athletes, physiques } = squad(positions, rand);
+  const { athletes, physiques } = squad(positions, rand, o.cast);
   athletes.forEach((a, i) => (a.role = i < 7 ? `7-on-7 offense (${offSlots[i]})` : `7-on-7 defense (${defSlots[i - 7]})`));
   const formation = FORMATIONS[1]!; // 2×2, no tackles
   let ball: P = { x: yardLineX(40), y: MIDDLE_Y };
@@ -447,7 +472,7 @@ export function passing(o: ScenarioOptions): Scenario {
 export function coverage(o: ScenarioOptions): Scenario {
   const rand = seededRandom(o.seed * 7919 + 5);
   const defSlots: DefSlot[] = ["LCB", "RCB", "FS", "SS", "WILL", "MIKE", "SAM"];
-  const { athletes, physiques } = squad(["CB", "CB", "S", "S", "LB", "LB", "LB"], rand);
+  const { athletes, physiques } = squad(["CB", "CB", "S", "S", "LB", "LB", "LB"], rand, o.cast);
   athletes.forEach((a, k) => (a.role = `coverage drill (${defSlots[k]})`));
   const ball: P = { x: yardLineX(30), y: MIDDLE_Y };
   const widest = { left: ball.y - yd(13), right: ball.y + yd(13) };
@@ -494,7 +519,7 @@ export function scrimmage(o: ScenarioOptions): Scenario {
   const offRoster: Position[] = ["QB", "RB", "FB", "TE", "WR", "WR", "WR", "OL", "OL", "OL", "OL", "OL", "OL", "WR"];
   const defRoster: Position[] = ["DL", "DL", "DL", "DL", "LB", "LB", "LB", "CB", "CB", "S", "S", "DL", "LB", "CB"];
   const positions = [...offRoster, ...defRoster];
-  const { athletes, physiques } = squad(positions, rand);
+  const { athletes, physiques } = squad(positions, rand, o.cast);
   const O = (k: number) => k;
   const D = (k: number) => offRoster.length + k;
   // Who fills which slot now. Spares: OL 12, WR 13, DL D(11), LB D(12), CB D(13). The FB / WR 3 swap by formation.

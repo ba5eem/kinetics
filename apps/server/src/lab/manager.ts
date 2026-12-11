@@ -1,0 +1,329 @@
+import type { Pool } from "pg";
+import { SYNTHETIC_DEMO_FIELD } from "@kinetics/field";
+import {
+  SimClock,
+  buildLabRoster,
+  createSyntheticSession,
+  labProfile,
+  labSimStartMs,
+  maxRateFor,
+  runPhantomSquad,
+  validateLabSpec,
+  type LabRunSpec as SimLabRunSpec,
+  type PhantomDevice,
+  type PhantomResult,
+  type PhantomSpec,
+} from "@kinetics/simulator";
+import type { LabInjection, LabPreview, LabRun, LabRunResult, LabRunSpec, LabRunStatus } from "@kinetics/telemetry";
+import * as repo from "./repo";
+
+/**
+ * P03-M04 — runs Simulation Lab simulations inside the API process.
+ *
+ * A run is a squad of phantom devices (P03-M01…M03) driven by a SimClock. The
+ * devices send their telemetry to this server's own production ingestion API
+ * over HTTP with the ingestion token, exactly like the CLI simulator; nothing is
+ * written to the telemetry tables directly. Every run gets a NEW synthetic session.
+ */
+
+export class LabError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message?: string,
+  ) {
+    super(message ?? code);
+  }
+}
+
+/** At most this many runs at once (each has its own work budget; docs/simulation-lab.md §5). */
+export const LAB_MAX_ACTIVE_RUNS = 2;
+
+interface Active {
+  clock: SimClock;
+  ac: AbortController;
+  roster: PhantomSpec[];
+  devices: Map<string, PhantomDevice>;
+  simStartMs: number;
+  maxRate: number;
+  ending: LabRunStatus | null;
+  done: Promise<void>;
+}
+
+export interface LabManagerOptions {
+  pool: Pool;
+  token: string;
+  /** This server's own base URL (set once it listens). */
+  baseUrl?: string;
+  log?: { warn: (msg: string) => void; error: (msg: string) => void };
+}
+
+export class LabManager {
+  baseUrl: string | null;
+  private readonly active = new Map<string, Active>();
+  /** Runs being set up (counted against the limit before they are active). */
+  private starting = 0;
+  private readonly pool: Pool;
+  private readonly token: string;
+  private readonly log: NonNullable<LabManagerOptions["log"]>;
+
+  constructor(o: LabManagerOptions) {
+    this.pool = o.pool;
+    this.token = o.token;
+    this.baseUrl = o.baseUrl ?? null;
+    this.log = o.log ?? { warn: () => {}, error: () => {} };
+  }
+
+  private target() {
+    if (!this.baseUrl) throw new LabError(503, "lab_not_ready", "the server is not listening yet");
+    return { baseUrl: this.baseUrl, token: this.token };
+  }
+
+  /** On startup: runs a previous process left active cannot continue. */
+  recover() {
+    return repo.interruptOrphans(this.pool);
+  }
+
+  async start(input: {
+    name: string;
+    spec: LabRunSpec;
+    team: { id: string; name: string } | null;
+    rate: number;
+    reproducedFrom?: string;
+    simStartMs?: number;
+  }): Promise<LabRun> {
+    if (this.active.size + this.starting >= LAB_MAX_ACTIVE_RUNS) {
+      throw new LabError(409, "too_many_runs", `at most ${LAB_MAX_ACTIVE_RUNS} simulations can run at once; stop one first`);
+    }
+    this.starting++;
+    try {
+      return await this.launch(input);
+    } finally {
+      this.starting--;
+    }
+  }
+
+  private async launch(input: Parameters<LabManager["start"]>[0]): Promise<LabRun> {
+    const spec = input.spec as unknown as SimLabRunSpec;
+    const problems = validateLabSpec(spec);
+    if (problems.length) throw new LabError(400, "invalid_run", problems.join("; "));
+    let built: ReturnType<typeof buildLabRoster>;
+    try {
+      built = buildLabRoster(spec, SYNTHETIC_DEMO_FIELD);
+    } catch (e) {
+      throw new LabError(400, "invalid_run", (e as Error).message);
+    }
+    const { roster, durationS, samplesPerDevice } = built;
+    const maxRate = maxRateFor(roster.length, labProfile(spec.device));
+    if (input.rate > maxRate) {
+      throw new LabError(400, "too_fast", `${roster.length} devices at ${spec.device.samplingHz} Hz allow at most ${fmtRate(maxRate)}× (the lab's work budget)`);
+    }
+    const target = this.target();
+    // Through the production API: a new SYNTHETIC session (purpose synthetic_demo) with every phantom registered.
+    const session = await createSyntheticSession(target, { name: `${input.name} · Simulation Lab`, field: SYNTHETIC_DEMO_FIELD, roster });
+    const simStartMs = input.simStartMs ?? labSimStartMs(Date.now(), durationS);
+    const row = await repo.insertRun(this.pool, {
+      id: repo.newRunId(),
+      name: input.name,
+      session_id: session.id,
+      spec: input.spec,
+      team: input.team,
+      sim_start: new Date(simStartMs),
+      duration_s: durationS,
+      devices: roster.map((s, index) => ({ index, deviceId: s.deviceId, athleteLabel: s.athleteLabel, marker: s.marker, role: s.role })),
+      rate: input.rate,
+      reproduced_from: input.reproducedFrom ?? null,
+    });
+
+    const clock = new SimClock({ startMs: simStartMs, rate: input.rate });
+    const ac = new AbortController();
+    const act: Active = { clock, ac, roster, devices: new Map(), simStartMs, maxRate, ending: null, done: Promise.resolve() };
+    this.active.set(row.id, act);
+    act.done = (async () => {
+      let results: PhantomResult[] = [];
+      let error: string | null = null;
+      try {
+        results = await runPhantomSquad({
+          target,
+          sessionId: session.id,
+          roster,
+          field: SYNTHETIC_DEMO_FIELD,
+          count: samplesPerDevice,
+          startMs: simStartMs,
+          now: clock.now,
+          sleep: clock.sleep,
+          signal: ac.signal,
+          onDevice: (d, s) => act.devices.set(s.deviceId, d),
+          onEvent: (e) => {
+            if (e.kind === "error" || e.kind === "rejected") this.log.warn(`lab ${row.id} ${e.deviceId} seq ${e.seq} ${e.kind}: ${e.detail ?? ""}`);
+          },
+        });
+      } catch (e) {
+        error = (e as Error).message;
+        this.log.error(`lab ${row.id} failed: ${error}`);
+      }
+      const simElapsedS = Math.min(durationS, Math.max(0, (clock.now() - simStartMs) / 1000));
+      this.active.delete(row.id);
+      const status: LabRunStatus = error ? "failed" : (act.ending ?? "completed");
+      try {
+        await fetch(`${target.baseUrl}/v1/sessions/${session.id}/end`, { method: "POST", headers: { authorization: `Bearer ${target.token}` } });
+      } catch (e) {
+        this.log.warn(`lab ${row.id}: could not end session ${session.id}: ${(e as Error).message}`);
+      }
+      await repo.finishRun(this.pool, row.id, status, summarise(results, simElapsedS), error).catch((e: Error) => this.log.error(e.message));
+    })();
+    return this.view(row);
+  }
+
+  /** What a spec would run (devices, length, highest speed) without starting it. */
+  preview(spec: LabRunSpec): LabPreview {
+    const sim = spec as unknown as SimLabRunSpec;
+    const problems = validateLabSpec(sim);
+    if (problems.length) throw new LabError(400, "invalid_run", problems.join("; "));
+    let built: ReturnType<typeof buildLabRoster>;
+    try {
+      built = buildLabRoster(sim, SYNTHETIC_DEMO_FIELD);
+    } catch (e) {
+      throw new LabError(400, "invalid_run", (e as Error).message);
+    }
+    return {
+      devices: built.roster.map((s, index) => ({ index, deviceId: s.deviceId, athleteLabel: s.athleteLabel, marker: s.marker, role: s.role })),
+      durationS: built.durationS,
+      maxRate: maxRateFor(built.roster.length, labProfile(sim.device)),
+    };
+  }
+
+  async control(id: string, c: { action: "pause" | "resume" | "stop" } | { action: "speed"; rate: number }): Promise<LabRun> {
+    const act = this.requireActive(id);
+    switch (c.action) {
+      case "pause":
+        act.clock.pause();
+        await repo.setRunState(this.pool, id, { status: "paused" });
+        break;
+      case "resume":
+        act.clock.resume();
+        await repo.setRunState(this.pool, id, { status: "running" });
+        break;
+      case "speed":
+        if (c.rate > act.maxRate) throw new LabError(400, "too_fast", `this run allows at most ${fmtRate(act.maxRate)}×`);
+        act.clock.setRate(c.rate);
+        await repo.setRunState(this.pool, id, { rate: c.rate });
+        break;
+      case "stop":
+        act.ending = "stopped";
+        act.ac.abort();
+        act.clock.releaseAll();
+        await act.done;
+        break;
+    }
+    return this.get(id) as Promise<LabRun>;
+  }
+
+  /** Disconnects one device from its next sample on. Recorded, so a reproduction does the same. */
+  async disconnect(id: string, device: number, durationS: number | null): Promise<LabInjection> {
+    const act = this.requireActive(id);
+    const spec = act.roster[device];
+    if (!spec) throw new LabError(400, "unknown_device", `this run has ${act.roster.length} devices`);
+    const d = act.devices.get(spec.deviceId);
+    if (!d || d.stopped) throw new LabError(409, "device_not_running", "that device is not running");
+    const o = d.addOutage(durationS);
+    const inj: LabInjection = { device, atS: o.atS, durationS: o.durationS, wallAt: new Date().toISOString() };
+    await repo.addInjection(this.pool, id, inj);
+    return inj;
+  }
+
+  /** A new run with the same specification, simulated start and injected failures. */
+  async reproduce(id: string, rate?: number): Promise<LabRun> {
+    const row = await repo.getRun(this.pool, id);
+    if (!row) throw new LabError(404, "run_not_found");
+    if (this.active.has(id)) throw new LabError(409, "run_active", "wait until the run ends (or stop it) before reproducing it");
+    const spec: LabRunSpec = {
+      ...row.spec,
+      failures: [...row.spec.failures, ...row.injections.map((i) => ({ device: i.device, kind: "outage" as const, atS: i.atS, durationS: i.durationS }))],
+    };
+    return this.start({
+      name: `${row.name} (reproduction)`.slice(0, 100),
+      spec,
+      team: row.team,
+      rate: Math.min(rate ?? row.rate, runMaxRate(row)),
+      reproducedFrom: row.id,
+      simStartMs: row.sim_start.getTime(),
+    });
+  }
+
+  async get(id: string): Promise<LabRun | null> {
+    const row = await repo.getRun(this.pool, id);
+    return row ? this.view(row) : null;
+  }
+
+  async list(): Promise<LabRun[]> {
+    return (await repo.listRuns(this.pool)).map((r) => this.view(r));
+  }
+
+  /** Server shutdown: active runs end as interrupted. */
+  async close() {
+    const all = [...this.active.values()];
+    for (const a of all) {
+      a.ending = "interrupted";
+      a.ac.abort();
+      a.clock.releaseAll();
+    }
+    await Promise.all(all.map((a) => a.done));
+  }
+
+  private requireActive(id: string): Active {
+    const act = this.active.get(id);
+    if (!act) throw new LabError(409, "run_not_active", "this run is not running");
+    return act;
+  }
+
+  private view(r: repo.RunRow): LabRun {
+    const act = this.active.get(r.id);
+    return {
+      id: r.id,
+      name: r.name,
+      sessionId: r.session_id,
+      status: act ? (act.clock.paused ? "paused" : "running") : r.status,
+      spec: r.spec,
+      team: r.team,
+      simStart: r.sim_start.toISOString(),
+      durationS: r.duration_s,
+      simElapsedS: act ? Math.min(r.duration_s, Math.max(0, (act.clock.now() - act.simStartMs) / 1000)) : (r.result?.simElapsedS ?? null),
+      rate: act ? act.clock.rate : r.rate,
+      maxRate: act ? act.maxRate : runMaxRate(r),
+      devices: r.devices,
+      injections: r.injections,
+      reproducedFrom: r.reproduced_from,
+      result: r.result,
+      error: r.error,
+      createdAt: r.created_at.toISOString(),
+      endedAt: r.ended_at ? r.ended_at.toISOString() : null,
+    };
+  }
+}
+
+const runMaxRate = (r: repo.RunRow) => {
+  try {
+    return maxRateFor(r.devices.length, labProfile(r.spec.device as SimLabRunSpec["device"]));
+  } catch {
+    return 1;
+  }
+};
+
+const fmtRate = (r: number) => String(Math.floor(r * 10) / 10);
+
+function summarise(results: PhantomResult[], simElapsedS: number): LabRunResult {
+  const sum = (k: keyof PhantomResult) => results.reduce((n, r) => n + (typeof r[k] === "number" ? (r[k] as number) : 0), 0);
+  return {
+    samplesTaken: sum("samplesTaken"),
+    samplesAccepted: sum("samplesAccepted"),
+    duplicates: sum("duplicates"),
+    rejectedBatches: sum("rejectedBatches"),
+    pending: sum("pending"),
+    lostTransmissions: sum("lostTransmissions"),
+    droppedByLoss: sum("droppedByLoss"),
+    outages: sum("outages"),
+    flatBatteries: results.filter((r) => r.stopReason === "battery").length,
+    simElapsedS,
+  };
+}

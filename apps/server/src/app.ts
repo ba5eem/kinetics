@@ -16,6 +16,10 @@ import {
   type TrajectoryResponse,
 } from "@kinetics/telemetry";
 import type { Config } from "./config";
+import { exportFilename, exportStream } from "./export";
+import type { LabManager } from "./lab/manager";
+import { getRunBySession } from "./lab/repo";
+import { registerLabRoutes } from "./lab/routes";
 import { LiveHub } from "./live-hub";
 import * as repo from "./repo";
 
@@ -24,6 +28,8 @@ export interface AppDeps {
   config: Pick<Config, "DEV_INGEST_TOKEN" | "WEB_ORIGIN" | "LOG_LEVEL">;
   hub?: LiveHub;
   now?: () => Date;
+  /** Simulation Lab (P03-M04). Without it the /v1/lab endpoints do not exist. */
+  lab?: LabManager;
 }
 
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -239,7 +245,29 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     socket.on("error", unsubscribe);
   });
 
+  // Export (P03-M04): every sample of a session, with provenance and the synthetic flag on every row.
+  // Needs the token: an export is a copy of the data leaving the system.
+  app.get("/v1/sessions/:id/export", { preHandler: requireToken }, async (req, reply) => {
+    const id = sessionIdParam(req, reply);
+    if (!id) return;
+    const format = (req.query as { format?: string }).format ?? "csv";
+    if (format !== "csv" && format !== "json") return reply.code(400).send({ error: "invalid_format" });
+    const session = await repo.getSession(pool, id);
+    if (!session) return reply.code(404).send({ error: "session_not_found" });
+    const [devices, run] = await Promise.all([repo.listDevices(pool, id), getRunBySession(pool, id)]);
+    return reply
+      .header("content-type", format === "csv" ? "text/csv; charset=utf-8" : "application/json; charset=utf-8")
+      .header("content-disposition", `attachment; filename="${exportFilename(session, format)}"`)
+      .header("x-kinetics-synthetic", String(session.synthetic))
+      .send(exportStream(pool, format, session, devices, run));
+  });
+
+  if (deps.lab) registerLabRoutes(app, { pool, lab: deps.lab, requireToken, parse });
+
   app.addHook("onReady", async () => hub.start());
-  app.addHook("onClose", async () => hub.stop());
+  app.addHook("onClose", async () => {
+    await deps.lab?.close();
+    hub.stop();
+  });
   return app;
 }

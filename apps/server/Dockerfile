@@ -7,9 +7,12 @@ COPY pnpm-workspace.yaml pnpm-lock.yaml package.json tsconfig.base.json .npmrc .
 COPY apps/server/package.json apps/server/
 COPY packages/field/package.json packages/field/
 COPY packages/telemetry/package.json packages/telemetry/
+COPY packages/simulator/package.json packages/simulator/
 RUN pnpm install --frozen-lockfile --prod --filter @kinetics/server...
 COPY packages/field packages/field
 COPY packages/telemetry packages/telemetry
+# The Simulation Lab (P03-M04) runs phantom devices inside the API process.
+COPY packages/simulator packages/simulator
 COPY apps/server apps/server
 WORKDIR /repo/apps/server
 ENV HOST=0.0.0.0 PORT=4000

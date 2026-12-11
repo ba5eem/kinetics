@@ -9,7 +9,7 @@ import {
   type TelemetrySampleInput,
 } from "@kinetics/telemetry";
 import { PROFILES, PhantomDevice, idealProfile, type DeviceProfile, type PhantomFaults, type StopReason, type Transmission } from "./device";
-import { FIXED_SQUAD, buildScenario, type ScenarioName } from "./football";
+import { FIXED_SQUAD, buildScenario, type ScenarioName, type TeamMember } from "./football";
 import { ovalJog, seededRandom, shuttle, type MotionState } from "./motion";
 import { heartRateSignal, physiologyFor } from "./physiology";
 
@@ -68,6 +68,8 @@ export interface RosterOptions {
   scenario?: ScenarioName;
   /** Scenario length in minutes (default: the scenario's own). */
   minutes?: number;
+  /** A virtual team (P03-M04) to cast into the scenario's slots by position. */
+  cast?: TeamMember[];
 }
 
 export function buildRoster(
@@ -87,9 +89,19 @@ export function buildRoster(
   const baseSeed = opts.seed ?? 1;
   const specs: PhantomSpec[] = [];
   const sc = opts.scenario
-    ? buildScenario(opts.scenario, field, { seed: baseSeed, minutes: opts.minutes, athletes: FIXED_SQUAD.includes(opts.scenario) ? undefined : count })
+    ? buildScenario(opts.scenario, field, {
+        seed: baseSeed, minutes: opts.minutes, athletes: FIXED_SQUAD.includes(opts.scenario) ? undefined : count, cast: opts.cast,
+      })
     : null;
   if (sc) count = sc.athletes.length;
+  // Markers: the jersey number when the athlete comes from a team; otherwise the first free number from 1.
+  const taken = new Set(sc ? sc.athletes.flatMap((a) => (a.number === undefined ? [] : [a.number])) : []);
+  let nextFree = 1;
+  const freeMarker = () => {
+    while (taken.has(nextFree)) nextFree++;
+    taken.add(nextFree);
+    return nextFree;
+  };
   for (let i = 0; i < count; i++) {
     const n = i + 1;
     const pad = String(n).padStart(2, "0");
@@ -119,11 +131,12 @@ export function buildRoster(
     }
     const a = sc?.athletes[i];
     if (sc && a) motion = sc.motions[i]!;
+    const marker = opts.cast ? (a?.number ?? freeMarker()) : n;
     specs.push({
       deviceId: `phantom-${pad}`,
       athleteId: `syn-athlete-${pad}`,
-      athleteLabel: a ? `${a.label} (#${n})` : `Synthetic athlete ${pad}`,
-      marker: String(n),
+      athleteLabel: a ? `${a.label} (#${marker})` : `Synthetic athlete ${pad}`,
+      marker: String(marker),
       capabilities: mixed ? { ...PHANTOM_CAPABILITIES, hr: i % 3 === 0 } : profile.capabilities,
       positionInput: mixed ? (i % 4 === 3 ? "field" : "geographic") : profile.positionInput,
       motion,
@@ -250,6 +263,8 @@ export interface PhantomOptions {
   now?: () => number;
   /** Wait; defaults to real time. Tests and fast-forward runs pass a no-op. */
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  /** Called with the device model once it exists (the Simulation Lab uses it to inject failures while running). */
+  onDevice?: (device: PhantomDevice, spec: PhantomSpec) => void;
   onEvent?: (e: { deviceId: string; seq: number; kind: "sent" | "error" | "rejected" | "invalid-sent" | "lost"; detail?: string }) => void;
 }
 
@@ -317,6 +332,7 @@ export async function runPhantomDevice(o: PhantomOptions): Promise<PhantomResult
     hrSignal: spec.heartRate && !o.motion ? spec.heartRate : motionHeartRate(spec.seed, o.motion ?? spec.motion),
     hrSource: SYNTHETIC_HR_SOURCE,
   });
+  o.onDevice?.(device, spec);
   const inflight: Transmission[] = []; // ordered by arrival, then by send order
   const result: PhantomResult = {
     deviceId: spec.deviceId, samplesTaken: 0, samplesAccepted: 0, duplicates: 0, rejectedBatches: 0, pending: 0,

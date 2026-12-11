@@ -114,6 +114,15 @@ Invalid settings are refused with a reason. At the end, the CLI prints what was 
 
 The server's stale threshold follows the transmission interval: each device is registered with `expectedIntervalS = max(1 / samplingHz, transmitIntervalS)`. As a result, a watch that sends every 5 s is not shown as stale between its batches.
 
+## Simulation Lab (P03-M04)
+
+The web app's Simulation Lab (`/lab`) runs these devices from the browser, with a simulated clock (pause, 0.5×–10×), virtual teams, per-device failures and disconnects injected while running, export and exact reproductions. See [`simulation-lab.md`](simulation-lab.md). Library pieces:
+- `SimClock` (`src/clock.ts`);
+- `PhantomDevice.addOutage()`, a disconnect from the next sample that can be replayed as a planned outage;
+- `runPhantomDevice({ onDevice })`;
+- `generateTeam`, `castSlots`, `applyMember` (`src/football/team.ts`);
+- `buildLabRoster`, `labSimStartMs`, `maxRateFor` (`src/lab.ts`).
+
 ## Limitations
 
 - **Simplified error models:**

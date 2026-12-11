@@ -2,7 +2,8 @@
 
 _Last updated: 2026-12-11_
 
-## Owner approval pending: **NO** — P03-M04 (Simulation Lab) is authorized and in progress.
+## Owner approval pending: **YES** (P03-M04 — Simulation Lab)
+Do not begin any new milestone. Wait for the owner to approve P03-M04 (or ask for revisions).
 
 ## Milestones
 - **INIT, P00-M01, P01-M01–M04, P02-M01–M03, P03-M01–M03:** approved and completed (owner, 2026-12-11).
@@ -10,10 +11,43 @@ _Last updated: 2026-12-11_
   - P02-M03 (D-023, `docs/design/live-session.md`) is the design approval that production UI (P04) builds on.
 - **Direction D design** (D-013, D-014): approved. **Product name:** Kinetics by Cyclebyte (D-015). **Docker-first rule** (D-017).
 - **Coming-soon public page** (D-021): `website/`. The owner's Azure workflow is **not in the repository yet**.
-- **P03-M04 — Simulation Lab:** authorized by the owner on 2026-12-11 ("approved, go ahead with P03-M04"). Status: **In progress**.
+- **P03-M04 — Simulation Lab:** authorized by the owner on 2026-12-11 ("approved, go ahead with P03-M04"). Status: **Awaiting owner approval**.
 
 ## Currently authorized milestone
-- **P03-M04 — Simulation Lab.** Next task: SimClock and virtual teams in `packages/simulator`, then the server lab module (migration 004, runs, export), then `/lab` in the web app.
+- None. P03-M04 is awaiting approval.
+
+## What P03-M04 produced (D-027, `docs/simulation-lab.md`)
+- **`/lab` in the web app:** a new-simulation form (team, scenario, length, athletes, seed, device profile, sampling rate, impairments, planned per-device failures, speed), with a preview of who runs and for how long; a list of runs; a list of virtual teams.
+- **Virtual teams** (`/lab/teams/<id>`): 28 generated synthetic athletes; edit numbers, names, positions and five optional characteristics (top speed, acceleration, maximal and resting HR, VO2max; blank = drawn from the cited distributions). Teams fill scenario slots by position.
+- **Run page** (`/lab/runs/<id>`): simulated clock and progress; pause, resume, speed 0.5×–10×, stop; disconnect any device now (10 s, 30 s, 2 min, for good); links to the live view and replay; CSV and JSON export; **Reproduce this run**.
+- **Server:** `apps/server/src/lab/` runs the phantoms inside the API, posting to its own ingestion API over HTTP. Migration 004 (`lab_team`, `lab_run`, a trigger that refuses a lab run on a non-synthetic session). Runs left active by a stopped server become "interrupted".
+- **Export:** `GET /v1/sessions/:id/export?format=csv|json` (token; streamed; `synthetic` on every row; JSON carries the run's full specification).
+- **Simulator:** `SimClock`, virtual-team casting (`football/team.ts`), lab specification and work budget (`lab.ts`), `PhantomDevice.addOutage()`.
+- **Reproducibility:** a run is stored with its full specification (with a copy of the team) and its simulated start; injected disconnects are recorded. A reproduction stores identical telemetry apart from receive times and session id.
+
+## P03-M04 test results (2026-12-11, this cloud container)
+- `pnpm lint`, `pnpm typecheck`: passed.
+- `pnpm test`: 296 passed (field 17, telemetry 13, web 105, server 40, simulator 121). New: simulator clock 5 and lab 12; server lab 9 (real PostgreSQL, real HTTP); web lab helpers 7.
+  - **Reproducibility (server):** team run with three planned failures, a live disconnect, a pause and speed changes, the team edited afterwards → the reproduction's stored telemetry (every column except receive time) and result are identical; a different seed differs.
+  - **Isolation (server):** a run cannot name a session (strict schema, 400); no token → 401; the database trigger refuses a lab run on a developer-test session; every stored and exported row is synthetic with synthetic HR provenance; export needs the token.
+- `pnpm test:e2e`: 19 passed. New `lab.spec.ts`: create and edit a team in the browser, configure a run with a planned outage, pause (clock frozen), change speed, resume, disconnect a device, complete, download the CSV (every row synthetic), reproduce, and compare both sessions' stored telemetry through the API (identical).
+- **Work budget measured** (`docs/simulation-lab.md` §5): at 2,000 samples/s or 500 requests/s per run the data stays within 0.5 s of the simulated clock; at 1,960 requests/s it fell behind by 3 s per second. The lab refuses faster speeds.
+- **Docker Compose** (images rebuilt with temporary Dockerfile copies that add the sandbox proxy CA; the committed server Dockerfile now copies `packages/simulator`): stack healthy. From the web container, in Chromium: created and edited a team, ran an 11-on-11 scrimmage of 28 devices at 10× with 2% loss, an outage for good, a flat battery and a live 30 s disconnect, paused it, watched it live, exported CSV and JSON, and reproduced it. Both runs: 5,665 samples, **identical** stored telemetry, identical results; session `synthetic_demo`; every CSV row synthetic. Restarting the server container during a run ended it as "interrupted". `docker compose run --rm simulator --scenario coverage --count 10`: 70 taken, 70 accepted.
+- Docker Hub rate limiting (HTTP 429) delayed the image builds once; they succeeded on retry.
+- Screenshots: `docs/screenshots/p03-m04-lab-*.webp`.
+
+## Limitations (P03-M04)
+- Everything is synthetic; the lab demonstrates the platform and says nothing about real athletes or devices.
+- Runs live in the API process: a restart ends them as "interrupted" (no resume); at most two at once.
+- The work budget was measured on one machine only.
+- Lab session timestamps lie in the recent past (dated back so the simulated clock never passes the wall clock).
+- A reproduction of a *stopped* run matches it only up to where it stopped.
+- Lab pages use the walking-skeleton styling (light theme), not the approved production design, and have not had the P04-M03 accessibility review.
+- No login: like all changes until P07, the lab works only on the computer running Kinetics with the development token.
+- In one Docker screenshot script, two clicks on "Start simulation" did not submit the form (no request was sent). It could not be reproduced afterwards (4 of 4 clicks, the e2e test twice, the full scripted flow all worked). Cause not found; noted in case it recurs.
+
+## Recommended next milestone (only after owner approval)
+**P04-M01 — Live coaching experience:** build the approved P02-M03 live-session design as the production view (locations, jersey numbers, teams, direction, speed, available heart rate, trails, accuracy, connection state, duration, drill info, inspection, filtering, comparison, event marking, stale vs live), using lab sessions as test data.
 
 ## Record: P03-M03 (approved 2026-12-11, D-026)
 
@@ -63,9 +97,6 @@ _Last updated: 2026-12-11_
 - **Resting HR is from the general population.** There is no heart-rate sensor error model, and no training or day-to-day change.
 - **The fatigue loss factor is calibrated, not measured.** Critical speed and D′ come from elite rugby players (abstract only).
 - Not for medical, clinical or safety use; no injury or health claims.
-
-## Recommended next milestone (only after owner approval)
-**P03-M04 — Simulation Lab:** create virtual teams, configure devices and scenarios, start, pause and stop, change speed and sampling, inject failures, adjust athlete characteristics, export, and reproduce seeded sessions from the web app.
 
 ## Record: P03-M02 (approved 2026-12-11, D-025)
 - Six synthetic football scenarios (warm-up, conditioning, routes, 7-on-7, coverage, 11-on-11) on a sourced sprint model, run through the production API; `docs/football-movement.md`.
@@ -136,7 +167,7 @@ _Last updated: 2026-12-11_
 - After PR #1 merges, remove the temporary session-branch trigger from `.github/workflows/wiki.yml`.
 
 ## Blockers
-- None for P03-M03.
+- None for P03-M04.
 
 ## Deferred
 - The physical iPhone test (`docs/iphone-testing.md`), whenever the owner is ready.

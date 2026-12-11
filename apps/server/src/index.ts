@@ -1,6 +1,7 @@
 import pg from "pg";
 import { buildApp } from "./app";
 import { loadConfig } from "./config";
+import { LabManager } from "./lab/manager";
 import { migrate } from "./migrate";
 
 const config = loadConfig();
@@ -17,7 +18,10 @@ try {
   );
   process.exit(1);
 }
-const app = await buildApp({ pool, config });
+const lab = new LabManager({ pool, token: config.DEV_INGEST_TOKEN, log: { warn: (m) => console.warn(m), error: (m) => console.error(m) } });
+const orphans = await lab.recover();
+if (orphans.length) console.warn(`Simulation Lab: ${orphans.length} run(s) from a previous start marked interrupted.`);
+const app = await buildApp({ pool, config, lab });
 
 const shutdown = async () => {
   await app.close();
@@ -28,3 +32,6 @@ process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);
 
 await app.listen({ port: config.PORT, host: config.HOST });
+// Lab phantoms post to this server's own ingestion API, like any device.
+const selfHost = ["0.0.0.0", "::", ""].includes(config.HOST) ? "127.0.0.1" : config.HOST.includes(":") ? `[${config.HOST}]` : config.HOST;
+lab.baseUrl = `http://${selfHost}:${config.PORT}`;

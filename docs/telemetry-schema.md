@@ -132,6 +132,10 @@ Returns every stored sample per device, ordered by device time, then `seq`. `tru
 
 Measured payload (2026-12-11, Docker stack): 262 772 bytes for 855 samples (about 307 bytes per sample, uncompressed JSON). Extrapolated, 22 athletes at 1 Hz produce about 24 MB per hour, which is too much for a long session on an iPad. A compact format or windowed loading is a P10 item once measured on real hardware.
 
+## 6a. Export (`GET /v1/sessions/:id/export?format=csv|json`, P03-M04)
+
+Every stored sample of a session, ordered by device and sequence number; needs the ingestion token. Units are in the CSV column names. Unknown values are empty (CSV) or `null` (JSON), never 0. Every row carries `synthetic` and its provenance (`position_source`, `hr_source`). The JSON format `kinetics.export/1` adds the session, the devices, a notice and, for Simulation Lab sessions, the full run specification. See [`simulation-lab.md`](simulation-lab.md) §4.
+
 ## 7. Known limitations
 - The stale (3×) and offline (10×) multipliers, the 5-minute clock tolerance and the 100 ms coalescing interval are assumptions. Tune them with real devices.
 - "Last seen" ages in the browser compare server receive time with the browser clock. Clock skew between the two shifts the displayed age.

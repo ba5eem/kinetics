@@ -250,6 +250,8 @@ export class PhantomDevice {
   private delayed: { releaseAtSeq: number; sample: TelemetrySampleInput }[] = [];
   private previousBatch: TelemetrySampleInput[] = [];
   private outageUntilS: number | null = null; // Infinity = for good
+  /** Outages added while running (Simulation Lab "disconnect now"); checked after the profile's own. */
+  private readonly addedOutages: { atS: number; durationS: number | null }[] = [];
   private lastTransmitS: number;
   stopped: StopReason | null = null;
   readonly stats = { taken: 0, transmissions: 0, lost: 0, droppedByLoss: 0, outages: 0 };
@@ -285,6 +287,18 @@ export class PhantomDevice {
     return this.init.startMs + this.seq * this.intervalMs;
   }
 
+  /**
+   * Disconnects the device from its next sample on, for `durationS` seconds (null = for good).
+   * Returns the outage as a schedule entry: adding the same entry to the profile's
+   * `connection.outages` from the start gives exactly the same telemetry (reproducible).
+   */
+  addOutage(durationS: number | null): { atS: number; durationS: number | null } {
+    if (durationS !== null && !(durationS > 0)) throw new Error("outage duration must be > 0 s (or null)");
+    const o = { atS: (this.nextSampleMs - this.init.startMs) / 1000, durationS };
+    this.addedOutages.push(o);
+    return o;
+  }
+
   /** Puts samples back (a real network failure, not a simulated one): they go with the next transmission. */
   requeue(samples: TelemetrySampleInput[]) {
     const have = new Set(this.pending.map((s) => s.seq));
@@ -302,7 +316,7 @@ export class PhantomDevice {
       if (elapsedS < this.outageUntilS) return false;
       this.outageUntilS = null;
     }
-    for (const o of c.outages) {
+    for (const o of [...c.outages, ...this.addedOutages]) {
       if (elapsedS >= o.atS && elapsedS < o.atS + (o.durationS ?? Infinity)) {
         this.outageUntilS = o.atS + (o.durationS ?? Infinity);
         this.stats.outages++;

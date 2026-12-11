@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { SessionList } from "@/components/SessionList";
 import { StartSessionForm } from "@/components/StartSessionForm";
 
@@ -9,6 +10,10 @@ export default function Home() {
         <p style={{ color: "var(--text-2)" }}>by Cyclebyte · free, open-source sports intelligence · walking skeleton (P01-M03)</p>
       </header>
       <StartSessionForm />
+      <p className="text-sm">
+        <Link href="/lab" className="underline font-semibold">Simulation Lab</Link>: virtual teams, scenarios, simulated
+        devices and failures, speed control, export and reproducible runs (synthetic data only).
+      </p>
       <section aria-labelledby="sessions" className="flex flex-col gap-3">
         <h2 id="sessions" className="text-lg font-semibold">Sessions</h2>
         <SessionList />

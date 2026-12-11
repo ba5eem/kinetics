@@ -243,3 +243,23 @@ Owner approvals are recorded only when given explicitly.
 - **Known gap kept visible, not tuned away.** In-play scrimmage heart rate is about 40 bpm below the only American-football data found (college, in heat). Contact work, heat and arousal are not modelled, and no factor was invented to hide the difference.
 - **The old test signal remains recognisable** (`phantom.test-signal`, tagged "test") for sessions recorded before this milestone.
 
+
+## D-027 — P03-M04 Simulation Lab
+- **Date:** 2026-12-11 · **Status:** Proposed (awaiting owner approval of P03-M04)
+- **The lab runs phantom devices inside the API process**, but they still send through the production ingestion API over HTTP with the token.
+  - Alternatives: a separate lab service (rejected: one more container and an internal control channel for no measured need); the browser driving the phantoms (rejected: the token would reach the browser, and runs would stop when the tab closes).
+  - Cost: an API restart ends active runs as "interrupted"; they are not resumed.
+- **A simulated clock (`SimClock`) with pause and speed (0.5×–10×)** decides only *when* devices act. Device output stays a pure function of the seed and simulated time, so the speed and pauses never change the data.
+- **Lab runs are dated in the past** by their length plus 60 s, so the simulated clock never gets ahead of the wall clock and the existing 5-minute future-timestamp check stays as it is.
+  - Alternative: relaxing that check for synthetic sessions. Rejected: it guards against a real device-clock fault.
+  - Consequence: lab sessions have device times in the recent past.
+- **Reproducibility.** A run stores its full specification, including a *copy* of its team, and its simulated start. A disconnect injected while running is recorded as an outage at the same simulated moment. A reproduction reuses all of it. Verified: identical stored telemetry apart from receive time and session id.
+- **Virtual teams fill scenario slots by position.** A slot the team cannot fill gets a labelled generated athlete. Characteristics left blank are drawn exactly as before, so a team without set values changes nothing. Set values are bounded by input limits that keep the models in range; they are not presented as norms.
+- **Isolation.**
+  - The run request has no session field and a strict schema.
+  - Every run creates its own synthetic session.
+  - A database trigger refuses a lab run on any session that is not `synthetic_demo`.
+  - The export marks every row and the file as synthetic.
+- **Export** (`kinetics.export/1`, CSV and JSON) streams every sample with its provenance and needs the token. It is downloaded through a loopback-only web route.
+- **Work budget, measured:** 2,000 samples and 500 requests per wall-clock second per run, and two runs at once. Above that, devices fell behind (docs/simulation-lab.md §5).
+- **Styling.** The lab pages use the walking-skeleton styling, not the approved production design. They are a development and demonstration tool. Restyling them can follow P04 if the owner wants it.

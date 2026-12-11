@@ -22,7 +22,7 @@ Statuses: Not started · Authorized · Researching · In progress · Testing · 
 | P03-M01 | Deterministic phantom devices | Approved and completed | Owner, 2026-12-11 |
 | P03-M02 | Realistic American football movement | Approved and completed | Owner, 2026-12-11 |
 | P03-M03 | Synthetic physiology | Approved and completed | Owner, 2026-12-11 |
-| P03-M04 | Simulation Lab | In progress | Authorized by owner 2026-12-11 |
+| P03-M04 | Simulation Lab | Awaiting owner approval | Pending |
 | P04-M01 | Live coaching experience | Not started | — |
 | P04-M02 | Field interactions | Not started | — |
 | P04-M03 | Visual and accessibility review | Not started | — |
@@ -214,7 +214,8 @@ Dependencies default to "previous milestone approved" unless listed otherwise.
 - STOP.
 
 ### P03-M04 — Simulation Lab
-- **Status:** In progress (authorized by the owner 2026-12-11) · **Depends on:** P03-M03
+- **Status:** Awaiting owner approval (authorized by the owner 2026-12-11; built and tested 2026-12-11) · **Depends on:** P03-M03
+- **Result:** `/lab` in the web app; `apps/server/src/lab/` (runs inside the API, through the production ingestion API); `SimClock`, virtual teams and lab specification in `packages/simulator`; export `GET /v1/sessions/:id/export`; `docs/simulation-lab.md`; DECISIONS.md D-027.
 - **Requirements:** Users can create virtual teams, configure devices, select scenarios, start/pause/stop simulations, change simulation speed, change sampling frequencies, introduce device failures, adjust athlete characteristics, export telemetry, reproduce seeded sessions.
 - **Acceptance criteria:** Reproducibility verified; synthetic-data isolation verified.
 - STOP.
