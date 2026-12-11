@@ -33,7 +33,7 @@ test("a phantom device's telemetry is persisted, streamed live and replayable", 
   await expect(page.getByTestId("device-state")).toContainText("Live");
 
   const result = await run;
-  expect(result).toEqual({
+  expect(result).toMatchObject({
     deviceId: spec!.deviceId, samplesTaken: COUNT, samplesAccepted: COUNT, duplicates: 0, rejectedBatches: 0, pending: 0,
   });
   await expect(dot).toHaveAttribute("data-seq", String(COUNT - 1));

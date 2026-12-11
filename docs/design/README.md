@@ -1,6 +1,6 @@
 # Cyclebyte design guide — Direction D
 
-**Status:** The owner approved the Direction D screen set on 2026-12-11 (DECISIONS.md D-014). These rules apply to every coaching-app, website and iOS screen from now on. A change to them needs owner approval, as CLAUDE.md requires for major visual changes.
+**Status:** The owner approved the Direction D screen set on 2026-12-11 (DECISIONS.md D-014). The refined live-session screen (P02-M03, D-023, approved 2026-12-11) is specified in [`live-session.md`](live-session.md); where it differs from D1 below, `live-session.md` wins. These rules apply to every coaching-app, website and iOS screen from now on. A change to them needs owner approval, as CLAUDE.md requires for major visual changes.
 
 **What the images are.** They are static mockups with synthetic data. Nothing in them is working software. They were captured by rendering the mockup HTML locally in headless Chromium, not in the canvas viewer. Web fonts may not have loaded for the capture, so some type is a system fallback. The source mockups are in [`source/`](source/), and the canvas is at https://claude.ai/artifact/XzvvreNXrGDkKChgZTbZDf (page d), which is private to the owner.
 

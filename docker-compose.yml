@@ -65,7 +65,7 @@ services:
       - "127.0.0.1:${WEB_PORT:-3000}:3000"
 
   # Phantom squad: 22 SYNTHETIC athletes (five with injected faults) sent through the real ingestion API.
-  # Not started by `up`; run it with `docker compose run --rm simulator [--athletes N] [--faults none] [--count N]`.
+  # Not started by `up`; run it with `docker compose run --rm simulator [--athletes N] [--profile NAME] [--seed N] [--count N]` (docs/simulator.md).
   simulator:
     profiles: ["tools"]
     build:

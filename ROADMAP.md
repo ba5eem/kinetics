@@ -18,8 +18,8 @@ Statuses: Not started · Authorized · Researching · In progress · Testing · 
 | P01-M04 | Early iPhone proof of concept | Approved and completed | Owner, 2026-12-11 (physical iPhone test deferred by owner) |
 | P02-M01 | Visual research | Approved and completed | Owner, 2026-12-11 |
 | P02-M02 | Three functional design concepts | Approved and completed | Owner, 2026-12-11 (selected A + B) |
-| P02-M03 | Design refinement | Awaiting owner approval | Pending |
-| P03-M01 | Deterministic phantom devices | Not started | — |
+| P02-M03 | Design refinement | Approved and completed | Owner, 2026-12-11 |
+| P03-M01 | Deterministic phantom devices | Awaiting owner approval | Pending |
 | P03-M02 | Realistic American football movement | Not started | — |
 | P03-M03 | Synthetic physiology | Not started | — |
 | P03-M04 | Simulation Lab | Not started | — |
@@ -182,7 +182,7 @@ Dependencies default to "previous milestone approved" unless listed otherwise.
 - STOP — wait for owner selection.
 
 ### P02-M03 — Design refinement
-- **Status:** Awaiting owner approval (authorized by the owner 2026-12-11, direction A + B; refined preview built 2026-12-11)
+- **Status:** Approved and completed (owner, 2026-12-11: "approved, go ahead with P03-M01")
 - **Result:** `docs/design/live-session.md`; preview at `/concepts/<session>/live`; DECISIONS.md D-023.
 - **Requirements:** Refine the selected concept per owner feedback. Establish approved typography, colors, layout, spacing, field rendering, navigation, interaction patterns, chart styling, motion, responsive behavior, accessibility standards. Repeat revisions until explicitly approved. Record approved direction in DECISIONS.md. No production interface implementation without approval.
 - **Acceptance criteria:** Explicit owner design approval recorded in DECISIONS.md.
@@ -193,7 +193,8 @@ Dependencies default to "previous milestone approved" unless listed otherwise.
 ## PHASE 3 — Phantom hardware and simulation intelligence
 
 ### P03-M01 — Deterministic phantom devices
-- **Status:** Not started
+- **Status:** Awaiting owner approval (authorized by the owner 2026-12-11; built and tested 2026-12-11)
+- **Result:** `packages/simulator/src/device.ts` (device model), `docs/simulator.md`; DECISIONS.md D-024.
 - **Requirements:** Configurable sensor capabilities, sampling frequencies, transmission frequencies, accuracy, battery, latency, packet loss, GPS drift, clock drift, connection failures, missing measurements. Support 0.1, 1, 5, 10 and 20 Hz. Deterministic seeds. All devices use production ingestion.
 - **Acceptance criteria** *(derived)*: Same seed ⇒ identical telemetry streams (tested); every listed impairment configurable and tested; all five frequencies verified; all traffic through the ingestion API.
 - STOP.

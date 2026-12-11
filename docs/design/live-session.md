@@ -1,6 +1,6 @@
 # Live session — refined design (P02-M03)
 
-_Written 2026-12-11. Status: **proposed, awaiting owner approval.** Nothing here is production UI until the owner approves it (CLAUDE.md, design approval process)._
+_Written 2026-12-11. Status: **approved by the owner on 2026-12-11** (P02-M03, D-023). This is the approved design for the production live screen (P04)._
 
 This is the owner's P02-M02 selection, **A + B**, refined into one screen: Concept A's structure (attention strip, roster tower, detail) around Concept B's rich field, large markers and optional trails. It builds on the approved Direction D guide (`README.md`); where it differs from that guide, the difference is listed in §10 and needs the owner's approval.
 

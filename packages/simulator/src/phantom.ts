@@ -1,4 +1,4 @@
-import { FIELD_LENGTH_M, FIELD_WIDTH_M, fieldToGeo, type FieldCalibration } from "@kinetics/field";
+import { FIELD_LENGTH_M, FIELD_WIDTH_M, type FieldCalibration } from "@kinetics/field";
 import {
   TELEMETRY_SCHEMA_ID,
   type DeviceCapabilities,
@@ -7,27 +7,8 @@ import {
   type TelemetryBatchInput,
   type TelemetrySampleInput,
 } from "@kinetics/telemetry";
-import { gaussian, ovalJog, seededRandom, shuttle, type MotionState } from "./motion";
-
-/**
- * Faults a phantom device can inject, so the pipeline's handling of imperfect
- * telemetry is exercised through the real API. Sample indices (seq) are used
- * so behaviour does not depend on wall-clock timing.
- */
-export interface PhantomFaults {
-  /** Stop transmitting from this seq (buffering samples)… */
-  dropoutAtSeq?: number;
-  /** …for this many samples, then resend the backlog. Omit to stay silent for good. */
-  dropoutSamples?: number;
-  /** Every Nth sample is held back and sent three transmissions later (arrives late / out of order). */
-  delayEvery?: number;
-  /** Every transmission also resends the previous batch (duplicates). */
-  resendPrevious?: boolean;
-  /** Every Nth sample (and the next two) has no position fix: lat/lon/x/y and accuracy are null. */
-  positionGapEvery?: number;
-  /** At this seq, additionally send one malformed packet (expected to be rejected with 400). */
-  invalidPacketAtSeq?: number;
-}
+import { PROFILES, PhantomDevice, idealProfile, type DeviceProfile, type PhantomFaults, type StopReason, type Transmission } from "./device";
+import { ovalJog, shuttle, type MotionState } from "./motion";
 
 export interface PhantomSpec {
   deviceId: string;
@@ -40,6 +21,9 @@ export interface PhantomSpec {
   positionInput: "geographic" | "field";
   motion: (tSeconds: number) => MotionState;
   faults: PhantomFaults;
+  /** The simulated device: rates, accuracy, drift, clock, battery, network (P03-M01). */
+  profile: DeviceProfile;
+  /** Seed of every random stream of this device: the same seed gives the same telemetry. */
   seed: number;
   /** Human-readable description of what this phantom simulates (shown in CLI output). */
   role: string;
@@ -61,8 +45,30 @@ export type FaultPreset = "demo" | "none";
  * movement. With the "demo" preset, the last five devices each carry one fault.
  * Phantoms with `hr` capability emit a labelled TEST SIGNAL, not physiology.
  */
-export function buildRoster(count: number, field: FieldCalibration, hz: number, preset: FaultPreset = "demo"): PhantomSpec[] {
+export interface RosterOptions {
+  /** A PROFILES name or a full profile. Default "ideal" (the P01 phantom, mixed capabilities). */
+  profile?: string | DeviceProfile;
+  /** Changes applied on top of the profile (e.g. packet loss). */
+  overrides?: Partial<DeviceProfile>;
+  /** Base seed of the squad (default 1). Athlete n gets seed × 1000 + n. */
+  seed?: number;
+}
+
+export function buildRoster(
+  count: number,
+  field: FieldCalibration,
+  hz: number | null,
+  preset: FaultPreset = "demo",
+  opts: RosterOptions = {},
+): PhantomSpec[] {
   if (!Number.isInteger(count) || count < 1 || count > 99) throw new Error("count must be an integer in [1, 99]");
+  const named = typeof opts.profile === "string" ? opts.profile : opts.profile ? null : "ideal";
+  if (named !== null && !PROFILES[named]) throw new Error(`unknown profile ${named}; one of ${Object.keys(PROFILES).join(", ")}`);
+  const base: DeviceProfile =
+    named === null ? (opts.profile as DeviceProfile) : PROFILES[named]!(hz === null ? opts.overrides : { samplingHz: hz, ...opts.overrides });
+  const profile: DeviceProfile = { ...base, ...(named === null ? opts.overrides : {}), ...(hz === null ? {} : { samplingHz: hz }) };
+  const mixed = profile.name === "ideal";
+  const baseSeed = opts.seed ?? 1;
   const specs: PhantomSpec[] = [];
   for (let i = 0; i < count; i++) {
     const n = i + 1;
@@ -96,11 +102,12 @@ export function buildRoster(count: number, field: FieldCalibration, hz: number, 
       athleteId: `syn-athlete-${pad}`,
       athleteLabel: `Synthetic athlete ${pad}`,
       marker: String(n),
-      capabilities: { ...PHANTOM_CAPABILITIES, hr: i % 3 === 0 },
-      positionInput: i % 4 === 3 ? "field" : "geographic",
+      capabilities: mixed ? { ...PHANTOM_CAPABILITIES, hr: i % 3 === 0 } : profile.capabilities,
+      positionInput: mixed ? (i % 4 === 3 ? "field" : "geographic") : profile.positionInput,
       motion,
       faults: {},
-      seed: 1000 + n,
+      profile,
+      seed: baseSeed * 1000 + n,
       role: i % 3 === 2 ? "shuttles" : "oval jog",
     });
   }
@@ -112,7 +119,7 @@ export function buildRoster(count: number, field: FieldCalibration, hz: number, 
       s.role = `${s.role}; FAULT: ${role}`;
       if (caps) s.capabilities = { ...s.capabilities, ...caps };
     };
-    fault(1, "goes silent after 15 s (disconnect)", { dropoutAtSeq: Math.round(15 * hz) });
+    fault(1, "goes silent after 15 s (disconnect)", { dropoutAtSeq: Math.round(15 * profile.samplingHz) });
     fault(2, "every 5th sample delayed (late / out of order)", { delayEvery: 5 });
     fault(3, "resends previous batch (duplicates)", { resendPrevious: true });
     fault(4, "intermittent position gaps", { positionGapEvery: 8 });
@@ -148,15 +155,17 @@ async function api<T>(target: ApiTarget, method: string, path: string, body?: un
 }
 
 /** Registers every phantom in the roster to an existing session. */
-export async function registerRoster(target: ApiTarget, sessionId: string, roster: PhantomSpec[], hz: number): Promise<void> {
+export async function registerRoster(target: ApiTarget, sessionId: string, roster: PhantomSpec[], hz?: number): Promise<void> {
   for (const s of roster) {
+    const sampling = hz ?? s.profile.samplingHz;
     await api(target, "POST", `/v1/sessions/${sessionId}/devices`, {
       deviceId: s.deviceId,
       athleteId: s.athleteId,
       athleteLabel: s.athleteLabel,
       marker: s.marker,
       capabilities: s.capabilities,
-      expectedIntervalS: 1 / hz,
+      // The server calls a device stale after 3 missed intervals: use the transmission interval, not the sampling one.
+      expectedIntervalS: Math.max(1 / sampling, s.profile.transmitIntervalS ?? 0),
       synthetic: true,
     });
   }
@@ -165,7 +174,7 @@ export async function registerRoster(target: ApiTarget, sessionId: string, roste
 /** Creates a synthetic session on the given field and registers every phantom in the roster. */
 export async function createSyntheticSession(
   target: ApiTarget,
-  opts: { name?: string; field: FieldCalibration; hz: number; roster: PhantomSpec[] },
+  opts: { name?: string; field: FieldCalibration; hz?: number; roster: PhantomSpec[] },
 ): Promise<SessionSummary> {
   const session = await api<SessionSummary>(target, "POST", "/v1/sessions", {
     name: opts.name ?? `Phantom squad ×${opts.roster.length} (synthetic)`,
@@ -182,7 +191,7 @@ export async function createSyntheticSession(
  */
 export async function joinSyntheticSession(
   target: ApiTarget,
-  opts: { sessionId: string; hz: number; roster: PhantomSpec[] },
+  opts: { sessionId: string; hz?: number; roster: PhantomSpec[] },
 ): Promise<SessionSummary> {
   const { session } = await api<{ session: SessionSummary }>(target, "GET", `/v1/sessions/${encodeURIComponent(opts.sessionId)}`);
   if (!session.synthetic) throw new Error(`Session ${session.id} is not synthetic; phantoms only join synthetic sessions.`);
@@ -203,20 +212,22 @@ export interface PhantomOptions {
   sessionId: string;
   spec: PhantomSpec;
   field: FieldCalibration;
-  /** Samples per second; each sample is transmitted as soon as it is taken. */
-  hz: number;
-  /** Stop after this many samples (default: run until aborted). */
+  /** Sampling rate override, Hz (default: the spec's profile). */
+  hz?: number;
+  /** Stop after this many samples (default: run until aborted or the battery runs out). */
   count?: number;
   signal?: AbortSignal;
   /** Overrides the spec's motion (tests). */
   motion?: (tSeconds: number) => MotionState;
-  /** Position noise standard deviation, metres (simulated positioning error). */
+  /** Position noise standard deviation override, metres. */
   noiseM?: number;
-  /** Clock used for sample timestamps (ms since epoch); defaults to Date.now. */
+  /** True time of the first sample, ms since epoch (default: now). Fixing it makes timestamps reproducible too. */
+  startMs?: number;
+  /** Wall clock, ms since epoch; defaults to Date.now. */
   now?: () => number;
-  /** Wait between samples; defaults to real time. Tests pass a no-op. */
+  /** Wait; defaults to real time. Tests and fast-forward runs pass a no-op. */
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
-  onEvent?: (e: { deviceId: string; seq: number; kind: "sent" | "error" | "rejected" | "invalid-sent"; detail?: string }) => void;
+  onEvent?: (e: { deviceId: string; seq: number; kind: "sent" | "error" | "rejected" | "invalid-sent" | "lost"; detail?: string }) => void;
 }
 
 export interface PhantomResult {
@@ -228,6 +239,14 @@ export interface PhantomResult {
   rejectedBatches: number;
   /** Samples still unsent when the device stopped. */
   pending: number;
+  /** Transmissions the simulated network lost (P03-M01). */
+  lostTransmissions: number;
+  /** Samples gone for good because a lost transmission was not retransmitted. */
+  droppedByLoss: number;
+  /** Simulated connection outages that began. */
+  outages: number;
+  /** Why the device stopped by itself, if it did. */
+  stopReason: StopReason | null;
 }
 
 const realSleep = (ms: number, signal?: AbortSignal) =>
@@ -238,118 +257,114 @@ const realSleep = (ms: number, signal?: AbortSignal) =>
   });
 
 /** Deterministic test signal for heart-rate-capable phantoms. NOT physiology. */
-const hrTestSignal = (t: number, seed: number) => Math.round(110 + 25 * Math.sin(t / 20 + seed));
+const hrTestSignal = (seed: number) => (t: number) => Math.round(110 + 25 * Math.sin(t / 20 + seed));
 
 /**
- * A phantom device: samples synthetic motion at `hz` and POSTs it to the real
- * ingestion API, optionally injecting faults. Samples that fail to send (network
- * error, 5xx) are kept and resent with the next batch; the server deduplicates
- * by sequence number. A batch refused as invalid (400/422) is dropped, since
- * resending it can never succeed. 401/404/409 stop the device.
+ * A phantom device on the real ingestion API. The device model (device.ts)
+ * decides, deterministically, what is sampled and what is transmitted when;
+ * this runner delivers each transmission when it "arrives" (send time plus the
+ * simulated latency) by POSTing it to /v1/telemetry.
+ *
+ * Real network failures are handled like a real device would: samples from a
+ * transmission that failed (network error, 5xx) go again with the next one; the
+ * server deduplicates by sequence number. A batch refused as invalid (400/422)
+ * is dropped. 401/404/409 stop the device.
  */
 export async function runPhantomDevice(o: PhantomOptions): Promise<PhantomResult> {
-  const { spec, field } = o;
+  const { spec } = o;
   const now = o.now ?? Date.now;
   const sleep = o.sleep ?? realSleep;
-  const rand = seededRandom(spec.seed);
-  const noise = o.noiseM ?? 1.5;
-  const intervalMs = 1000 / o.hz;
-  const start = now();
-  const f = spec.faults;
-  const pending: TelemetrySampleInput[] = [];
-  const delayed: Array<{ releaseAtSeq: number; sample: TelemetrySampleInput }> = [];
-  let previousBatch: TelemetrySampleInput[] = [];
+  const profile: DeviceProfile = {
+    ...spec.profile,
+    ...(o.hz !== undefined ? { samplingHz: o.hz } : {}),
+    ...(o.noiseM !== undefined ? { accuracy: { ...spec.profile.accuracy, noiseM: o.noiseM } } : {}),
+    capabilities: spec.capabilities,
+    positionInput: spec.positionInput,
+  };
+  const device = new PhantomDevice({
+    profile,
+    faults: spec.faults,
+    seed: spec.seed,
+    startMs: o.startMs ?? now(),
+    field: o.field,
+    motion: o.motion ?? spec.motion,
+    hrSignal: hrTestSignal(spec.seed),
+  });
+  const inflight: Transmission[] = []; // ordered by arrival, then by send order
   const result: PhantomResult = {
     deviceId: spec.deviceId, samplesTaken: 0, samplesAccepted: 0, duplicates: 0, rejectedBatches: 0, pending: 0,
+    lostTransmissions: 0, droppedByLoss: 0, outages: 0, stopReason: null,
   };
   const send = (samples: TelemetrySampleInput[]) =>
     api<IngestResponse>(o.target, "POST", "/v1/telemetry", {
       schema: TELEMETRY_SCHEMA_ID, sessionId: o.sessionId, deviceId: spec.deviceId, samples,
     } satisfies TelemetryBatchInput);
 
-  for (let seq = 0; o.count === undefined || seq < o.count; seq++) {
-    if (o.signal?.aborted) break;
-    const elapsed = seq * (intervalMs / 1000);
-    const m = o.motion?.(elapsed) ?? spec.motion(elapsed);
-    const gap = f.positionGapEvery !== undefined && seq % f.positionGapEvery < 3 && seq >= f.positionGapEvery;
-    const px = m.x + gaussian(rand) * noise;
-    const py = m.y + gaussian(rand) * noise;
-    const position = gap
-      ? {}
-      : spec.positionInput === "field"
-        ? { x: px, y: py }
-        : fieldToGeo({ x: px, y: py }, field);
-    const sample: TelemetrySampleInput = {
-      seq,
-      t: new Date(start + seq * intervalMs).toISOString(),
-      ...position,
-      hAcc: gap ? null : 2 * noise, // reported accuracy radius of the simulated receiver
-      speed: m.speed,
-      heading: m.heading,
-      battery: spec.capabilities.battery ? Math.max(0, 0.95 - elapsed * 0.0001 - (spec.seed % 7) * 0.05) : null,
-      hr: spec.capabilities.hr ? hrTestSignal(elapsed, spec.seed) : null,
-      source: {
-        position: gap ? null : `phantom.${spec.positionInput === "field" ? "local" : "gnss"}`,
-        hr: spec.capabilities.hr ? "phantom.test-signal" : null,
-      },
-      synthetic: true,
-    };
-    result.samplesTaken++;
-
-    if (f.delayEvery !== undefined && seq > 0 && seq % f.delayEvery === 0) {
-      delayed.push({ releaseAtSeq: seq + 3, sample });
-    } else {
-      pending.push(sample);
-    }
-    for (let i = delayed.length - 1; i >= 0; i--) {
-      if (delayed[i]!.releaseAtSeq <= seq) pending.push(delayed.splice(i, 1)[0]!.sample);
-    }
-
-    if (f.invalidPacketAtSeq === seq) {
-      try {
-        await send([{ ...sample, seq: seq + 1_000_000, lat: 200, lon: 0, x: undefined, y: undefined }]);
-        o.onEvent?.({ deviceId: spec.deviceId, seq, kind: "invalid-sent", detail: "unexpectedly accepted" });
-      } catch (e) {
-        o.onEvent?.({ deviceId: spec.deviceId, seq, kind: "invalid-sent", detail: (e as Error).message });
+  const enqueue = (txs: Transmission[]) => {
+    for (const tx of txs) {
+      if (tx.arriveAtMs === null) {
+        o.onEvent?.({ deviceId: spec.deviceId, seq: tx.samples[tx.samples.length - 1]!.seq, kind: "lost" });
+        continue;
       }
+      let i = inflight.length;
+      while (i > 0 && inflight[i - 1]!.arriveAtMs! > tx.arriveAtMs) i--;
+      inflight.splice(i, 0, tx);
     }
+  };
+  let stop = false;
+  let flushed = false;
+  while (!stop && !o.signal?.aborted) {
+    const moreSamples = !device.stopped && (o.count === undefined || device.stats.taken < o.count);
+    if (!moreSamples && !flushed) {
+      flushed = true;
+      enqueue(device.flush());
+    }
+    const nextSample = moreSamples ? device.nextSampleMs : Infinity;
+    const nextArrival = inflight.length ? inflight[0]!.arriveAtMs! : Infinity;
+    if (nextSample === Infinity && nextArrival === Infinity) break;
+    const at = Math.min(nextSample, nextArrival);
+    await sleep(Math.max(0, at - now()), o.signal);
+    if (o.signal?.aborted) break;
 
-    const silent =
-      f.dropoutAtSeq !== undefined &&
-      seq >= f.dropoutAtSeq &&
-      (f.dropoutSamples === undefined || seq < f.dropoutAtSeq + f.dropoutSamples);
-
-    if (!silent && pending.length > 0) {
-      const batch = pending.slice(0, 500);
-      const withResend = f.resendPrevious ? [...previousBatch, ...batch].slice(-500) : batch;
+    if (nextArrival <= nextSample) {
+      const tx = inflight.shift()!;
+      const seq = tx.samples[tx.samples.length - 1]!.seq;
       try {
-        const r = await send(withResend);
-        pending.splice(0, batch.length);
-        previousBatch = batch;
+        const r = await send(tx.samples);
+        if (tx.invalid) {
+          o.onEvent?.({ deviceId: spec.deviceId, seq, kind: "invalid-sent", detail: "unexpectedly accepted" });
+          continue;
+        }
         result.samplesAccepted += r.accepted;
         result.duplicates += r.duplicates;
         o.onEvent?.({ deviceId: spec.deviceId, seq, kind: "sent" });
       } catch (e) {
         const status = e instanceof ApiError ? e.status : 0;
         const msg = e instanceof Error ? e.message : String(e);
-        if (status === 400 || status === 422) {
+        if (tx.invalid) {
+          o.onEvent?.({ deviceId: spec.deviceId, seq, kind: "invalid-sent", detail: msg });
+        } else if (status === 400 || status === 422) {
           // Invalid data never becomes valid by resending it: drop the batch.
-          pending.splice(0, batch.length);
           result.rejectedBatches++;
           o.onEvent?.({ deviceId: spec.deviceId, seq, kind: "rejected", detail: msg });
         } else if (status === 401 || status === 404 || status === 409) {
           o.onEvent?.({ deviceId: spec.deviceId, seq, kind: "error", detail: msg });
-          break; // wrong token, or session ended / unknown: nothing will be accepted
+          stop = true; // wrong token, or session ended / unknown: nothing will be accepted
         } else {
+          device.requeue(tx.samples);
           o.onEvent?.({ deviceId: spec.deviceId, seq, kind: "error", detail: msg });
         }
       }
+    } else {
+      enqueue(device.tick());
     }
-
-    const next = start + (seq + 1) * intervalMs;
-    await sleep(Math.max(0, next - now()), o.signal);
   }
-  result.pending = pending.length + delayed.length;
+  result.samplesTaken = device.stats.taken;
+  result.pending = device.unsent + inflight.filter((t) => !t.invalid).reduce((n, t) => n + t.samples.length, 0);
+  result.lostTransmissions = device.stats.lost;
+  result.droppedByLoss = device.stats.droppedByLoss;
+  result.outages = device.stats.outages;
+  result.stopReason = device.stopped;
   return result;
 }
 

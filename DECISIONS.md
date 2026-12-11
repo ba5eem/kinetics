@@ -186,7 +186,7 @@ Owner approvals are recorded only when given explicitly.
 - **Recommendation to the owner:** A as the base, with B's rich field and markers and optional trails; C's small multiples for replay/review. The owner decides.
 
 ## D-023 — P02-M03 refined live-session design (A + B)
-- **Date:** 2026-12-11 · **Status:** Proposed (awaiting owner approval)
+- **Date:** 2026-12-11 · **Status:** Accepted (owner approved P02-M03 on 2026-12-11, including the five differences from Direction D in live-session.md §10)
 - **Specification:** `docs/design/live-session.md`; working preview at `/concepts/<session>/live` (`LiveRefined.tsx`).
 - **Layout:** Concept A's structure (attention strip, roster tower, detail under the field) around Concept B's rich field with large markers. The field takes 68–71% of the width at iPad, Chromebook and desktop sizes; below 1024 px everything stacks.
 - **Labels never overlap.** A pure, tested greedy placement (`apps/web/src/lib/field-layout.ts`) puts the selected plate, then attention tags, then speed labels below, above, right or left of the marker, avoiding markers, other labels and painted yard numbers. A label with no space is hidden and counted in the legend.
@@ -197,3 +197,14 @@ Owner approvals are recorded only when given explicitly.
 - **Received rate** in the detail: 1 / median interval of the last 30 received samples. It is labelled "Received", because it is not the sensor's sampling rate (D-007).
 - **Keyboard:** the roster is the keyboard and screen-reader path (↑/↓ move the selection, Escape clears it). Field markers are pointer-only targets with a 3.2 m invisible hit area.
 - **Differences from Direction D** that need approval are listed in live-session.md §10: a roster tower instead of a bottom strip, the detail card under the field, roster rows of about 33 px (below the 44 pt guideline), and trails off by default.
+
+## D-024 — P03-M01 deterministic phantom device model
+- **Date:** 2026-12-11 · **Status:** Proposed (awaiting owner approval of P03-M01)
+- **Pure device model, separate runner.** `PhantomDevice` (`packages/simulator/src/device.ts`) turns ground-truth motion into samples and transmissions with no clock and no network. `runPhantomDevice` delivers each transmission to the production ingestion API at its arrival time. This makes "same seed ⇒ same telemetry" testable byte for byte, and keeps the API path identical to a real device's.
+- **One random stream per impairment** (noise, drift, missing, loss, latency, outage), each derived from the seed. Changing one impairment does not reshuffle the others. Every random draw happens on every tick, used or not, so the streams stay aligned.
+- **Error models:** white Gaussian noise plus a first-order Gauss–Markov bias for GNSS drift; linear clock offset and drift (ppm); linear battery drain with a shutdown level; Gaussian latency with jitter (never below 0); Bernoulli packet loss with or without retransmission; exponential random outages plus scheduled ones; independent per-measurement missing probabilities. Missing values are `null`, never 0 (CLAUDE.md).
+  - Alternative: replaying recorded traces from real devices. Rejected for now: we have no real device data and must not invent it (P06 will characterise real devices).
+- **Profiles are illustrative**, not specifications of real products: `ideal`, `phone-gnss`, `watch-gnss-hr`, `vest-gnss-10hz`, `lps-20hz`.
+- **Sampling range** 0 < Hz ≤ 20; 0.1, 1, 5, 10 and 20 Hz are verified end to end. Each device is registered with `expectedIntervalS = max(1 / samplingHz, transmitIntervalS)`, so batched devices are not shown as stale between batches.
+- **Real network failures** (5xx, connection errors) requeue the samples with the next transmission. They are the one non-deterministic input; the server's (session, device, seq) deduplication makes resends safe.
+- **Recording end:** samples still waiting when a recording ends are sent in one final transmission, if connected.

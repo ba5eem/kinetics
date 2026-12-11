@@ -32,7 +32,7 @@ docker compose run --rm simulator --session <session id from the page>
 
 Press **End session** when done (tracking stops for every device), then **Replay** to play the stored session back: play, pause, scrub the timeline, change the speed (0.5×–16×). The replay position is kept in the address, so a refresh or a shared link opens at the same moment.
 
-Without `--session`, the simulator creates a new session of its own and prints a "Watch live" link. Options: `--count 60` (stop after 60 samples per athlete), `--athletes 11`, `--faults none`, `--hz 2`. The wire format is described in [`docs/telemetry-schema.md`](docs/telemetry-schema.md).
+Without `--session`, the simulator creates a new session of its own and prints a "Watch live" link. Options: `--count 60` (stop after 60 samples per athlete), `--athletes 11`, `--faults none`, `--hz 2`, `--seed 7`, and device profiles and impairments such as `--profile watch-gnss-hr`, `--loss 0.05` or `--outage 30:10` (`--list-profiles`; see [`docs/simulator.md`](docs/simulator.md)). The wire format is described in [`docs/telemetry-schema.md`](docs/telemetry-schema.md).
 
 Stop everything with `docker compose down`. Add `-v` to also delete the database.
 

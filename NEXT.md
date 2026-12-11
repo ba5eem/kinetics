@@ -2,51 +2,69 @@
 
 _Last updated: 2026-12-11_
 
-## Owner approval pending: **YES** (P02-M03 — refined design)
-Do not begin any new milestone. Wait for the owner to approve the refined live-session design (or ask for revisions). Approval of P02-M03 is the design approval that allows production UI work (P04) to start once its milestone is authorized.
+## Owner approval pending: **YES** (P03-M01 — deterministic phantom devices)
+Do not begin any new milestone. Wait for the owner to approve P03-M01 (or ask for revisions).
 
 ## Milestones
-- **INIT, P00-M01, P01-M01–M04, P02-M01, P02-M02:** approved and completed (owner, 2026-12-11). For P01-M04 the owner deferred the physical iPhone test; it has **not** been done. In P02-M02 the owner selected **A + B**.
-- **Direction D design** (D-013, D-014): approved. Guide: `docs/design/README.md`.
+- **INIT, P00-M01, P01-M01–M04, P02-M01–M03:** approved and completed (owner, 2026-12-11).
+  - For P01-M04 the owner deferred the physical iPhone test; it has **not** been done.
+  - In P02-M02 the owner selected **A + B**. P02-M03 (the refined live-session design, D-023, `docs/design/live-session.md`) was approved on 2026-12-11; this is the design approval that production UI (P04) builds on.
+- **Direction D design** (D-013, D-014): approved. Guide: `docs/design/README.md`, which now points to `live-session.md` for the live screen.
 - **Product name:** Kinetics by Cyclebyte (D-015). **Docker-first rule** (D-017).
 - **Coming-soon public page** (D-021): `website/`. The owner's Azure workflow is **not in the repository yet**.
-- **P02-M03 — Design refinement:** authorized by the owner on 2026-12-11. Status: **Awaiting owner approval**.
+- **P03-M01 — Deterministic phantom devices:** authorized by the owner on 2026-12-11. Status: **Awaiting owner approval**.
 
 ## Currently authorized milestone
-- None. P02-M03 is awaiting approval.
+- None. P03-M01 is awaiting approval.
 
-## What P02-M03 produced (D-023)
-- **Refined live-session preview** at `/concepts/<sessionId>/live` (the default for `/concepts/<sessionId>` and the "Design preview" link on in-progress sessions). It combines A's attention strip, roster tower and detail with B's rich field and large markers.
-- **Field:** selected-athlete plate and real-radius accuracy ring; attention tags; labels placed without overlapping markers, other labels or yard numbers (hidden ones are counted); edge chip for athletes not drawn; trails off by default, fading with age.
-- **Interaction:** selection from field, roster or attention chip; ↑/↓ in the roster, Escape to clear; field controls under the field.
-- **Specification:** `docs/design/live-session.md` covers layout and breakpoints, typography, colour tokens with measured contrast, field rules, navigation, charts, the detail card, motion, accessibility, five differences from Direction D that need approval (§10) and limitations.
-- **Fonts:** Inter and IBM Plex Mono are now actually loaded, self-hosted from Fontsource packages (OFL-1.1).
-- **Screenshots:** `docs/screenshots/p02-m03-live-*.webp` (iPad light, outdoor and dark; iPad with trails; desktop; Chromebook; iPad portrait).
+## What P03-M01 produced (D-024, `docs/simulator.md`)
+- **Device model** (`packages/simulator/src/device.ts`): a pure, seeded `PhantomDevice` that turns ground-truth motion into samples and transmissions. Every requirement is configurable:
+  - sensor capabilities; sampling rate (0 < Hz ≤ 20); transmission interval (batching);
+  - accuracy (position, speed and heading noise; reported accuracy); GNSS drift (Gauss–Markov);
+  - clock offset and drift (ppm); battery (start, drain, shutdown);
+  - latency and jitter; packet loss (with or without retransmission);
+  - connection failures (random and scheduled outages, including "never reconnects");
+  - missing measurements (sent as `null`).
+- **Five illustrative profiles:** `ideal` (default, the P01 behaviour), `phone-gnss`, `watch-gnss-hr`, `vest-gnss-10hz`, `lps-20hz`. They are not specifications of real products.
+- **Runner** (`phantom.ts`): delivers each transmission to the **production ingestion API** at its arrival time (so late transmissions arrive out of order), requeues after real 5xx or network failures, stops on 401/404/409, and sends what is still waiting when a recording ends. Devices are registered with `expectedIntervalS = max(1/Hz, transmit interval)`, so batched devices are not shown as stale between batches.
+- **CLI:** `--profile`, `--seed` and a flag per impairment (`--list-profiles`). Invalid settings print one line with the reason and exit with code 2. The summary reports simulated lost transmissions, dropped samples, outages and flat batteries.
+- **Docs:** `docs/simulator.md` (model, formulas, determinism and its limits, profiles, CLI, limitations); README and Compose comments updated.
 
-## P02-M03 test results (2026-12-11, this cloud container)
+## P03-M01 test results (2026-12-11, this cloud container)
 - `pnpm lint`, `pnpm typecheck`: passed.
-- `pnpm test`: 176 passed. Web went from 27 to 98:
-  - +11 for label placement, received rate and trail segments;
-  - +60 contrast checks read from the stylesheet (3 themes × 20 pairs).
-- `pnpm test:e2e`: 8 passed (Chromium). The concepts test now drives the refined preview first: redirect to `/live`, 3 markers and rows, roster click opens the detail and the plate, ↓ moves to #2, Escape clears, trails start off and appear when switched on, a marker click selects #3. Then it continues through concepts A–C as before.
-- Screenshot run (22 faulted phantoms): every view drew 22 markers with 0 console or page errors. Measured field share of width: 68% on iPad landscape, 69% on the Chromebook, 71% on desktop.
-- Docker Compose (images rebuilt; temporary Dockerfile copies add the sandbox proxy CA; committed Dockerfiles unchanged): postgres, server and web came up healthy, and the simulator ran a 22-phantom session.
-  - In Chromium the preview drew 22 markers and the selected plate.
-  - `document.fonts` showed Inter Variable and IBM Plex Mono 400/600/700 loaded.
-  - **0 requests left localhost.**
+- `pnpm test`: 202 passed (field 17, telemetry 12, web 98, simulator 45, server 30). Simulator went from 19 to 45. The 26 new tests cover:
+  - **Determinism:** byte-identical request bodies with every impairment on; a different seed changes the stream; a different start time only shifts timestamps; impairments use independent streams (more loss does not change the noise).
+  - **All five frequencies** (0.1, 1, 5, 10, 20 Hz): exact device-time spacing.
+  - **Batching and flush:** 10 Hz sent every 1 s gives batches of 10; a recording ending mid-interval gives [10, 5].
+  - **Each impairment:** noise SD, drift correlation e^(−Δt/τ), clock offset and ppm, battery shutdown, latency and out-of-order arrival, loss with and without retransmission, random and scheduled outages with backlog, missing measurements as `null`, capabilities.
+  - **Profiles and validation:** every profile runs against the wire schema; bad settings (including bad outages) are explained.
+- `pnpm test:e2e`: 11 passed (Chromium). Three new API tests through the real server and PostgreSQL:
+  - all five frequencies are stored with exact device-time spacing;
+  - the same seed gives identical stored telemetry with every impairment on;
+  - a device with a flat battery stops by itself after 15 samples, and the server keeps what it sent.
+- CLI error checks: `--loss 3`, `--loss abc`, `--hz 25`, `--hz x`, `--profile nope`, `--outage abc`, `--outage 10:0`, `--clock-offset-ms 999999`, `--athletes 0` each print one clear error and exit 2.
+- **Docker Compose:** the simulator image was rebuilt (temporary Dockerfile copy adds the sandbox proxy CA; committed Dockerfiles unchanged). postgres, server and web came up healthy.
+  - `run --rm simulator --list-profiles` listed the five profiles.
+  - `--profile watch-gnss-hr --athletes 4 --seed 7 --count 15`: 60 taken, 60 accepted. In PostgreSQL each device had 15 samples, 14–15 with heart rate (the rest `null`, missing), and `expected_interval_s = 5`.
+  - `--profile lps-20hz --athletes 2 --count 60 --loss 0.1 --outage 1:1`: 120 taken, 79 accepted; 3 lost transmissions, 41 samples dropped (this profile does not retransmit), 2 outages.
+  - `--loss 3`: refused with the reason, exit 2.
 
-## Limitations (P02-M03)
-- **Devices and conditions:** emulated in Chromium only; no Safari, no real iPad, no sunlight test.
-- **Validation:** no coach has seen it.
-- **Data:** synthetic data only, and history starts when the page opens.
-- **Chromebook (1366 × 768):** the page scrolls by about 70 px.
-- **Overlapping athletes:** markers can still overlap when athletes stand together; only labels are kept apart.
-- **Touch:** roster rows are about 33 px tall, below the 44 pt guideline. This is a listed difference that needs approval.
-- **Not designed yet:** offense/defense markers, drill zoom, the mini-map, line of scrimmage and target lines (they need roster roles and drill set-up).
-- **Performance:** rendering is not measured.
+## Limitations (P03-M01)
+- **Not real hardware:** profile numbers are illustrative assumptions, not measurements of any product. No physical device was tested.
+- **Simplified error models:** Gaussian noise, Gauss–Markov drift and exponential outages. There is no multipath, satellite geometry or environment-dependent accuracy (tree cover, stands), and the reported accuracy does not change with conditions.
+- **Battery** drains linearly, whatever the sampling rate or radio use. **Clock** drift is linear, with no jumps or NTP corrections.
+- **Network:** latency is independent per transmission; there is no congestion or bandwidth model.
+- **Determinism stops at the real network:** real failures between the simulator and the server, POST timing in real-time runs, and the server's receive time follow the wall clock.
+- **Movement and heart rate are unchanged placeholders:** the motion is the P01 kinematic model (realistic football movement is P03-M02); heart rate is a labelled test signal (P03-M03).
+- **Fast-forward runs** are a library option used by the tests, not a CLI flag.
 
-## Recommended next task (only after owner approval)
-After approval, record the approved design in DECISIONS.md (D-023 → Accepted) and fold `live-session.md` into the design guide. The next milestone in order is **P03-M01 — Deterministic phantom devices**. P04-M01, the production live experience, depends on P02-M03 approval and P03.
+## Recommended next milestone (only after owner approval)
+**P03-M02 — Realistic American football movement:** researched formations, routes and drills feeding the P03-M01 device model, so every scenario runs through production ingestion with documented movement parameters.
+
+## Record: P02-M03 (approved 2026-12-11, D-023)
+- Refined A + B live-session preview at `/concepts/<sessionId>/live`; specification `docs/design/live-session.md`; self-hosted Inter and IBM Plex Mono; screenshots `docs/screenshots/p02-m03-live-*.webp`.
+- Tests at the time: lint and typecheck passed; `pnpm test` 176 passed; `pnpm test:e2e` 8 passed; Docker Compose stack healthy with 0 requests leaving localhost.
+- Known limits carried forward: Chromium emulation only (no Safari, real iPad or sunlight test); no coach has seen it; roster rows of about 33 px; markers can overlap when athletes stand together; rendering performance not measured.
 
 ## Record: what P01-M04 added (D-020)
 - **Phone publisher page `/publish`** (mobile-first, foreground only):
@@ -103,7 +121,7 @@ After approval, record the approved design in DECISIONS.md (D-023 → Accepted) 
 - After PR #1 merges, remove the temporary session-branch trigger from `.github/workflows/wiki.yml`.
 
 ## Blockers
-- None for P02-M03.
+- None for P03-M01.
 
 ## Deferred
 - The physical iPhone test (`docs/iphone-testing.md`), whenever the owner is ready.
