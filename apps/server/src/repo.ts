@@ -309,6 +309,34 @@ export async function trajectory(
   return { byDevice: out, truncated };
 }
 
+/** Most samples read for one metrics request (P05-M01): 28 athletes at 10 Hz for about 1 h 45 min. */
+export const MAX_METRICS_ROWS = 1_800_000;
+
+/** Every stored sample with device time in [from, to], per device in device-time order (P05-M01 metrics). */
+export async function samplesBetween(
+  pool: Pool,
+  sessionId: string,
+  from: Date,
+  to: Date,
+  limit = MAX_METRICS_ROWS,
+): Promise<{ byDevice: Map<string, StoredSample[]>; truncated: boolean }> {
+  const { rows } = await pool.query<StoredRow>(
+    `SELECT ${STORED_COLS} FROM telemetry_sample
+     WHERE session_id = $1 AND device_time >= $2 AND device_time <= $3
+     ORDER BY device_time, seq, device_id LIMIT $4`,
+    [sessionId, from, to, limit + 1],
+  );
+  const truncated = rows.length > limit;
+  if (truncated) rows.length = limit;
+  const out = new Map<string, StoredSample[]>();
+  for (const r of rows) {
+    const list = out.get(r.device_id) ?? [];
+    list.push(toStored(r));
+    out.set(r.device_id, list);
+  }
+  return { byDevice: out, truncated };
+}
+
 /** Most recent sample (by device time, then seq) for each device in a session. */
 export async function latestPerDevice(pool: Pool, sessionId: string): Promise<Map<string, StoredSample>> {
   const { rows } = await pool.query<StoredRow>(

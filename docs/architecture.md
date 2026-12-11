@@ -220,6 +220,25 @@ Most entries were verified via search-result listings and abstracts; full texts 
 | S22 | NFHS — Player equipment changes highlight 2025 football rules revisions | https://nfhs.org/stories/player-equipment-changes-highlight-2025-high-school-football-rules-revisions |
 | S23 | Gualtieri et al. (2023). High-speed running and sprinting in professional adult soccer: thresholds — systematic review | https://www.ncbi.nlm.nih.gov/pmc/articles/PMC9968809/ |
 | S24 | Impellizzeri et al. (2020). Acute:Chronic Workload Ratio: Conceptual Issues and Fundamental Pitfalls. *IJSPP* 15(6) | https://pmc.ncbi.nlm.nih.gov/articles/PMC7534938 |
+| S25 | Sobolewski (2020). Relationships between internal and external load measures for Division I college football practice. *Sports* 8(12):165 — full text read 2026-12-11 | https://pmc.ncbi.nlm.nih.gov/articles/PMC7765175 |
+| S26 | Johnson et al. (2025). In-season external training loads relative to competition load in American football. *Front Sports Act Living* 7:1662240 — full text | https://www.frontiersin.org/articles/10.3389/fspor.2025.1662240/full |
+| S27 | Gleason, Sams, Salley, Pustina & Stone (2017). GPS analysis of a high school football scrimmage. *J Strength Cond Res* 31(8):2183–8 — abstract only | https://doi.org/10.1519/JSC.0000000000001691 |
+| S28 | Pimenta et al. (2026). Sprint and high-speed running in soccer: absolute or normalized thresholds? *J Hum Kinet* 104:195–207 — abstract only | https://doi.org/10.5114/jhk/209540 |
+| S29 | Varley, Jaspers, Helsen & Malone (2017). Methodological considerations when quantifying high-intensity efforts in team sport using GPS. *IJSPP* 12:1059–68 — abstract only | https://doi.org/10.1123/ijspp.2016-0534 |
+| S30 | Delves, Aughey, Ball & Duthie (2021). The quantification of acceleration events in elite team sport: a systematic review. *Sports Med Open* 7:45 — full text (partly) | https://pmc.ncbi.nlm.nih.gov/articles/PMC8245618 |
+| S31 | Harper, Carling & Kiely (2019). High-intensity acceleration and deceleration demands in elite team sports: systematic review and meta-analysis. *Sports Med* 49:1923–47 — abstract only | https://pmc.ncbi.nlm.nih.gov/articles/PMC6851047 |
+| S32 | Akenhead, French, Thompson & Hayes (2014). The acceleration dependent validity and reliability of 10 Hz GPS. *J Sci Med Sport* 17:562–6 — abstract only | https://pubmed.ncbi.nlm.nih.gov/24041579/ |
+| S33 | Jennings et al. (2010). Variability of GPS units for measuring distance in team sport movements. *IJSPP* 5:565–9 — abstract only | https://pubmed.ncbi.nlm.nih.gov/21266740/ |
+| S34 | Townshend, Worringham & Stewart (2008). Assessment of speed and position during human locomotion using nondifferential GPS. *Med Sci Sports Exerc* 40:124–32 — abstract only | https://pubmed.ncbi.nlm.nih.gov/18091013/ |
+| S35 | Dwyer & Gabbett (2012). GPS data analysis: velocity ranges and a new definition of sprinting for field sport athletes. *J Strength Cond Res* 26:818–24 — abstract only | https://pubmed.ncbi.nlm.nih.gov/22310509/ |
+| S36 | Tanaka, Monahan & Seals (2001). Age-predicted maximal heart rate revisited. *J Am Coll Cardiol* 37:153–6 — abstract only | https://pubmed.ncbi.nlm.nih.gov/11153730/ |
+| S37 | Cicone et al. (2019). Age-based prediction of maximal heart rate in children and adolescents: systematic review and meta-analysis. *Res Q Exerc Sport* 90:417–28 — abstract only | https://pubmed.ncbi.nlm.nih.gov/31157608/ |
+| S38 | Carli et al. (2023). Prediction equations for maximal heart rate in obese and nonobese children and adolescents. *Rev Paul Pediatr* 41:e2021397 — abstract only | https://pmc.ncbi.nlm.nih.gov/articles/PMC9984157 |
+| S39 | Shaw et al. (2020). Validity of the session-RPE method… (secondary source for Edwards' and Banister's TRIMP formulas). *Front Physiol* 11:480 — full text | https://pmc.ncbi.nlm.nih.gov/articles/PMC7240108/ |
+| S40 | Daanen et al. (2012). A systematic review on heart-rate recovery to monitor changes in training status in athletes. *IJSPP* 7:251–60 — abstract only | https://pubmed.ncbi.nlm.nih.gov/22357753/ |
+| S41 | Buchheit (2014). Monitoring training status with HR measures: do all roads lead to Rome? *Front Physiol* 5:73 — full text | https://pmc.ncbi.nlm.nih.gov/articles/PMC3936188/ |
+
+S25–S41 were found and read by a research pass on 2026-12-11 (PubMed abstracts via Europe PMC). Not verified: primary texts of Edwards (1993) and Banister (1991); the standard error of Tanaka's equation; Gleason's velocity cut-offs (not in the abstract); any validated stationary-speed cut-off; any acceleration validation at ~1 Hz.
 
 ---
 

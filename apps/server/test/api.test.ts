@@ -458,3 +458,55 @@ describe("WebSocket live stream", () => {
     expect(code).toBe(4404);
   });
 });
+
+describe("foundational metrics (P05-M01)", () => {
+  const post = (id: string, payload: unknown) =>
+    app.inject({ method: "POST", url: `/v1/sessions/${id}/events`, headers: auth, payload: payload as Record<string, unknown> });
+  const get = (id: string, q = "") => app.inject({ method: "GET", url: `/v1/sessions/${id}/metrics${q}` });
+
+  it("computes a drill's metrics from stored telemetry, with versions, parameters and data quality", async () => {
+    const id = await newSession();
+    // 4 m/s along the field for 30 s at 1 Hz (device speed reported), then 10 s standing still.
+    const samples = [];
+    for (let s = 0; s <= 40; s++) samples.push(sample(s, s <= 30 ? 10 + 4 * s : 130, 20, { speed: s <= 30 ? 4 : 0 }));
+    // Sent out of order, with resends.
+    await ingest(id, samples.slice(20));
+    await ingest(id, samples.slice(0, 25));
+    const drill = (await post(id, { kind: "drill_start", label: "Conditioning", t: "2026-01-11T15:00:00Z" })).json();
+    await post(id, { kind: "drill_end", label: "Conditioning", t: "2026-01-11T15:00:30Z" });
+
+    const r = await get(id, `?window=${drill.id}`);
+    expect(r.statusCode).toBe(200);
+    const body = r.json();
+    expect(body.version).toBe("p05-m01");
+    expect(body.window).toMatchObject({ kind: "drill", label: "Conditioning", from: "2026-01-11T15:00:00.000Z", to: "2026-01-11T15:00:30.000Z" });
+    expect(body.windows.map((w: { kind: string }) => w.kind)).toEqual(["session", "drill"]);
+    expect(body.params.vSprint).toBeCloseTo(23 / 3.6, 6);
+    const a = body.athletes[0];
+    const val = (k: string) => a.metrics.find((x: { id: string }) => x.id === k);
+    expect(val("distance")).toMatchObject({ version: "v0", unit: "m", reason: null });
+    expect(val("distance").value).toBeCloseTo(120, 3);
+    expect(val("time.moving").value).toBeCloseTo(30, 3);
+    expect(val("distance").flags).toContain("low_rate");
+    expect(val("hr.mean")).toMatchObject({ value: null, reason: "no_hr_sensor" });
+    expect(a.quality).toMatchObject({ speedSource: "device", gaps: 0, duplicates: 0 });
+    expect(a.quality.coverage).toBeCloseTo(1, 3);
+
+    // The whole session started "now": these January samples are outside it, so nothing is measured, and nothing is 0.
+    const whole = (await get(id)).json();
+    expect(whole.window.kind).toBe("session");
+    expect(whole.athletes[0].metrics.find((x: { id: string }) => x.id === "distance")).toMatchObject({ value: null, reason: "no_movement_data" });
+  });
+
+  it("takes thresholds and maximum heart rates, and rejects bad ones", async () => {
+    const id = await newSession();
+    const ok = (await get(id, "?vHsr=5&vSprint=6.5&hrMax=dev-1:195")).json();
+    expect(ok.params).toMatchObject({ vHsr: 5, vSprint: 6.5 });
+    expect(ok.athletes[0].hrMaxBpm).toBe(195);
+    expect((await get(id, "?vHsr=50")).json().error).toBe("invalid_vHsr");
+    expect((await get(id, "?vHsr=7&vSprint=6")).json().error).toBe("sprint_below_hsr");
+    expect((await get(id, "?hrMax=dev-1:20")).json().error).toBe("invalid_hr_max");
+    expect((await get(id, "?window=evt_none")).statusCode).toBe(404);
+    expect((await get("ses_none")).statusCode).toBe(404);
+  });
+});

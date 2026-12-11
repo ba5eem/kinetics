@@ -14,6 +14,7 @@
     "@fontsource-variable/inter": "^5.3.1",
     "@fontsource/ibm-plex-mono": "^5.3.2",
     "@kinetics/field": "workspace:*",
+    "@kinetics/metrics": "workspace:*",
     "@kinetics/telemetry": "workspace:*",
     "next": "16.5.1",
     "react": "19.3.1",

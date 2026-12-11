@@ -2,7 +2,7 @@
 
 _Last updated: 2026-12-11_
 
-## Owner approval pending: **NO** — P05-M01 (Foundational metrics) is authorized and in progress.
+## Owner approval pending: **YES** — P05-M01 (Foundational metrics) is complete and awaiting owner approval. Do not start P05-M02 until the owner approves.
 
 ## Milestones
 - **INIT, P00-M01, P01-M01–M04, P02-M01–M03, P03-M01–M04, P04-M01–M03:** approved and completed (owner, 2026-12-11).
@@ -12,10 +12,34 @@ _Last updated: 2026-12-11_
 - **Coming-soon public page** (D-021): `website/`. The owner's Azure workflow is **not in the repository yet**.
 - **P04-M02 — Field interactions:** approved 2026-12-11 ("Approved, continue"), with the design additions in `docs/design/field-interactions.md` §8 (D-029, Accepted).
 - **P04-M03 — Visual and accessibility review:** authorized 2026-12-11 ("Approved, continue", after the P04-M02 report recommended P04-M03). Approved 2026-12-11 ("Approve, continue"), with the changes in review §4 (D-030, Accepted). The portrait phone field stays a proposal.
-- **P05-M01 — Foundational metrics:** authorized 2026-12-11 ("Approve, continue", after the P04-M03 report recommended P05-M01). Status: **In progress**.
+- **P05-M01 — Foundational metrics:** authorized 2026-12-11 ("Approve, continue", after the P04-M03 report recommended P05-M01). Status: **Awaiting owner approval** (D-031 Proposed).
 
 ## Exact next task
-- P05-M01: research and implement the foundational metrics in `docs/metrics.md` (distance, speeds, moving/rest time, HSR, sprints, HR statistics, zones, recovery, workload), investigate acceleration, deceleration and change of direction, with tests for noise, drift, gaps and irregular sampling; expose them through the API and a view.
+- Wait for the owner's decision on P05-M01. If approved: mark P05-M01 "Approved and completed" in ROADMAP.md, D-031 Accepted, and start only the milestone the owner authorizes (recommended: P05-M02 Individual athlete analysis).
+
+## Record: P05-M01 (awaiting owner approval, D-031)
+
+### P05-M01 — what was produced (D-031, `docs/metrics.md`)
+- `packages/metrics` (`@kinetics/metrics`, shared by server and web): input preparation (`series.ts`: ordering, duplicates, accuracy gating, segments at gaps, device speed first, ±0.5 s position differencing otherwise, window-clipped intervals); `metrics.ts`: distance, moving/rest time, maximum speed (best 1 s), average moving and overall speed, high-speed distance, sprint count/duration/distance (with per-sprint detail), acceleration and deceleration counts (device speed at ≥ 9.5 Hz on ≥ 90 % of samples; otherwise null `rate_too_low`), HR mean/max/min (time-weighted, artefacts dropped), HR zones and Edwards load (coach-entered max HR), HR recovery over 60 s (only when resting is verified); per-athlete data quality; `session.ts`: session and drill windows.
+- Every value: id, version `v0`, SI unit, `null` + reason when unknown, quality flags. Every response: definitions version `p05-m01`, all parameters, `truncated`.
+- API `GET /v1/sessions/:id/metrics?window=&hrMax=&vHsr=&vSprint=` (`docs/telemetry-schema.md` §6b). Screen `/sessions/:id/metrics`, linked from the live view: window (session or drill), thresholds in mph, per-athlete table with SIM tags and caveats, max-HR inputs kept only in the browser, data-quality table, notes listing every missing value and why.
+- Research (sources S25–S41 in `docs/architecture.md` §8, how each was read): defaults HSR 16.1 km/h and sprint 23.0 km/h from NCAA football [S14]; sprint ≥ 1 s [S35]; acceleration investigation [S29][S30][S31][S32]; no age-predicted max HR [S36][S37]; Edwards zones [S39]; recovery limits [S40][S41]. Change of direction investigated, not implemented.
+- Screenshots: `docs/screenshots/p05-m01-drill-10hz.webp`, `p05-m01-session-watch-hr.webp`, `p05-m01-phone.webp` (Docker stack, synthetic sessions).
+
+### P05-M01 test results (2026-12-11, this cloud container)
+- `pnpm lint`, `pnpm typecheck`: pass.
+- `pnpm test`: 411 passed (metrics 26 new, server 47 incl. 2 new, web 182 incl. 3 new, simulator 123, field 18, telemetry 15).
+- `pnpm test:e2e`: 25 passed (new `metrics.spec.ts`; `a11y.spec.ts` now also checks the metrics screen with axe at every form factor).
+- Docker: server and web images rebuilt; `docker compose up` healthy (postgres, server, web). Simulator runs: 6 × `vest-gnss-10hz` at 10 Hz and 6 × `watch-gnss-hr` at 1 Hz (conditioning, 3 min each), plus a coach drill. 10 Hz drill: accel/decel counted; 1 Hz watch session: accel/decel null `rate_too_low`, HR values tagged SIM, load shown after max HR entered, recovery null with reason. API errors checked: `vHsr=50` → 400, unknown session → 404. Stack taken down.
+- Benchmark: 28 athletes × 1 h at 10 Hz computed in ~2.6 s (computation only; database read not measured).
+
+### P05-M01 limitations
+- Thresholds come from college football; no high school threshold exists in the literature found. Individualised thresholds (% of max speed) are not implemented.
+- `vMove` 0.5 m/s, gap rule, accuracy limit, sprint merge and the 90 % rules are assumptions, stated as such.
+- Noisy 1 Hz devices still inflate maximum speed and distance compared with 10 Hz devices (visible in the synthetic watch session); values from different devices are not comparable and are flagged, not corrected.
+- Max HR is kept only in the coach's browser; storing it belongs to athlete profiles with P07 privacy controls.
+- Metrics are computed on each request; not stored. Database read time for long sessions not measured.
+- All verification used synthetic data; no real-world validity is claimed.
 
 ## Record: P04-M03 (approved 2026-12-11, D-030)
 

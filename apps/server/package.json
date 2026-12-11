@@ -14,6 +14,7 @@
     "@fastify/cors": "11.4.3",
     "@fastify/websocket": "11.3.8",
     "@kinetics/field": "workspace:*",
+    "@kinetics/metrics": "workspace:*",
     "@kinetics/simulator": "workspace:*",
     "@kinetics/telemetry": "workspace:*",
     "fastify": "5.12.8",

@@ -310,6 +310,7 @@ export function LiveView({ sessionId }: { sessionId: string }) {
         </div>
       )}
       <nav aria-label="Other views" className="flex flex-wrap gap-2 px-4 pb-4 text-sm">
+        <Link href={`/sessions/${sessionId}/metrics?theme=${theme}`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline font-semibold" style={{ color: "var(--text)" }}>Metrics</Link>
         <Link href={`/sessions/${sessionId}/replay`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }}>Replay (stored data)</Link>
         <Link href={`/sessions/${sessionId}/data`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }}>Device data table</Link>
         <Link href={`/concepts/${sessionId}/live?theme=${theme}`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }}>Design previews</Link>

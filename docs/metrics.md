@@ -1,84 +1,121 @@
 # Metrics Reference
 
-Status: **P00-M01 research draft. No metric is implemented.** Formulas here are proposals to be finalized, versioned and tested in P05-M01. Source IDs (Sn) refer to `docs/architecture.md` §8.
+Status: **foundational metrics implemented in P05-M01** (metric definitions version `p05-m01`, every value `v0`). Code: `packages/metrics` (`series.ts`, `metrics.ts`, `session.ts`); API: `GET /v1/sessions/:id/metrics` (`docs/telemetry-schema.md`); screen: `/sessions/:id/metrics`. Source IDs (Sn) refer to `docs/architecture.md` §8. Research checked 2026-12-11; how each source was read (full text or abstract) is recorded there.
 
 ## Rules for every metric
-Each metric must document: definition · formula · required sensors · sampling requirements · units · known limitations · automated tests · version.
+Each metric documents: definition · formula · required sensors · sampling requirements · units · known limitations · automated tests · version.
 
-- Internal units SI; display conversion only at the edge.
-- **Unknown stays unknown.** A metric with insufficient input returns `null` plus a reason (`no_position`, `insufficient_sampling`, `low_accuracy`, …), never `0`.
-- Every computed value is stored/exported with: metric id, metric version, parameter values (thresholds, filters), input sensor sources, and data-coverage fraction.
-- Values from different sensor types (e.g. phone GNSS vs. dedicated 10 Hz GNSS) are **not directly comparable** [S1][S3]; comparisons must carry the source and warn when they differ.
+- Internal units SI; display conversion only at the edge (`apps/web/src/lib/metrics-view.ts`: yards, mph, m:ss).
+- **Unknown stays unknown.** A metric with insufficient input returns `value: null` plus a `reason`, never `0`. Reasons: `no_movement_data`, `no_movement`, `window_too_short`, `rate_too_low`, `no_hr_sensor`, `no_hr_data`, `hr_max_not_set`, `no_data_after_end`, `moved_during_recovery`, `rest_not_verified`, `insufficient_hr_coverage`.
+- Every value carries its metric `id`, `version`, `unit`, `reason` and quality `flags` (`low_rate`, `speed_from_position`, `accuracy_unknown`, `partial_coverage`, `simulated_hr`, `test_signal_hr`). Every response carries the definitions version (`version: "p05-m01"`), all parameter values used (`params`), per-athlete data quality and the maximum heart rate used.
+- Values from different sensor types (e.g. phone GNSS vs. dedicated 10 Hz GNSS) are **not directly comparable** [S1][S3]; units of the same model also differ from each other by about 10 % in distance [S33], so an athlete should wear the same device each session.
+- Metrics are computed on request from persisted telemetry; nothing is stored, so changing a threshold recomputes everything.
 - Nothing here is a medical, injury-risk or clinical indicator.
 
-## Foundational limitations (apply to all position-derived metrics)
-1. **Positional noise inflates distance.** Summing raw point-to-point distances accumulates noise, especially when stationary ("stationary drift"). Filtering method materially changes results [S3]. Mitigation: prefer device-reported speed (Doppler-derived on GNSS devices) where available; otherwise smooth positions and apply a movement threshold.
-2. **Sampling rate limits short efforts.** 10 Hz is markedly better than 5 Hz for acceleration and instantaneous velocity [S2]; ~1 Hz phone sampling (assumption, §4.2 of architecture) cannot resolve brief accelerations or short sprints reliably.
-3. **Irregular and missing samples.** Integrate over actual timestamps, not assumed intervals. Gaps longer than `maxGap` (proposed 3× expected interval, minimum 2 s) are **not** interpolated for distance; they reduce coverage.
-4. **Accuracy gating.** Samples with `hAcc` above a threshold (proposed 10 m, configurable) are excluded from position-derived metrics and counted in data-quality output.
-5. **Thresholds are not universal.** No consensus exists on high-speed running or sprint thresholds even within one sport [S23]; published values come mostly from adult professional soccer, not high school football.
-
-## Data-quality metrics (implemented first — they qualify everything else)
-| Metric | Definition / formula | Units |
+## Parameters (defaults; all returned with every result)
+| Parameter | Default | Basis |
 |---|---|---|
-| Coverage | `observed_time_with_valid_samples / session_or_drill_duration` | fraction 0–1 |
-| Effective sampling rate | `valid_samples / observed_duration` | Hz |
-| Median horizontal accuracy | median of `hAcc` over valid samples | m |
-| Gap count / longest gap | count of inter-sample gaps > `maxGap`; longest gap | count, s |
+| `vMove` moving speed | 0.5 m/s | **Assumption.** No validated stationary cut-off was found. Static GNSS error is about 1 m [S34]; 0.5 m/s is well above the speed implied by that jitter at 1–10 Hz once device speed or ±0.5 s differencing is used. |
+| `vHsr` high-speed running | 16.1 km/h (4.47 m/s, 10.0 mph) | Lower edge of the "high" band in NCAA Division I football, 15 Hz GPS [S14] (full text). Other college football studies use > 4.5 m/s from the manufacturer [S26] or 18–20 km/h [S25]. **Not validated for high school.** Configurable (2–12 m/s). |
+| `vSprint` sprint | 23.0 km/h (6.39 m/s, 14.3 mph) | "Sprint" band of [S14]. Soccer commonly uses 25.2 km/h [S23][S28]; [S25] uses 20 km/h. **Not validated for high school.** Configurable. |
+| `sprintMinS` | 1 s | Sprint defined as speed at or above the threshold for ≥ 1 s [S35]. |
+| `sprintMergeS` | 1 s | **Assumption**: dips shorter than this (same data segment) are merged into one effort. |
+| `maxSpeedSpanS` | 1 s | **Assumption**: maximum speed is the best mean held for 1 s, so one bad reading cannot set it. |
+| `maxAccuracyM` | 10 m | **Assumption** (architecture §4); positions with a worse reported accuracy are excluded and counted. |
+| gap rule | `max(2 s, 3 × expected interval)` | **Assumption**; intervals longer than this are not bridged. |
+| `accelThreshold` | 2.5 m/s² | "High-intensity" acceleration/deceleration in the team-sport meta-analysis [S31]; [S29] used 2.78 m/s²; [S14] reports > 3.5 m/s² as "maximal". |
+| `accelMinS` | 0.5 s | The most common minimum duration in studies that reported one [S30]. |
+| `accelMinHz` | 9.5 Hz | 10 Hz judged most valid, 5 Hz disadvantageous [S30][S2]. Device speed must also be present on ≥ 90 % of samples (assumption). |
+| `hrMin`, `hrMax` plausible HR | 30–240 bpm | **Assumption**; readings outside are treated as artefacts and dropped. |
+| HR zones | 50/60/70/80/90 % of max | Edwards' summated heart-rate zones [S39]. |
+| `hrrSpanS` | 60 s | HRR60s, beats recovered in 60 s [S41]. |
+| `hrrMaxMoving` | 10 % of the span | **Assumption**: "at rest" allows brief steps. |
+| `hrMinCoverage` | 90 % | **Assumption**. |
 
-## Foundational metrics (proposed for P05-M01)
+## Input preparation (`series.ts`) — applies to every movement metric
+1. **Order and duplicates.** Samples are sorted by device time, then sequence. A second sample with the same sequence number or the same timestamp is a duplicate and dropped; both counts are reported (`duplicates`, `outOfOrder`).
+2. **Accuracy gating.** A position whose `hAcc` exceeds `maxAccuracyM` is excluded (`lowAccuracy`). A position with unknown accuracy is used and counted (`accuracyUnknown`, flag `accuracy_unknown`).
+3. **Segments.** Consecutive kept samples further apart than the gap rule start a new segment. Nothing is interpolated across a gap: a gap is neither moving nor resting time and lowers coverage.
+4. **Speed.** Device-reported speed is preferred (GNSS Doppler speed is more accurate than speed from position change [S34]). Without it, speed is the central difference of positions over about ±0.5 s within the segment (flag `speed_from_position`). This smoothing, not summing raw point-to-point steps, is what keeps stationary jitter from becoming distance [S3].
+5. **Intervals.** Each pair of consecutive samples in one segment is an interval with the trapezoid mean speed, clipped exactly to the window.
 
-### Distance — `distance.v0`
-- **Definition:** distance covered while moving within a time window.
-- **Formula (preferred, when device speed is available):** `Σ speed_i · Δt_i` over consecutive valid samples with `Δt_i ≤ maxGap`, where `speed_i` is the device-reported speed (trapezoidal integration).
-- **Formula (fallback, position only):** `Σ ‖p_i − p_{i−1}‖` on smoothed field coordinates, counting a step only if the implied speed ≥ `v_move` (proposed 0.5 m/s, assumption) to suppress stationary drift.
-- **Sensors:** GNSS position; speed preferred. **Sampling:** ≥ 1 Hz. **Units:** m.
-- **Limitations:** filter-dependent [S3]; phone accuracy metre-level [S4]; under-estimates curved paths at low rates.
-- **Tests:** straight line at constant speed; stationary jitter ⇒ ~0; gaps not bridged; duplicates ignored; out-of-order input sorted.
+## Data quality (reported per athlete with every result)
+| Field | Definition | Units |
+|---|---|---|
+| `coverage` | Σ interval durations inside the window / window length | fraction 0–1 |
+| `effectiveHz` | samples in the window / covered time | Hz |
+| `medianAccuracyM` | median `hAcc` of accepted positions | m |
+| `gaps`, `longestGapS` | breaks longer than the gap rule that overlap the window; longest one | count, s |
+| `lowAccuracy`, `accuracyUnknown`, `duplicates`, `outOfOrder` | counts from input preparation | count |
+| `speedSource` | `device`, `position` or `mixed` | — |
+| `hrCoverage`, `hrProvenance` | HR-covered time / window; `measured`, `synthetic`, `test-signal` or `mixed` | fraction, — |
 
-### Maximum speed — `speed.max.v0`
-- **Formula:** max over the window of speed **sustained for ≥ 1 s** (rolling mean of speed over 1 s), to suppress single-sample spikes.
-- **Sensors:** speed (device) or smoothed position. **Sampling:** ≥ 1 Hz; values from < 5 Hz devices flagged "low-rate" [S2]. **Units:** m/s.
-- **Limitations:** single outlier sensitivity; phone values not comparable to 10 Hz GNSS.
-- **Tests:** spike rejection; plateau detection; null when no speed data.
+Flags on movement values: `low_rate` when `effectiveHz` < 5 Hz [S2][S30]; `partial_coverage` when coverage < 90 %.
 
-### Average speed — `speed.avg.v0`
-- **Formula:** `distance / moving_time` (moving average) and `distance / elapsed_time` (overall). Both reported, clearly labeled.
-- **Units:** m/s.
+## Windows
+The whole session, and each drill: from a `drill_start` event to the next drill event or the session end (`session.ts`, `windowsOf`). Samples are read from 5 s before the window to `hrrSpanS + 10` s after it, so speed at the edges and heart-rate recovery can be computed; values themselves only count time inside the window.
 
-### Moving time / rest time — `time.moving.v0`, `time.rest.v0`
-- **Formula:** sum of `Δt_i` (≤ maxGap) where speed ≥ `v_move`; rest = covered time − moving time.
-- **Limitations:** depends on `v_move`; gaps are neither moving nor rest (reported separately).
+## Foundational metrics (P05-M01, implemented)
+All movement metrics need position or speed (any GNSS device) and are null with `no_movement_data` when no interval exists in the window. Sampling: any rate; below 5 Hz values carry `low_rate`.
 
-### High-speed running distance — `distance.hsr.v0`
-- **Formula:** distance accumulated while speed ≥ `v_hsr`.
-- **Default threshold (assumption):** 5.5 m/s (19.8 km/h), a value common in adult soccer literature [S23] — **not validated for high school football**. Configurable absolute or individualized (% of athlete's observed max speed). The threshold is stored with each result.
+### Distance — `distance` v0
+- **Definition:** distance covered while moving in the window.
+- **Formula:** `Σ v_i · Δt_i` over intervals with `v_i ≥ vMove`. **Units:** m.
+- **Limitations:** depends on `vMove` and on the speed source; position-derived speed cuts corners on curved paths at low rates; inter-unit differences ~10 % [S33].
+- **Tests:** 4 m/s × 60 s = 240 m; position-derived speed within 1 % of the true distance; stationary jitter plus drift gives almost nothing while a naive sum of steps gives a lot; 10 s outage not bridged; duplicates and out-of-order input give the same result; ±40 % irregular sampling; window clipping; never-moving athlete gives 0 (a measured zero, data present).
 
-### Sprints — `sprint.count.v0`, `sprint.duration.v0`, `sprint.distance.v0`
-- **Definition:** an effort where speed ≥ `v_sprint` continuously for ≥ `t_min`.
-- **Defaults (assumption):** `v_sprint` = 7.0 m/s (25.2 km/h, common adult soccer threshold [S23]) or individualized % of max; `t_min` = 1 s; efforts separated by < 1 s below threshold are merged.
-- **Limitations:** at ~1 Hz, short sprints are missed or merged; reported with sampling-rate flag. Literature has no consensus definition [S23].
-- **Tests:** synthetic profiles with known sprint count, durations and distances; boundary cases at threshold; merge rule.
+### Moving time and rest time — `time.moving`, `time.rest` v0
+- **Formula:** moving = `Σ Δt_i` where `v_i ≥ vMove`; rest = covered time − moving time. Gaps are neither. **Units:** s.
+- **Limitations:** depends on `vMove` (assumption).
+- **Tests:** constant movement; outage excluded from both.
 
-### Heart rate statistics — `hr.stats.v0`
-- **Formula:** mean, max, min over valid HR samples (30–240 bpm plausibility range, assumption), with coverage.
-- **Sensors:** HR strap (BLE HRS) or watch [S6][S18][S19]. **Sampling:** ≥ 0.2 Hz; watch-derived values flagged as low-rate.
-- **Limitations:** strap contact loss produces dropouts/artefacts; not a medical measurement.
+### Maximum speed — `speed.max` v0
+- **Formula:** the highest mean speed over any `maxSpeedSpanS` (1 s) of continuous data in one segment. Null with `window_too_short` if no 1 s stretch exists. **Units:** m/s.
+- **Limitations:** at low rates or with position-derived speed, peaks are under-estimated; GNSS speed is less accurate during hard accelerations [S32].
+- **Tests:** a one-sample spike is ignored; a held plateau is found; needs 1 s of data.
 
-### Heart rate zones — `hr.zones.v0`
-- **Formula:** time in zones defined as % of a **configured** maximum heart rate (default five zones at 50/60/70/80/90 % — conventional fitness-industry banding, assumption to verify in P05-M01).
-- **Limitation:** age-predicted max-HR formulas are population estimates with large individual error; prefer an observed max. The max-HR source is stored with the result. Not to be used for medical purposes.
+### Average speed — `speed.avg.moving`, `speed.avg.overall` v0
+- **Formula:** distance / moving time (null with `no_movement` if the athlete never moved — never 0); distance / covered time. **Units:** m/s.
+- **Tests:** constant speed; never-moving athlete.
 
-### Heart rate recovery — `hr.recovery.v0`
-- **Formula:** `HR_end_of_effort − HR_at(end + 60 s)`, only when the athlete is at rest (speed < `v_move`) throughout the 60 s and HR coverage ≥ 90 %.
-- **Limitation:** context-sensitive (posture, environment, effort); reported as an observation only. Exact protocol to be researched in P05-M01.
+### High-speed running distance — `distance.hsr` v0
+- **Formula:** `Σ v_i · Δt_i` over intervals with `v_i ≥ vHsr`. **Units:** m.
+- **Limitations:** threshold from college football [S14]; no published high school threshold was found. The only high school football GPS study found reports plays of 5.7 ± 2.1 s but its abstract gives no cut-offs [S27]. Individualised thresholds (% of each athlete's maximum) are an alternative [S28], not implemented.
+- **Tests:** included in the sprint scenario (dips and short bursts above `vHsr` count).
 
-### Training workload — `load.*.v0`
-- **Proposal:** report **external load** (distance, HSR, sprint distance) and, where HR exists, **time-in-zone-weighted internal load** (zone-weighted TRIMP-style sum). Specific formula and its source to be researched and cited in P05-M01.
-- **Explicitly excluded:** acute:chronic workload ratio as an injury indicator. Its statistical properties make it inaccurate and its etiological theory is disputed [S24].
+### Sprints — `sprint.count`, `sprint.duration`, `sprint.distance` v0
+- **Definition:** a run of intervals at or above `vSprint`; runs separated by a dip shorter than `sprintMergeS` within one segment are merged (the dip's distance counts); runs shorter than `sprintMinS` are dropped [S35]. Never merged across a data gap. Each sprint is also returned with start, end, duration, distance and peak speed. **Units:** count, s, m.
+- **Limitations:** at ~1 Hz, short sprints are missed or merged (`low_rate`); thresholds as above.
+- **Tests:** two sprints with a merged dip, a too-short burst dropped, distance and peak; no merge across a gap.
 
-### Deferred: acceleration, deceleration, change of direction
-Per the roadmap these require investigation first. Evidence shows these are sensitive to sampling rate and filtering [S2][S3]; at phone rates (~1 Hz) they are likely not defensible. Decision in P05-M01.
+### Acceleration and deceleration efforts — `accel.count`, `decel.count` v0 (investigation result)
+- **Investigation.** Acceleration counts depend strongly on sampling rate, filtering and minimum duration: counts fall steeply as the minimum duration rises and filter choice changes them a lot below 0.7 s [S29]; 10 Hz is the most valid rate and 5 Hz disadvantageous [S30][S2]; GNSS speed error grows above 4 m/s² [S32]; only 13 % of studies even named their filter [S30]. No validation at ~1 Hz (phone, watch) was found. **Decision:** compute these only from **device-measured speed at ≥ 9.5 Hz effective rate, with device speed on at least 90 % of the samples** (assumption: real devices drop a reading now and then; a sample without one breaks the run rather than being filled from positions); otherwise the value is null with `rate_too_low`, never a guess.
+- **Formula:** acceleration at sample i = `(v_{i+1} − v_{i−1}) / (t_{i+1} − t_{i−1})` within one segment (0.2 s at 10 Hz, as in [S29]). An effort is a run of consecutive samples (≤ 250 ms apart, same segment) with acceleration ≥ `accelThreshold` (decelerations ≤ −threshold) lasting ≥ `accelMinS`, counted if it starts inside the window. **Units:** count.
+- **Limitations:** threshold and minimum duration are conventions [S30][S31]; counts from different devices and filters are not comparable [S29]; no device-side filter is known for third-party data.
+- **Tests:** a 10 Hz ramp gives one acceleration and one deceleration; a 0.3 s nudge is too short; a few missing device speeds still count (flagged), mostly position-derived speed does not; a higher threshold counts nothing; position-derived and 1 Hz data give null `rate_too_low`; efforts are not joined across a gap and must start in the window.
+
+### Change of direction — not implemented (investigation result)
+No validated definition from GNSS heading at the rates available was found in this research; heading from low-rate positions is dominated by noise at low speed. Deferred; it would need inertial data (not in the telemetry schema) or 10 Hz GNSS validation.
+
+### Heart-rate statistics — `hr.mean`, `hr.max`, `hr.min` v0
+- **Formula:** readings outside 30–240 bpm are dropped; HR is linearly interpolated between consecutive readings within a heart-rate gap rule (`max(2 s, 3 × median reading interval)`); mean is time-weighted over the window; max and min are over readings in the window. **Units:** bpm.
+- **Sensors:** HR strap or watch [S6][S18][S19]. Null with `no_hr_sensor` if the device cannot report HR, `no_hr_data` if it reported none in the window. Flag `partial_coverage` below 90 % HR coverage; `simulated_hr` / `test_signal_hr` follow the reading's source.
+- **Limitations:** contact loss produces dropouts and artefacts; not a medical measurement.
+- **Tests:** time-weighted mean with irregular readings; artefacts dropped; no sensor; no readings; simulated flag.
+
+### Heart-rate zones and load — `hr.zones`, `load.edwards` v0
+- **Formula:** time in zones of the athlete's maximum heart rate — below 50 %, 50–60, 60–70, 70–80, 80–90, ≥ 90 % — and Edwards' load `Σ minutes_in_zone_k × k` for k = 1…5 [S39]. **Units:** s per zone; arbitrary units (AU).
+- **Maximum heart rate is entered by the coach** per athlete (100–240 bpm; kept only in that browser and sent with the request). The app does **not** predict it: age formulas are population estimates; adult equations are not applicable to children, and 220 − age overestimates youth maximum by about 12 bpm [S37][S36][S38]. Without it the value is null with `hr_max_not_set`.
+- **Limitations:** the zone weights are a convention [S39] (secondary source; Edwards' 1993 book was not read). Banister's TRIMP (needs resting HR and sex-specific constants [S39]) is not implemented. Acute:chronic workload ratio is **explicitly excluded** [S24]. External load is reported as distance, high-speed distance and sprint distance above.
+- **Tests:** with max 200 bpm, 150 bpm for 60 s is zone 3 = 3 AU; null without max HR.
+
+### Heart-rate recovery — `hr.recovery` v0
+- **Formula:** `HR(window end) − HR(window end + 60 s)` [S41], measured only if heart rate covers ≥ 90 % of those 60 s, movement data covers ≥ 90 % of them, and the athlete moved (≥ `vMove`) for at most 10 % of them. Otherwise null with `no_data_after_end`, `insufficient_hr_coverage`, `rest_not_verified` or `moved_during_recovery`. **Units:** bpm.
+- **Limitations:** an observation, not a fitness or health score. Recovery depends on the intensity and duration of the preceding effort, temperature and age [S40]; the typical error of HRR60s is about 25 % [S41], so small changes are not meaningful. Posture is not known.
+- **Tests:** a 30 bpm drop while resting; athlete moved; no data after the window.
+
+### Performance
+28 athletes × 1 h at 10 Hz computed in about 2.6 s on the development container (computation only; the database read was not measured). Requests read at most 1.8 million samples; `truncated` reports when the limit was reached.
 
 ## Live field visualisations (P04-M02, implemented)
 Shown on the live field only; not stored or exported. Code: `apps/web/src/lib/field-modes.ts`; tests: `field-modes.test.ts`. Design: `docs/design/field-interactions.md`.
@@ -87,7 +124,7 @@ Shown on the live field only; not stored or exported. Code: `apps/web/src/lib/fi
 - **Definition:** time the shown athletes spent in each 5-yard square of the playing surface (end zones included) during the movement-history window (10 s, 1 min or 3 min; 3 min when no history is chosen).
 - **Formula:** for consecutive received samples a, b of one athlete with `0 < t_b − t_a ≤ 3 s`, both in the window, add `t_b − t_a` to the square containing `p_a`. Per square: seconds; shown as the share of the group's total.
 - **Sensors:** position. **Sampling:** any; intervals over 3 s are gaps and are not counted. **Units:** s, share 0–1.
-- **Limitations:** no accuracy gating yet (rule 4 above is proposed for P05): a square near an edge can receive time from position noise; time off the playing surface is not counted; the live history starts at most 3 minutes back.
+- **Limitations:** no accuracy gating (the P05-M01 accuracy rule applies to the metrics screen, not to this live view): a square near an edge can receive time from position noise; time off the playing surface is not counted; the live history starts at most 3 minutes back.
 - **Tests:** per-square sums, gaps and off-field time ignored, window respected, square naming by yard lines.
 
 ### Formation spacing — `spacing.width.v0`, `spacing.depth.v0`, `spacing.nearest.v0`
@@ -99,7 +136,7 @@ Shown on the live field only; not stored or exported. Code: `apps/web/src/lib/fi
 - **Tests:** fewer than 3 → none; width, depth, hull, nearest teammate and accuracy summary on known layouts; stale and no-fix athletes left out.
 
 ### Display bands (speed, heart rate)
-Equal steps (4 mph; 30 bpm from 100) used only to colour and thicken the movement history so differences are visible. They are **not** physiological, training or heart-rate zones (those depend on the individual; `hr.zones.v0` above is separate and not implemented).
+Equal steps (4 mph; 30 bpm from 100) used only to colour and thicken the movement history so differences are visible. They are **not** physiological, training or heart-rate zones (those depend on the individual; `hr.zones` above is separate).
 
 ## Out of scope (permanently)
 Injury prediction, fatigue diagnosis, concussion detection, heat-illness detection, any clinical monitoring claim.

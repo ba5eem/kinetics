@@ -309,3 +309,17 @@ Owner approvals are recorded only when given explicitly.
 - **Stale values in the secondary text colour, not faded** (contrast).
 - **Not done:** a portrait field on phones (a major visual change; proposed in the review §4); a screen-reader pass on real devices.
 
+
+## D-031 — P05-M01 foundational metrics
+- **Date:** 2026-12-11 · **Status:** Proposed (awaiting owner approval of P05-M01)
+- **Metrics are computed on request from persisted telemetry, not stored** (`packages/metrics`, shared by server and web; `GET /v1/sessions/:id/metrics`). Changing a threshold recomputes everything, and there is no stale stored value to migrate when a definition changes. Every response carries the definitions version (`p05-m01`), each value's version (`v0`), all parameters, and per-athlete data quality.
+  - Measured: 28 athletes × 1 h at 10 Hz in about 2.6 s of computation (database read not measured).
+  - Alternative: a stored metrics table written at session end. Rejected for now: it needs versioned recomputation and is not needed at this speed. Revisit with measurements (P10).
+- **Distance counts only intervals at or above a moving speed (0.5 m/s, assumption), using device speed first and ±0.5 s position differencing otherwise.** Summing raw steps makes standing jitter into distance (shown in the tests). Gaps are never bridged.
+- **Default high-speed and sprint thresholds are 16.1 and 23.0 km/h from NCAA Division I football [S14]**, not the adult soccer values in the P00 draft (19.8 / 25.2 km/h [S23]). No high school threshold exists in the literature found; both are configurable per request (2–12 m/s) and shown on screen with that warning.
+- **Acceleration and deceleration only from device speed at about 10 Hz** (≥ 2.5 m/s² for ≥ 0.5 s [S31][S30]; device speed on ≥ 90 % of samples, because the 10 Hz phantom vest — like real devices — drops some readings); otherwise null with `rate_too_low`. Phones and watches (~1 Hz) therefore get no acceleration counts.
+  - Alternative: compute from any data with a warning. Rejected: counts at low rates are not defensible [S29][S30][S2] and a number with a warning still gets read as a number.
+- **Change of direction is not implemented** (no defensible definition from available data).
+- **Maximum heart rate is entered by the coach, never predicted from age.** Zones and Edwards' load stay null until it is set. Adult age formulas are not applicable to children [S37]. The value is kept only in that browser (localStorage) and sent with the metrics request; it is not stored on the server. Storing it as athlete data belongs to the athlete profile work (P07 privacy controls).
+- **Internal load is Edwards' summated heart-rate zones**; Banister's TRIMP (needs resting HR and sex) is not implemented; acute:chronic workload ratio is excluded [S24].
+- **Heart-rate recovery (HRR60s) only when the athlete was verifiably resting** for the 60 s after the window, with the confounders and ~25 % typical error stated [S40][S41].

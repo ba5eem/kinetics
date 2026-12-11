@@ -158,6 +158,18 @@ Measured payload (2026-12-11, Docker stack): 262 772 bytes for 855 samples (abou
 
 Every stored sample of a session, ordered by device and sequence number; needs the ingestion token. Units are in the CSV column names. Unknown values are empty (CSV) or `null` (JSON), never 0. Every row carries `synthetic` and its provenance (`position_source`, `hr_source`). The JSON format `kinetics.export/1` adds the session, the devices (with `team` and `playingPosition` since P04-M01), the session events, a notice and, for Simulation Lab sessions, the full run specification. Since P04-M01 the CSV ends with `team` and `playing_position` columns. See [`simulation-lab.md`](simulation-lab.md) §4.
 
+## 6b. Metrics (`GET /v1/sessions/:id/metrics`, P05-M01)
+
+Foundational metrics computed on request from stored samples; definitions in [`metrics.md`](metrics.md). Like the trajectory, it needs no token (P07 adds authentication).
+
+| Query | Meaning | Errors (400) |
+|---|---|---|
+| `window` | `session` (default) or a `drill_start` event id | `invalid_window`; 404 `window_not_found` |
+| `hrMax` | maximum heart rate per device: `deviceId:bpm,…`, integers 100–240 | `invalid_hr_max` |
+| `vHsr`, `vSprint` | high-speed and sprint thresholds, m/s, 2–12 | `invalid_vHsr`, `invalid_vSprint`, `sprint_below_hsr` |
+
+Response: `sessionId`, `version` (definitions, `p05-m01`), `computedAt`, `window` and all `windows` (session, then drills), `params` (every parameter used), `truncated`, and `athletes[]` with device and athlete labels, `synthetic`, `hrMaxBpm`, `quality`, `metrics[]` (`id`, `version`, `value` in SI or `null`, `unit`, `reason`, `flags`), `sprints[]` and `hrZones`. A request reads at most 1.8 million samples; `truncated: true` says some were left out. 404 `session_not_found` for an unknown session.
+
 ## 7. Known limitations
 - `recent` raises the live stream's volume to the received sample rate. Measured 2026-12-11 on this machine (Simulation Lab scrimmage, 28 vest-profile devices at 10 Hz, one viewer, 15 s): 271 samples/s, 98.7 KB/s of uncompressed JSON (373 bytes per sample including the update envelope). Not measured on a school network or an older iPad; compression or a compact format is a P10 item.
 - The stale (3×) and offline (10×) multipliers, the 5-minute clock tolerance and the 100 ms coalescing interval are assumptions. Tune them with real devices.

@@ -26,7 +26,7 @@ Statuses: Not started · Authorized · Researching · In progress · Testing · 
 | P04-M01 | Live coaching experience | Approved and completed | Owner, 2026-12-11 |
 | P04-M02 | Field interactions | Approved and completed | Owner, 2026-12-11 |
 | P04-M03 | Visual and accessibility review | Approved and completed | Owner, 2026-12-11 |
-| P05-M01 | Foundational metrics | In progress | Authorized by owner, 2026-12-11 |
+| P05-M01 | Foundational metrics | Awaiting owner approval | Authorized by owner, 2026-12-11 |
 | P05-M02 | Individual athlete analysis | Not started | — |
 | P05-M03 | Team analytics | Not started | — |
 | P05-M04 | Explainable coaching observations | Not started | — |
@@ -252,7 +252,8 @@ Dependencies default to "previous milestone approved" unless listed otherwise.
 ## PHASE 5 — Sports performance intelligence
 
 ### P05-M01 — Foundational metrics
-- **Status:** In progress (authorized by the owner 2026-12-11: "Approve, continue", after the P04-M03 report recommended P05-M01)
+- **Status:** Awaiting owner approval (authorized by the owner 2026-12-11: "Approve, continue", after the P04-M03 report recommended P05-M01)
+- **Result (2026-12-11, D-031):** `packages/metrics` computes all thirteen required metrics plus acceleration and deceleration counts (10 Hz device speed only) per session or drill, with per-athlete data quality, a reason for every unknown value, quality flags, and the definitions version and parameters in every result. `GET /v1/sessions/:id/metrics` and the `/sessions/:id/metrics` screen. Change of direction investigated and not implemented. Defaults from college football research [S14]; maximum heart rate entered by the coach, never predicted. 26 metric tests cover noise, drift, gaps, irregular sampling, duplicates and out-of-order data. `docs/metrics.md` rewritten; sources S25–S41.
 - **Requirements:** Research and implement defensible versions of distance, maximum speed, average speed, moving time, rest time, sprint count, sprint duration, sprint distance, high-speed running, heart rate statistics, heart rate zones, heart rate recovery, training workload. Investigate acceleration, deceleration and change of direction before implementing them. Maintain `docs/metrics.md`. Account for GPS noise, stationary drift, irregular sampling and missing information. Every metric has documented formulas and automated tests.
 - **Acceptance criteria** *(derived)*: Every implemented metric has a complete `docs/metrics.md` entry and passing tests including noise, drift, gaps and irregular sampling cases; metric versions recorded with outputs.
 - STOP.

@@ -5,6 +5,7 @@ import { timingSafeEqual } from "node:crypto";
 import type { Pool } from "pg";
 import { z } from "zod";
 import { geoToField } from "@kinetics/field";
+import { DEFAULT_PARAMS, sessionMetrics, windowsOf, type MetricParams, type MetricsResponse } from "@kinetics/metrics";
 import {
   createSessionEventSchema,
   createSessionSchema,
@@ -249,6 +250,46 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
         })),
       truncated,
     };
+    return res;
+  });
+
+  // Foundational metrics (P05-M01, docs/metrics.md), computed from stored telemetry on request.
+  //   window: "session" (default) or a drill_start event id
+  //   hrMax:  "<deviceId>:<bpm>,…" maximum heart rate per athlete for zones and load (100–240 bpm)
+  //   vHsr, vSprint: speed thresholds, m/s (2–12)
+  app.get("/v1/sessions/:id/metrics", async (req, reply) => {
+    const id = sessionIdParam(req, reply);
+    if (!id) return;
+    const q = req.query as { window?: string; hrMax?: string; vHsr?: string; vSprint?: string };
+    const windowId = q.window ?? "session";
+    if (!ID_RE.test(windowId)) return reply.code(400).send({ error: "invalid_window" });
+    const hrMax = new Map<string, number>();
+    for (const part of (q.hrMax ?? "").split(",").filter(Boolean)) {
+      const [dev, bpm] = part.split(":");
+      const n = Number(bpm);
+      if (!dev || !ID_RE.test(dev) || !Number.isInteger(n) || n < 100 || n > 240) return reply.code(400).send({ error: "invalid_hr_max" });
+      hrMax.set(dev, n);
+    }
+    const params: MetricParams = { ...DEFAULT_PARAMS };
+    for (const k of ["vHsr", "vSprint"] as const) {
+      if (q[k] === undefined) continue;
+      const n = Number(q[k]);
+      if (!Number.isFinite(n) || n < 2 || n > 12) return reply.code(400).send({ error: `invalid_${k}` });
+      params[k] = n;
+    }
+    if (params.vSprint < params.vHsr) return reply.code(400).send({ error: "sprint_below_hsr" });
+    const session = await repo.getSession(pool, id);
+    if (!session) return reply.code(404).send({ error: "session_not_found" });
+    const t = now().getTime();
+    const [devices, events] = await Promise.all([repo.listDevices(pool, id), repo.listEvents(pool, id)]);
+    const windows = windowsOf(session, events, t);
+    const window = windows.find((w) => w.id === windowId);
+    if (!window) return reply.code(404).send({ error: "window_not_found" });
+    // Read a little either side: speeds at the edges, and heart-rate recovery after the window.
+    const from = new Date(Date.parse(window.from) - 5_000);
+    const to = new Date(Date.parse(window.to) + (params.hrrSpanS + 10) * 1000);
+    const { byDevice, truncated } = await repo.samplesBetween(pool, id, from, to);
+    const res: MetricsResponse = sessionMetrics({ session, devices, samples: byDevice, window, windows, params, hrMax, truncated, now: t });
     return res;
   });
 

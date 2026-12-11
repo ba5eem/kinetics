@@ -19,6 +19,9 @@ importers:
       '@kinetics/field':
         specifier: workspace:*
         version: link:../../packages/field
+      '@kinetics/metrics':
+        specifier: workspace:*
+        version: link:../../packages/metrics
       '@kinetics/simulator':
         specifier: workspace:*
         version: link:../../packages/simulator
@@ -68,6 +71,9 @@ importers:
       '@kinetics/field':
         specifier: workspace:*
         version: link:../../packages/field
+      '@kinetics/metrics':
+        specifier: workspace:*
+        version: link:../../packages/metrics
       '@kinetics/telemetry':
         specifier: workspace:*
         version: link:../../packages/telemetry
@@ -117,6 +123,9 @@ importers:
       '@kinetics/field':
         specifier: workspace:*
         version: link:../packages/field
+      '@kinetics/metrics':
+        specifier: workspace:*
+        version: link:../packages/metrics
       '@kinetics/simulator':
         specifier: workspace:*
         version: link:../packages/simulator
@@ -138,6 +147,19 @@ importers:
       geographiclib-geodesic:
         specifier: 2.2.0
         version: 2.2.0
+      typescript:
+        specifier: 5.9.3
+        version: 5.9.3
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@types/node@22.20.8)(vite@8.4.2(@types/node@22.20.8)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15))
+
+  packages/metrics:
+    dependencies:
+      '@kinetics/telemetry':
+        specifier: workspace:*
+        version: link:../telemetry
+    devDependencies:
       typescript:
         specifier: 5.9.3
         version: 5.9.3

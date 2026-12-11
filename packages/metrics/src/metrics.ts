@@ -1,0 +1,439 @@
+import { SYNTHETIC_HR_SOURCE, TEST_SIGNAL_HR_SOURCE, type StoredSample } from "@kinetics/telemetry";
+import { intervals, median, prepare, speedSeries, type Interval, type Point, type SpeedPoint } from "./series";
+
+/**
+ * Foundational metrics (P05-M01). Every definition, formula, threshold, limitation and source is in
+ * docs/metrics.md; the ids and versions below are the ones documented there. SI units throughout.
+ */
+
+export const METRICS_VERSION = "p05-m01";
+
+/** Why a metric has no value. Unknown is never reported as 0. */
+export type NullReason =
+  | "no_movement_data" // no usable position or speed in the window
+  | "no_movement" // data, but the athlete never moved (an average speed would divide by zero)
+  | "window_too_short" // less continuous data than the metric needs (e.g. 1 s for maximum speed)
+  | "no_hr_sensor"
+  | "no_hr_data"
+  | "hr_max_not_set"
+  | "no_data_after_end" // heart-rate recovery needs data after the window
+  | "moved_during_recovery"
+  | "rest_not_verified" // no movement data during the recovery span, so rest cannot be confirmed
+  | "insufficient_hr_coverage"
+  | "rate_too_low"; // acceleration needs device-measured speed at about 10 Hz [S30][S31]
+
+/** Caveats carried with a value. */
+export type Flag =
+  | "low_rate" // below 5 Hz: short efforts and peak speeds are poorly resolved [S2]
+  | "speed_from_position" // some speeds were computed from positions, not measured by the device
+  | "accuracy_unknown" // some positions came without a reported accuracy
+  | "partial_coverage" // data covers less than 90 % of the window
+  | "simulated_hr" // heart rate from the synthetic physiology model, not measured
+  | "test_signal_hr"; // heart rate is a test signal, not physiology
+
+export interface MetricValue {
+  id: string;
+  version: string;
+  value: number | null;
+  /** SI unit of `value` ("m", "m/s", "s", "count", "bpm", "AU", "fraction"). */
+  unit: string;
+  reason: NullReason | null;
+  flags: Flag[];
+}
+
+export interface MetricParams {
+  /** Below this speed the athlete is resting, at or above it moving, m/s. */
+  vMove: number;
+  /** High-speed running threshold, m/s. */
+  vHsr: number;
+  /** Sprint threshold, m/s. */
+  vSprint: number;
+  /** A sprint lasts at least this long, s. */
+  sprintMinS: number;
+  /** Sprints separated by less than this (below the threshold, no data gap) are one sprint, s. */
+  sprintMergeS: number;
+  /** Maximum speed is the highest mean speed held over this long, s. */
+  maxSpeedSpanS: number;
+  /** Positions and speeds with worse reported accuracy are left out, m. */
+  maxAccuracyM: number;
+  /** Acceleration and deceleration efforts: at least this magnitude, m/s², held at least accelMinS, s. */
+  accelThreshold: number;
+  accelMinS: number;
+  /** Least effective sampling rate for acceleration, Hz. */
+  accelMinHz: number;
+  /** Heart rates outside this range are treated as artefacts, bpm. */
+  hrMin: number;
+  hrMax: number;
+  /** Heart-rate recovery is measured over this long after the window ends, s. */
+  hrrSpanS: number;
+  /** Most of the recovery span the athlete may spend moving (fraction). */
+  hrrMaxMoving: number;
+  /** Least heart-rate coverage of a window or span for HR statistics and recovery (fraction). */
+  hrMinCoverage: number;
+}
+
+export const DEFAULT_PARAMS: MetricParams = {
+  vMove: 0.5,
+  // Wellman et al. 2016 [S14], NCAA Division I football: "high" 16.1–23.0 km/h, "sprint" > 23.0 km/h.
+  vHsr: 16.1 / 3.6,
+  vSprint: 23.0 / 3.6,
+  sprintMinS: 1,
+  sprintMergeS: 1,
+  maxSpeedSpanS: 1,
+  maxAccuracyM: 10,
+  // Harper et al. 2019 [S31] "high" > 2.5 m/s²; 0.5 s is the most common minimum duration [S30].
+  accelThreshold: 2.5,
+  accelMinS: 0.5,
+  accelMinHz: 9.5,
+  hrMin: 30,
+  hrMax: 240,
+  hrrSpanS: 60,
+  hrrMaxMoving: 0.1,
+  hrMinCoverage: 0.9,
+};
+
+/** Edwards' summated heart-rate zones: lower bounds as fractions of maximum heart rate, weights 1–5. */
+export const HR_ZONES = [0.5, 0.6, 0.7, 0.8, 0.9] as const;
+
+export interface Sprint {
+  /** Start and end, device time (ISO 8601). */
+  start: string;
+  end: string;
+  durationS: number;
+  distanceM: number;
+  peakSpeed: number;
+}
+
+export interface AthleteInput {
+  samples: readonly StoredSample[];
+  /** Window, ms of device time, [from, to). */
+  from: number;
+  to: number;
+  /** The device's declared sampling interval, s (sets the gap rule). */
+  expectedIntervalS: number;
+  /** The device declares heart rate. */
+  hrCapable: boolean;
+  /** The athlete's maximum heart rate for zones and internal load, bpm (null = not set). */
+  hrMaxBpm: number | null;
+  params?: Partial<MetricParams>;
+}
+
+export interface Quality {
+  /** Share of the window covered by continuous movement data (fraction). */
+  coverage: number;
+  /** Usable movement samples per second of covered time, Hz (null without data). */
+  effectiveHz: number | null;
+  medianAccuracyM: number | null;
+  /** Breaks in the data longer than the gap rule, and the longest break inside the window, s. */
+  gaps: number;
+  longestGapS: number;
+  /** Samples left out: reported accuracy worse than the limit. */
+  lowAccuracy: number;
+  accuracyUnknown: number;
+  duplicates: number;
+  outOfOrder: number;
+  /** How speeds were obtained. */
+  speedSource: "device" | "position" | "mixed" | null;
+  /** The gap rule used, s. */
+  maxGapS: number;
+  hrCoverage: number | null;
+  hrProvenance: "measured" | "synthetic" | "test-signal" | "mixed" | null;
+}
+
+export interface AthleteMetrics {
+  quality: Quality;
+  metrics: MetricValue[];
+  sprints: Sprint[];
+  /** `hr.zones` v0: time in each zone (below 50 % of max HR, then Edwards' 50–60 … ≥ 90 %), s. */
+  hrZones: { id: "hr.zones"; version: "v0"; seconds: number[] | null; reason: NullReason | null; flags: Flag[] };
+  params: MetricParams;
+}
+
+export const gapRuleS = (expectedIntervalS: number) => Math.max(2, 3 * expectedIntervalS);
+
+const RATE_FLOOR_HZ = 5;
+/** Share of samples that must carry device-measured speed before acceleration is computed (assumption). */
+export const ACCEL_MIN_DEVICE_SHARE = 0.9;
+
+export function athleteMetrics(input: AthleteInput): AthleteMetrics {
+  const P: MetricParams = { ...DEFAULT_PARAMS, ...input.params };
+  const { from, to } = input;
+  const windowS = (to - from) / 1000;
+  const maxGapS = gapRuleS(input.expectedIntervalS);
+  const prep = prepare(input.samples);
+  const sp = speedSeries(prep.points, { maxAccuracyM: P.maxAccuracyM, maxGapS, derivedHalfSpanS: 0.5 });
+  const iv = intervals(sp.points, from, to);
+
+  // ---- Data quality ----
+  const inWindow = sp.points.filter((p) => p.t >= from && p.t < to);
+  const covered = iv.reduce((s, x) => s + x.dt, 0);
+  const coverage = windowS > 0 ? Math.min(1, covered / windowS) : 0;
+  const sources = new Set(inWindow.map((p) => p.source));
+  const accs = prep.points.filter((p) => p.t >= from && p.t < to && p.hAcc !== null && p.hAcc <= P.maxAccuracyM).map((p) => p.hAcc!);
+  let gaps = 0;
+  let longestGapS = 0;
+  for (let i = 1; i < sp.points.length; i++) {
+    const a = sp.points[i - 1]!;
+    const b = sp.points[i]!;
+    if (a.segment === b.segment) continue;
+    const g = (Math.min(b.t, to) - Math.max(a.t, from)) / 1000;
+    if (g <= 0) continue;
+    gaps++;
+    longestGapS = Math.max(longestGapS, g);
+  }
+  const hr = hrSeries(prep.points, P, from, to + P.hrrSpanS * 1000);
+  const hrIv = hrIntervals(hr.points, from, to);
+  const hrCovered = hrIv.reduce((s, x) => s + x.dt, 0);
+  const quality: Quality = {
+    coverage,
+    effectiveHz: covered > 0 ? inWindow.length / covered : null,
+    medianAccuracyM: median(accs),
+    gaps,
+    longestGapS,
+    lowAccuracy: sp.lowAccuracy,
+    accuracyUnknown: sp.accuracyUnknown,
+    duplicates: prep.duplicates,
+    outOfOrder: prep.outOfOrder,
+    speedSource: sources.size === 0 ? null : sources.size === 2 ? "mixed" : sources.has("device") ? "device" : "position",
+    maxGapS,
+    hrCoverage: input.hrCapable && windowS > 0 ? Math.min(1, hrCovered / windowS) : null,
+    hrProvenance: hr.provenance,
+  };
+
+  // ---- Flags shared by movement metrics ----
+  const moveFlags: Flag[] = [];
+  if (quality.effectiveHz !== null && quality.effectiveHz < RATE_FLOOR_HZ) moveFlags.push("low_rate");
+  if (sources.has("position")) moveFlags.push("speed_from_position");
+  if (sp.accuracyUnknown > 0) moveFlags.push("accuracy_unknown");
+  if (coverage < 0.9) moveFlags.push("partial_coverage");
+  const noMove = iv.length === 0;
+  const mv = (id: string, value: number | null, unit: string, reason: NullReason | null = null, flags = moveFlags): MetricValue => ({
+    id,
+    version: "v0",
+    value: noMove ? null : value,
+    unit,
+    reason: noMove ? "no_movement_data" : value === null ? reason : null,
+    flags: noMove ? [] : flags,
+  });
+
+  // ---- Movement ----
+  const moving = iv.filter((x) => x.v >= P.vMove);
+  const movingS = moving.reduce((s, x) => s + x.dt, 0);
+  const distance = moving.reduce((s, x) => s + x.v * x.dt, 0);
+  const hsr = iv.filter((x) => x.v >= P.vHsr).reduce((s, x) => s + x.v * x.dt, 0);
+  const peak = maxSustained(iv, P.maxSpeedSpanS);
+  const sprints = findSprints(iv, P);
+  const metrics: MetricValue[] = [
+    mv("distance", distance, "m"),
+    mv("time.moving", movingS, "s"),
+    mv("time.rest", covered - movingS, "s"),
+    mv("speed.max", peak, "m/s", "window_too_short"),
+    mv("speed.avg.moving", movingS > 0 ? distance / movingS : null, "m/s", "no_movement"),
+    mv("speed.avg.overall", covered > 0 ? distance / covered : null, "m/s"),
+    mv("distance.hsr", hsr, "m"),
+    mv("sprint.count", sprints.length, "count"),
+    mv("sprint.duration", sprints.reduce((s, x) => s + x.durationS, 0), "s"),
+    mv("sprint.distance", sprints.reduce((s, x) => s + x.distanceM, 0), "m"),
+  ];
+  // ---- Acceleration and deceleration: only from device-measured speed at about 10 Hz ----
+  // Most samples must carry device speed; triples with a position-derived speed are skipped (accelEfforts).
+  const deviceShare = inWindow.length ? inWindow.filter((p) => p.source === "device").length / inWindow.length : 0;
+  const accelOk = quality.effectiveHz !== null && quality.effectiveHz >= P.accelMinHz && deviceShare >= ACCEL_MIN_DEVICE_SHARE;
+  const efforts = accelOk ? accelEfforts(sp.points, from, to, P) : null;
+  const accelFlags = moveFlags.filter((f) => f !== "low_rate");
+  metrics.push(
+    mv("accel.count", efforts ? efforts.accel : null, "count", "rate_too_low", accelFlags),
+    mv("decel.count", efforts ? efforts.decel : null, "count", "rate_too_low", accelFlags),
+  );
+
+  // ---- Heart rate ----
+  const hrFlags: Flag[] = [];
+  if (hr.provenance === "synthetic" || hr.provenance === "mixed") hrFlags.push("simulated_hr");
+  if (hr.provenance === "test-signal" || hr.provenance === "mixed") hrFlags.push("test_signal_hr");
+  const hrWindow = hr.points.filter((p) => p.t >= from && p.t < to);
+  const hrv = (id: string, value: number | null, unit: string, reason: NullReason | null, extra: Flag[] = []): MetricValue => {
+    const r: NullReason | null = !input.hrCapable ? "no_hr_sensor" : hrWindow.length === 0 ? "no_hr_data" : value === null ? reason : null;
+    return { id, version: "v0", value: r ? null : value, unit, reason: r, flags: r ? [] : [...hrFlags, ...extra] };
+  };
+  const hrPartial: Flag[] = quality.hrCoverage !== null && quality.hrCoverage < P.hrMinCoverage ? ["partial_coverage"] : [];
+  const meanHr = hrCovered > 0 ? hrIv.reduce((s, x) => s + x.hr * x.dt, 0) / hrCovered : null;
+  metrics.push(
+    hrv("hr.mean", meanHr, "bpm", "no_hr_data", hrPartial),
+    hrv("hr.max", hrWindow.length ? hrWindow.reduce((m, p) => Math.max(m, p.hr), -Infinity) : null, "bpm", "no_hr_data", hrPartial),
+    hrv("hr.min", hrWindow.length ? hrWindow.reduce((m, p) => Math.min(m, p.hr), Infinity) : null, "bpm", "no_hr_data", hrPartial),
+  );
+  let zones: number[] | null = null;
+  if (input.hrMaxBpm !== null && hrIv.length > 0) {
+    zones = [0, 0, 0, 0, 0, 0];
+    for (const x of hrIv) zones[zoneOf(x.hr, input.hrMaxBpm)]! += x.dt;
+  }
+  const trimp = zones === null ? null : zones.reduce((s, sec, z) => s + (sec / 60) * z, 0);
+  const load = hrv("load.edwards", trimp, "AU", input.hrMaxBpm === null ? "hr_max_not_set" : "no_hr_data", hrPartial);
+  metrics.push(load);
+  const rec = recovery(hr.points, sp.points, to, P);
+  metrics.push(hrv("hr.recovery", rec.value, "bpm", rec.reason));
+  const hrZones = { id: "hr.zones" as const, version: "v0" as const, seconds: load.reason ? null : zones, reason: load.reason, flags: load.flags };
+
+  return { quality, metrics, sprints, hrZones, params: P };
+}
+
+/** Index 0: below 50 % of max HR; 1–5: Edwards zones 50–60 % … ≥ 90 %. */
+export function zoneOf(hr: number, hrMax: number): number {
+  const f = hr / hrMax;
+  let z = 0;
+  for (let i = 0; i < HR_ZONES.length; i++) if (f >= HR_ZONES[i]!) z = i + 1;
+  return z;
+}
+
+/** Highest mean speed held over `spanS` of continuous data (no gap), m/s; null if no stretch is that long. */
+export function maxSustained(iv: readonly Interval[], spanS: number): number | null {
+  let best: number | null = null;
+  for (let i = 0; i < iv.length; i++) {
+    let dur = 0;
+    let dist = 0;
+    for (let j = i; j < iv.length; j++) {
+      const x = iv[j]!;
+      if (j > i && (x.segment !== iv[j - 1]!.segment || x.t0 !== iv[j - 1]!.t1)) break;
+      const take = Math.min(x.dt, spanS - dur);
+      dur += take;
+      dist += x.v * take;
+      if (dur >= spanS - 1e-9) {
+        best = Math.max(best ?? 0, dist / spanS);
+        break;
+      }
+    }
+  }
+  return best;
+}
+
+/** Runs of intervals at or above the sprint speed; short dips (< sprintMergeS, no data gap) are merged; shorter than sprintMinS are dropped. */
+export function findSprints(iv: readonly Interval[], P: MetricParams): Sprint[] {
+  type Run = { t0: number; t1: number; dist: number; peak: number; segment: number };
+  const runs: Run[] = [];
+  for (const x of iv) {
+    if (x.v < P.vSprint) continue;
+    const last = runs[runs.length - 1];
+    const contiguous = last && last.segment === x.segment && x.t0 - last.t1 < P.sprintMergeS * 1000;
+    if (last && contiguous) {
+      last.t1 = x.t1;
+      last.dist += x.v * x.dt;
+      last.peak = Math.max(last.peak, x.v);
+    } else runs.push({ t0: x.t0, t1: x.t1, dist: x.v * x.dt, peak: x.v, segment: x.segment });
+  }
+  // A merged dip still counts toward the sprint's distance: add the distance covered in the dip.
+  for (const r of runs) r.dist = iv.filter((x) => x.segment === r.segment && x.t0 >= r.t0 && x.t1 <= r.t1).reduce((s, x) => s + x.v * x.dt, 0);
+  return runs
+    .filter((r) => (r.t1 - r.t0) / 1000 >= P.sprintMinS - 1e-9)
+    .map((r) => ({ start: new Date(r.t0).toISOString(), end: new Date(r.t1).toISOString(), durationS: (r.t1 - r.t0) / 1000, distanceM: r.dist, peakSpeed: r.peak }));
+}
+
+/**
+ * Acceleration at each sample is the central difference of device speed over its two neighbours (0.2 s at 10 Hz [S29]).
+ * An effort is a run of consecutive samples (same segment) at or beyond ±accelThreshold lasting at least accelMinS,
+ * counted when it starts inside the window.
+ */
+export function accelEfforts(sp: readonly SpeedPoint[], from: number, to: number, P: MetricParams): { accel: number; decel: number } {
+  const acc: { t: number; a: number; seg: number }[] = [];
+  for (let i = 1; i < sp.length - 1; i++) {
+    const a = sp[i - 1]!;
+    const b = sp[i + 1]!;
+    if (a.segment !== sp[i]!.segment || b.segment !== sp[i]!.segment) continue;
+    // Only device-measured speed: a position-derived neighbour breaks the run.
+    if (a.source !== "device" || b.source !== "device" || sp[i]!.source !== "device") continue;
+    acc.push({ t: sp[i]!.t, a: (b.v - a.v) / ((b.t - a.t) / 1000), seg: sp[i]!.segment });
+  }
+  const count = (sign: 1 | -1) => {
+    let n = 0;
+    let start: { t: number; seg: number } | null = null;
+    let last = 0;
+    const close = () => {
+      if (start && (last - start.t) / 1000 >= P.accelMinS - 1e-9 && start.t >= from && start.t < to) n++;
+      start = null;
+    };
+    for (let i = 0; i < acc.length; i++) {
+      const x = acc[i]!;
+      const contiguous = start !== null && x.seg === start.seg && i > 0 && x.t - acc[i - 1]!.t <= 250;
+      if (sign * x.a >= P.accelThreshold) {
+        if (!contiguous) {
+          close();
+          start = { t: x.t, seg: x.seg };
+        }
+        last = x.t;
+      } else close();
+    }
+    close();
+    return n;
+  };
+  return { accel: count(1), decel: count(-1) };
+}
+
+// ---- Heart rate helpers ----
+
+interface HrPoint {
+  t: number;
+  hr: number;
+  segment: number;
+}
+
+function hrSeries(points: readonly Point[], P: MetricParams, from: number, to: number) {
+  const kept = points.filter((p) => p.hr !== null && p.hr >= P.hrMin && p.hr <= P.hrMax);
+  // Gap rule for heart rate: 3 × the median interval between readings, at least 2 s (watches report every few seconds).
+  const dts: number[] = [];
+  for (let i = 1; i < kept.length; i++) dts.push((kept[i]!.t - kept[i - 1]!.t) / 1000);
+  const gapS = Math.max(2, 3 * (median(dts) ?? 1));
+  const out: HrPoint[] = [];
+  let seg = 0;
+  for (let i = 0; i < kept.length; i++) {
+    if (i > 0 && (kept[i]!.t - kept[i - 1]!.t) / 1000 > gapS) seg++;
+    out.push({ t: kept[i]!.t, hr: kept[i]!.hr!, segment: seg });
+  }
+  const used = kept.filter((p) => p.t >= from && p.t < to);
+  const kinds = new Set(used.map((p) => (p.hrSource === SYNTHETIC_HR_SOURCE ? "synthetic" : p.hrSource === TEST_SIGNAL_HR_SOURCE ? "test-signal" : "measured")));
+  const provenance = kinds.size === 0 ? null : kinds.size > 1 ? ("mixed" as const) : ([...kinds][0] as "measured" | "synthetic" | "test-signal");
+  return { points: out, provenance };
+}
+
+function hrIntervals(hp: readonly HrPoint[], from: number, to: number) {
+  const out: { dt: number; hr: number }[] = [];
+  for (let i = 1; i < hp.length; i++) {
+    const a = hp[i - 1]!;
+    const b = hp[i]!;
+    if (a.segment !== b.segment) continue;
+    const t0 = Math.max(a.t, from);
+    const t1 = Math.min(b.t, to);
+    if (t1 <= t0) continue;
+    const at = (t: number) => a.hr + ((b.hr - a.hr) * (t - a.t)) / (b.t - a.t);
+    out.push({ dt: (t1 - t0) / 1000, hr: (at(t0) + at(t1)) / 2 });
+  }
+  return out;
+}
+
+/** Heart rate at time t, linearly between two readings of the same segment; null outside the data. */
+function hrAt(hp: readonly HrPoint[], t: number): number | null {
+  for (let i = 1; i < hp.length; i++) {
+    const a = hp[i - 1]!;
+    const b = hp[i]!;
+    if (a.t <= t && t <= b.t && a.segment === b.segment) return a.hr + ((b.hr - a.hr) * (t - a.t)) / (b.t - a.t);
+  }
+  const exact = hp.find((p) => p.t === t);
+  return exact ? exact.hr : null;
+}
+
+/**
+ * Heart-rate recovery over `hrrSpanS` after the window ends: HR at the end minus HR `hrrSpanS` later,
+ * only if the athlete stayed (almost) still and heart rate covers the span.
+ */
+function recovery(hp: readonly HrPoint[], sp: readonly SpeedPoint[], end: number, P: MetricParams) {
+  const later = end + P.hrrSpanS * 1000;
+  if (hp.length === 0 || hp[hp.length - 1]!.t < later) return { value: null, reason: "no_data_after_end" as NullReason };
+  const covered = hrIntervals(hp, end, later).reduce((s, x) => s + x.dt, 0);
+  if (covered < P.hrMinCoverage * P.hrrSpanS) return { value: null, reason: "insufficient_hr_coverage" as NullReason };
+  const mvIv = intervals(sp, end, later);
+  if (mvIv.reduce((s, x) => s + x.dt, 0) < P.hrMinCoverage * P.hrrSpanS) return { value: null, reason: "rest_not_verified" as NullReason };
+  const moveS = mvIv.filter((x) => x.v >= P.vMove).reduce((s, x) => s + x.dt, 0);
+  if (moveS > P.hrrMaxMoving * P.hrrSpanS) return { value: null, reason: "moved_during_recovery" as NullReason };
+  const a = hrAt(hp, end);
+  const b = hrAt(hp, later);
+  if (a === null || b === null) return { value: null, reason: "insufficient_hr_coverage" as NullReason };
+  return { value: a - b, reason: null };
+}
