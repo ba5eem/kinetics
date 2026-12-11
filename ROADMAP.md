@@ -21,8 +21,8 @@ Statuses: Not started · Authorized · Researching · In progress · Testing · 
 | P02-M03 | Design refinement | Approved and completed | Owner, 2026-12-11 |
 | P03-M01 | Deterministic phantom devices | Approved and completed | Owner, 2026-12-11 |
 | P03-M02 | Realistic American football movement | Approved and completed | Owner, 2026-12-11 |
-| P03-M03 | Synthetic physiology | Awaiting owner approval | Pending |
-| P03-M04 | Simulation Lab | Not started | — |
+| P03-M03 | Synthetic physiology | Approved and completed | Owner, 2026-12-11 |
+| P03-M04 | Simulation Lab | In progress | Authorized by owner 2026-12-11 |
 | P04-M01 | Live coaching experience | Not started | — |
 | P04-M02 | Field interactions | Not started | — |
 | P04-M03 | Visual and accessibility review | Not started | — |
@@ -207,14 +207,14 @@ Dependencies default to "previous milestone approved" unless listed otherwise.
 - STOP.
 
 ### P03-M03 — Synthetic physiology
-- **Status:** Awaiting owner approval (authorized by the owner 2026-12-11; built and tested 2026-12-11)
+- **Status:** Approved and completed (owner, 2026-12-11: "approved, go ahead with P03-M04")
 - **Result:** `packages/simulator/src/physiology/`, `docs/physiology.md`; heart-rate provenance (`hrSource`) in the API; "sim" tag and notice in the web app; DECISIONS.md D-026.
 - **Requirements:** Illustrative heart rate, heart rate recovery, individual performance characteristics, activity responses, gradual changes in physical output, rest and recovery behavior. Clearly identify all physiological simulation as synthetic and unvalidated for clinical use.
 - **Acceptance criteria** *(derived)*: Synthetic HR responds to simulated activity; provenance marks it synthetic end-to-end (stored, streamed, displayed); disclaimer visible.
 - STOP.
 
 ### P03-M04 — Simulation Lab
-- **Status:** Not started · **Depends on:** P03-M03
+- **Status:** In progress (authorized by the owner 2026-12-11) · **Depends on:** P03-M03
 - **Requirements:** Users can create virtual teams, configure devices, select scenarios, start/pause/stop simulations, change simulation speed, change sampling frequencies, introduce device failures, adjust athlete characteristics, export telemetry, reproduce seeded sessions.
 - **Acceptance criteria:** Reproducibility verified; synthetic-data isolation verified.
 - STOP.

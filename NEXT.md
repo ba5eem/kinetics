@@ -2,21 +2,22 @@
 
 _Last updated: 2026-12-11_
 
-## Owner approval pending: **YES** (P03-M03 — synthetic physiology)
-Do not begin any new milestone. Wait for the owner to approve P03-M03 (or ask for revisions).
+## Owner approval pending: **NO** — P03-M04 (Simulation Lab) is authorized and in progress.
 
 ## Milestones
-- **INIT, P00-M01, P01-M01–M04, P02-M01–M03, P03-M01, P03-M02:** approved and completed (owner, 2026-12-11).
+- **INIT, P00-M01, P01-M01–M04, P02-M01–M03, P03-M01–M03:** approved and completed (owner, 2026-12-11).
   - For P01-M04 the owner deferred the physical iPhone test; it has **not** been done.
   - P02-M03 (D-023, `docs/design/live-session.md`) is the design approval that production UI (P04) builds on.
 - **Direction D design** (D-013, D-014): approved. **Product name:** Kinetics by Cyclebyte (D-015). **Docker-first rule** (D-017).
 - **Coming-soon public page** (D-021): `website/`. The owner's Azure workflow is **not in the repository yet**.
-- **P03-M03 — Synthetic physiology:** authorized by the owner on 2026-12-11. Status: **Awaiting owner approval**.
+- **P03-M04 — Simulation Lab:** authorized by the owner on 2026-12-11 ("approved, go ahead with P03-M04"). Status: **In progress**.
 
 ## Currently authorized milestone
-- None. P03-M03 is awaiting approval.
+- **P03-M04 — Simulation Lab.** Next task: SimClock and virtual teams in `packages/simulator`, then the server lab module (migration 004, runs, export), then `/lab` in the web app.
 
-## What P03-M03 produced (D-026, `docs/physiology.md`)
+## Record: P03-M03 (approved 2026-12-11, D-026)
+
+### What P03-M03 produced (D-026, `docs/physiology.md`)
 - **Synthetic individuals** (`packages/simulator/src/physiology/`): each athlete gets its own maximal and resting HR, VO2max (linemen lower), HR on/off time constants, a slow component, critical speed and D′. Each is drawn from a cited group mean ± SD, within ±1.5 SD.
 - **Heart rate responds to activity:**
   - movement → oxygen demand (ACSM equations, plus the cost of accelerating by the equivalent-slope method);

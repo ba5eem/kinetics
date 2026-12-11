@@ -222,7 +222,7 @@ Owner approvals are recorded only when given explicitly.
 - **CLI:** `--scenario`, `--minutes`, `--list-scenarios`. With a scenario, faults default to none and the run ends with the scenario. Athletes are labelled "Synthetic POS n (#k)".
 
 ## D-026 — P03-M03 synthetic physiology
-- **Date:** 2026-12-11 · **Status:** Proposed (awaiting owner approval of P03-M03)
+- **Date:** 2026-12-11 · **Status:** Accepted (owner approved P03-M03, 2026-12-11)
 - **A small mechanistic model, not a statistical one.**
   - Movement gives oxygen demand: ACSM walking and running equations, with acceleration costed by the equivalent-slope method (Minetti & Pavei 2018).
   - Demand gives a target heart rate (%HRR = %VO2R).
