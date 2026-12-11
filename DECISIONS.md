@@ -65,7 +65,8 @@ Owner approvals are recorded only when given explicitly.
 - **Date:** 2026-12-11 · **Status:** Proposed (owner requested mockups; direction not approved)
 - **Context:** While P00-M01 awaited approval, the owner asked to see mockups of the dashboard and other screens (landing, login, main, setup, etc.) based on the research.
 - **What was made:** One direction, "Coaching instrument" — light, high-contrast, field-first; Inter + IBM Plex Mono (tabular figures); ink #0F1419, single blue accent #1D4ED8, amber for warnings; status never shown by color alone (filled/outlined/dashed markers, text labels). Seven screens: public landing, coach sign-in, session setup (pre-flight check, join code, safety checklist), live session, session report and replay, iPhone join, iPhone recording. All data synthetic. Canvas: https://claude.ai/artifact/XzvvreNXrGDkKChgZTbZDf (private to the owner).
-- **Not:** the three-concept review required by P02-M02, nor an approved visual identity. Owner feedback should be recorded here.
+- **Labels (owner request):** screens are numbered by direction and page — A1–A7 Coaching instrument; B1 Tactical command center (dark, field-first, timing-tower list); C1 Sports science lab (small multiples, dense metrics, analysis parameters); D1 Market board (layout patterns from prediction-market apps such as Kalshi and Robinhood: card grid, big number with change, time-range tabs, biggest changes, activity feed — deliberately with no odds, probabilities or predictions about athletes).
+- **Not:** the formal P02 process (no design research document yet), nor an approved visual identity. Owner feedback should be recorded here.
 
 ---
 
