@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { STATUS_TEXT, apiErrorText, fmtSimTime, memberRow, membersFromRows, runRequest, type RunForm } from "./lab";
 
 const form = (o: Partial<RunForm> = {}): RunForm => ({
-  name: "Run", teamId: "", scenario: "routes", minutes: "5", athletes: "", seed: "42", rate: "4", profile: "watch-gnss-hr",
+  name: "Run", teamId: "", scenario: "routes", playId: "", minutes: "5", athletes: "", seed: "42", rate: "4", profile: "watch-gnss-hr",
   samplingHz: "1", packetLossPct: "", latencyMs: "", failuresPerHour: "", missingPct: "", noiseM: "", failures: [], ...o,
 });
 
@@ -63,5 +63,16 @@ describe("Simulation Lab helpers (P03-M04)", () => {
     expect(apiErrorText(400, { error: "too_fast", message: "28 devices at 20 Hz allow at most 3.5×" })).toMatch(/3.5×/);
     expect(apiErrorText(401, { error: "unauthorized" })).toMatch(/token/);
     expect(apiErrorText(500, null)).toMatch(/500/);
+  });
+});
+
+describe("Simulation Lab play runs (P06-M04)", () => {
+  it("sends the play only with the play scenario, and asks for one", () => {
+    const r = runRequest(form({ scenario: "play", playId: "play_1" }));
+    expect("req" in r && r.req.playId).toBe("play_1");
+    const other = runRequest(form({ scenario: "routes", playId: "play_1" }));
+    expect("req" in other && other.req.playId).toBeNull();
+    const none = runRequest(form({ scenario: "play", playId: "" }));
+    expect("error" in none && none.error).toContain("Choose the play to run");
   });
 });

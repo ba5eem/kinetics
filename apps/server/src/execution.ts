@@ -13,6 +13,7 @@ import {
   fitPlacement,
   snapStarters,
   suggestAssignments,
+  windowsOf,
   type Assignment,
   type AttackDir,
   type PlayRep,
@@ -66,7 +67,13 @@ const placement = {
 };
 const createSchema = z.object({ playId: id, ...placement }).strict();
 const updateSchema = z.object({ ...placement, version: z.number().int().min(1) }).strict();
-const suggestSchema = z.object({ playId: id, from: iso, to: iso }).strict();
+/** Either a range to search for snaps in, or `at`: the coach's own snap time. */
+const suggestSchema = z
+  .object({ playId: id, from: iso.optional(), to: iso.optional(), at: iso.optional() })
+  .strict()
+  .refine((b) => (b.at !== undefined) !== (b.from !== undefined && b.to !== undefined) && (b.from === undefined) === (b.to === undefined), {
+    message: "give from and to, or at",
+  });
 
 interface RepRow {
   id: string;
@@ -190,7 +197,8 @@ export function registerExecutionRoutes(app: FastifyInstance, ctx: Ctx) {
     const session = await sessionOf(req, reply);
     if (!session) return;
     const r = await pool.query<RepRow>(`${REP_SELECT} WHERE r.session_id = $1 ORDER BY r.snap_at, r.id`, [session.id]);
-    const res: PlayRepListResponse = { sessionId: session.id, sessionName: session.name, synthetic: session.synthetic, reps: r.rows.map(toRep) };
+    const windows = windowsOf(session, await repo.listEvents(pool, session.id), ctx.now().getTime()).map((w) => ({ ...w, kind: w.kind as "session" | "drill" }));
+    const res: PlayRepListResponse = { sessionId: session.id, sessionName: session.name, synthetic: session.synthetic, windows, reps: r.rows.map(toRep) };
     return sendJson(req, reply, res);
   });
 
@@ -199,9 +207,10 @@ export function registerExecutionRoutes(app: FastifyInstance, ctx: Ctx) {
     if (!session) return;
     const body = parse(suggestSchema, req.body, reply);
     if (!body) return;
-    const from = Date.parse(body.from);
-    const to = Date.parse(body.to);
-    if (!(to > from) || to - from > PLAY_REP_LIMITS.suggestRangeS * 1000) {
+    const at = body.at !== undefined ? Date.parse(body.at) : null;
+    const from = at ?? Date.parse(body.from!);
+    const to = at ?? Date.parse(body.to!);
+    if (at === null && (!(to > from) || to - from > PLAY_REP_LIMITS.suggestRangeS * 1000)) {
       return reply.code(400).send({ error: "invalid_range", problems: [`The range must be longer than 0 and at most ${PLAY_REP_LIMITS.suggestRangeS / 60} minutes.`] });
     }
     const play = await pool.query<{ id: string; version: number; document: PlayDoc }>("SELECT id, version, document FROM play WHERE id = $1", [body.playId]);
@@ -213,13 +222,14 @@ export function registerExecutionRoutes(app: FastifyInstance, ctx: Ctx) {
     const { byDevice, truncated } = await repo.samplesBetween(pool, session.id, new Date(from + (w.fromS - 3) * 1000), new Date(to + (w.toS + 2) * 1000));
     const tracks = devices.map((d) => buildTrack(d.deviceId, byDevice.get(d.deviceId) ?? []));
     const minStarted = snapStarters(doc);
-    const snaps = findSnaps(tracks, from, to, { minStarted }).slice(0, PLAY_REP_LIMITS.snaps);
+    const snaps: { t: number; started: number | null; of: number | null }[] =
+      at !== null ? [{ t: at, started: null, of: null }] : findSnaps(tracks, from, to, { minStarted }).slice(0, PLAY_REP_LIMITS.snaps);
     const res: SuggestResponse = {
       version: EXECUTION_VERSION,
       playId: row.id,
       playVersion: row.version,
-      from: new Date(from).toISOString(),
-      to: new Date(to).toISOString(),
+      from: at === null ? new Date(from).toISOString() : null,
+      to: at === null ? new Date(to).toISOString() : null,
       minStarted,
       snaps: snaps.map((s) => ({ snapAt: new Date(s.t).toISOString(), started: s.started, of: s.of, suggestion: suggestAssignments(doc, tracks, s.t) })),
       athletes: devices.map(athleteOf),

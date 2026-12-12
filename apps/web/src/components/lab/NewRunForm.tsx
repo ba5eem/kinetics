@@ -3,7 +3,9 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, useTransition } from "react";
 import type { CreateLabRun, LabCatalog, LabFailureKind, LabPreview, LabTeam } from "@kinetics/telemetry";
+import type { CollectionResponse, PlayCollection } from "@kinetics/playbook";
 import { previewRun, startRun } from "@/app/lab/actions";
+import { getJson } from "@/lib/api";
 import { fmtSimTime, newSeed, runRequest, type FailureRow, type RunForm } from "@/lib/lab";
 import { Card, ErrorText, Field, fieldStyle, inputCls, primaryCls, secondaryCls } from "./ui";
 
@@ -19,6 +21,7 @@ const initial = (c: LabCatalog): RunForm => ({
   name: "Lab run",
   teamId: "",
   scenario: c.scenarios[0]?.name ?? "warmup",
+  playId: "",
   minutes: String(c.scenarios[0]?.defaultMinutes ?? 5),
   athletes: "",
   seed: String(newSeed()),
@@ -42,6 +45,17 @@ export function NewRunForm({ catalog, teams }: { catalog: LabCatalog; teams: Lab
   const [pending, start] = useTransition();
   const set = <K extends keyof RunForm>(k: K, v: RunForm[K]) => setF((x) => ({ ...x, [k]: v }));
   const scenario = catalog.scenarios.find((s) => s.name === f.scenario);
+  // P06-M04: the plays of the playbook, for the "play" scenario (loaded when it is chosen).
+  const [plays, setPlays] = useState<CollectionResponse[] | null>(null);
+  const wantPlays = f.scenario === "play";
+  useEffect(() => {
+    if (!wantPlays || plays) return;
+    const ac = new AbortController();
+    getJson<{ collections: PlayCollection[] }>("/v1/playbook", ac.signal)
+      .then((r) => Promise.all(r.collections.slice(0, 50).map((c) => getJson<CollectionResponse>(`/v1/playbook/collections/${c.id}`, ac.signal))))
+      .then(setPlays, () => !ac.signal.aborted && setPlays([]));
+    return () => ac.abort();
+  }, [wantPlays, plays]);
   const profile = catalog.profiles.find((p) => p.name === f.profile);
 
   // Who would run, how long and how fast: asked of the API (the same code that will run it).
@@ -126,6 +140,22 @@ export function NewRunForm({ catalog, teams }: { catalog: LabCatalog; teams: Lab
               ))}
             </select>
           </Field>
+          {wantPlays && (
+            <Field label="Play" htmlFor="lab-play" hint="Each drawn player becomes a synthetic athlete who runs the drawing, rep after rep, with small differences on purpose." className="sm:col-span-2">
+              <select id="lab-play" className={inputCls} style={fieldStyle} value={f.playId} onChange={(e) => set("playId", e.target.value)} data-testid="lab-play" data-tip="Play: the drawn play from the playbook that the synthetic athletes run">
+                <option value="">{plays ? (plays.some((c) => c.plays.length) ? "Choose a play…" : "The playbook has no plays yet") : "Loading the playbook…"}</option>
+                {plays?.map((c) =>
+                  c.plays.length ? (
+                    <optgroup key={c.collection.id} label={c.collection.name}>
+                      {c.plays.map((p) => (
+                        <option key={p.id} value={p.id}>{p.document.name} ({p.document.players.length} players)</option>
+                      ))}
+                    </optgroup>
+                  ) : null,
+                )}
+              </select>
+            </Field>
+          )}
           <Field label="Length (minutes)" htmlFor="lab-minutes" hint="The scenario ends at the first natural break after this.">
             <input id="lab-minutes" type="number" min={1} max={60} step={1} className={inputCls + " num"} style={fieldStyle} value={f.minutes} onChange={(e) => set("minutes", e.target.value)} />
           </Field>

@@ -117,6 +117,13 @@ describe("planned versus executed plays API (P06-M04)", () => {
     // Range limits and an unknown play.
     expect((await post(`/v1/sessions/${sessionId}/plays/suggest`, { playId: play.id, from: new Date(T0).toISOString(), to: new Date(T0 + 31 * 60_000).toISOString() })).statusCode).toBe(400);
     expect((await post(`/v1/sessions/${sessionId}/plays/suggest`, { playId: "nope", from: new Date(T0).toISOString(), to: new Date(T0 + 1000).toISOString() })).statusCode).toBe(404);
+    // The coach's own snap time: one suggestion at that time.
+    const at: SuggestResponse = (await post(`/v1/sessions/${sessionId}/plays/suggest`, { playId: play.id, at: new Date(T0 + SNAP_S * 1000).toISOString() })).json();
+    expect(at.snaps).toHaveLength(1);
+    expect(at.snaps[0]!.started).toBeNull();
+    expect(at.snaps[0]!.suggestion!.dir).toBe(-1);
+    expect((await post(`/v1/sessions/${sessionId}/plays/suggest`, { playId: play.id, at: new Date(T0).toISOString(), from: new Date(T0).toISOString(), to: new Date(T0 + 1000).toISOString() })).statusCode).toBe(400);
+    expect((await post(`/v1/sessions/${sessionId}/plays/suggest`, { playId: play.id })).statusCode).toBe(400);
   });
 
   it("stores a rep with a fitted spot, compares it, and keeps the play as it was", async () => {
@@ -150,6 +157,7 @@ describe("planned versus executed plays API (P06-M04)", () => {
     expect((await put(`/v1/playbook/plays/${play.id}`, { document: changed, version: 1 })).statusCode).toBe(200);
     const list: PlayRepListResponse = (await get(`/v1/sessions/${sessionId}/plays`)).json();
     expect(list.reps).toHaveLength(1);
+    expect(list.windows[0]!.kind).toBe("session");
     expect(list.reps[0]!.document.name).toBe("Doubles");
     expect(list.reps[0]!.playChanged).toBe(true);
     // Deleting the play keeps the rep, without the link.

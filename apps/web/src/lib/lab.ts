@@ -40,6 +40,8 @@ export interface RunForm {
   name: string;
   teamId: string;
   scenario: string;
+  /** For the "play" scenario: the drawn play to run (P06-M04). */
+  playId: string;
   minutes: string;
   athletes: string;
   seed: string;
@@ -96,6 +98,7 @@ export function runRequest(f: RunForm): { req: CreateLabRun } | { error: string 
     teamId: f.teamId || null,
     rate: need(f.rate, "Speed"),
     scenario: f.scenario,
+    playId: f.scenario === "play" ? f.playId || null : null,
     minutes: need(f.minutes, "Minutes"),
     athletes: f.teamId ? null : opt(f.athletes, "Athletes"),
     seed: need(f.seed, "Seed"),
@@ -111,6 +114,7 @@ export function runRequest(f: RunForm): { req: CreateLabRun } | { error: string 
     failures,
   };
   if (!req.name) errors.push("Give the simulation a name");
+  if (f.scenario === "play" && !f.playId) errors.push("Choose the play to run");
   return errors.length ? { error: `${errors.join("; ")}.` } : { req };
 }
 

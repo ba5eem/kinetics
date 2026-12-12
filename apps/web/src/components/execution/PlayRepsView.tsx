@@ -1,0 +1,295 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useEffect, useMemo, useState } from "react";
+import type { PlayRepListResponse, SnapSuggestion, SuggestResponse } from "@kinetics/metrics";
+import type { CollectionResponse, PlayCollection, StoredPlay } from "@kinetics/playbook";
+import { createRep, suggestReps } from "@/app/sessions/play-rep-actions";
+import { getJson } from "@/lib/api";
+import { clockText, dirText, parsePlaysQuery, repName, spotAcrossText, spotLineText } from "@/lib/execution-view";
+import { useTheme } from "../concepts/shared";
+import { TeamHeader, selectStyle } from "../team/parts";
+
+/*
+ * P06-M04: the plays run in a session (docs/design/execution.md). The coach picks a play and a
+ * drill (or the moment or range chosen in the replay); the app suggests each snap from when the
+ * group started moving together, with who wore which device and where the ball was. Choosing
+ * "Compare" stores that alignment as a rep and opens the comparison, where every part of it can
+ * be changed.
+ */
+
+const btn = "min-h-11 px-4 rounded-full text-sm font-semibold";
+const solid = { background: "var(--accent)", color: "var(--on-accent)" };
+const outline = { border: "var(--border-w) solid var(--border)", color: "var(--text)" };
+
+interface PlayOption {
+  collection: PlayCollection;
+  plays: StoredPlay[];
+}
+
+export function PlayRepsView({ sessionId }: { sessionId: string }) {
+  const [theme, setTheme] = useTheme();
+  const router = useRouter();
+  const search = useSearchParams().toString();
+  const fromReplay = useMemo(() => parsePlaysQuery(search), [search]);
+  const [data, setData] = useState<PlayRepListResponse | null>(null);
+  const [plays, setPlays] = useState<PlayOption[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [playId, setPlayId] = useState("");
+  const [windowId, setWindowId] = useState<string>("");
+  const [found, setFound] = useState<SuggestResponse | null>(null);
+  const [status, setStatus] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    const ac = new AbortController();
+    getJson<PlayRepListResponse>(`/v1/sessions/${encodeURIComponent(sessionId)}/plays`, ac.signal).then(
+      (d) => setData(d),
+      (e) => !ac.signal.aborted && setError(`The plays of this session could not be loaded (${String(e)}).`),
+    );
+    getJson<{ collections: PlayCollection[] }>("/v1/playbook", ac.signal)
+      .then((r) => Promise.all(r.collections.slice(0, 50).map((c) => getJson<CollectionResponse>(`/v1/playbook/collections/${c.id}`, ac.signal))))
+      .then(
+        (cs) => setPlays(cs.map((c) => ({ collection: c.collection, plays: c.plays }))),
+        (e) => !ac.signal.aborted && setError(`The playbook could not be loaded (${String(e)}).`),
+      );
+    return () => ac.abort();
+  }, [sessionId]);
+
+  // Default window: the replay's moment or range, else the last drill, else the session.
+  useEffect(() => {
+    if (!data || windowId) return;
+    const t = setTimeout(() => {
+      const drills = data.windows.filter((w) => w.kind === "drill");
+      setWindowId(fromReplay.at !== null ? "at" : fromReplay.from !== null ? "range" : (drills[drills.length - 1]?.id ?? "session"));
+    }, 0);
+    return () => clearTimeout(t);
+  }, [data, windowId, fromReplay]);
+
+  const allPlays = useMemo(() => plays?.flatMap((c) => c.plays) ?? [], [plays]);
+  const play = allPlays.find((p) => p.id === playId) ?? null;
+  const win = data?.windows.find((w) => w.id === windowId);
+
+  const find = async () => {
+    if (!play) return;
+    const range =
+      windowId === "at" && fromReplay.at !== null
+        ? { at: new Date(fromReplay.at).toISOString() }
+        : windowId === "range" && fromReplay.from !== null && fromReplay.to !== null
+          ? { from: new Date(fromReplay.from).toISOString(), to: new Date(fromReplay.to).toISOString() }
+          : win
+            ? { from: win.from, to: win.to }
+            : null;
+    if (!range) return;
+    setBusy(true);
+    setStatus("Looking for snaps…");
+    const r = await suggestReps(sessionId, play.id, range);
+    setBusy(false);
+    if (!r.ok) {
+      setFound(null);
+      setStatus(r.error);
+      return;
+    }
+    setFound(r.data);
+    setStatus(
+      r.data.snaps.length
+        ? `${r.data.snaps.length} snap${r.data.snaps.length === 1 ? "" : "s"} suggested.`
+        : `No snap found: no moment when at least ${r.data.minStarted} athletes started moving together after standing. Choose another window, or a moment in the replay.`,
+    );
+  };
+
+  const compare = async (s: SnapSuggestion, k: number) => {
+    if (!play) return;
+    setBusy(true);
+    setStatus("Saving the rep…");
+    const r = await createRep(sessionId, play.id, {
+      label: `${play.document.name} · ${clockText(s.snapAt)}`,
+      snapAt: s.snapAt,
+      spot: null,
+      dir: null,
+      assignments: s.suggestion?.assignments ?? [],
+    });
+    setBusy(false);
+    if (!r.ok) {
+      setStatus(`Snap ${k + 1} could not be compared: ${r.error}`);
+      return;
+    }
+    router.push(`/sessions/${sessionId}/plays/${r.data.id}?theme=${theme}`);
+  };
+
+  return (
+    <div className="concept min-h-full flex-1" data-theme={theme} data-testid="plays-run">
+      <TeamHeader title="Plays run" sub={data?.sessionName ?? "Loading session…"} synthetic={!!data?.synthetic} theme={theme} setTheme={setTheme} />
+      <div className="px-4 pb-4 flex flex-col gap-3 max-w-6xl">
+        <p className="text-sm muted max-w-4xl">
+          Compare a play drawn in the playbook with what the athletes’ devices recorded. You choose the play and when it was run; the app suggests the
+          snap, who wore which device and where the ball was, and you can change all three. Only movement is compared: the data has no ball, no
+          players without devices and no events beyond what was recorded.
+        </p>
+        {error && <p role="alert">{error}</p>}
+
+        <section className="card p-3 flex flex-col gap-3" aria-labelledby="rf-h" data-testid="rep-finder">
+          <h2 id="rf-h" className="font-semibold">Find a play in this session</h2>
+          <div className="flex flex-wrap items-end gap-3">
+            <label className="flex flex-col gap-1 text-sm min-w-0 max-w-full">
+              <span className="label text-xs muted">Play</span>
+              <select
+                className="min-h-11 rounded-full px-3 text-sm font-semibold max-w-full"
+                style={selectStyle}
+                value={playId}
+                onChange={(e) => {
+                  setPlayId(e.target.value);
+                  setFound(null);
+                  setStatus("");
+                }}
+                data-testid="rep-play"
+                data-tip="Play: the drawn play to look for, from the playbook"
+              >
+                <option value="">{plays ? (allPlays.length ? "Choose a play…" : "The playbook has no plays yet") : "Loading the playbook…"}</option>
+                {plays?.map((c) =>
+                  c.plays.length ? (
+                    <optgroup key={c.collection.id} label={c.collection.name}>
+                      {c.plays.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.document.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ) : null,
+                )}
+              </select>
+            </label>
+            <label className="flex flex-col gap-1 text-sm min-w-0 max-w-full">
+              <span className="label text-xs muted">When</span>
+              <select
+                className="min-h-11 rounded-full px-3 text-sm font-semibold max-w-full"
+                style={selectStyle}
+                value={windowId}
+                onChange={(e) => {
+                  setWindowId(e.target.value);
+                  setFound(null);
+                  setStatus("");
+                }}
+                data-testid="rep-window"
+                data-tip="When: where to look for snaps: a drill, the whole session, or the moment or range chosen in the replay"
+              >
+                {fromReplay.at !== null && <option value="at">The moment from the replay ({clockText(new Date(fromReplay.at).toISOString())}) as the snap</option>}
+                {fromReplay.from !== null && fromReplay.to !== null && (
+                  <option value="range">
+                    The range from the replay ({clockText(new Date(fromReplay.from).toISOString())}–{clockText(new Date(fromReplay.to).toISOString())})
+                  </option>
+                )}
+                {data?.windows.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.kind === "session" ? "Whole session" : `Drill: ${w.label}`} ({clockText(w.from)}–{w.open ? "now" : clockText(w.to)})
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="button"
+              className={btn}
+              style={solid}
+              onClick={find}
+              disabled={!play || busy}
+              aria-disabled={!play || busy || undefined}
+              data-testid="find-snaps"
+              data-tip={play ? (windowId === "at" ? "Suggest who wore which device and where the ball was, with this moment as the snap" : "Find snaps: moments in this window when the athletes started moving together after standing") : "Choose a play first"}
+            >
+              {windowId === "at" ? "Use as the snap" : "Find snaps"}
+            </button>
+          </div>
+          <p className="text-sm" aria-live="polite" data-testid="rep-finder-status">
+            {status}
+          </p>
+          {found && found.snaps.length > 0 && play && (
+            <ol className="flex flex-col gap-2" data-testid="snap-list">
+              {found.snaps.map((s, k) => (
+                <li key={s.snapAt} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm" data-testid="snap-candidate">
+                  <span className="num font-semibold">{clockText(s.snapAt)}</span>
+                  <span className="muted">
+                    {s.started !== null ? `${s.started} of ${s.of} athletes started moving together` : "your snap time"}
+                    {s.suggestion
+                      ? ` · ${s.suggestion.assignments.length} of ${play.document.players.length} drawn players matched to a device · ball ${spotLineText(s.suggestion.spot, s.suggestion.dir)}, ${spotAcrossText(s.suggestion.spot, s.suggestion.dir)}, ${dirText(s.suggestion.dir)}`
+                      : " · no positions to match"}
+                  </span>
+                  <button
+                    type="button"
+                    className={btn}
+                    style={outline}
+                    onClick={() => compare(s, k)}
+                    disabled={busy}
+                    data-testid="compare-snap"
+                    data-tip="Compare: save this alignment as a rep and open the comparison, where the snap, the ball and the athletes can be changed"
+                  >
+                    Compare
+                  </button>
+                </li>
+              ))}
+            </ol>
+          )}
+          <p className="text-xs muted">
+            A suggested snap is when the athletes the play has moving at the snap (at least {found?.minStarted ?? "a few"}) started from standing within one
+            second of each other. It follows the real snap by their reaction, and it can be a false start or another drill: check it in the comparison.
+          </p>
+        </section>
+
+        <section className="card p-3 flex flex-col gap-2" aria-labelledby="rl-h">
+          <h2 id="rl-h" className="font-semibold">Reps compared ({data?.reps.length ?? 0})</h2>
+          {data && data.reps.length === 0 && <p className="text-sm muted">None yet. Find a play above.</p>}
+          {data && data.reps.length > 0 && (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm" data-testid="rep-list">
+                <thead>
+                  <tr className="text-left muted text-xs">
+                    <th className="py-1 pr-3 font-semibold">Rep</th>
+                    <th className="py-1 pr-3 font-semibold">Snap</th>
+                    <th className="py-1 pr-3 font-semibold">Athletes</th>
+                    <th className="py-1 pr-3 font-semibold">Ball</th>
+                    <th className="py-1 pr-3 font-semibold">Play</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.reps.map((r) => (
+                    <tr key={r.id} style={{ borderTop: "1px solid var(--border)" }}>
+                      <td className="py-1 pr-3">
+                        <Link href={`/sessions/${sessionId}/plays/${r.id}?theme=${theme}`} className="min-h-11 inline-flex items-center font-semibold" data-testid="rep-link" data-tip="Open the comparison of this rep">
+                          {repName(r)}
+                        </Link>
+                      </td>
+                      <td className="py-1 pr-3 num">{clockText(r.snapAt)}</td>
+                      <td className="py-1 pr-3 num">
+                        {r.assignments.length} of {r.document.players.length}
+                      </td>
+                      <td className="py-1 pr-3">
+                        {spotLineText(r.spot, r.dir)}, {spotAcrossText(r.spot, r.dir)} {r.dir === 1 ? "→" : "←"} <span className="muted">({r.spotSource === "fitted" ? "fitted" : "placed by hand"})</span>
+                      </td>
+                      <td className="py-1 pr-3">
+                        {r.document.name} <span className="muted">v{r.playVersion}{r.playId === null ? " · deleted from the playbook" : r.playChanged ? " · changed since" : ""}</span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      </div>
+      <nav aria-label="Other views" className="flex flex-wrap gap-2 px-4 pb-4 text-sm">
+        <Link href={`/sessions/${sessionId}/replay?theme=${theme}`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline font-semibold" style={{ color: "var(--text)" }} data-tip="Replay: play back this session; choose a moment or a range there to look for a play in it">
+          Replay
+        </Link>
+        <Link href={`/playbook?theme=${theme}`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }} data-tip="Playbook: draw or change plays">
+          Playbook
+        </Link>
+        <Link href={`/sessions/${sessionId}/spatial?theme=${theme}`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }} data-tip="Spatial: heatmap, regions, spacing and routes for this session">
+          Spatial
+        </Link>
+        <Link href={`/sessions/${sessionId}?theme=${theme}`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }} data-tip="Session: go back to this session's page">
+          Session
+        </Link>
+      </nav>
+    </div>
+  );
+}

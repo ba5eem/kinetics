@@ -634,6 +634,21 @@ export function ReplayView({ sessionId }: { sessionId: string }) {
         >
           Spatial
         </Link>
+        <Link
+          href={`/sessions/${sessionId}/plays?${
+            range && data?.span
+              ? `from=${data.span.start + range.from}&to=${data.span.start + range.to}&`
+              : data?.span
+                ? `at=${data.span.start + posMs}&`
+                : ""
+          }theme=${theme}`}
+          className="min-h-11 inline-flex items-center px-3 rounded-full no-underline font-semibold"
+          style={{ color: "var(--text)" }}
+          data-tip={range ? "Plays run: look for a drawn play in the selected time range" : "Plays run: compare a drawn play with this session, with the playhead as a possible snap"}
+          data-testid="replay-plays-link"
+        >
+          Plays run
+        </Link>
         <Link href={`/sessions/${sessionId}/metrics?theme=${theme}`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline font-semibold" style={{ color: "var(--text)" }} data-tip="Metrics: open distance, speed and heart-rate measures for this session">Metrics</Link>
         <Link href={`/sessions/${sessionId}/team?theme=${theme}`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }} data-tip="Team report: group medians, participation and drill intensity for this session, with n and uncertainty">Team report</Link>
         <Link href={`/sessions/${sessionId}/observations?theme=${theme}`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }} data-tip="Observations: what fixed rules found in this session’s data, each with its measurements">Observations</Link>

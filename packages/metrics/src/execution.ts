@@ -745,6 +745,8 @@ export interface PlayRepListResponse {
   sessionId: string;
   sessionName: string;
   synthetic: boolean;
+  /** The session and its drills, to search for snaps in. */
+  windows: { id: string; kind: "session" | "drill"; label: string | null; from: string; to: string; open: boolean }[];
   reps: PlayRep[];
 }
 
@@ -763,8 +765,9 @@ export interface PlayRepResponse {
 
 export interface SnapSuggestion {
   snapAt: string;
-  started: number;
-  of: number;
+  /** Devices that started moving together, and devices with data then; null for a time given by the coach. */
+  started: number | null;
+  of: number | null;
   /** Who wore which device, where the ball was and which way the offense went, as the positions suggest. */
   suggestion: AssignmentSuggestion | null;
 }
@@ -773,8 +776,8 @@ export interface SuggestResponse {
   version: string;
   playId: string;
   playVersion: number;
-  from: string;
-  to: string;
+  from: string | null;
+  to: string | null;
   /** Starts needed for a snap of this play (`snapStarters`). */
   minStarted: number;
   snaps: SnapSuggestion[];
