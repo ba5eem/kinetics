@@ -1,4 +1,5 @@
 import { FIELD_LENGTH_M, FIELD_WIDTH_M, type FieldCalibration } from "@kinetics/field";
+import type { PlayDoc } from "@kinetics/playbook";
 import {
   SYNTHETIC_HR_SOURCE,
   TELEMETRY_SCHEMA_ID,
@@ -76,6 +77,8 @@ export interface RosterOptions {
   minutes?: number;
   /** A virtual team (P03-M04) to cast into the scenario's slots by position. */
   cast?: TeamMember[];
+  /** The drawn play for the "play" scenario (P06-M04). */
+  play?: PlayDoc;
   /**
    * Team registered with each device (P04-M01). In scenarios with two sides the side
    * ("Offense" / "Defense") is registered instead.
@@ -101,7 +104,7 @@ export function buildRoster(
   const specs: PhantomSpec[] = [];
   const sc = opts.scenario
     ? buildScenario(opts.scenario, field, {
-        seed: baseSeed, minutes: opts.minutes, athletes: FIXED_SQUAD.includes(opts.scenario) ? undefined : count, cast: opts.cast,
+        seed: baseSeed, minutes: opts.minutes, athletes: FIXED_SQUAD.includes(opts.scenario) ? undefined : count, cast: opts.cast, play: opts.play,
       })
     : null;
   if (sc) count = sc.athletes.length;

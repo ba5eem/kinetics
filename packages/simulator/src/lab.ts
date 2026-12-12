@@ -2,6 +2,7 @@ import type { FieldCalibration } from "@kinetics/field";
 import { PROFILES, SUPPORTED_SAMPLING_HZ, validateProfile, type DeviceProfile, type PhantomFaults } from "./device";
 import { SCENARIOS, FIXED_SQUAD, validateTeam, type ScenarioName, type TeamMember } from "./football";
 import { buildRoster, type PhantomSpec } from "./phantom";
+import { validatePlay, type PlayDoc } from "@kinetics/playbook";
 import { MAX_SIM_RATE } from "./clock";
 
 /**
@@ -57,6 +58,8 @@ export interface LabRunSpec {
   team: TeamMember[] | null;
   device: LabDeviceSettings;
   failures: LabFailure[];
+  /** The drawn play, copied in when the run is made: required for the "play" scenario, absent otherwise. */
+  play?: { id: string; name: string; version: number; document: PlayDoc } | null;
 }
 
 /** Lab limits (inputs only). */
@@ -113,6 +116,14 @@ export function validateLabSpec(s: LabRunSpec): string[] {
   if (s.team) e.push(...validateTeam(s.team));
   if (s.team && s.athletes !== null) e.push("the squad size comes from the team: leave athletes empty");
   if (s.athletes !== null && FIXED_SQUAD.includes(s.scenario)) e.push(`the ${s.scenario} squad is fixed: leave athletes empty`);
+  if (s.scenario === "play") {
+    if (!s.play) e.push("the play scenario needs a play from the playbook");
+    else {
+      const problems = validatePlay(s.play.document);
+      if (problems.length) e.push(...problems.map((p) => `play: ${p}`));
+      else if (s.play.document.players.length === 0) e.push("play: it has no players");
+    }
+  } else if (s.play) e.push("only the play scenario takes a play");
   if (e.length === 0) {
     const problems = validateProfile(labProfile(s.device));
     if (problems.length) e.push(...problems.map((p) => `device settings: ${p}`));
@@ -170,6 +181,7 @@ export function buildLabRoster(spec: LabRunSpec, field: FieldCalibration, teamNa
   const athletes = spec.team?.length ?? spec.athletes ?? SCENARIOS[spec.scenario].defaultAthletes;
   const roster = buildRoster(Math.min(99, athletes), field, null, "none", {
     profile, seed: spec.seed, scenario: spec.scenario, minutes: spec.minutes, ...(spec.team ? { cast: spec.team } : {}),
+    ...(spec.play ? { play: spec.play.document } : {}),
     ...(teamName ? { teamName } : {}),
   });
   applyLabFailures(roster, spec.failures);

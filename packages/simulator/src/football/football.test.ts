@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { FIELD_LENGTH_M, FIELD_WIDTH_M, SYNTHETIC_DEMO_FIELD } from "@kinetics/field";
 import { seededRandom } from "../motion";
+import { testPlay } from "./test-play";
 import {
   DT,
   JOG_MPS,
@@ -29,11 +30,13 @@ import { OUTPUT_LOSS_AT_EMPTY } from "../physiology";
 const KMH = 1 / 3.6;
 const BAND = { low: 10 * KMH, moderate: 16 * KMH, high: 23 * KMH };
 
-const MINUTES: Record<ScenarioName, number> = { warmup: 8, conditioning: 10, routes: 6, passing: 8, coverage: 5, scrimmage: 15 };
+const MINUTES: Record<ScenarioName, number> = { warmup: 8, conditioning: 10, routes: 6, passing: 8, coverage: 5, scrimmage: 15, play: 3 };
+
+const optsFor = (name: ScenarioName, seed: number) => ({ seed, durationS: MINUTES[name] * 60, ...(name === "play" ? { play: testPlay() } : {}) });
 const cache = new Map<string, Scenario>();
 function scenario(name: ScenarioName, seed = 1): Scenario {
   const key = `${name}:${seed}`;
-  if (!cache.has(key)) cache.set(key, SCENARIOS[name].build({ seed, durationS: MINUTES[name] * 60 }));
+  if (!cache.has(key)) cache.set(key, SCENARIOS[name].build(optsFor(name, seed)));
   return cache.get(key)!;
 }
 
@@ -76,7 +79,7 @@ describe.each(SCENARIO_NAMES)("scenario %s", (name) => {
   const s = scenario(name);
 
   it("is deterministic: the same seed gives the same movement, another seed different movement", () => {
-    const again = SCENARIOS[name].build({ seed: 1, durationS: MINUTES[name] * 60 });
+    const again = SCENARIOS[name].build(optsFor(name, 1));
     for (const i of [0, s.athletes.length - 1]) {
       expect(again.world.trace(i).x).toEqual(s.world.trace(i).x);
       expect(again.world.trace(i).y).toEqual(s.world.trace(i).y);
@@ -160,11 +163,12 @@ describe.each(SCENARIO_NAMES)("scenario %s", (name) => {
     expect(high).toBeGreaterThan(0);
     expect(hardAccel).toBeGreaterThan(0);
     expect(hardDecel).toBeGreaterThan(0);
-    if (name !== "routes" && name !== "coverage") expect(sprint).toBeGreaterThan(0);
+    // The test play is drawn at 6 m/s, below the sprint band.
+    if (name !== "routes" && name !== "coverage" && name !== "play") expect(sprint).toBeGreaterThan(0);
   });
 
   it("produces motion whose reported speed matches its displacement", () => {
-    const m = buildScenario(name, SYNTHETIC_DEMO_FIELD, { seed: 1, minutes: 2 }).motions;
+    const m = buildScenario(name, SYNTHETIC_DEMO_FIELD, { seed: 1, minutes: 2, ...(name === "play" ? { play: testPlay() } : {}) }).motions;
     for (const i of [0, Math.floor(m.length / 2)]) {
       for (let t = 5; t < 110; t += 7.3) {
         const a = m[i]!(t);

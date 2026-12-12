@@ -75,6 +75,7 @@ export const createRunSchema = z
   .object({
     name: z.string().trim().min(1).max(100),
     teamId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).nullable(),
+    playId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).nullable().default(null),
     rate,
     scenario: z.enum(SCENARIO_NAMES as [string, ...string[]]),
     minutes: range(LAB_LIMITS.minutes),

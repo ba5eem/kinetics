@@ -70,7 +70,8 @@ Usage: pnpm simulate -- [--athletes 22] [--profile ideal] [--hz 1] [--seed 1] [-
               or the end of the scenario)
 
 Football scenarios (docs/football-movement.md). SYNTHETIC movement from researched ranges.
-  --scenario NAME       warmup, conditioning, routes, passing, coverage, scrimmage (--list-scenarios)
+  --scenario NAME       warmup, conditioning, routes, passing, coverage, scrimmage (--list-scenarios);
+                        "play" (a drawn play) runs from the Simulation Lab only
                         default faults with a scenario: none
   --minutes N           scenario length (default: the scenario's own)
   --token     defaults to $DEV_INGEST_TOKEN (required)
@@ -148,6 +149,7 @@ let scenario: ScenarioName | undefined;
 if (values.scenario !== undefined) {
   if (!(SCENARIO_NAMES as string[]).includes(values.scenario)) fail(`--scenario must be one of ${SCENARIO_NAMES.join(", ")}`);
   scenario = values.scenario as ScenarioName;
+  if (scenario === "play") fail("--scenario play runs a play drawn in the playbook: start it from the Simulation Lab (/lab)");
 }
 const minutes = num("minutes");
 if (minutes !== undefined && !(minutes > 0 && minutes <= 180)) fail("--minutes must be in (0, 180]");

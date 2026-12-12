@@ -6,6 +6,7 @@ import { PhantomDevice } from "./device";
 import { buildScenario, castSlots, generateTeam, validateTeam, type TeamMember } from "./football";
 import { buildLabRoster, labSimStartMs, maxRateFor, validateLabSpec, type LabRunSpec } from "./lab";
 import { runPhantomSquad, type PhantomSpec } from "./phantom";
+import { testPlay } from "./football/test-play";
 
 const field = SYNTHETIC_DEMO_FIELD;
 
@@ -102,6 +103,21 @@ describe("lab run specification (P03-M04)", () => {
     expect(validateLabSpec(spec({ team: generateTeam(1), athletes: 5 })).join()).toMatch(/from the team/);
     expect(validateLabSpec(spec({ device: { ...spec().device, profile: "nope" } })).join()).toMatch(/profile/);
     expect(validateLabSpec(spec({ device: { ...spec().device, packetLoss: 2 } })).join()).toMatch(/probability/);
+    // P06-M04: the play scenario needs a valid play with players; other scenarios take none.
+    const play = { id: "p1", name: "Test play", version: 1, document: testPlay() };
+    expect(validateLabSpec(spec({ scenario: "play", minutes: 2, play }))).toEqual([]);
+    expect(validateLabSpec(spec({ scenario: "play", minutes: 2 })).join()).toMatch(/needs a play/);
+    expect(validateLabSpec(spec({ scenario: "play", minutes: 2, play: { ...play, document: { ...play.document, players: [], actions: [] } } })).join()).toMatch(/no players/);
+    expect(validateLabSpec(spec({ scenario: "play", minutes: 2, play: { ...play, document: { ...play.document, name: "" } } })).join()).toMatch(/^play: /);
+    expect(validateLabSpec(spec({ play })).join()).toMatch(/only the play scenario/);
+  });
+
+  it("a play run has one labelled synthetic device per drawn player, with its side", () => {
+    const doc = testPlay();
+    const { roster } = buildLabRoster(spec({ scenario: "play", minutes: 2, athletes: null, play: { id: "p1", name: doc.name, version: 1, document: doc } }), field);
+    expect(roster).toHaveLength(doc.players.length);
+    expect(roster[0]!.athleteLabel).toMatch(/^Synthetic LT \(OL\)/);
+    expect(roster.filter((r) => r.team === "Defense")).toHaveLength(11);
   });
 
   it("the same spec builds the same devices and the same telemetry; a different seed does not", () => {

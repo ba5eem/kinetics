@@ -1,4 +1,5 @@
 import type { FieldCalibration } from "@kinetics/field";
+import type { PlayDoc } from "@kinetics/playbook";
 import type { MotionState } from "../motion";
 import { heartRateSignal } from "../physiology";
 import { SCENARIOS, type Scenario, type ScenarioName } from "./scenarios";
@@ -6,6 +7,7 @@ import type { TeamMember } from "./team";
 import { DT } from "./world";
 
 export * from "./scenarios";
+export * from "./playreps";
 export * from "./params";
 export * from "./plays";
 export * from "./geometry";
@@ -39,11 +41,11 @@ export function traceSpeed(tr: { vx: number[]; vy: number[] }): (t: number) => n
 export function buildScenario(
   name: ScenarioName,
   field: FieldCalibration,
-  opts: { seed?: number; minutes?: number; athletes?: number; cast?: TeamMember[] } = {},
+  opts: { seed?: number; minutes?: number; athletes?: number; cast?: TeamMember[]; play?: PlayDoc } = {},
 ): BuiltScenario {
   const def = SCENARIOS[name];
   if (!def) throw new Error(`unknown scenario ${name}`);
-  const s = def.build({ seed: opts.seed ?? 1, durationS: (opts.minutes ?? def.defaultMinutes) * 60, athletes: opts.athletes, cast: opts.cast });
+  const s = def.build({ seed: opts.seed ?? 1, durationS: (opts.minutes ?? def.defaultMinutes) * 60, athletes: opts.athletes, cast: opts.cast, play: opts.play });
   const heartRates = s.physiques.map((p, i) =>
     p.physiology ? heartRateSignal(p.physiology.heart, traceSpeed(s.world.trace(i))) : () => null,
   );

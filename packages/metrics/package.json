@@ -12,7 +12,8 @@
   },
   "dependencies": {
     "@kinetics/field": "workspace:*",
-    "@kinetics/telemetry": "workspace:*"
+    "@kinetics/telemetry": "workspace:*",
+    "@kinetics/playbook": "workspace:*"
   },
   "devDependencies": {
     "typescript": "5.9.3",

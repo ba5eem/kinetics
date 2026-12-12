@@ -3,8 +3,12 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "exports": { ".": "./src/index.ts" },
-  "bin": { "kinetics-simulate": "./src/cli.ts" },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "bin": {
+    "kinetics-simulate": "./src/cli.ts"
+  },
   "scripts": {
     "start": "tsx --env-file-if-exists=../../.env src/cli.ts",
     "test": "vitest run",
@@ -12,7 +16,14 @@
   },
   "dependencies": {
     "@kinetics/field": "workspace:*",
-    "@kinetics/telemetry": "workspace:*"
+    "@kinetics/telemetry": "workspace:*",
+    "@kinetics/playbook": "workspace:*"
   },
-  "devDependencies": { "@types/node": "22.20.8", "tsx": "4.23.15", "typescript": "5.9.3", "vitest": "5.1.2" }
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2",
+    "@kinetics/metrics": "workspace:*"
+  }
 }

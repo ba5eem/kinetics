@@ -138,7 +138,7 @@ export class LabManager {
     });
 
     // The drill on the session's timeline (P04-M01): the scenario, from the simulated start.
-    const drill = `${SCENARIOS[spec.scenario].title} (synthetic)`;
+    const drill = spec.play ? `Play: ${spec.play.name} (synthetic)` : `${SCENARIOS[spec.scenario].title} (synthetic)`;
     await postSessionEvent(target, session.id, { kind: "drill_start", t: new Date(simStartMs).toISOString(), label: drill, source: "simulator" }).catch(
       (e: Error) => this.log.warn(`lab ${row.id}: could not record the drill: ${e.message}`),
     );

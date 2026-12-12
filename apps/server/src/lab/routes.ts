@@ -132,6 +132,23 @@ export function registerLabRoutes(app: FastifyInstance, ctx: Ctx) {
       team = { id: t.id, name: t.name };
       members = t.members;
     }
+    let play: LabRunSpec["play"] = null;
+    if (body.scenario === "play") {
+      if (body.playId === null) {
+        void reply.code(400).send({ error: "invalid_body", message: "the play scenario needs playId" });
+        return null;
+      }
+      const r = await pool.query<{ id: string; version: number; document: { name: string } }>("SELECT id, version, document FROM play WHERE id = $1", [body.playId]);
+      const row = r.rows[0];
+      if (!row) {
+        void reply.code(404).send({ error: "play_not_found" });
+        return null;
+      }
+      play = { id: row.id, name: row.document.name, version: row.version, document: row.document };
+    } else if (body.playId !== null) {
+      void reply.code(400).send({ error: "invalid_body", message: "only the play scenario takes playId" });
+      return null;
+    }
     const spec: LabRunSpec = {
       scenario: body.scenario,
       minutes: body.minutes,
@@ -140,6 +157,7 @@ export function registerLabRoutes(app: FastifyInstance, ctx: Ctx) {
       team: members,
       device: body.device,
       failures: body.failures as LabRunSpec["failures"],
+      ...(play ? { play } : {}),
     };
     return { spec, team };
   };

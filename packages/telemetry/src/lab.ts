@@ -43,6 +43,15 @@ export interface LabDeviceSettings {
   noiseM: number | null;
 }
 
+/** The drawn play of a "play" run, copied in when the run starts (P06-M04). */
+export interface LabPlay {
+  id: string;
+  name: string;
+  version: number;
+  /** The play document (kinetics.play/1). */
+  document: unknown;
+}
+
 export interface LabRunSpec {
   scenario: string;
   minutes: number;
@@ -51,12 +60,16 @@ export interface LabRunSpec {
   team: LabTeamMember[] | null;
   device: LabDeviceSettings;
   failures: LabFailure[];
+  /** For the "play" scenario only (absent in runs from before P06-M04). */
+  play?: LabPlay | null;
 }
 
 /** POST /v1/lab/runs */
 export interface CreateLabRun {
   name: string;
   teamId: string | null;
+  /** For the "play" scenario: the play to run. */
+  playId?: string | null;
   rate: number;
   scenario: string;
   minutes: number;

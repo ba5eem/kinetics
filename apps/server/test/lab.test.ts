@@ -3,6 +3,7 @@ import pg from "pg";
 import type { FastifyInstance } from "fastify";
 import { SYNTHETIC_DEMO_FIELD } from "@kinetics/field";
 import type { LabRun, LabTeam } from "@kinetics/telemetry";
+import { newPlay } from "@kinetics/playbook";
 import { buildApp } from "../src/app";
 import { CSV_COLUMNS } from "../src/export";
 import { LabManager } from "../src/lab/manager";
@@ -23,7 +24,7 @@ let lab: LabManager;
 
 beforeAll(async () => {
   pool = new pg.Pool({ connectionString: url });
-  await pool.query("DROP TABLE IF EXISTS play, play_collection, session_event, lab_run, lab_team, telemetry_sample, session_device, session, schema_migration CASCADE");
+  await pool.query("DROP TABLE IF EXISTS play_rep, play, play_collection, session_event, lab_run, lab_team, telemetry_sample, session_device, session, schema_migration CASCADE");
   await pool.query("DROP FUNCTION IF EXISTS lab_run_synthetic_only CASCADE");
   await migrate(pool);
   lab = new LabManager({ pool, token: TOKEN });
@@ -88,7 +89,7 @@ async function smallTeam(): Promise<LabTeam> {
 describe("Simulation Lab: teams and catalog", () => {
   it("lists scenarios, device profiles, rates and failure kinds", async () => {
     const c = (await app.inject({ method: "GET", url: "/v1/lab/catalog" })).json();
-    expect(c.scenarios.map((s: { name: string }) => s.name)).toEqual(["warmup", "conditioning", "routes", "passing", "coverage", "scrimmage"]);
+    expect(c.scenarios.map((s: { name: string }) => s.name)).toEqual(["warmup", "conditioning", "routes", "passing", "coverage", "scrimmage", "play"]);
     expect(c.samplingHz).toEqual([0.1, 1, 5, 10, 20]);
     expect(c.rates).toEqual([0.5, 1, 2, 4, 10]);
     expect(c.failureKinds.length).toBe(5);
@@ -129,6 +130,22 @@ describe("Simulation Lab: preview", () => {
     expect(p.json().maxRate).toBe(10);
     expect((await pool.query("SELECT count(*)::int AS n FROM session")).rows[0].n).toBe(0);
     expect((await post("/v1/lab/preview", { ...body, scenario: "scrimmage", athletes: 3, teamId: null })).statusCode).toBe(400);
+  });
+
+  it("previews a drawn play (P06-M04): one synthetic athlete per drawn player; the play is required, and only there", async () => {
+    const col = (await post("/v1/playbook/collections", { name: "Week 1" })).json();
+    const doc = newPlay("Doubles", "gun-2x2", "d-43");
+    const play = (await post(`/v1/playbook/collections/${col.id}/plays`, { document: doc })).json();
+    const { name: _n, rate: _r, ...body } = runBody({ scenario: "play", playId: play.id, athletes: null, minutes: 2 });
+    void _n;
+    void _r;
+    const p = await post("/v1/lab/preview", body);
+    expect(p.statusCode).toBe(200);
+    expect(p.json().devices).toHaveLength(22);
+    expect(p.json().devices[0].athleteLabel).toMatch(/^Synthetic LT \(OL\)/);
+    expect((await post("/v1/lab/preview", { ...body, playId: null })).statusCode).toBe(400);
+    expect((await post("/v1/lab/preview", { ...body, playId: "nope" })).statusCode).toBe(404);
+    expect((await post("/v1/lab/preview", { ...body, scenario: "routes" })).statusCode).toBe(400);
   });
 });
 

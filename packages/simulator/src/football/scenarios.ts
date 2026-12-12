@@ -38,6 +38,8 @@ import {
 } from "./geometry";
 import { applyMember, castSlots, type TeamMember } from "./team";
 import { World, type Order, type P, type Physique } from "./world";
+import type { PlayDoc } from "@kinetics/playbook";
+import { playReps } from "./playreps";
 
 export interface ScenarioAthlete {
   position: Position;
@@ -91,6 +93,8 @@ export interface ScenarioOptions {
    * cannot fill gets a generated filler. Warm-up and conditioning take the whole team.
    */
   cast?: TeamMember[];
+  /** The drawn play, for the "play" scenario (P06-M04). */
+  play?: PlayDoc;
 }
 
 type Rand = () => number;
@@ -748,11 +752,21 @@ export const SCENARIOS = {
   passing: { build: passing, title: "7-on-7 passing", defaultAthletes: 14, defaultMinutes: 15, description: "QB, center, back, tight end and three receivers against two corners, two safeties and three linebackers." },
   coverage: { build: coverage, title: "Defensive coverage drill", defaultAthletes: 7, defaultMinutes: 10, description: "Corners, safeties and linebackers align, drop to Cover 2/3/4 landmarks and break on a throw." },
   scrimmage: { build: scrimmage, title: "11-on-11 scrimmage", defaultAthletes: 28, defaultMinutes: 20, description: "Runs and passes from four formations against a 4-3 with Cover 1/2/3/4; play clock, series and substitutions." },
+  play: {
+    build: (o: ScenarioOptions): Scenario => {
+      if (!o.play) throw new Error("the play scenario needs a play from the playbook");
+      return playReps({ ...o, play: o.play });
+    },
+    title: "Play from the playbook",
+    defaultAthletes: 22,
+    defaultMinutes: 5,
+    description: "Every drawn player is a synthetic athlete who lines up near their spot and runs the drawn movement, rep after rep, with small differences on purpose (P06-M04).",
+  },
 } as const;
 
 export type ScenarioName = keyof typeof SCENARIOS;
 export const SCENARIO_NAMES = Object.keys(SCENARIOS) as ScenarioName[];
 /** Scenarios whose squad size is fixed by the drill. */
-export const FIXED_SQUAD: ScenarioName[] = ["passing", "coverage", "scrimmage"];
+export const FIXED_SQUAD: ScenarioName[] = ["passing", "coverage", "scrimmage", "play"];
 
 void FIELD_LENGTH_M;
