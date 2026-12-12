@@ -2,7 +2,7 @@
 
 _Last updated: 2026-12-12_
 
-## Owner approval pending: **YES** — P05-M03 (Team analytics) is complete and awaiting owner approval. Do not start anything new.
+## Owner approval pending: **NO** — P05-M04 (Explainable coaching observations) is authorized and in progress.
 
 ## Milestones
 - **INIT, P00-M01, P01-M01–M04, P02-M01–M03, P03-M01–M04, P04-M01–M03, P05-M01:** approved and completed (owner, 2026-12-11).
@@ -14,12 +14,13 @@ _Last updated: 2026-12-12_
 - **P04-M03 — Visual and accessibility review:** authorized 2026-12-11 ("Approved, continue", after the P04-M02 report recommended P04-M03). Approved 2026-12-11 ("Approve, continue"), with the changes in review §4 (D-030, Accepted). The portrait phone field stays a proposal.
 - **P05-M01 — Foundational metrics:** authorized 2026-12-11 ("Approve, continue", after the P04-M03 report recommended P05-M01). Approved 2026-12-11 ("Approved, continue"; D-031 Accepted).
 - **P05-M02 — Individual athlete analysis:** authorized 2026-12-11. Approved 2026-12-12 ("Approved, continue"; D-032 Accepted, with revisions D-033 and D-034).
-- **P05-M03 — Team analytics:** authorized 2026-12-12 ("Approved, continue", after the P05-M02 report recommended P05-M03). Status: **Awaiting owner approval** (D-035 Proposed).
+- **P05-M03 — Team analytics:** authorized 2026-12-12 ("Approved, continue", after the P05-M02 report recommended P05-M03). Approved 2026-12-12 ("Approved, continue"; D-035 Accepted).
+- **P05-M04 — Explainable coaching observations:** authorized 2026-12-12 ("Approved, continue", after the P05-M03 report recommended P05-M04). Status: **In progress**.
 
 ## Exact next task
-- Wait for the owner's decision on P05-M03. If approved: record the approval (ROADMAP, D-035 Accepted) and start only the milestone the owner authorizes (recommended: P05-M04 Explainable coaching observations). If revisions are requested, they stay within P05-M03.
+- Build P05-M04 Explainable coaching observations (ROADMAP.md): deterministic, documented and tested observation rules, each linked to its supporting measurements; no invented causes, no diagnoses, no generative AI.
 
-## Record: P05-M03 (awaiting owner approval, D-035)
+## Record: P05-M03 (approved 2026-12-12, D-035)
 
 ### P05-M03 — what was produced (`docs/team-analytics.md`, D-035)
 - `packages/metrics/src/team.ts` (version `p05-m03`):
