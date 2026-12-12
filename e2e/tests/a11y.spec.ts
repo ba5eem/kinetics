@@ -103,7 +103,8 @@ test("accessibility and layout at every form factor (axe, 44 px targets, no side
   const pbCol = await (await request.post(`${API}/v1/playbook/collections`, { headers: { authorization: `Bearer ${TOKEN}` }, data: { name: `A11y playbook ${Date.now()}` } })).json();
   const pbPlay = await (await request.post(`${API}/v1/playbook/collections/${pbCol.id}/plays`, { headers: { authorization: `Bearer ${TOKEN}` }, data: { document: pbDoc } })).json();
   // P06-M04: synthetic athletes run a drawn play (vest-class devices, about 80 s: two reps); one rep is compared.
-  const exPlay = await (await request.post(`${API}/v1/playbook/collections/${pbCol.id}/plays`, { headers: auth, data: { document: { ...testPlay(), name: "A11y doubles" } } })).json();
+  const exCol = await (await request.post(`${API}/v1/playbook/collections`, { headers: auth, data: { name: `A11y plays run ${Date.now()}` } })).json();
+  const exPlay = await (await request.post(`${API}/v1/playbook/collections/${exCol.id}/plays`, { headers: auth, data: { document: { ...testPlay(), name: "A11y doubles" } } })).json();
   // Own athlete ids, so the athlete page checked below keeps its own history.
   const exRoster = buildRoster(22, field, 2, "none", { scenario: "play", seed: 5, profile: "vest-gnss-10hz", play: exPlay.document }).map((r) => ({
     ...r,

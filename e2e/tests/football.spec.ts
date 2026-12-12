@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import { SYNTHETIC_DEMO_FIELD } from "@kinetics/field";
 import { SCENARIO_NAMES, buildRoster, createSyntheticSession, runPhantomSquad } from "@kinetics/simulator";
 import type { TrajectoryResponse } from "@kinetics/telemetry";
+import { testPlay } from "../../packages/simulator/src/football/test-play";
 import { API_PORT, TOKEN } from "../playwright.config";
 
 /** P03-M02: every football scenario runs through the production ingestion API and is stored as sent. */
@@ -12,7 +13,7 @@ const field = SYNTHETIC_DEMO_FIELD;
 
 for (const name of SCENARIO_NAMES) {
   test(`scenario ${name}: the whole squad's movement is ingested and stored`, async ({ request }) => {
-    const roster = buildRoster(22, field, 1, "none", { scenario: name, seed: 4, minutes: 2 });
+    const roster = buildRoster(22, field, 1, "none", { scenario: name, seed: 4, minutes: 2, ...(name === "play" ? { play: testPlay() } : {}) });
     const session = await createSyntheticSession(target, { field, name: `E2E ${name} ${Date.now()}`, roster });
     const count = 90;
     const startMs = Date.now() - (count + 5) * 1000;
