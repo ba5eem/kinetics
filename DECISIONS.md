@@ -399,7 +399,7 @@ Owner approvals are recorded only when given explicitly.
 - **Limitations:** synthetic data only; thresholds not validated; "comparable repetitions" relies on the coach's drill marks; only within-session rules (across-session changes are shown on the athlete page, P05-M02).
 
 ## D-037 — P06-M01 advanced replay
-- **Date:** 2026-12-12 · **Status:** Proposed (awaiting owner approval of P06-M01, with the design additions in `docs/design/replay.md` §6)
+- **Date:** 2026-12-12 · **Status:** Accepted (owner approved P06-M01 with the design additions in `docs/design/replay.md` §6, 2026-12-12: "Approved, continue")
 - **The replay uses the approved live field and its controls** (D-028, D-029, D-034): each device is shown as the live view would have drawn it at the playhead (`deviceViewAt` in `apps/web/src/lib/replay.ts`), so pan and zoom, modes, trails, filters, isolation, roster and detail work unchanged. The P01 walking-skeleton replay is replaced.
   - Alternative: a separate replay field. Rejected: two fields to keep in step, and coaches would learn two.
 - **A compact replay endpoint, `GET /v1/sessions/:id/replay`**: columns, millisecond offsets, values rounded to 0.01 or 0.1, gzip from Node's zlib (no dependency). Measured: a 5-minute, 28-athlete 10 Hz session is 26.8 MB as `/trajectory`, 3.7 MB as columns and 0.87 MB gzipped; a 12-minute one no longer hits a row limit (66 MB and truncated before; 9.9 MB, 2.2 MB gzipped now). Limit 1,000,000 samples.

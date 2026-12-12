@@ -30,8 +30,8 @@ Statuses: Not started · Authorized · Researching · In progress · Testing · 
 | P05-M02 | Individual athlete analysis | Approved and completed | Owner, 2026-12-12 |
 | P05-M03 | Team analytics | Approved and completed | Owner, 2026-12-12 |
 | P05-M04 | Explainable coaching observations | Approved and completed | Owner, 2026-12-12 |
-| P06-M01 | Advanced replay | Awaiting owner approval | Authorized by owner, 2026-12-12 |
-| P06-M02 | Spatial analytics | Not started | — |
+| P06-M01 | Advanced replay | Approved and completed | Owner, 2026-12-12 |
+| P06-M02 | Spatial analytics | In progress | Authorized by owner, 2026-12-12 |
 | P06-M03 | Digital playbook | Not started | — |
 | P06-M04 | Planned versus executed plays | Not started | — |
 | P07-M01 | Organizations and security | Not started | — |
@@ -298,12 +298,13 @@ Dependencies default to "previous milestone approved" unless listed otherwise.
 ## PHASE 6 — Tactical intelligence
 
 ### P06-M01 — Advanced replay
-- **Status:** Awaiting owner approval (authorized by the owner 2026-12-12: "Approved, continue", after the P05-M04 report recommended P06-M01)
+- **Status:** Approved and completed (owner, 2026-12-12: "Approved, continue"; authorized 2026-12-12 after the P05-M04 report recommended P06-M01)
 - **Requirements:** Synchronized charts, event markers, athlete isolation, movement trails, drill segmentation, time-range selection. Uses persisted telemetry.
 - **Acceptance criteria** *(derived)*: Every requirement works by mouse, touch and keyboard from stored telemetry only, with nothing interpolated; drills and marks match the metrics windows; a range survives a refresh; charts and field share one playhead; covered by unit, integration, e2e and accessibility tests; verified on the Docker stack. Delivered: `docs/design/replay.md`, D-037.
 - STOP.
 
 ### P06-M02 — Spatial analytics
+- **Status:** In progress (authorized by the owner 2026-12-12: "Approved, continue", after the P06-M01 report recommended P06-M02)
 - **Requirements:** Where accuracy permits: heatmaps, field coverage, player spacing, route visualization, movement density, regional activity, team spatial distribution. Expose measurement limitations.
 - STOP.
 
