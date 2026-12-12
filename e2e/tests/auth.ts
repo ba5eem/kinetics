@@ -34,8 +34,19 @@ export function apiTarget(baseUrl: string): ApiTarget {
   };
 }
 
-/** `test` whose `request` fixture carries the coach token, for direct API calls. */
+/**
+ * `test` whose `request` fixture carries the coach token, for direct API calls, and whose
+ * `page.getByTestId` matches visible elements only. With `cacheComponents`, Next.js keeps a page it
+ * has left in the document, hidden with React's <Activity> (display: none), and the e2e suite saw
+ * such hidden copies of the current page under load; Next's testing guidance is to use
+ * visibility-aware locators (node_modules/next/dist/docs/app/guides/preserving-ui-state.md, "Testing").
+ */
 export const test = base.extend({
+  page: async ({ page }, use) => {
+    const byTestId = page.getByTestId.bind(page);
+    page.getByTestId = (id) => byTestId(id).filter({ visible: true });
+    await use(page);
+  },
   request: async ({ playwright }, use) => {
     const ctx = await playwright.request.newContext({ baseURL: `http://localhost:${process.env.E2E_WEB_PORT ?? 3100}`, extraHTTPHeaders: bearer() });
     await use(ctx);
