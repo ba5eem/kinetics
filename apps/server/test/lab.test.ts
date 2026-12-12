@@ -23,7 +23,7 @@ let lab: LabManager;
 
 beforeAll(async () => {
   pool = new pg.Pool({ connectionString: url });
-  await pool.query("DROP TABLE IF EXISTS session_event, lab_run, lab_team, telemetry_sample, session_device, session, schema_migration CASCADE");
+  await pool.query("DROP TABLE IF EXISTS play, play_collection, session_event, lab_run, lab_team, telemetry_sample, session_device, session, schema_migration CASCADE");
   await pool.query("DROP FUNCTION IF EXISTS lab_run_synthetic_only CASCADE");
   await migrate(pool);
   lab = new LabManager({ pool, token: TOKEN });

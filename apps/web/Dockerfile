@@ -7,10 +7,12 @@ COPY pnpm-workspace.yaml pnpm-lock.yaml package.json tsconfig.base.json .npmrc .
 COPY apps/web/package.json apps/web/
 COPY packages/field/package.json packages/field/
 COPY packages/metrics/package.json packages/metrics/
+COPY packages/playbook/package.json packages/playbook/
 COPY packages/telemetry/package.json packages/telemetry/
 RUN pnpm install --frozen-lockfile --filter @kinetics/web...
 COPY packages/field packages/field
 COPY packages/metrics packages/metrics
+COPY packages/playbook packages/playbook
 COPY packages/telemetry packages/telemetry
 COPY apps/web apps/web
 # The browser-visible API address is inlined at build time.

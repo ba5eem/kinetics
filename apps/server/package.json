@@ -15,6 +15,7 @@
     "@fastify/websocket": "11.3.8",
     "@kinetics/field": "workspace:*",
     "@kinetics/metrics": "workspace:*",
+    "@kinetics/playbook": "workspace:*",
     "@kinetics/simulator": "workspace:*",
     "@kinetics/telemetry": "workspace:*",
     "fastify": "5.12.8",

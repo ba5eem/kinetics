@@ -1,0 +1,263 @@
+import { randomBytes } from "node:crypto";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { Pool, PoolClient } from "pg";
+import { z } from "zod";
+import {
+  PLAYBOOK_LIMITS,
+  normalizePlay,
+  validatePlay,
+  type CollectionResponse,
+  type PlayCollection,
+  type PlayDoc,
+  type StoredPlay,
+} from "@kinetics/playbook";
+
+/**
+ * Digital playbook (P06-M03): collections of plays. Changes need the token, like every
+ * other change before P07; reads are open like the rest of the API. Every play document
+ * is checked by `validatePlay` and stored rounded to the centimetre. A change to a play
+ * names the version it replaces; a stale version is refused with 409, so two editors
+ * never overwrite each other without knowing.
+ */
+
+const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+export const newCollectionId = () => `pbk_${randomBytes(9).toString("base64url")}`;
+export const newPlayId = () => `play_${randomBytes(9).toString("base64url")}`;
+
+const L = PLAYBOOK_LIMITS;
+const collectionSchema = z
+  .object({ name: z.string().trim().min(1).max(L.collectionNameChars), description: z.string().max(L.descriptionChars).default("") })
+  .strict();
+const createPlaySchema = z.object({ document: z.unknown() }).strict();
+const updatePlaySchema = z.object({ document: z.unknown(), version: z.number().int().min(1) }).strict();
+const orderSchema = z.object({ playIds: z.array(z.string().regex(ID_RE)).max(L.playsPerCollection) }).strict();
+const moveSchema = z.object({ collectionId: z.string().regex(ID_RE) }).strict();
+
+interface Ctx {
+  pool: Pool;
+  requireToken: (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
+  parse: <S extends z.ZodType>(schema: S, body: unknown, reply: FastifyReply) => z.output<S> | undefined;
+}
+
+interface CollectionRow {
+  id: string;
+  name: string;
+  description: string;
+  play_count: string;
+  created_at: Date;
+  updated_at: Date;
+}
+interface PlayRow {
+  id: string;
+  collection_id: string;
+  position: number;
+  version: number;
+  document: PlayDoc;
+  created_at: Date;
+  updated_at: Date;
+}
+
+const toCollection = (r: CollectionRow): PlayCollection => ({
+  id: r.id,
+  name: r.name,
+  description: r.description,
+  playCount: Number(r.play_count),
+  createdAt: r.created_at.toISOString(),
+  updatedAt: r.updated_at.toISOString(),
+});
+const toPlay = (r: PlayRow): StoredPlay => ({
+  id: r.id,
+  collectionId: r.collection_id,
+  position: r.position,
+  version: r.version,
+  document: r.document,
+  createdAt: r.created_at.toISOString(),
+  updatedAt: r.updated_at.toISOString(),
+});
+
+const COLLECTION_SELECT = `SELECT c.*, (SELECT count(*) FROM play p WHERE p.collection_id = c.id) AS play_count FROM play_collection c`;
+
+async function getCollection(db: Pool | PoolClient, id: string): Promise<PlayCollection | null> {
+  const r = await db.query<CollectionRow>(`${COLLECTION_SELECT} WHERE c.id = $1`, [id]);
+  return r.rows[0] ? toCollection(r.rows[0]) : null;
+}
+
+async function tx<T>(pool: Pool, fn: (c: PoolClient) => Promise<T>): Promise<T> {
+  const c = await pool.connect();
+  try {
+    await c.query("BEGIN");
+    const out = await fn(c);
+    await c.query("COMMIT");
+    return out;
+  } catch (e) {
+    await c.query("ROLLBACK");
+    throw e;
+  } finally {
+    c.release();
+  }
+}
+
+export function registerPlaybookRoutes(app: FastifyInstance, ctx: Ctx) {
+  const { pool, requireToken, parse } = ctx;
+  const idParam = (req: FastifyRequest, reply: FastifyReply): string | undefined => {
+    const id = (req.params as { id?: string }).id ?? "";
+    if (!ID_RE.test(id)) {
+      void reply.code(400).send({ error: "invalid_id" });
+      return undefined;
+    }
+    return id;
+  };
+  /** The document, validated and normalized; undefined after sending a 400. */
+  const playDoc = (doc: unknown, reply: FastifyReply): PlayDoc | undefined => {
+    const problems = validatePlay(doc);
+    if (problems.length) {
+      void reply.code(400).send({ error: "invalid_play", problems });
+      return undefined;
+    }
+    return normalizePlay(doc as PlayDoc);
+  };
+
+  app.get("/v1/playbook", async () => {
+    const r = await pool.query<CollectionRow>(`${COLLECTION_SELECT} ORDER BY c.updated_at DESC, c.id`);
+    return { collections: r.rows.map(toCollection) };
+  });
+
+  app.post("/v1/playbook/collections", { preHandler: requireToken }, async (req, reply) => {
+    const body = parse(collectionSchema, req.body, reply);
+    if (!body) return;
+    const n = await pool.query<{ n: string }>("SELECT count(*) AS n FROM play_collection");
+    if (Number(n.rows[0]!.n) >= L.collections) return reply.code(409).send({ error: "too_many_collections" });
+    const id = newCollectionId();
+    await pool.query("INSERT INTO play_collection (id, name, description) VALUES ($1, $2, $3)", [id, body.name, body.description]);
+    return reply.code(201).send(await getCollection(pool, id));
+  });
+
+  app.get("/v1/playbook/collections/:id", async (req, reply) => {
+    const id = idParam(req, reply);
+    if (!id) return;
+    const collection = await getCollection(pool, id);
+    if (!collection) return reply.code(404).send({ error: "collection_not_found" });
+    const plays = await pool.query<PlayRow>("SELECT * FROM play WHERE collection_id = $1 ORDER BY position, id", [id]);
+    const res: CollectionResponse = { collection, plays: plays.rows.map(toPlay) };
+    return res;
+  });
+
+  app.put("/v1/playbook/collections/:id", { preHandler: requireToken }, async (req, reply) => {
+    const id = idParam(req, reply);
+    if (!id) return;
+    const body = parse(collectionSchema, req.body, reply);
+    if (!body) return;
+    const r = await pool.query("UPDATE play_collection SET name = $2, description = $3, updated_at = now() WHERE id = $1", [id, body.name, body.description]);
+    if (!r.rowCount) return reply.code(404).send({ error: "collection_not_found" });
+    return getCollection(pool, id);
+  });
+
+  app.delete("/v1/playbook/collections/:id", { preHandler: requireToken }, async (req, reply) => {
+    const id = idParam(req, reply);
+    if (!id) return;
+    const r = await pool.query("DELETE FROM play_collection WHERE id = $1", [id]);
+    if (!r.rowCount) return reply.code(404).send({ error: "collection_not_found" });
+    return reply.code(204).send();
+  });
+
+  app.put("/v1/playbook/collections/:id/order", { preHandler: requireToken }, async (req, reply) => {
+    const id = idParam(req, reply);
+    if (!id) return;
+    const body = parse(orderSchema, req.body, reply);
+    if (!body) return;
+    const done = await tx(pool, async (c) => {
+      const have = await c.query<{ id: string }>("SELECT id FROM play WHERE collection_id = $1 FOR UPDATE", [id]);
+      const ids = new Set(have.rows.map((r) => r.id));
+      if (body.playIds.length !== ids.size || new Set(body.playIds).size !== ids.size || !body.playIds.every((p) => ids.has(p))) return false;
+      for (const [i, pid] of body.playIds.entries()) await c.query("UPDATE play SET position = $2 WHERE id = $1", [pid, i]);
+      await c.query("UPDATE play_collection SET updated_at = now() WHERE id = $1", [id]);
+      return true;
+    });
+    if (!done) return reply.code(400).send({ error: "invalid_order", message: "playIds must list every play of the collection once." });
+    const plays = await pool.query<PlayRow>("SELECT * FROM play WHERE collection_id = $1 ORDER BY position, id", [id]);
+    return { plays: plays.rows.map(toPlay) };
+  });
+
+  app.post("/v1/playbook/collections/:id/plays", { preHandler: requireToken }, async (req, reply) => {
+    const id = idParam(req, reply);
+    if (!id) return;
+    const body = parse(createPlaySchema, req.body, reply);
+    if (!body) return;
+    const doc = playDoc(body.document, reply);
+    if (!doc) return;
+    const out = await tx(pool, async (c) => {
+      const col = await c.query("SELECT id FROM play_collection WHERE id = $1 FOR UPDATE", [id]);
+      if (!col.rowCount) return "not_found" as const;
+      const n = await c.query<{ n: string; next: number | null }>("SELECT count(*) AS n, max(position) + 1 AS next FROM play WHERE collection_id = $1", [id]);
+      if (Number(n.rows[0]!.n) >= L.playsPerCollection) return "full" as const;
+      const r = await c.query<PlayRow>("INSERT INTO play (id, collection_id, position, document) VALUES ($1, $2, $3, $4) RETURNING *", [
+        newPlayId(),
+        id,
+        n.rows[0]!.next ?? 0,
+        doc,
+      ]);
+      await c.query("UPDATE play_collection SET updated_at = now() WHERE id = $1", [id]);
+      return toPlay(r.rows[0]!);
+    });
+    if (out === "not_found") return reply.code(404).send({ error: "collection_not_found" });
+    if (out === "full") return reply.code(409).send({ error: "collection_full" });
+    return reply.code(201).send(out);
+  });
+
+  app.get("/v1/playbook/plays/:id", async (req, reply) => {
+    const id = idParam(req, reply);
+    if (!id) return;
+    const r = await pool.query<PlayRow>("SELECT * FROM play WHERE id = $1", [id]);
+    if (!r.rows[0]) return reply.code(404).send({ error: "play_not_found" });
+    return toPlay(r.rows[0]);
+  });
+
+  app.put("/v1/playbook/plays/:id", { preHandler: requireToken }, async (req, reply) => {
+    const id = idParam(req, reply);
+    if (!id) return;
+    const body = parse(updatePlaySchema, req.body, reply);
+    if (!body) return;
+    const doc = playDoc(body.document, reply);
+    if (!doc) return;
+    const r = await pool.query<PlayRow>(
+      "UPDATE play SET document = $2, version = version + 1, updated_at = now() WHERE id = $1 AND version = $3 RETURNING *",
+      [id, doc, body.version],
+    );
+    if (r.rows[0]) {
+      await pool.query("UPDATE play_collection SET updated_at = now() WHERE id = $1", [r.rows[0].collection_id]);
+      return toPlay(r.rows[0]);
+    }
+    const cur = await pool.query<PlayRow>("SELECT * FROM play WHERE id = $1", [id]);
+    if (!cur.rows[0]) return reply.code(404).send({ error: "play_not_found" });
+    return reply.code(409).send({ error: "version_conflict", current: toPlay(cur.rows[0]) });
+  });
+
+  app.post("/v1/playbook/plays/:id/move", { preHandler: requireToken }, async (req, reply) => {
+    const id = idParam(req, reply);
+    if (!id) return;
+    const body = parse(moveSchema, req.body, reply);
+    if (!body) return;
+    const out = await tx(pool, async (c) => {
+      const col = await c.query("SELECT id FROM play_collection WHERE id = $1 FOR UPDATE", [body.collectionId]);
+      if (!col.rowCount) return "collection_not_found" as const;
+      const n = await c.query<{ next: number | null }>("SELECT max(position) + 1 AS next FROM play WHERE collection_id = $1", [body.collectionId]);
+      const r = await c.query<PlayRow>("UPDATE play SET collection_id = $2, position = $3, updated_at = now() WHERE id = $1 RETURNING *", [
+        id,
+        body.collectionId,
+        n.rows[0]!.next ?? 0,
+      ]);
+      if (!r.rows[0]) return "play_not_found" as const;
+      return toPlay(r.rows[0]);
+    });
+    if (typeof out === "string") return reply.code(404).send({ error: out });
+    return out;
+  });
+
+  app.delete("/v1/playbook/plays/:id", { preHandler: requireToken }, async (req, reply) => {
+    const id = idParam(req, reply);
+    if (!id) return;
+    const r = await pool.query("DELETE FROM play WHERE id = $1", [id]);
+    if (!r.rowCount) return reply.code(404).send({ error: "play_not_found" });
+    return reply.code(204).send();
+  });
+}
