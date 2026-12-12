@@ -401,7 +401,8 @@ function FieldNote(p: { data: SpatialResponse; group: SpatialAthleteRow[]; grid:
     <div className={box} data-testid="field-note">
       {p.mode === "heatmap" && (
         <p>
-          <b>{m.label}</b> of {g.athletes} athlete{g.athletes === 1 ? "" : "s"}: {fmtMeasure(p.measure, g.total)} on the field, in {g.visited} of {g.grid.cols * g.grid.rows} squares of {p.grid} yd. Most:{" "}
+          <b>{m.label}</b> of the {g.athletes} athlete{g.athletes === 1 ? "" : "s"} who were on the field
+          {p.group.length > g.athletes ? ` (${p.group.length - g.athletes} other${p.group.length - g.athletes === 1 ? "" : "s"} stayed off it)` : ""}: {fmtMeasure(p.measure, g.total)} on the field, in {g.visited} of {g.grid.cols * g.grid.rows} squares of {p.grid} yd. Most:{" "}
           {fmtShare(g.max, g.total)} in the square {squareText(top, p.grid)}. Lighter = more; the share of the total is written in squares with{" "}
           {p.grid === 5 ? "2" : "1"}% or more.
         </p>

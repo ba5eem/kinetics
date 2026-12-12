@@ -33,7 +33,7 @@ test("spatial analytics: heatmap, regions, spacing, routes and links with the re
   await expect(page.getByTestId("spatial-field")).toHaveAttribute("data-grid", String(finest));
   const g = groupGrid(api.athletes, finest, "time");
   await expect(page.getByTestId("heat-cell")).toHaveCount(g.values.filter((v) => v > 0).length);
-  await expect(page.getByTestId("field-note")).toContainText(`Time of 6 athletes`);
+  await expect(page.getByTestId("field-note")).toContainText(`Time of the 6 athletes who were on the field`);
   await expect(page.getByTestId("grid-note")).toContainText(`Finest grid allowed: ${finest} yd`);
   await expect(page.getByTestId("spatial-summary")).toContainText("Drill: Spatial drill");
   // A coarser grid: fewer squares.
