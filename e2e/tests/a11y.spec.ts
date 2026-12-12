@@ -106,6 +106,7 @@ test("accessibility and layout at every form factor (axe, 44 px targets, no side
     { id: "athlete", path: `/athletes/${few[0]!.athleteId}`, themed: true, ready: async (p) => { await expect(p.getByTestId("history-row").first()).toBeVisible({ timeout: 20_000 }); await expect(p.getByTestId("trend-chart")).toBeVisible(); } },
     { id: "team-report", path: `/sessions/${ended.id}/team`, themed: true, ready: async (p) => { await expect(p.getByTestId("group-row").first()).toBeVisible({ timeout: 20_000 }); } },
     { id: "team-trends", path: "/team", themed: true, ready: async (p) => { await expect(p.getByTestId("trend-section")).toBeVisible({ timeout: 20_000 }); } },
+    { id: "observations", path: `/sessions/${ended.id}/observations`, themed: true, ready: async (p) => { await expect(p.getByTestId("checks")).toBeVisible({ timeout: 20_000 }); } },
     { id: "lab", path: "/lab", themed: false, ready: async (p) => { await expect(p.getByRole("heading", { name: "Simulation Lab" })).toBeVisible(); } },
   ];
 

@@ -82,6 +82,16 @@ export function AthleteView({ athleteId }: { athleteId: string }) {
   const [cmp, setCmp] = useState<{ a: string | null; b: string | null }>({ a: null, b: null });
   const [sprintSort, setSprintSort] = useState<SprintSort>("peak");
 
+  // A link can open one session's timeline (P05-M04: observations link to their supporting data).
+  useEffect(() => {
+    const t = setTimeout(() => {
+      const q = new URLSearchParams(window.location.search);
+      const s = q.get("session");
+      if (s) setSelected(`${s}/${q.get("window") ?? "session"}`);
+    }, 0);
+    return () => clearTimeout(t);
+  }, []);
+
   useEffect(() => {
     const t = setTimeout(() => {
       const v = parseBpm(localStorage.getItem(athleteHrMaxKey(athleteId)));

@@ -189,7 +189,9 @@ export function TimelineChart(p: {
   const sVals = p.speed.filter((d) => d.v !== null).map((d) => p.speedToDisplay(d.v!));
   const sHi = Math.max(1, ...sVals, ...p.sprints.map((s) => p.speedToDisplay(s.peak))) * 1.1;
   const sTicks = niceTicks(0, sHi);
-  const ys = (v: number) => SP.top + SP.h - (v / sTicks[sTicks.length - 1]!) * SP.h;
+  // The scale reaches the highest value even when the last tick is below it (sprint peaks were drawn off the panel).
+  const sTop = Math.max(sTicks[sTicks.length - 1]!, sHi);
+  const ys = (v: number) => SP.top + SP.h - (v / sTop) * SP.h;
   const hVals = p.hr.filter((d) => d.v !== null).map((d) => d.v!);
   const hLo = hasHr ? Math.floor((Math.min(...hVals) - 10) / 10) * 10 : 0;
   const hHi = hasHr ? Math.ceil((Math.max(...hVals) + 10) / 10) * 10 : 1;

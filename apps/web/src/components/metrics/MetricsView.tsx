@@ -47,6 +47,15 @@ export function MetricsView({ sessionId }: { sessionId: string }) {
   const [tick, setTick] = useState(0);
   const [busy, setBusy] = useState(false);
 
+  // A link can open one window (P05-M04: observations link to their supporting data).
+  useEffect(() => {
+    const t = setTimeout(() => {
+      const w = new URLSearchParams(window.location.search).get("window");
+      if (w) setWindowId(w);
+    }, 0);
+    return () => clearTimeout(t);
+  }, []);
+
   useEffect(() => {
     const t = setTimeout(() => setHrMax(parseHrMax(localStorage.getItem(HR_KEY(sessionId)))), 0);
     getJson<{ session: SessionSummary }>(`/v1/sessions/${encodeURIComponent(sessionId)}`).then((r) => setSession(r.session), (e) => setError(String(e)));
@@ -211,6 +220,7 @@ export function MetricsView({ sessionId }: { sessionId: string }) {
       <nav aria-label="Other views" className="flex flex-wrap gap-2 px-4 pb-4 text-sm">
         <Link href={`/sessions/${sessionId}?theme=${theme}`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }} data-tip="Live view: go back to the live field for this session">Live view</Link>
         <Link href={`/sessions/${sessionId}/team?theme=${theme}`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }} data-tip="Team report: group medians, participation and drill intensity for this session, with n and uncertainty">Team report</Link>
+        <Link href={`/sessions/${sessionId}/observations?theme=${theme}`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }} data-tip="Observations: what fixed rules found in this session’s data, each with its measurements">Observations</Link>
         <Link href={`/sessions/${sessionId}/replay`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }} data-tip="Replay: play this session back from its stored data, with a timeline">Replay (stored data)</Link>
         <Link href={`/sessions/${sessionId}/data`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }} data-tip="Device data table: every athlete's latest values as a table, with units and sources">Device data table</Link>
       </nav>

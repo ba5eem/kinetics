@@ -388,3 +388,12 @@ Owner approvals are recorded only when given explicitly.
   
   The 12 newest sessions are read. The 75 % limit is an assumption.
 - **Limitations:** synthetic data only; teams are exact-match labels; the 60 s, 75 % and 20 % limits are not validated; thresholds are the P05-M01 college-derived speeds.
+
+## D-036 — P05-M04 explainable coaching observations
+- **Date:** 2026-12-12 · **Status:** Proposed (awaiting owner approval of P05-M04)
+- **Observations come from six fixed, versioned rules** (`packages/metrics/src/observations.ts`, `docs/observations.md`), applied on request to the stored window values of a session (`GET /v1/sessions/:id/observations`). Four rules are about the data (no data, partial data, low sampling rate, partial heart rate), one about the group (summaries resting on fewer than 75 % of athletes), and one about efforts: peak sprint speed falling across the repetitions of one marked drill. Alternatives: statistical change detection or a learned model. Rejected: not explainable to a coach, not testable at a boundary, and the roadmap forbids invented causes and needs no AI.
+- **Every observation carries its evidence** (the measurements, in SI units, with times) and links to where it can be seen: the athlete's timeline for that session (`/athletes/<id>?session=&window=`) or the window's metrics (`/sessions/<id>/metrics?window=`). Both pages gained these URL parameters.
+- **What was not checked is reported**, rule by rule, with reasons (no drills, no data, partial data, low rate, too few sprints, no heart-rate sensor). Without this, an empty list would read as "nothing happened".
+- **Sprint decline rule:** median peak of the later half of a drill's sprints is at least 5 % and at least 0.3 m/s below the earlier half. It needs 4 or more sprints, 90 % data coverage and at least 5 Hz. Medians of halves rather than a fitted slope, so one odd repetition does not decide the result and a coach can check it by eye. Both limits are assumptions; no published within-device error of peak speed was found.
+- **Wording:** each observation is one sentence of what the data shows. Each rule also says what it does not mean. No cause, no fatigue, fitness, injury or medical language (a unit test checks the rule texts). There is no ranking; data observations are shown as tables in roster order.
+- **Limitations:** synthetic data only; thresholds not validated; "comparable repetitions" relies on the coach's drill marks; only within-session rules (across-session changes are shown on the athlete page, P05-M02).

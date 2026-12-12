@@ -2,7 +2,7 @@
 
 _Last updated: 2026-12-12_
 
-## Owner approval pending: **NO** — P05-M04 (Explainable coaching observations) is authorized and in progress.
+## Owner approval pending: **YES** — P05-M04 (Explainable coaching observations) is complete and awaiting owner approval. Do not start anything new.
 
 ## Milestones
 - **INIT, P00-M01, P01-M01–M04, P02-M01–M03, P03-M01–M04, P04-M01–M03, P05-M01:** approved and completed (owner, 2026-12-11).
@@ -15,10 +15,56 @@ _Last updated: 2026-12-12_
 - **P05-M01 — Foundational metrics:** authorized 2026-12-11 ("Approve, continue", after the P04-M03 report recommended P05-M01). Approved 2026-12-11 ("Approved, continue"; D-031 Accepted).
 - **P05-M02 — Individual athlete analysis:** authorized 2026-12-11. Approved 2026-12-12 ("Approved, continue"; D-032 Accepted, with revisions D-033 and D-034).
 - **P05-M03 — Team analytics:** authorized 2026-12-12 ("Approved, continue", after the P05-M02 report recommended P05-M03). Approved 2026-12-12 ("Approved, continue"; D-035 Accepted).
-- **P05-M04 — Explainable coaching observations:** authorized 2026-12-12 ("Approved, continue", after the P05-M03 report recommended P05-M04). Status: **In progress**.
+- **P05-M04 — Explainable coaching observations:** authorized 2026-12-12 ("Approved, continue", after the P05-M03 report recommended P05-M04). Status: **Awaiting owner approval** (D-036 Proposed).
 
 ## Exact next task
-- Build P05-M04 Explainable coaching observations (ROADMAP.md): deterministic, documented and tested observation rules, each linked to its supporting measurements; no invented causes, no diagnoses, no generative AI.
+- Wait for the owner's decision on P05-M04. If approved: record the approval (ROADMAP, D-036 Accepted) and start only the milestone the owner authorizes (recommended: P06-M01 Advanced replay). If revisions are requested, they stay within P05-M04.
+
+## Record: P05-M04 (awaiting owner approval, D-036)
+
+### P05-M04 — what was produced (`docs/observations.md`, D-036)
+- `packages/metrics/src/observations.ts` (version `p05-m04`): six versioned rules.
+  - Data: `data.none`, `data.partial`, `data.low_rate`, `hr.partial` (whole session, per athlete).
+  - Group: `group.few_full` (each window).
+  - Efforts: `sprint.peak_decline` (each drill, per athlete). Checked only with 90 % coverage, at least 5 Hz and 4 or more sprints. It fires when the median peak of the later half of the sprints is at least 5 % and 0.3 m/s below the earlier half.
+  - Each observation carries its evidence (SI values, with times). Each rule reports how many it checked and fired, and why others were not checked.
+- API (`docs/telemetry-schema.md` §6e): `GET /v1/sessions/:id/observations`.
+- Page `/sessions/<id>/observations`, linked from the live view, metrics page and team report:
+  - efforts first, as cards with a sprint-peak chart and the measurements;
+  - data observations as tables in roster order;
+  - each rule's "when" and "what it does not mean";
+  - "What was checked".
+- Links to supporting data:
+  - the athlete page opens the session's timeline (`?session=&window=`);
+  - the metrics page opens the window (`?window=`).
+- Fixed (P05-M02 defect, found here): the athlete timeline scaled speed to its last axis tick, so sprint peaks above it were drawn off the panel. In the screenshot run, sprint 1's marker was missing. The scale now reaches the highest value.
+- Screenshots (Docker stack, Simulation Lab runs, deviceScaleFactor 2):
+  - `docs/screenshots/p05-m04-decline.webp` (12-minute 10 Hz conditioning: one athlete's sprint peaks fell)
+  - `p05-m04-data.webp` (run with a battery failure: partial data)
+  - `p05-m04-timeline.webp` (where the Timeline link leads)
+  - `p05-m04-phone-dark.webp`
+
+### P05-M04 test results (2026-12-12, this cloud container)
+- `pnpm lint`, `pnpm typecheck`: pass.
+- `pnpm test`: 488 passed.
+  - metrics: 70 (9 new in `observations.test.ts`)
+  - server: 53 (1 new)
+  - web: 209 (4 new)
+  - simulator: 123, field: 18, telemetry: 15
+- `pnpm test:e2e` (full suite): 30 of 30 passed.
+  - New `observations.spec.ts`: synthetic 10 Hz motion with a known answer. One athlete's peaks fall from 8.6 to 7.5 m/s, one stays level, one device is silent. It checks the API, the page, the evidence rows, the Timeline and Metrics links, and the link from the live view.
+  - `a11y.spec.ts` now also covers the observations page. It found duplicate region labels, which were fixed.
+  - After the timeline scale fix, `athlete.spec.ts` and `observations.spec.ts` were rerun: 2 passed.
+- Docker: server and web images rebuilt; postgres, server and web healthy.
+  - Two Lab runs, both 28 athletes with 10 Hz vests: 12-minute conditioning, and 8-minute conditioning with a battery failure and position gaps.
+  - A connection "outage" failure produced no partial-data observation, because the device stores and forwards its data. That is expected, not a defect.
+  - The stack was taken down.
+
+### P05-M04 limitations
+- Synthetic data only. The Lab's conditioning drills rarely show falling sprint peaks (1 of 28 athletes in 12 minutes).
+- The 5 %, 0.3 m/s, 4-sprint, 90 % and 75 % limits are assumptions.
+- "Comparable repetitions" are the sprints of one marked drill; a mixed drill can fire the rule.
+- Only within-session rules. Across-session change is on the athlete page (P05-M02).
 
 ## Record: P05-M03 (approved 2026-12-12, D-035)
 

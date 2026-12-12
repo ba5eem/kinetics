@@ -1,0 +1,88 @@
+# Explainable coaching observations (P05-M04)
+
+Short statements about one session, each produced by a fixed rule from the stored measurements. Code:
+- `packages/metrics/src/observations.ts`: the rules, version `p05-m04`.
+- `apps/server/src/observations.ts`: the API.
+- `apps/web/src/components/observations/`: the page `/sessions/<id>/observations`, linked from the live view, the metrics page and the team report.
+
+Decision record: D-036.
+
+## Principles
+
+- **Deterministic.** The same stored data and thresholds always give the same observations. There is no machine learning, no generative AI and no randomness.
+- **Explainable.** Every observation names its rule and rule version and carries the measurements it rests on, in SI units, with times where they have them. The page shows those measurements and links to where they can be seen: the athlete's timeline for the session, or the metrics for the window.
+- **Descriptive only.** An observation says what the data shows. It never suggests a cause, and it is never a medical, injury, fatigue or fitness assessment. Each rule states what it does *not* mean.
+- **Honest about coverage.** For every rule the response says how many athletes (or windows) it looked at, how many it fired for, and why the others could not be looked at. No observation does not mean nothing happened.
+- **No ranking.** Observations are listed by rule, then window, then roster order.
+
+## Inputs
+
+The P05-M02/M03 window entries of one session: every device × every window (the whole session and each marked drill), with the P05-M01 metrics, the sprints found, and data quality (coverage, effective rate, gaps, heart-rate coverage). Nothing new is stored.
+
+## Rules
+
+All thresholds are assumptions, chosen to match limits already used elsewhere in the product. None is validated for high school football.
+
+### `data.none` v1 — No movement data
+- **Looks at:** each athlete, whole session.
+- **Fires when:** movement coverage is 0: the device is registered but no usable position or speed arrived.
+- **Evidence:** coverage, session length.
+- **Does not mean:** that the athlete did not take part. The device may have been off, out of range or not worn.
+
+### `data.partial` v1 — Partial movement data
+- **Looks at:** each athlete with some data, whole session.
+- **Fires when:** movement coverage is below 90 % (the P05-M01 `partial_coverage` limit).
+- **Evidence:** coverage, session length, number of breaks, longest break. With no breaks inside the window, the missing time is at the start or end.
+- **Does not mean:** that the athlete did less. Totals cover only the measured time.
+
+### `data.low_rate` v1 — Low sampling rate
+- **Looks at:** each athlete with data, whole session.
+- **Fires when:** fewer than 5 usable movement samples per second of measured time (the P05-M01 `low_rate` limit [S2]).
+- **Evidence:** effective rate, whether speed was measured by the device.
+- **Does not mean:** wrong values. Short sprints can be missed or merged and peaks read low; accelerations are not computed below about 10 Hz.
+
+### `hr.partial` v1 — Partial heart rate
+- **Looks at:** each athlete whose device reports heart rate, whole session.
+- **Fires when:** heart-rate coverage is below 90 % (P05-M01 `hrMinCoverage`).
+- **Evidence:** heart-rate coverage, session length.
+- **Does not mean:** anything about the athlete's heart. It is about the readings; heart-rate summaries are flagged PARTIAL.
+
+### `sprint.peak_decline` v1 — Peak sprint speed fell across repetitions
+- **Looks at:** each athlete in each marked drill. A drill is the coach's statement that its efforts belong together; sprints in one drill are treated as comparable repetitions.
+- **Checked only when:** the athlete has movement data for at least 90 % of the drill (otherwise sprints could be missing), at 5 Hz or more (otherwise peaks are poorly resolved), with at least 4 sprints (P05-M01 sprint definition [S14, S35]).
+- **Formula:** split the sprints in time order into an earlier half and a later half (the middle sprint of an odd number is left out). `earlier` and `later` are the medians of their peak speeds. The rule fires when `earlier − later ≥ 0.3 m/s` **and** `earlier − later ≥ 5 % × earlier`.
+- **Why both limits:** the relative limit keeps slow repetitions from firing on small absolute differences, and the absolute limit keeps fast ones from firing on noise. Medians of halves keep one odd sprint from deciding the result. Both limits are assumptions. No published test-retest error of peak speed was found for these devices; between-unit error grows with speed [S46].
+- **Evidence:** both medians, the difference in m/s and as a share, the number of sprints, and every sprint's peak with its start time. The page draws them in order with both medians.
+- **Does not mean:** fatigue, or any reason at all. Effort, the drill's design, rest between repetitions, the route run and the device can all change peak speed. Peak running intensity also depends on how efforts are measured [S42, S43].
+- **Not checked reasons:** `no_drills`, `no_movement_data`, `partial_data`, `low_rate`, `few_sprints`.
+
+### `group.few_full` v1 — Group summaries rest on few athletes
+- **Looks at:** each window (whole session and each drill).
+- **Fires when:** fewer than 75 % of the registered athletes have movement data for at least 90 % of the window (the P05-M03 participation counts).
+- **Evidence:** athletes registered, athletes with full data, athletes with any data.
+- **Does not mean:** that the medians are wrong. They describe the athletes with data, not necessarily the whole group.
+
+## API
+
+`GET /v1/sessions/:id/observations?vHsr=&vSprint=` returns:
+- `version`, `metricsVersion`, `computedAt`, `session`, `windows`, `params`;
+- `rules`: every rule with its version, kind and scope;
+- `observations`: `{ id, rule, ruleVersion, kind, sessionId, window, subject, evidence[] }`;
+- `checks`: `{ rule, checked, fired, notChecked[] }` per rule;
+- `athletes` and `truncated`.
+
+Errors: 400 `invalid_session_id` or invalid thresholds; 404 `session_not_found`.
+
+## Tests
+
+- `packages/metrics/src/observations.test.ts`: every threshold boundary, the halves rule, the not-checked reasons, the evidence, and a run from generated 10 Hz samples.
+- `apps/server/test/api.test.ts`: the API response, ordering, checks and errors.
+- `apps/web/src/lib/observation-view.test.ts`: sentences, units, links, no causal wording.
+- `e2e/tests/observations.spec.ts`: a session with one athlete whose sprint peaks fall across a drill, one whose peaks stay level, and one silent device. It checks the page, the evidence, the links to the timeline and drill metrics, and the link from the live view.
+
+## Limitations
+
+- **Synthetic data only.** The Simulation Lab conditioning drills rarely produce falling peaks; a 12-minute 10 Hz run produced one observation among 28 athletes.
+- **The thresholds are not validated.**
+- **Comparable repetitions are defined by the coach's drill marks.** A drill that mixes efforts (for example a scrimmage) can fire the rule without the efforts being repetitions of one another.
+- **Observations are per session.** Across-session observations (for example a value far from the athlete's own usual) are not implemented: P05-M02 already shows "vs own median" on the athlete page.

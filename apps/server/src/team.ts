@@ -73,27 +73,39 @@ function thresholds(q: { vHsr?: string; vSprint?: string }): MetricParams | { er
 
 const activityLabel = (w: MetricsWindow) => (w.kind === "session" ? "Whole sessions" : `Drill: ${w.label ?? "unnamed"}`);
 
+/** Every device of a session in every window (whole session, then each drill), from stored samples. */
+export async function sessionEntries(
+  pool: Pool,
+  p: { id: string },
+  q: { vHsr?: string; vSprint?: string },
+  t: number,
+): Promise<{ status: number; error: string } | { session: SessionSummary; windows: MetricsWindow[]; params: MetricParams; entries: HistoryEntry[]; truncated: boolean; t: number }> {
+  const id = p.id;
+  if (!ID_RE.test(id)) return { status: 400, error: "invalid_session_id" };
+  const params = thresholds(q);
+  if ("error" in params) return { status: 400, error: params.error };
+  const stored = await repo.getSession(pool, id);
+  if (!stored) return { status: 404, error: "session_not_found" };
+  const session = await sessionOnDataTimeline(pool, stored);
+  const [devices, events] = await Promise.all([repo.listDevices(pool, id), repo.listEvents(pool, id)]);
+  const windows = windowsOf(session, events, t);
+  const from = new Date(Date.parse(windows[0]!.from) - 5_000);
+  const to = new Date(Date.parse(windows[0]!.to) + 5_000);
+  const { byDevice, truncated } = await repo.samplesBetween(pool, id, from, to, MAX_TEAM_ROWS);
+  const entries = devices.flatMap((device) =>
+    historyEntries({ session, device, samples: byDevice.get(device.deviceId) ?? [], windows, params, hrMaxBpm: null, truncated }),
+  );
+  return { session, windows, params, entries, truncated, t };
+}
+
 export function registerTeamRoutes(app: FastifyInstance, deps: { pool: Pool; now: () => Date }) {
   const { pool, now } = deps;
 
   //   One session: every athlete in every window, for the team report.
   app.get("/v1/sessions/:id/team", async (req, reply) => {
-    const id = (req.params as { id: string }).id;
-    if (!ID_RE.test(id)) return reply.code(400).send({ error: "invalid_session_id" });
-    const params = thresholds(req.query as { vHsr?: string; vSprint?: string });
-    if ("error" in params) return reply.code(400).send(params);
-    const stored = await repo.getSession(pool, id);
-    if (!stored) return reply.code(404).send({ error: "session_not_found" });
-    const session = await sessionOnDataTimeline(pool, stored);
-    const t = now().getTime();
-    const [devices, events] = await Promise.all([repo.listDevices(pool, id), repo.listEvents(pool, id)]);
-    const windows = windowsOf(session, events, t);
-    const from = new Date(Date.parse(windows[0]!.from) - 5_000);
-    const to = new Date(Date.parse(windows[0]!.to) + 5_000);
-    const { byDevice, truncated } = await repo.samplesBetween(pool, id, from, to, MAX_TEAM_ROWS);
-    const entries = devices.flatMap((device) =>
-      historyEntries({ session, device, samples: byDevice.get(device.deviceId) ?? [], windows, params, hrMaxBpm: null, truncated }),
-    );
+    const r = await sessionEntries(pool, req.params as { id: string }, req.query as { vHsr?: string; vSprint?: string }, now().getTime());
+    if ("error" in r) return reply.code(r.status).send({ error: r.error });
+    const { session, windows, params, entries, truncated, t } = r;
     const res: TeamSessionResponse = { version: TEAM_VERSION, metricsVersion: METRICS_VERSION, computedAt: new Date(t).toISOString(), session, windows, params, entries, truncated };
     return res;
   });

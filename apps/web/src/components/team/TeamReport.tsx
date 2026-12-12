@@ -298,6 +298,9 @@ export function TeamReport({ sessionId }: { sessionId: string }) {
         <Link href={`/sessions/${sessionId}/metrics?theme=${theme}`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }} data-tip="Metrics: every athlete's values for this session, one row per athlete">
           Metrics per athlete
         </Link>
+        <Link href={`/sessions/${sessionId}/observations?theme=${theme}`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }} data-tip="Observations: what fixed rules found in this session’s data, each with its measurements">
+          Observations
+        </Link>
         <Link
           href={`/team?${new URLSearchParams({ ...(firstTeam ? { team: firstTeam } : {}), theme })}`}
           className="min-h-11 inline-flex items-center px-3 rounded-full no-underline"

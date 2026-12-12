@@ -645,4 +645,25 @@ describe("team analytics (P05-M03)", () => {
     expect((await app.inject({ method: "GET", url: "/v1/team/sessions?activity=bogus" })).json().error).toBe("invalid_activity");
     expect((await app.inject({ method: "GET", url: `/v1/team/sessions?team=${"x".repeat(41)}` })).json().error).toBe("invalid_team");
   });
+
+  it("returns observations (P05-M04) from the documented rules, with evidence and what was checked", async () => {
+    const id = await teamPractice(14);
+    const r = await app.inject({ method: "GET", url: `/v1/sessions/${id}/observations` });
+    expect(r.statusCode).toBe(200);
+    const body = r.json();
+    expect(body).toMatchObject({ version: "p05-m04", metricsVersion: "p05-m01", athletes: 3, truncated: false });
+    expect(body.rules.map((x: { id: string }) => x.id)).toContain("sprint.peak_decline");
+    const ids = body.observations.map((o: { id: string }) => o.id);
+    // dev-3 sent nothing: no movement data. dev-1 and dev-2 sample at 1 Hz: low rate (roster order).
+    // 1 of 3 athletes without data in each window: group summaries rest on few.
+    expect(ids).toEqual(["data.none/session/dev-3", "data.low_rate/session/dev-2", "data.low_rate/session/dev-1", "group.few_full/session/group", `group.few_full/${body.windows[1].id}/group`]);
+    const none = body.observations[0];
+    expect(none.subject).toMatchObject({ athleteId: "ath-3", marker: "3" });
+    expect(none.evidence[0]).toMatchObject({ key: "coverage", value: 0, unit: "fraction" });
+    // Sprint peaks are not looked at: 1 Hz is too coarse, and dev-3 has no data. Each reason is counted.
+    const sprint = body.checks.find((c: { rule: string }) => c.rule === "sprint.peak_decline");
+    expect(sprint).toEqual({ rule: "sprint.peak_decline", checked: 0, fired: 0, notChecked: [{ reason: "low_rate", count: 2 }, { reason: "no_movement_data", count: 1 }] });
+    expect((await app.inject({ method: "GET", url: "/v1/sessions/ses_none/observations" })).statusCode).toBe(404);
+    expect((await app.inject({ method: "GET", url: `/v1/sessions/${id}/observations?vSprint=1` })).json().error).toBe("invalid_vSprint");
+  });
 });

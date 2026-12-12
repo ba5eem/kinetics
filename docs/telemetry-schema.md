@@ -187,6 +187,9 @@ At most the 50 most recent sessions are read for a history, within the same samp
 - `GET /v1/team/sessions?team=&activity=`: one activity (`session` or `drill:<label, lower case>`) across the 12 newest sessions with that team label (all sessions when `team` is empty), the team labels and activities found, and `sessionsOmitted`.
 - Both are computed on request from stored samples; nothing new is stored. Statistics are computed in the client from the same `@kinetics/metrics` code. Definitions: `docs/team-analytics.md`.
 
+## 6e. Observations (`GET /v1/sessions/:id/observations`, P05-M04)
+- The rules of `docs/observations.md`, applied on request to the same window values as the team report. Returns the rules with versions, the observations (rule, window, athlete or group, evidence in SI units with times), and per rule how many athletes or windows were checked, how many fired, and why others were not checked. Nothing is stored.
+
 ## 7. Known limitations
 - `recent` raises the live stream's volume to the received sample rate. Measured 2026-12-11 on this machine (Simulation Lab scrimmage, 28 vest-profile devices at 10 Hz, one viewer, 15 s): 271 samples/s, 98.7 KB/s of uncompressed JSON (373 bytes per sample including the update envelope). Not measured on a school network or an older iPad; compression or a compact format is a P10 item.
 - The stale (3×) and offline (10×) multipliers, the 5-minute clock tolerance and the 100 ms coalescing interval are assumptions. Tune them with real devices.
