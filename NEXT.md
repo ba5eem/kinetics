@@ -2,7 +2,7 @@
 
 _Last updated: 2026-12-12_
 
-## Owner approval pending: **YES** — P06-M04 (Planned versus executed plays) is complete and awaits the owner's approval. Do not start P07-M01 until the owner approves.
+## Owner approval pending: **NO** — P07-M01 (Organizations and security) is authorized and in progress.
 
 ## Milestones
 - **INIT, P00-M01, P01-M01–M04, P02-M01–M03, P03-M01–M04, P04-M01–M03, P05-M01:** approved and completed (owner, 2026-12-11).
@@ -19,12 +19,13 @@ _Last updated: 2026-12-12_
 - **P06-M01 — Advanced replay:** authorized 2026-12-12 ("Approved, continue", after the P05-M04 report recommended P06-M01). Approved 2026-12-12 ("Approved, continue"; D-037 Accepted, with the design additions in `docs/design/replay.md` §6).
 - **P06-M02 — Spatial analytics:** authorized 2026-12-12 ("Approved, continue", after the P06-M01 report recommended P06-M02). Approved 2026-12-12 ("Approved. Continue"; D-038 Accepted).
 - **P06-M03 — Digital playbook:** authorized 2026-12-12 ("Approved. Continue", after the P06-M02 report recommended P06-M03). Direction chosen by the owner 2026-12-12 ("Go with your recommendation: whiteboard editor, card table, timeline lanes"; D-039). Approved 2026-12-12 ("approve, continue"; D-039 Accepted).
-- **P06-M04 — Planned versus executed plays:** authorized 2026-12-12 ("approve, continue", after the P06-M03 report recommended P06-M04). Status: **Awaiting owner approval** (D-040 Proposed).
+- **P06-M04 — Planned versus executed plays:** authorized 2026-12-12 ("approve, continue", after the P06-M03 report recommended P06-M04). Approved 2026-12-12 ("Approved. Continue"; D-040 Accepted).
+- **P07-M01 — Organizations and security:** authorized 2026-12-12 ("Approved. Continue", after the P06-M04 report recommended P07-M01). Status: **In progress**.
 
 ## Exact next task
-- Wait for the owner's decision on P06-M04. If approved: mark P06-M04 "Approved and completed" in ROADMAP.md, D-040 Accepted, `docs/design/execution.md` status approved; then P07-M01 (Organizations and security) only when the owner authorizes it. If revisions are asked: they stay within P06-M04.
+- P07-M01: research (authentication for self-hosted schools, roles, device authorization, auditing; FERPA, COPPA, state student-privacy laws, GDPR — facts with dates, no compliance claims); a design decision record; organizations, accounts, sessions and roles in the server; organization isolation on every route; device credentials scoped to a session; an access audit log; sign-in and administration screens; tests (including cross-organization access attempts), Docker, records; then stop for the owner's approval.
 
-## Record: P06-M04 (2026-12-12, awaiting approval)
+## Record: P06-M04 (2026-12-12, approved)
 
 ### What was produced (`docs/execution.md`, `docs/design/execution.md`, D-040)
 - Methods in `packages/metrics/src/execution.ts` (version `p06-m04`): snap suggestion from the group's start after standing (within 5 s the candidate with most starters wins); Hungarian assignment of devices to drawn players; least-squares ball spot and direction; per-player comparison (lined up, started, distance to the drawn path, closest approach to each drawn point with direction and time), every distance with its possible error, players with median accuracy worse than 5 m not compared. Research and sources (checked 2026-12-12) in `docs/execution.md` §1.

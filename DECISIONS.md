@@ -443,7 +443,7 @@ Owner approvals are recorded only when given explicitly.
 - **Not done:** video, sharing with athletes, coverages and zones as shapes, version history, other sports' templates, comparison with recorded movement (P06-M04).
 
 ## D-040 — P06-M04 planned versus executed plays: alignment methods, reps and screens
-- **Date:** 2026-12-12 · **Status:** Proposed, awaiting owner approval with P06-M04.
+- **Date:** 2026-12-12 · **Status:** Accepted. Approved by the owner with P06-M04, 2026-12-12: "Approved. Continue".
 - **A rep is the coach's statement, helped by suggestions.** Snap time, ball spot and direction, and who wore which device are stored with the rep (`play_rep`); the app only suggests them. Every value can be changed (snap ±0.1/1 s, ball by hand a yard at a time, flip, each device), with a version check (409). The play's document and version are copied into the rep, so later edits to the play do not change past comparisons.
   - Alternative: detect plays automatically and compare them all. Rejected: without a ball sensor the snap is an inference; a silent wrong snap or assignment would produce confident, wrong comparisons.
 - **Methods (`docs/execution.md`, sources checked 2026-12-12):** snap from the group's start after standing (no public method from player tracking alone was found; the NFL's tracking has the snap from the ball); Hungarian assignment (Kuhn 1955) on drawn-versus-recorded distances at the snap, +1.5 s and before motions; the ball spot as the least-squares translation (Arun et al. 1987, Umeyama 1991, rotation fixed by the field's axes up to a half turn, chosen from movement); comparison by distance to the drawn line and the closest approach to each drawn point, with time and direction.

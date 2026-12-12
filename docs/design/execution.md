@@ -1,6 +1,6 @@
 # Plays run: planned versus executed (P06-M04)
 
-_Written 2026-12-12. Additions within the approved Direction D design (D-013/D-014), like the replay (P06-M01) and spatial (P06-M02) screens; approved, or revised, with the milestone (D-040). Methods: [`../execution.md`](../execution.md)._
+_Written 2026-12-12. Additions within the approved Direction D design (D-013/D-014), like the replay (P06-M01) and spatial (P06-M02) screens; approved by the owner with P06-M04, 2026-12-12 ("Approved. Continue"; D-040). Methods: [`../execution.md`](../execution.md)._
 
 ## Screenshots
 
