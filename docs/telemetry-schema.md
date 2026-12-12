@@ -197,6 +197,12 @@ At most the 50 most recent sessions are read for a history, within the same samp
 - At most 1,000,000 samples (`limit`); the earliest ones are returned and `truncated` is true when there were more. `rows` is the number returned.
 - Gzip (`content-encoding: gzip`, `vary: accept-encoding`) when the client accepts it and the body is over 1 KB, using Node's own zlib. Measured sizes are in `docs/design/replay.md` §5.
 
+## 6g. Spatial analytics (`GET /v1/sessions/:id/spatial`, P06-M02)
+- Query: `window` (`session` or a drill_start event id), or `from` and `to` (ISO 8601 device times, 1 s to 6 h; a time range from the replay); `vHsr` (m/s, 2–12); `routes` (up to 4 device ids, comma-separated).
+- Per registered device, from its stored positions in the window (definitions: [`spatial.md`](spatial.md)): `quality` (positions used, left out for accuracy, without accuracy, median reported accuracy, position coverage, effective rate, duplicates, out of order); `onFieldS`, `offFieldS`; `distanceM`, `hsrM` (null when no speed was available), `noSpeedS`; `cells` (per 5-yard square) and `regions` (per region of 21) as `[index, seconds, metres, high-speed metres]` repeated; `centroid`; `rangeX`, `rangeY` (10th–90th percentile of on-field time); `track` (one position per `params.stepS` from `window.from`, x and y pairs, `null` when no stored position lies within half a step); `route` (runs of stored positions without a gap, simplified to within `params.routeToleranceM`; empty unless the device is in `routes`).
+- Also: `version` (`p06-m02`), `params` (every limit used), `window`, `windows` (whole session and drills), `steps`, `truncated`. Gzip as §6f.
+- Groups (team, chosen athletes) are summed by the app from these values (`groupGrid`, `groupRegions`, `groupSpacing` in `@kinetics/metrics`).
+
 ## 7. Known limitations
 - `recent` raises the live stream's volume to the received sample rate. Measured 2026-12-11 on this machine (Simulation Lab scrimmage, 28 vest-profile devices at 10 Hz, one viewer, 15 s): 271 samples/s, 98.7 KB/s of uncompressed JSON (373 bytes per sample including the update envelope). Not measured on a school network or an older iPad; compression or a compact format is a P10 item.
 - The stale (3×) and offline (10×) multipliers, the 5-minute clock tolerance and the 100 ms coalescing interval are assumptions. Tune them with real devices.

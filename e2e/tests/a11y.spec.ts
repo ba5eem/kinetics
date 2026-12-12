@@ -77,6 +77,18 @@ test("accessibility and layout at every form factor (axe, 44 px targets, no side
   const ended = await createSyntheticSession(target, { field, hz: 2, name: `A11y ended ${Date.now()}`, roster: few });
   await runPhantomSquad({ target, sessionId: ended.id, roster: few, field, hz: 2, count: 30, startMs: Date.now() - 20_000 });
   expect((await request.post(`${API}/v1/sessions/${ended.id}/end`, { headers: { authorization: `Bearer ${TOKEN}` } })).ok()).toBe(true);
+  // P06-M02: the spatial view needs positions inside a window: one drill around 20 s of data.
+  const spatialStart = Date.now() - 30_000;
+  // Athletes other than `few`, so the athlete page checked below keeps its own history.
+  const others = roster.slice(6, 12);
+  const spatial = await createSyntheticSession(target, { field, hz: 2, name: `A11y spatial ${Date.now()}`, roster: others });
+  await runPhantomSquad({ target, sessionId: spatial.id, roster: others, field, hz: 2, count: 40, startMs: spatialStart });
+  const auth = { authorization: `Bearer ${TOKEN}` };
+  const spatialDrill = await (
+    await request.post(`${API}/v1/sessions/${spatial.id}/events`, { headers: auth, data: { kind: "drill_start", label: "Spatial", t: new Date(spatialStart).toISOString() } })
+  ).json();
+  await request.post(`${API}/v1/sessions/${spatial.id}/events`, { headers: auth, data: { kind: "drill_end", label: "Spatial", t: new Date(spatialStart + 20_000).toISOString() } });
+  expect((await request.post(`${API}/v1/sessions/${spatial.id}/end`, { headers: auth })).ok()).toBe(true);
 
   const liveReady = async (p: Page) => {
     await expect.poll(() => p.getByTestId("athlete-dot").count(), { timeout: 20_000 }).toBeGreaterThanOrEqual(12);
@@ -121,6 +133,16 @@ test("accessibility and layout at every form factor (axe, 44 px targets, no side
     { id: "team-report", path: `/sessions/${ended.id}/team`, themed: true, ready: async (p) => { await expect(p.getByTestId("group-row").first()).toBeVisible({ timeout: 20_000 }); } },
     { id: "team-trends", path: "/team", themed: true, ready: async (p) => { await expect(p.getByTestId("trend-section")).toBeVisible({ timeout: 20_000 }); } },
     { id: "observations", path: `/sessions/${ended.id}/observations`, themed: true, ready: async (p) => { await expect(p.getByTestId("checks")).toBeVisible({ timeout: 20_000 }); } },
+    { id: "spatial", path: `/sessions/${spatial.id}/spatial?window=${spatialDrill.id}`, themed: true, ready: async (p) => { await expect(p.getByTestId("heat-cell").first()).toBeVisible({ timeout: 20_000 }); } },
+    {
+      id: "spatial-routes",
+      path: `/sessions/${spatial.id}/spatial?window=${spatialDrill.id}&mode=routes&routes=${others[0]!.deviceId},${others[1]!.deviceId}`,
+      themed: true,
+      ready: async (p) => {
+        await expect(p.getByTestId("route")).toHaveCount(2, { timeout: 20_000 });
+        await p.getByTestId("spatial-limits").locator("summary").click();
+      },
+    },
     { id: "lab", path: "/lab", themed: false, ready: async (p) => { await expect(p.getByRole("heading", { name: "Simulation Lab" })).toBeVisible(); } },
   ];
 
@@ -134,7 +156,7 @@ test("accessibility and layout at every form factor (axe, 44 px targets, no side
     for (const s of screens) {
       for (const theme of s.themed ? THEMES : (["light"] as const)) {
         const name = `${s.id}-${ff.id}-${theme}`;
-        await page.goto(`${s.path}${s.themed ? `?theme=${theme}` : ""}`);
+        await page.goto(`${s.path}${s.themed ? `${s.path.includes("?") ? "&" : "?"}theme=${theme}` : ""}`);
         await s.ready(page);
         await page.waitForTimeout(400);
         const axe = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"]).analyze();

@@ -414,3 +414,16 @@ Owner approvals are recorded only when given explicitly.
 - **Measured** (Docker production build, headless Chromium in the cloud container): 53–57 frames per second playing 28 athletes at 4× with trails and two charts; not measured on an iPad or Chromebook.
 - **Not done:** editing marks in replay; loading parts of very long sessions; video synchronisation (no video in Kinetics).
 
+
+## D-038 — P06-M02 spatial analytics
+- **Date:** 2026-12-12 · **Status:** Proposed (awaiting owner approval of P06-M02, with the design additions in `docs/design/spatial.md` §5)
+- **"Where accuracy permits" is three automatic rules, each shown on screen** (`docs/spatial.md`): heatmap squares are never narrower than the worst median reported accuracy in the group (5, 10 or 20 yd; 5 yd not offered when accuracy is unreported); spacing is withheld when any athlete's median accuracy is worse than 5 m or unknown, and otherwise every distance carries its possible error (sum of the two worst median accuracies); routes are drawn with a ± accuracy band. The limits are assumptions, stated as such.
+  - Alternative: one fixed 5-yard grid (as the live coverage mode) with a warning. Rejected: on phone- and watch-class devices most of what a 5-yard square shows is error.
+  - Alternative: smoothing positions before drawing. Rejected: it hides the error the band shows, and it would invent a path.
+- **Per-athlete values from the server, group sums in the app.** `GET /v1/sessions/:id/spatial` returns per athlete: time, distance and high-speed distance per 5-yard square and per region, coverage, typical area, one stored position per second, and on request the route. The app sums any group (team, chosen athletes) without a new request, with the same functions the tests use (`groupGrid`, `groupRegions`, `groupSpacing` in `@kinetics/metrics`).
+- **Each interval between two stored positions counts for the square of its midpoint**; its distance comes from speed (device or ±0.5 s from positions), as the P05-M01 distance, so position noise adds none. Gaps add nothing.
+- **Regions:** 7 bands along the field × 3 across, divided by the high-school hash marks (NFHS: 53 ft 4 in from each sideline). Coarse enough (≥ 16 m) for every device that passes the 10 m accuracy gate.
+- **Spacing snapshots:** one per second, the stored position nearest each second within half a second, never interpolated; a snapshot counts when at least 3 athletes and 75 % of the group are on the field (75 % as in D-035).
+- **Routes are sent only for the athletes asked for** (at most 4): with 1 m noise at 10 Hz a route simplified to 25 cm keeps most points, and 28 routes made a 5-minute response 344 KB gzipped instead of 47 KB. Measured in `docs/spatial.md`.
+- **Links:** replay ⇄ spatial keep the drill or time range (`start`, `end` device times) and the charted or drawn athletes. Spatial is linked from the replay, metrics, team report, observations and live views.
+- **Not done:** smoothing, formation or play recognition, judgements of position, opponents or the ball, heatmaps across sessions.

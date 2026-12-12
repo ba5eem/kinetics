@@ -228,14 +228,24 @@ export interface ReplayQuery {
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 /** Playback position, speed and range kept in the URL so a refresh or shared link opens at the same moment. */
-export function parseReplayQuery(search: string, durationMs: number): ReplayQuery {
+export function parseReplayQuery(search: string, durationMs: number, startMs: number | null = null): ReplayQuery {
   const q = new URLSearchParams(search);
   const num = (k: string) => (q.get(k) === null || q.get(k) === "" ? NaN : Number(q.get(k)));
   const t = num("t");
   const sp = num("speed");
   const from = num("from");
   const to = num("to");
-  const range = clampRange(Number.isFinite(from) && Number.isFinite(to) ? { from: from * 1000, to: to * 1000 } : null, durationMs);
+  // P06-M02: links from the spatial view give the range as device times (epoch ms): start, end.
+  const absStart = num("start");
+  const absEnd = num("end");
+  const range = clampRange(
+    Number.isFinite(from) && Number.isFinite(to)
+      ? { from: from * 1000, to: to * 1000 }
+      : startMs !== null && Number.isFinite(absStart) && Number.isFinite(absEnd)
+        ? { from: absStart - startMs, to: absEnd - startMs }
+        : null,
+    durationMs,
+  );
   let posMs = Number.isFinite(t) && t > 0 ? Math.min(durationMs, Math.round(t * 1000)) : range ? range.from : 0;
   if (range && (posMs < range.from || posMs > range.to)) posMs = range.from;
   const speed = (PLAYBACK_SPEEDS as readonly number[]).includes(sp) ? (sp as PlaybackSpeed) : 1;

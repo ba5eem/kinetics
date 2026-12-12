@@ -1,6 +1,6 @@
 # Advanced replay (P06-M01)
 
-_Written 2026-12-12. Status: **awaiting owner approval** with P06-M01 (D-037). The additions to the approved design are listed in §6._
+_Written 2026-12-12. Status: **approved by the owner 2026-12-12** with P06-M01 (D-037), including the design additions in §6._
 
 The replay at `/sessions/<id>/replay` plays back a session's **stored** telemetry on the approved live field (D-028, D-029, D-034) and adds what the D5 "Session report and replay" screen pointed at: a timeline with drills and coach marks, a time range, and charts that move with the playhead. The research note in `research.md` §"A timeline of labelled instances" ("drills as bands, events as ticks", 2026-12-11) is the pattern used.
 

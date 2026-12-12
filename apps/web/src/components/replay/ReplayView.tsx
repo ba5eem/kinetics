@@ -37,6 +37,7 @@ import { Segmented, THEMES, useTheme } from "../concepts/shared";
 import { SizeHandle, SizePresets, ToolRow, useFieldSize } from "../live/FieldLayout";
 import { LiveField, type Accuracy, type Labels, type Others } from "../live/LiveField";
 import { Detail, Roster } from "../live/Panels";
+import { spatialLinkQuery } from "@/lib/spatial-view";
 import { ReplayTimeline } from "./ReplayTimeline";
 import { SyncCharts, type ChartAthlete } from "./SyncCharts";
 
@@ -128,7 +129,7 @@ export function ReplayView({ sessionId }: { sessionId: string }) {
       // Restore position, speed and range from the URL on first load, so a refresh or a shared link opens at the same moment.
       restored.current = true;
       const dur = loaded.span ? loaded.span.end - loaded.span.start : 0;
-      const q = parseReplayQuery(window.location.search, dur);
+      const q = parseReplayQuery(window.location.search, dur, loaded.span?.start ?? null);
       let r = q.range;
       let pos = q.posMs;
       if (q.drill && loaded.span) {
@@ -624,6 +625,15 @@ export function ReplayView({ sessionId }: { sessionId: string }) {
         </div>
       )}
       <nav aria-label="Other views" className="flex flex-wrap gap-2 px-4 pb-4 text-sm">
+        <Link
+          href={`/sessions/${sessionId}/spatial?${spatialLinkQuery(range && data?.span ? { start: data.span.start + range.from, end: data.span.start + range.to } : null, compare, theme)}`}
+          className="min-h-11 inline-flex items-center px-3 rounded-full no-underline font-semibold"
+          style={{ color: "var(--text)" }}
+          data-tip={range ? "Spatial: heatmap, regions, spacing and routes for the selected time range" : "Spatial: heatmap, regions, spacing and routes for this session"}
+          data-testid="replay-spatial-link"
+        >
+          Spatial
+        </Link>
         <Link href={`/sessions/${sessionId}/metrics?theme=${theme}`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline font-semibold" style={{ color: "var(--text)" }} data-tip="Metrics: open distance, speed and heart-rate measures for this session">Metrics</Link>
         <Link href={`/sessions/${sessionId}/team?theme=${theme}`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }} data-tip="Team report: group medians, participation and drill intensity for this session, with n and uncertainty">Team report</Link>
         <Link href={`/sessions/${sessionId}/observations?theme=${theme}`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }} data-tip="Observations: what fixed rules found in this session’s data, each with its measurements">Observations</Link>

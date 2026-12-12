@@ -5,6 +5,7 @@ import type { FastifyInstance } from "fastify";
 import { FIELD_LENGTH_M, FIELD_WIDTH_M, fieldToGeo, SYNTHETIC_DEMO_FIELD } from "@kinetics/field";
 import { gunzipSync } from "node:zlib";
 import { TELEMETRY_SCHEMA_ID, type LiveMessage, type ReplayResponse, type TrajectoryResponse } from "@kinetics/telemetry";
+import type { SpatialResponse } from "@kinetics/metrics";
 import { buildApp } from "../src/app";
 import { migrate } from "../src/migrate";
 import { trajectory as trajectoryRepo } from "../src/repo";
@@ -388,6 +389,72 @@ describe("advanced replay (P06-M01)", () => {
     const body = (await app.inject({ method: "GET", url: `/v1/sessions/${id}/replay` })).json() as ReplayResponse;
     expect(body).toMatchObject({ t0: null, rows: 0, truncated: false });
     expect(body.devices).toEqual([expect.objectContaining({ deviceId: "dev-1", dt: [] })]);
+  });
+});
+
+describe("spatial analytics (P06-M02)", () => {
+  const post = (id: string, payload: unknown) =>
+    app.inject({ method: "POST", url: `/v1/sessions/${id}/events`, headers: auth, payload: payload as Record<string, unknown> });
+  const get = (id: string, q = "", headers: Record<string, string> = {}) => app.inject({ method: "GET", url: `/v1/sessions/${id}/spatial${q}`, headers });
+
+  it("places a drill's time and distance on the field from stored positions, with accuracy and snapshots", async () => {
+    const id = await newSession();
+    // 4 m/s along the field at y = 20 m for 30 s at 1 Hz (hAcc 3 m), then 10 s standing at x = 130 (off the field).
+    const samples = [];
+    for (let s = 0; s <= 40; s++) samples.push(sample(s, s <= 30 ? 10 + 3 * s : 105, 20, { speed: s <= 30 ? 3 : 0 }));
+    await ingest(id, samples);
+    const drill = (await post(id, { kind: "drill_start", label: "Routes", t: "2026-01-11T15:00:00Z" })).json();
+    await post(id, { kind: "drill_end", label: "Routes", t: "2026-01-11T15:00:30Z" });
+
+    const r = await get(id, `?window=${drill.id}&routes=dev-1`);
+    expect(r.statusCode).toBe(200);
+    const body = r.json() as SpatialResponse;
+    expect(body).toMatchObject({ version: "p06-m02", sessionId: id, steps: 31, truncated: false, synthetic: true });
+    expect(body.window).toMatchObject({ kind: "drill", label: "Routes" });
+    const a = body.athletes[0]!;
+    expect(a).toMatchObject({ deviceId: "dev-1", marker: "12", expectedIntervalS: 1 });
+    expect(a.onFieldS).toBeCloseTo(30, 3);
+    expect(a.distanceM!).toBeCloseTo(90, 3);
+    expect(a.hsrM).toBe(0); // 3 m/s is below the high-speed threshold
+    expect(a.quality).toMatchObject({ positions: 30, medianHAccM: 3, lowAccuracy: 0 });
+    let t = 0;
+    for (let i = 0; i < a.cells.length; i += 4) t += a.cells[i + 1]!;
+    expect(t).toBeCloseTo(30, 1);
+    expect(a.track).toHaveLength(62);
+    expect(a.track[0]).toBeCloseTo(10, 1);
+    expect(a.track[1]).toBeCloseTo(20, 1);
+    expect(a.track[60]).toBeCloseTo(100, 1); // the last snapshot is at the window end
+    expect(a.route).toHaveLength(1);
+    expect(a.route[0]!.length).toBe(4); // a straight line simplifies to its ends
+    expect(a.centroid!.y).toBeCloseTo(20, 1);
+    // Routes only when asked for.
+    expect(((await get(id, `?window=${drill.id}`)).json() as SpatialResponse).athletes[0]!.route).toEqual([]);
+
+    // A time range (from the replay): only its part counts.
+    const range = (await get(id, "?from=2026-01-11T15:00:00Z&to=2026-01-11T15:00:10Z")).json() as SpatialResponse;
+    expect(range.window).toMatchObject({ id: "range", kind: "range" });
+    expect(range.steps).toBe(11);
+    expect(range.athletes[0]!.onFieldS).toBeCloseTo(10, 3);
+    // gzip when accepted
+    const gz = await get(id, `?window=${drill.id}`, { "accept-encoding": "gzip" });
+    expect(gz.headers["content-encoding"]).toBe("gzip");
+    expect(JSON.parse(gunzipSync(gz.rawPayload).toString("utf8")).athletes[0].distanceM).toBe(a.distanceM);
+  });
+
+  it("validates its parameters", async () => {
+    const id = await newSession();
+    expect((await get(id)).statusCode).toBe(200);
+    expect((await get(id, "?window=evt_none")).statusCode).toBe(404);
+    expect((await get(id, "?vHsr=50")).json().error).toBe("invalid_vHsr");
+    expect((await get(id, "?routes=a,b,c,d,e")).json().error).toBe("invalid_routes");
+    expect((await get(id, "?routes=bad%20id")).json().error).toBe("invalid_routes");
+    expect((await get(id, "?from=yesterday&to=today")).json().error).toBe("invalid_range");
+    expect((await get(id, "?from=2026-01-11T15:00:00Z&to=2026-01-11T15:00:00.5Z")).json().error).toBe("invalid_range");
+    expect((await get(id, "?from=2026-01-11T00:00:00Z&to=2026-01-12T00:00:00Z")).json().error).toBe("invalid_range");
+    expect((await get("ses_none")).statusCode).toBe(404);
+    expect((await get("bad%20id")).statusCode).toBe(400);
+    const empty = (await get(id)).json() as SpatialResponse;
+    expect(empty.athletes[0]).toMatchObject({ onFieldS: 0, distanceM: null, centroid: null, cells: [], route: [] });
   });
 });
 

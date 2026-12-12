@@ -119,6 +119,9 @@ export function ObservationsView({ sessionId }: { sessionId: string }) {
         <Link href={`/sessions/${sessionId}/team?theme=${theme}`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }} data-tip="Team report: group medians, participation and drill intensity for this session">
           Team report
         </Link>
+        <Link href={`/sessions/${sessionId}/spatial?theme=${theme}`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }} data-tip="Spatial: heatmap, field regions, spacing over time and athletes' routes for this session">
+          Spatial
+        </Link>
       </nav>
     </div>
   );

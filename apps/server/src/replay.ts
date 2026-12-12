@@ -1,6 +1,6 @@
 import { promisify } from "node:util";
 import { gzip as gzipCb } from "node:zlib";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool } from "pg";
 import type { ReplayColumns, ReplayResponse } from "@kinetics/telemetry";
 import * as repo from "./repo";
@@ -81,6 +81,16 @@ export function toColumns(rows: Row[], deviceOrder: string[]): { t0: number | nu
   return { t0, devices: [...byDevice.values()], hrSources: sources };
 }
 
+/** Sends a JSON body, gzipped when the client accepts it and it is worth it (Node's zlib; no dependency). */
+export async function sendJson(req: FastifyRequest, reply: FastifyReply, res: unknown) {
+  const body = JSON.stringify(res);
+  void reply.header("content-type", "application/json; charset=utf-8").header("vary", "accept-encoding");
+  if (/\bgzip\b/.test(String(req.headers["accept-encoding"] ?? "")) && body.length > 1024) {
+    return reply.header("content-encoding", "gzip").send(await gzip(body, { level: 6 }));
+  }
+  return reply.send(body);
+}
+
 export function registerReplayRoutes(app: FastifyInstance, deps: { pool: Pool }) {
   const { pool } = deps;
   app.get("/v1/sessions/:id/replay", async (req, reply) => {
@@ -112,11 +122,6 @@ export function registerReplayRoutes(app: FastifyInstance, deps: { pool: Pool })
       limit: MAX_REPLAY_ROWS,
       truncated,
     };
-    const body = JSON.stringify(res);
-    void reply.header("content-type", "application/json; charset=utf-8").header("vary", "accept-encoding");
-    if (/\bgzip\b/.test(String(req.headers["accept-encoding"] ?? "")) && body.length > 1024) {
-      return reply.header("content-encoding", "gzip").send(await gzip(body, { level: 6 }));
-    }
-    return reply.send(body);
+    return sendJson(req, reply, res);
   });
 }

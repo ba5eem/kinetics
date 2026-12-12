@@ -26,6 +26,7 @@ import { registerAthleteRoutes, sessionOnDataTimeline } from "./athletes";
 import { registerTeamRoutes } from "./team";
 import { registerObservationRoutes } from "./observations";
 import { registerReplayRoutes } from "./replay";
+import { registerSpatialRoutes } from "./spatial";
 import { LiveHub } from "./live-hub";
 import * as repo from "./repo";
 
@@ -349,6 +350,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   registerTeamRoutes(app, { pool, now });
   registerObservationRoutes(app, { pool, now });
   registerReplayRoutes(app, { pool });
+  registerSpatialRoutes(app, { pool, now });
 
   if (deps.lab) registerLabRoutes(app, { pool, lab: deps.lab, requireToken, parse });
 

@@ -156,6 +156,9 @@ importers:
 
   packages/metrics:
     dependencies:
+      '@kinetics/field':
+        specifier: workspace:*
+        version: link:../field
       '@kinetics/telemetry':
         specifier: workspace:*
         version: link:../telemetry
