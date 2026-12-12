@@ -46,6 +46,8 @@ Errors:
 
 New registrations are pushed to live viewers as `device_registered`.
 
+**Roster binding (P07-M02, `docs/teams.md` §3).** In a practice or game of a season, a device assigned on that season's roster to an active athlete is bound to the athlete: the stored `athleteId`, `athleteLabel`, `marker` (jersey), `team` (the team's name) and `playingPosition` (first position) come from the roster, not from the request. The response shows what was stored.
+
 ### Session events (P04-M01)
 
 `POST /v1/sessions/:id/events` (coach) records a moment a coach marks, or a drill starting or ending. `GET /v1/sessions/:id/events` lists them in timeline order.

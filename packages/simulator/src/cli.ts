@@ -166,7 +166,9 @@ let session;
 let roster;
 if (values.session) {
   // Use the joined session's own field calibration.
-  const probe = await fetch(new URL(`/v1/sessions/${encodeURIComponent(values.session)}`, target.baseUrl));
+  const probe = await fetch(new URL(`/v1/sessions/${encodeURIComponent(values.session)}`, target.baseUrl), {
+    headers: { authorization: `Bearer ${target.token}` },
+  });
   if (!probe.ok) throw new Error(`Session ${values.session}: ${probe.status} ${await probe.text()}`);
   const { session: s } = (await probe.json()) as { session: { field: typeof SYNTHETIC_DEMO_FIELD } };
   roster = buildRoster(athletes, s.field, null, preset, { profile, seed, scenario, minutes });

@@ -49,6 +49,7 @@ Kinetics is self-hosted software. A school or club that runs it is the party tha
 4. Device credentials are session-scoped and stop working when the session ends, so tracking ends with the session.
 5. Access to athlete data, exports and administrative changes are audited and the audit is visible to the organization's administrators.
 6. Kinetics will never say it is FERPA, COPPA, GDPR or state-law compliant. Documentation tells schools which questions to take to their own counsel (this file).
+7. (P07-M02) Rosters hold only a school-controlled identifier, a display name, jersey, positions and a device: no email, date of birth, contact, grade or medical fields. Search summaries of 34 CFR § 99.3 (checked 2026-12-12; eCFR and the 2022 govinfo edition) say sports participation and athletes' height and weight may be directory information, but a student identification number generally is not; so a school may prefer a team-specific code to its student number. Notes warn coaches not to record health or medical information. Details: `docs/teams.md` §1.
 
 ## 5. Sources (checked 2026-12-12)
 

@@ -116,8 +116,15 @@ export const createSessionSchema = z
     purpose: z.enum(SESSION_PURPOSES).default("synthetic_demo"),
     /** Required for a developer test: the tracked person is the adult developer, on themselves, non-contact. */
     adultDeveloperConsent: z.literal(true).optional(),
+    /** P07-M02: a practice or game of a season, or another session. */
+    kind: z.enum(["practice", "game", "other"]).default("other"),
+    seasonId: id.nullable().default(null),
+    /** A game's opponent. Null = not given. */
+    opponent: z.string().trim().min(1).max(80).nullable().default(null),
   })
   .strict()
+  .refine((s) => s.opponent === null || s.kind === "game", { message: "only a game has an opponent", path: ["opponent"] })
+  .refine((s) => s.seasonId === null || s.kind !== "other", { message: "a season's session is a practice or a game", path: ["kind"] })
   .refine((s) => s.synthetic === (s.purpose === "synthetic_demo"), {
     message: "synthetic sessions have purpose synthetic_demo; real sessions must be developer_test (no athlete data before P07)",
     path: ["purpose"],

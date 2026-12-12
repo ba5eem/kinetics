@@ -32,6 +32,12 @@ export function SessionList() {
           style={{ background: "var(--surface)", borderColor: "var(--border)" }}
         >
           <b>{s.name}</b>
+          {s.team && (
+            <span className="text-sm" data-testid="session-team">
+              {s.kind === "game" ? "Game" : s.kind === "practice" ? "Practice" : "Session"} · {s.team.name} · {s.team.seasonName}
+              {s.opponent ? ` · vs ${s.opponent}` : ""}
+            </span>
+          )}
           {s.synthetic ? <SyntheticChip /> : <SyntheticChip label="DEVELOPER TEST" />}
           <span className="num text-sm" style={{ color: s.endedAt ? "var(--text-2)" : "var(--up)" }}>
             {s.endedAt ? `Ended ${fmtTime(s.endedAt)}` : `● In progress since ${fmtTime(s.startedAt)}`}
@@ -43,6 +49,11 @@ export function SessionList() {
           {!s.endedAt && (
             <Link href={`/concepts/${s.id}/live`} className="min-h-11 inline-flex items-center rounded-full border px-4 font-semibold no-underline" style={{ borderColor: "var(--border)", color: "var(--text)" }} data-tip="Design preview: show this live session in the three design concepts from P02-M03">
               Design preview
+            </Link>
+          )}
+          {s.team && (
+            <Link href={`/sessions/${s.id}/sheet`} className="min-h-11 inline-flex items-center rounded-full border px-4 font-semibold no-underline" style={{ borderColor: "var(--border)", color: "var(--text)" }} data-tip={`Record: attendance, notes${s.kind === "game" ? ", substitutions" : ""} and drills for ${s.name}`}>
+              Record
             </Link>
           )}
           <Link href={`/sessions/${s.id}/replay`} className="min-h-11 inline-flex items-center rounded-full border px-4 font-semibold no-underline" style={{ borderColor: "var(--border)", color: "var(--text)" }} data-tip={`Replay: play ${s.name} back from its stored data, with a timeline`}>

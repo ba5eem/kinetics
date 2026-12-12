@@ -182,6 +182,11 @@ interface Fixture {
   teamId: string;
   runId: string;
   tokenId: string;
+  rosterTeamId: string;
+  seasonId: string;
+  athleteId: string;
+  noteId: string;
+  subId: string;
 }
 let fx: Fixture;
 
@@ -218,7 +223,17 @@ async function fixture(): Promise<Fixture> {
     [runId, runSession, JSON.stringify({ scenario: "routes", minutes: 1, athletes: 2, seed: 1, team: null, device: { profile: "ideal" }, failures: [] })],
   );
   const tok = await call("POST", "/v1/admin/tokens", a.admin, { name: "A script", role: "coach" });
-  fx = { a, b, sessionId, deviceCredential, collectionId, playId, teamId: team.json().id, runId, tokenId: tok.json().token.id };
+  // P07-M02: a team, season and roster athlete, and a game with a note and a substitution.
+  const rosterTeamId = (await call("POST", "/v1/teams", a.coach, { name: "A roster team", synthetic: true })).json().id as string;
+  const seasonId = (await call("POST", `/v1/teams/${rosterTeamId}/seasons`, a.coach, { name: "A fall", startsOn: "2026-08-01" })).json().id as string;
+  const entry = await call("POST", `/v1/seasons/${seasonId}/roster`, a.coach, { schoolRef: "A-0001", displayName: "A rostered athlete", jersey: "12" });
+  expect(entry.statusCode).toBe(201);
+  const athleteId = entry.json().athleteId as string;
+  const game = await call("POST", "/v1/sessions", a.coach, { name: "A game", synthetic: true, field: SYNTHETIC_DEMO_FIELD, kind: "game", seasonId, opponent: "A rival" });
+  expect(game.statusCode).toBe(201);
+  const noteId = (await call("POST", `/v1/sessions/${game.json().id}/notes`, a.coach, { body: "A private note" })).json().id as string;
+  const subId = (await call("POST", `/v1/sessions/${game.json().id}/substitutions`, a.coach, { inAthleteId: athleteId })).json().id as string;
+  fx = { a, b, sessionId, deviceCredential, collectionId, playId, teamId: team.json().id, runId, tokenId: tok.json().token.id, rosterTeamId, seasonId, athleteId, noteId, subId };
   return fx;
 }
 
@@ -234,8 +249,12 @@ function urlFor(route: string, f: Fixture): string {
     : route.startsWith("/v1/athletes/") ? "ath-a1"
     : route.startsWith("/v1/admin/accounts/") ? f.a.accounts.coach.id
     : route.startsWith("/v1/admin/tokens/") ? f.tokenId
+    : route.startsWith("/v1/teams/") ? f.rosterTeamId
+    : route.startsWith("/v1/seasons/") ? f.seasonId
+    : route.startsWith("/v1/roster-athletes/") ? f.athleteId
     : "";
-  return route.replace(":id", id).replace(":sessionId", f.sessionId).replace(":deviceId", "dev-1").replace(":rep", "rep_none");
+  return route.replace(":id", id).replace(":sessionId", f.sessionId).replace(":deviceId", "dev-1").replace(":rep", "rep_none")
+    .replace(":athleteId", f.athleteId).replace(":noteId", f.noteId).replace(":subId", f.subId);
 }
 
 describe("organization isolation and roles, route by route", () => {
@@ -261,7 +280,8 @@ describe("organization isolation and roles, route by route", () => {
 
   it("answers organization B's administrator on organization A's records exactly as if they did not exist, and changes nothing", async () => {
     const f = await fixture();
-    const secrets = [f.sessionId, f.collectionId, f.playId, f.teamId, f.runId, f.tokenId, "A secret play", "A athlete", "ath-a1", f.a.accounts.coach.username];
+    const secrets = [f.sessionId, f.collectionId, f.playId, f.teamId, f.runId, f.tokenId, "A secret play", "A athlete", "ath-a1", f.a.accounts.coach.username,
+      f.rosterTeamId, f.seasonId, f.athleteId, "A rostered athlete", "A-0001", "A private note", "A rival"];
     for (const r of routePolicies(app).filter((x) => x.url.includes(":") && x.method !== "HEAD")) {
       const res = await call(r.method as "GET", urlFor(r.url, f), f.b.admin, r.method === "GET" || r.method === "DELETE" ? undefined : {});
       const where = `${r.method} ${r.url}`;
@@ -275,6 +295,9 @@ describe("organization isolation and roles, route by route", () => {
     expect((await call("GET", `/v1/sessions/${f.sessionId}`, a)).json().session.endedAt).toBeNull();
     expect((await call("GET", `/v1/playbook/plays/${f.playId}`, a)).statusCode).toBe(200);
     expect((await call("GET", `/v1/lab/teams/${f.teamId}`, a)).statusCode).toBe(200);
+    const season = (await call("GET", `/v1/seasons/${f.seasonId}`, a)).json();
+    expect(season.roster.map((e: { athleteId: string }) => e.athleteId)).toEqual([f.athleteId]);
+    expect((await call("GET", `/v1/teams/${f.rosterTeamId}`, a)).json().team.name).toBe("A roster team");
     expect((await call("GET", "/v1/admin/tokens", f.a.admin)).json().tokens.find((t: { id: string }) => t.id === f.tokenId).revokedAt).toBeNull();
     expect((await call("GET", "/v1/admin/accounts", f.a.admin)).json().accounts.every((x: { disabled: boolean }) => !x.disabled)).toBe(true);
     // Every attempt on an owned record is in B's audit, none in A's.
@@ -285,13 +308,13 @@ describe("organization isolation and roles, route by route", () => {
 
   it("lists only the caller's organization", async () => {
     const f = await fixture();
-    const lists = ["/v1/sessions", "/v1/athletes", "/v1/team/sessions", "/v1/playbook", "/v1/lab/teams", "/v1/lab/runs", "/v1/admin/accounts", "/v1/admin/tokens", "/v1/admin/audit"];
+    const lists = ["/v1/sessions", "/v1/teams", "/v1/athletes", "/v1/team/sessions", "/v1/playbook", "/v1/lab/teams", "/v1/lab/runs", "/v1/admin/accounts", "/v1/admin/tokens", "/v1/admin/audit"];
     for (const l of lists) {
       const res = await call("GET", l, f.b.admin);
       expect(res.statusCode, l).toBe(200);
       // B's audit names the ids B itself tried (above); it must hold nothing else of A's.
-      const ids = l === "/v1/admin/audit" ? [] : [f.sessionId, f.collectionId, f.teamId, f.runId, f.tokenId, "ath-a1"];
-      for (const s of [...ids, "A varsity", "A practice", "A secret play", f.a.accounts.admin.username]) {
+      const ids = l === "/v1/admin/audit" ? [] : [f.sessionId, f.collectionId, f.teamId, f.runId, f.tokenId, "ath-a1", f.rosterTeamId, f.seasonId, f.athleteId];
+      for (const s of [...ids, "A roster team", "A rostered athlete", "A-0001", "A varsity", "A practice", "A secret play", f.a.accounts.admin.username]) {
         expect(res.body.includes(s), `${l} leaks ${s}`).toBe(false);
       }
       expect((await call("GET", l, f.a.admin)).statusCode).toBe(200);

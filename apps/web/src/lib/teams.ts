@@ -1,0 +1,77 @@
+import type { AttendanceStatus, RosterEntry, SessionKind, SessionSheet } from "@kinetics/telemetry";
+import { apiErrorText } from "./lab";
+
+/** Screen helpers for teams, rosters and session records (P07-M02). Pure: unit-tested in teams.test.ts. */
+
+export const KIND_LABEL: Record<SessionKind, string> = { practice: "Practice", game: "Game", other: "Session" };
+
+/** Attendance statuses with a text label and a one-letter code, so status is never shown by colour alone. */
+export const ATTENDANCE: { status: AttendanceStatus; label: string; code: string }[] = [
+  { status: "present", label: "Present", code: "P" },
+  { status: "late", label: "Late", code: "L" },
+  { status: "excused", label: "Excused", code: "E" },
+  { status: "absent", label: "Absent", code: "A" },
+];
+
+const ERRORS: Record<string, string> = {
+  team_name_taken: "Your organization already has a team with this name.",
+  season_name_taken: "This team already has a season with this name.",
+  already_on_roster: "This school ID is already on this season's roster.",
+  device_already_assigned: "Another athlete on this roster already wears this device.",
+  roster_full: "The roster is full (120 athletes at most).",
+  too_many_teams: "Your organization has the most teams allowed (50).",
+  too_many_seasons: "This team has the most seasons allowed (40).",
+  not_on_roster: "That athlete is not on this season's roster.",
+  substitutions_need_a_game: "Substitutions are recorded for games only.",
+  session_has_no_season: "This session does not belong to a season, so it has no roster.",
+  time_in_future: "That time is in the future.",
+  season_not_found: "The season no longer exists.",
+  team_not_found: "The team no longer exists.",
+};
+
+/** Plain-language text for an API refusal on these screens. */
+export function teamErrorText(status: number, json: unknown): string {
+  const code = (json as { error?: string } | null)?.error;
+  if (code && ERRORS[code]) return ERRORS[code];
+  return apiErrorText(status, json);
+}
+
+/** "qb, p / KR" → ["QB", "P", "KR"]; blanks dropped. Validation (length, count, repeats) is the API's. */
+export function parsePositions(text: string): string[] {
+  return text
+    .split(/[,\s/]+/)
+    .map((p) => p.trim().toUpperCase())
+    .filter(Boolean);
+}
+
+/** "S-1001" is a school identifier; anything shaped like an email address is refused before sending. */
+export function schoolRefProblem(ref: string): string | null {
+  const r = ref.trim();
+  if (!r) return "Give the school ID.";
+  if (r.includes("@")) return "Use the school's own ID, not an email address.";
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/.test(r)) return "School ID: 1–32 letters, digits, . _ or -, starting with a letter or digit.";
+  return null;
+}
+
+/** How a roster athlete is named on screens: "#12 Name" or just the name. */
+export const athleteName = (e: Pick<RosterEntry, "jersey" | "displayName">) => (e.jersey ? `#${e.jersey} ${e.displayName}` : e.displayName);
+
+/** Counts for the attendance summary; "not recorded" counts the roster athletes with no record. */
+export function attendanceSummary(sheet: Pick<SessionSheet, "roster" | "attendance">): Record<AttendanceStatus | "unrecorded", number> {
+  const out = { present: 0, late: 0, excused: 0, absent: 0, unrecorded: 0 };
+  for (const e of sheet.roster) {
+    const s = sheet.attendance[e.athleteId];
+    if (s) out[s]++;
+    else out.unrecorded++;
+  }
+  return out;
+}
+
+/** Date input value (YYYY-MM-DD) for today in the browser's time zone. */
+export function todayIso(d = new Date()): string {
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+/** A season's dates, e.g. "2026-08-10 – 2026-11-20" or "from 2026-08-10". */
+export const seasonDates = (s: { startsOn: string; endsOn: string | null }) => (s.endsOn ? `${s.startsOn} – ${s.endsOn}` : `from ${s.startsOn}`);

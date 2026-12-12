@@ -46,6 +46,15 @@ Open http://localhost:3000/lab to run synthetic sessions without a terminal:
 
 See [`docs/simulation-lab.md`](docs/simulation-lab.md).
 
+### Teams, rosters, practices and games
+
+Open http://localhost:3000/teams (synthetic rosters only, until real student data is authorized):
+- add a team and a season, then build its roster: school ID (the school's own identifier, never an email), name, jersey number, positions and the device each athlete wears; **Fill with synthetic athletes** assigns `phantom-01`, `phantom-02`, …;
+- start a practice or a game from the season, and connect the phantom squad with the command on its page: each assigned device appears as its rostered athlete;
+- keep the session record: attendance (present, late, excused, absent, or not recorded), notes, substitutions in games, and the drills from the live view.
+
+See [`docs/teams.md`](docs/teams.md).
+
 Stop everything with `docker compose down`. Add `-v` to also delete the database.
 
 ### Testing with your own iPhone (adult developer only)

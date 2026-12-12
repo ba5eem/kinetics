@@ -62,6 +62,8 @@ Recorded with time, organization, actor (account, token or device), action, outc
 
 Actions: `auth.setup`, `auth.signin`, `auth.signout`, `account.create`, `account.update`, `account.password_change`, `account.password_reset`, `token.create`, `token.revoke`, `device.authorize`, `session.create`, `session.end`, `session.export`, `athlete.history_read`, `playbook.collection_delete`, `playbook.play_delete`, `play_rep.delete`, `access.denied`, `access.other_organization`.
 
+Added in P07-M02 (teams and rosters, `docs/teams.md` §4): `team.create`, `team.update`, `team.delete`, `season.create`, `season.update`, `season.delete`, `season.read`, `roster.add`, `roster.update`, `roster.remove`, `roster.synthetic_fill`, `athlete.delete`, `sheet.read`, `attendance.record`, `note.create`, `note.delete`, `substitution.create`, `substitution.delete`. They hold ids, never athletes' names, school identifiers or note text.
+
 Administrators read it under **Administration → Access audit** (filter by kind, 50 at a time).
 
 ## 7. Threats considered

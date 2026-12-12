@@ -72,3 +72,19 @@ test("a device whose battery runs out stops by itself; the server keeps what it 
   expect(s).toHaveLength(15);
   expect(s[14]!.battery).toBeCloseTo(0.06, 6);
 });
+
+test("the command-line simulator joins a session started elsewhere, with an API token (--session)", async ({ request }) => {
+  test.setTimeout(60_000);
+  const { execFile } = await import("node:child_process");
+  const { promisify } = await import("node:util");
+  const { token } = await import("./auth");
+  const created = await (await request.post(`${API}/v1/sessions`, { data: { name: `CLI join ${Date.now()}`, synthetic: true, field } })).json();
+  const run = promisify(execFile);
+  const out = await run("pnpm", ["--filter", "@kinetics/simulator", "exec", "tsx", "src/cli.ts", "--session", created.id, "--api", API, "--athletes", "2", "--faults", "none", "--count", "3", "--hz", "5", "--quiet"], {
+    env: { ...process.env, KINETICS_API_TOKEN: token() },
+    timeout: 50_000,
+  });
+  expect(out.stderr).not.toMatch(/Error/);
+  const s = await (await request.get(`${API}/v1/sessions/${created.id}`)).json();
+  expect(s.devices).toHaveLength(2);
+});

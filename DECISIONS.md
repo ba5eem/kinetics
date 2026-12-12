@@ -466,3 +466,17 @@ Owner approvals are recorded only when given explicitly.
 - **Law:** research in `docs/privacy-law.md`. No compliance claim; no real student data until the owner authorizes it.
 - **Not done:** multi-factor sign-in, breached-password corpus, audit retention/export, athlete rosters and per-athlete access (P07-M02), retention and deletion controls (P10-M04), consent records (P07-M04), independent security review.
 
+
+## D-042 — P07-M02 teams, seasons, rosters and session records
+- **Date:** 2026-12-12 · **Status:** Proposed (submitted with P07-M02 for the owner's approval). Details: `docs/teams.md`, `docs/design/teams.md`.
+- **Organization = school or club; team → season → roster.** Teams have a free-text level (Varsity, JV, U14…) and a sport; seasons have calendar dates; practices and games are sessions of a season (`session.kind`, `season_id`, `opponent`). Nothing is football-specific beyond the default sport.
+  - Alternative: a district → school → team hierarchy. Deferred: one organization per school keeps isolation simple; a district runs several.
+  - Alternative: scheduled events separate from sessions. Deferred: a session is created when it starts; planning ahead is later work.
+- **Athletes are identified by a school-controlled identifier, never email.** `roster_athlete` holds a school ID (letters, digits, `. _ -`; an `@` cannot pass), a display name and the synthetic flag, unique per organization and shared across seasons. No date of birth, contact, grade or medical fields. Because FERPA treats a student ID number as more sensitive than team participation (34 CFR § 99.3, from a search summary), the docs suggest a team-specific code where a school prefers not to store student numbers.
+- **Synthetic only, in the data model.** Teams and roster athletes must be synthetic (API schema and database CHECKs) until the owner authorizes real student data, mirroring session purpose (D-017).
+- **Device assignment binds at registration.** A device assigned to an active athlete on a season's roster is bound to that athlete when it registers in that season's practice or game (athlete id, name, jersey, first position, team name). The phantom simulator's device ids (`phantom-01`…) are what "fill with synthetic athletes" assigns, so simulations use rosters unchanged.
+  - Alternative: the coach registers each device by hand per session. Rejected: error-prone; enrollment (P07-M04) will add QR codes and confirmation on top of this binding.
+- **Attendance is recorded, never inferred.** No row = not recorded. A device in the session is shown separately and does not mark anyone present.
+- **Substitutions are game-only records** (time, on, off). No rules checks of any kind (numbering, substitution, eligibility); jersey is 1–3 digits and may repeat. NFHS numbering facts were found only in search summaries (NFHS pages returned 403) and are recorded as unconfirmed.
+- **Permissions:** viewers read; coaches change teams, seasons, rosters and records; only administrators delete an athlete's record. Reads of rosters and session records are audited, with ids but never names, school IDs or note text.
+- **Not done:** per-team permissions, schedules, bulk import, per-athlete roster page, rules checks, deletion of an athlete's telemetry (P09-M03/P10-M04), real rosters (owner authorization; P07-M04 enrollment and consent).

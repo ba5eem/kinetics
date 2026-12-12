@@ -129,6 +129,16 @@ test("accessibility and layout at every form factor (axe, 44 px targets, no side
     })
   ).json();
   expect(exRep.id).toBeTruthy();
+  // P07-M02: a team, season, roster, a game with attendance, a note and a substitution.
+  const tmTeam = await (await request.post(`${API}/v1/teams`, { headers: auth, data: { name: `A11y team ${Date.now()}`, level: "Varsity", synthetic: true } })).json();
+  const tmSeason = await (await request.post(`${API}/v1/teams/${tmTeam.id}/seasons`, { headers: auth, data: { name: "Fall 2026", startsOn: "2026-08-10", endsOn: "2026-11-20" } })).json();
+  const tmFill = await (await request.post(`${API}/v1/seasons/${tmSeason.id}/roster/synthetic`, { headers: auth, data: { count: 11 } })).json();
+  const tmGame = await (await request.post(`${API}/v1/sessions`, { headers: auth, data: { name: "Week 1", synthetic: true, field, kind: "game", seasonId: tmSeason.id, opponent: "Synthetic Rivals" } })).json();
+  const [tmA, tmB] = tmFill.roster as { athleteId: string }[];
+  await request.put(`${API}/v1/sessions/${tmGame.id}/attendance/${tmA!.athleteId}`, { headers: auth, data: { status: "present" } });
+  await request.put(`${API}/v1/sessions/${tmGame.id}/attendance/${tmB!.athleteId}`, { headers: auth, data: { status: "late" } });
+  await request.post(`${API}/v1/sessions/${tmGame.id}/notes`, { headers: auth, data: { athleteId: tmA!.athleteId, body: "Synthetic note for the accessibility check." } });
+  await request.post(`${API}/v1/sessions/${tmGame.id}/substitutions`, { headers: auth, data: { inAthleteId: tmA!.athleteId, outAthleteId: tmB!.athleteId } });
 
   const pbReady = async (p: Page) => {
     await expect(p.locator('[data-testid="play-player"]:visible')).toHaveCount(22, { timeout: 20_000 });
@@ -206,6 +216,10 @@ test("accessibility and layout at every form factor (axe, 44 px targets, no side
     { id: "playbook-card", path: `/playbook/plays/${pbPlay.id}?view=card`, themed: true, ready: async (p) => { await pbReady(p); await expect(p.getByTestId("assign-row")).toHaveCount(22); } },
     { id: "plays-run", path: `/sessions/${exSession.id}/plays?play=${exPlay.id}`, themed: true, ready: async (p) => { await expect(p.locator('[data-testid="rep-link"]:visible')).toHaveCount(1, { timeout: 20_000 }); } },
     { id: "rep-view", path: `/sessions/${exSession.id}/plays/${exRep.id}`, themed: true, ready: async (p) => { await expect(p.locator('[data-testid="rep-row"]:visible')).toHaveCount(22, { timeout: 20_000 }); } },
+    { id: "teams", path: "/teams", themed: false, ready: async (p) => { await expect(p.getByTestId("team-item").first()).toBeVisible({ timeout: 20_000 }); } },
+    { id: "team", path: `/teams/${tmTeam.id}`, themed: false, ready: async (p) => { await expect(p.getByTestId("season-item")).toHaveCount(1, { timeout: 20_000 }); } },
+    { id: "season", path: `/seasons/${tmSeason.id}`, themed: false, ready: async (p) => { await expect(p.getByTestId("roster-row")).toHaveCount(11, { timeout: 20_000 }); } },
+    { id: "session-sheet", path: `/sessions/${tmGame.id}/sheet`, themed: false, ready: async (p) => { await expect(p.getByTestId("attendance-row")).toHaveCount(11, { timeout: 20_000 }); await expect(p.getByTestId("sub-item")).toHaveCount(1); } },
     { id: "lab", path: "/lab", themed: false, ready: async (p) => { await expect(p.getByRole("heading", { name: "Simulation Lab" })).toBeVisible(); } },
     { id: "account", path: "/account", themed: false, ready: async (p) => { await expect(p.getByTestId("password-form")).toBeVisible({ timeout: 20_000 }); } },
     { id: "admin", path: "/admin", themed: false, ready: async (p) => { await expect(p.getByTestId("audit-row").first()).toBeVisible({ timeout: 20_000 }); await expect(p.getByTestId("token-row").first()).toBeVisible(); } },

@@ -27,7 +27,18 @@ interface SessionRow {
   field_bearing_deg: number;
   started_at: Date;
   ended_at: Date | null;
+  kind: "practice" | "game" | "other";
+  opponent: string | null;
+  season_id: string | null;
+  /** From SESSION_SELECT's joins. */
+  season_name?: string | null;
+  team_id?: string | null;
+  team_name?: string | null;
 }
+
+/** Sessions with their team and season (P07-M02). */
+export const SESSION_SELECT = `SELECT s.*, se.name AS season_name, tm.id AS team_id, tm.name AS team_name
+  FROM session s LEFT JOIN season se ON se.id = s.season_id LEFT JOIN team tm ON tm.id = se.team_id`;
 
 const toSession = (r: SessionRow): SessionSummary => ({
   id: r.id,
@@ -38,24 +49,28 @@ const toSession = (r: SessionRow): SessionSummary => ({
   startedAt: r.started_at.toISOString(),
   endedAt: r.ended_at ? r.ended_at.toISOString() : null,
   field: { originLat: r.field_origin_lat, originLon: r.field_origin_lon, bearingDeg: r.field_bearing_deg },
+  kind: r.kind,
+  opponent: r.opponent,
+  team: r.season_id && r.team_id && r.team_name && r.season_name ? { id: r.team_id, name: r.team_name, seasonId: r.season_id, seasonName: r.season_name } : null,
 });
 
 export async function createSession(pool: Pool, input: CreateSession, orgId: string): Promise<SessionSummary> {
-  const { rows } = await pool.query<SessionRow>(
-    `INSERT INTO session (id, name, synthetic, purpose, field_origin_lat, field_origin_lon, field_bearing_deg, org_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
-    [newSessionId(), input.name, input.synthetic, input.purpose, input.field.originLat, input.field.originLon, input.field.bearingDeg, orgId],
+  const id = newSessionId();
+  await pool.query(
+    `INSERT INTO session (id, name, synthetic, purpose, field_origin_lat, field_origin_lon, field_bearing_deg, org_id, kind, season_id, opponent)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+    [id, input.name, input.synthetic, input.purpose, input.field.originLat, input.field.originLon, input.field.bearingDeg, orgId, input.kind, input.seasonId, input.opponent],
   );
-  return toSession(rows[0]!);
+  return (await getSession(pool, id))!;
 }
 
 export async function getSession(pool: Pool, id: string): Promise<SessionSummary | null> {
-  const { rows } = await pool.query<SessionRow>("SELECT * FROM session WHERE id = $1", [id]);
+  const { rows } = await pool.query<SessionRow>(`${SESSION_SELECT} WHERE s.id = $1`, [id]);
   return rows[0] ? toSession(rows[0]) : null;
 }
 
 export async function listSessions(pool: Pool, orgId: string, limit = 20): Promise<SessionSummary[]> {
-  const { rows } = await pool.query<SessionRow>("SELECT * FROM session WHERE org_id = $1 ORDER BY started_at DESC LIMIT $2", [orgId, limit]);
+  const { rows } = await pool.query<SessionRow>(`${SESSION_SELECT} WHERE s.org_id = $1 ORDER BY s.started_at DESC LIMIT $2`, [orgId, limit]);
   return rows.map(toSession);
 }
 
@@ -449,8 +464,9 @@ export async function listAthletes(pool: Pool, orgId: string, limit = 500): Prom
 /** The athlete's sessions, newest first, with the device bound to them in each. */
 export async function athleteSessions(pool: Pool, orgId: string, athleteId: string, limit: number): Promise<{ session: SessionSummary; device: SessionDevice }[]> {
   const { rows } = await pool.query<SessionRow & { device: DeviceRow }>(
-    `SELECT s.*, row_to_json(d) AS device
+    `SELECT s.*, se.name AS season_name, tm.id AS team_id, tm.name AS team_name, row_to_json(d) AS device
      FROM session_device d JOIN session s ON s.id = d.session_id
+     LEFT JOIN season se ON se.id = s.season_id LEFT JOIN team tm ON tm.id = se.team_id
      WHERE d.athlete_id = $1 AND s.org_id = $3 ORDER BY s.started_at DESC, s.id LIMIT $2`,
     [athleteId, limit, orgId],
   );
@@ -491,7 +507,7 @@ export async function listTeamLabels(pool: Pool, orgId: string, limit = 200): Pr
 /** Sessions, newest first, that have at least one device (with the team label, when given). */
 export async function sessionsWithTeam(pool: Pool, orgId: string, team: string | null, limit: number): Promise<SessionSummary[]> {
   const { rows } = await pool.query<SessionRow>(
-    `SELECT s.* FROM session s
+    `${SESSION_SELECT}
      WHERE s.org_id = $3 AND EXISTS (SELECT 1 FROM session_device d WHERE d.session_id = s.id AND ($1::text IS NULL OR d.team = $1))
      ORDER BY s.started_at DESC, s.id LIMIT $2`,
     [team, limit, orgId],

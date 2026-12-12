@@ -32,6 +32,7 @@ import { registerReplayRoutes } from "./replay";
 import { registerSpatialRoutes } from "./spatial";
 import { registerPlaybookRoutes } from "./playbook";
 import { registerExecutionRoutes } from "./execution";
+import { bindToRoster, registerTeamsRoutes, seasonContext } from "./teams";
 import { LiveHub } from "./live-hub";
 import * as repo from "./repo";
 
@@ -109,8 +110,14 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   app.post("/v1/sessions", coach, async (req, reply) => {
     const body = parse(createSessionSchema, req.body, reply);
     if (!body) return;
+    if (body.seasonId !== null) {
+      // A practice or game of a season: the season must be this organization's, and synthetic teams have synthetic sessions.
+      const sc = await seasonContext(pool, body.seasonId);
+      if (!sc || sc.orgId !== orgOf(req)) return reply.code(404).send({ error: "season_not_found" });
+      if (sc.synthetic !== body.synthetic) return reply.code(422).send({ error: "synthetic_mismatch" });
+    }
     const session = await repo.createSession(pool, body, orgOf(req));
-    await authRepo.audit(pool, { orgId: orgOf(req), actor: req.principal, action: "session.create", outcome: "ok", targetType: "session", targetId: session.id, detail: { synthetic: session.synthetic } });
+    await authRepo.audit(pool, { orgId: orgOf(req), actor: req.principal, action: "session.create", outcome: "ok", targetType: "session", targetId: session.id, detail: { synthetic: session.synthetic, kind: session.kind, ...(session.team ? { season: session.team.seasonId } : {}) } });
     return reply.code(201).send(session);
   });
 
@@ -145,7 +152,9 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     if (!session) return reply.code(404).send({ error: "session_not_found" });
     if (session.endedAt) return reply.code(409).send({ error: "session_ended" });
     if (body.synthetic !== session.synthetic) return reply.code(422).send({ error: "synthetic_mismatch" });
-    const r = await repo.registerDevice(pool, id, body);
+    // A device assigned on the season's roster is bound to that athlete (P07-M02).
+    const device = session.team ? (await bindToRoster(pool, session.team.seasonId, body)).device : body;
+    const r = await repo.registerDevice(pool, id, device);
     if ("conflict" in r) {
       return reply.code(409).send({ error: r.conflict === "athlete" ? "athlete_already_registered" : "device_already_registered" });
     }
@@ -390,6 +399,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   registerSpatialRoutes(app, { pool, now });
   registerPlaybookRoutes(app, { pool, parse });
   registerExecutionRoutes(app, { pool, now, parse });
+  registerTeamsRoutes(app, { pool, now, parse });
 
   if (deps.lab) registerLabRoutes(app, { pool, lab: deps.lab, parse });
 

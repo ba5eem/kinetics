@@ -334,7 +334,9 @@ Dependencies default to "previous milestone approved" unless listed otherwise.
 - STOP.
 
 ### P07-M02 — Teams and sessions
-- **Status:** In progress (authorized by the owner 2026-12-12: "Approved. Continue", after the P07-M01 report recommended P07-M02)
+- **Status:** Awaiting owner approval (authorized by the owner 2026-12-12: "Approved. Continue", after the P07-M01 report recommended P07-M02). New screens (teams, team, season, session record) are additions within Direction D, submitted with the milestone (D-042, `docs/design/teams.md`).
+- **Done (2026-12-12):** research (`docs/teams.md` §1: school team structure, jersey-number rules found only in search summaries and not enforced, FERPA directory information versus student ID numbers, minimization); migration 009 (team, season, roster_athlete, roster_entry, attendance, session_note, substitution; session kind, season, opponent); synthetic-only teams and athletes enforced by schema and CHECKs; athletes by school-controlled identifier (no email); device assignments bound at registration; practices and games as sessions of a season; attendance (never inferred), notes, substitutions (games), drills on the session record; API with declared access, organization ownership, audit without names; screens `/teams`, `/teams/:id`, `/seasons/:id`, `/sessions/:id/sheet`, links from the start page, session list and live view.
+- **Acceptance:** every new route in the route inventory and cross-organization sweep; roles enforced (viewer reads, coach changes, administrator deletes an athlete's record); no email accepted as an identifier; devices bound to rostered athletes in the live view; attendance, notes and substitutions work in the browser; unit, API, e2e and accessibility tests pass; Docker stack verified; synthetic data only.
 - **Requirements:** Schools, teams, seasons, rosters, jersey numbers, positions, device assignments, practices, games, drills, attendance, notes, substitutions. School-controlled athlete identifiers without requiring personal email addresses.
 - STOP.
 

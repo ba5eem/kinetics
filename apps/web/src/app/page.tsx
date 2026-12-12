@@ -14,6 +14,10 @@ export default function Home() {
         <StartSessionForm />
       </CoachOnly>
       <p className="text-sm">
+        <Link href="/teams" className="underline font-semibold" data-tip="Teams: your teams, seasons, rosters, device assignments, practices and games">Teams</Link>: seasons, rosters
+        with school IDs and jersey numbers, device assignments, practices and games, attendance, notes and substitutions.
+      </p>
+      <p className="text-sm">
         <Link href="/lab" className="underline font-semibold" data-tip="Simulation Lab: open the lab to build synthetic teams and run simulated sessions">Simulation Lab</Link>: virtual teams, scenarios, simulated
         devices and failures, speed control, export and reproducible runs (synthetic data only).
       </p>

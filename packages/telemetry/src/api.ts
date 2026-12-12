@@ -38,6 +38,11 @@ export interface SessionSummary {
   startedAt: string;
   endedAt: string | null;
   field: { originLat: number; originLon: number; bearingDeg: number };
+  /** P07-M02: practice, game or other. */
+  kind: "practice" | "game" | "other";
+  opponent: string | null;
+  /** The team and season the session belongs to, or null. */
+  team: { id: string; name: string; seasonId: string; seasonName: string } | null;
 }
 
 export interface DeviceCapabilities {
