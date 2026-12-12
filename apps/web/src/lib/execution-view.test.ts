@@ -14,6 +14,7 @@ import {
   spotAcrossText,
   spotLineText,
   timeDiffText,
+  trailOf,
   viewBoxOf,
   withinError,
 } from "./execution-view";
@@ -81,5 +82,14 @@ describe("execution view wording", () => {
     expect(parsePlaysQuery("at=1500")).toEqual({ from: null, to: null, at: 1500 });
     expect(parsePlaysQuery("at=x")).toEqual({ from: null, to: null, at: null });
     expect(clockText(new Date(2026, 0, 1, 15, 2, 13, 470).toISOString())).toBe("15:02:13.4");
+  });
+});
+
+describe("trailOf (P06-M04)", () => {
+  it("draws from half a second before the first movement up to the time shown", () => {
+    const rec = [-2, -0.6, -0.4, 0, 1, 2.5].map((t) => ({ t, x: t, y: 0 }));
+    expect(trailOf(rec, 0, 1).map((p) => p.t)).toEqual([-0.4, 0, 1]);
+    expect(trailOf(rec, -1.5, -0.5).map((p) => p.t)).toEqual([-2, -0.6]);
+    expect(trailOf(rec, null, 3)).toEqual([]);
   });
 });

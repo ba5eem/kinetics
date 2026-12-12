@@ -117,6 +117,17 @@ export function recordedAt(rec: PlayerComparison["recorded"], t: number, withinS
 }
 
 /**
+ * The stored positions to draw as a player's trail at time `t` (seconds from the snap): from half a
+ * second before their first drawn movement up to `t`. Players with nothing drawn get no trail (their
+ * nearest position is still shown), so standing jitter does not hide the routes.
+ */
+export function trailOf(rec: PlayerComparison["recorded"], firstStartS: number | null, t: number): PlayerComparison["recorded"] {
+  if (firstStartS === null) return [];
+  const from = firstStartS - 0.5;
+  return rec.filter((p) => p.t >= from && p.t <= t);
+}
+
+/**
  * The part of the field to show: everything drawn and recorded in the window, with 4 m around it,
  * at least 40 m × 25 m, within the field and its surround.
  */

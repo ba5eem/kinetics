@@ -213,7 +213,8 @@ export interface SnapCandidate {
  * Moments in [fromMs, toMs] when the group started moving together after standing: at least
  * `minStarted` devices (when a play is chosen: `snapStarters`), otherwise at least `snapMinShare`
  * of the devices with data then (and at least 2), start within `startWindowS`. Each is the
- * median of those starts. At least `snapMinGapS` apart, earliest first.
+ * median of those starts. Within `snapMinGapS` of each other only the one where most started is
+ * kept. Earliest first.
  */
 export function findSnaps(
   tracks: readonly Track[],
@@ -225,31 +226,30 @@ export function findSnaps(
   const w = params.startWindowS * 1000;
   const starts = tracks.flatMap((tr, d) => startsOf(tr, fromMs, toMs, params).map((t) => ({ t, d })));
   starts.sort((a, b) => a.t - b.t);
-  const found: SnapCandidate[] = [];
   const active = (t: number) =>
     tracks.filter((tr) => {
       const i = lowerBound(tr.pos, t - w);
       return i < tr.pos.length && tr.pos[i]!.t <= t + w;
     }).length;
-  let i = 0;
-  while (i < starts.length) {
-    // The window starting at starts[i]: one start per device (the first).
+  // Every window of `startWindowS` that starts at a start: one start per device (its first).
+  const windows: SnapCandidate[] = [];
+  for (let i = 0; i < starts.length; i++) {
+    if (i > 0 && starts[i - 1]!.t === starts[i]!.t) continue;
     const seen = new Map<number, number>();
-    let j = i;
-    while (j < starts.length && starts[j]!.t <= starts[i]!.t + w) {
-      if (!seen.has(starts[j]!.d)) seen.set(starts[j]!.d, starts[j]!.t);
-      j++;
-    }
+    for (let j = i; j < starts.length && starts[j]!.t <= starts[i]!.t + w; j++) if (!seen.has(starts[j]!.d)) seen.set(starts[j]!.d, starts[j]!.t);
     const of = active(starts[i]!.t);
     if (seen.size >= 2 && (opts.minStarted !== undefined ? seen.size >= opts.minStarted : seen.size >= params.snapMinShare * of)) {
-      const t = median([...seen.values()])!;
-      found.push({ t: Math.round(t), started: seen.size, of });
-      // Skip past this snap.
-      const until = starts[i]!.t + Math.max(w, params.snapMinGapS * 1000);
-      while (i < starts.length && starts[i]!.t < until) i++;
-    } else i++;
+      windows.push({ t: Math.round(median([...seen.values()])!), started: seen.size, of });
+    }
   }
-  return found;
+  // The window where most started wins; others within `snapMinGapS` of a kept one are dropped
+  // (so a few athletes jogging out of a huddle never hide the snap a few seconds later).
+  const gap = Math.max(w, params.snapMinGapS * 1000);
+  const found: SnapCandidate[] = [];
+  for (const c of [...windows].sort((a, b) => b.started - a.started || a.t - b.t)) {
+    if (found.every((f) => Math.abs(f.t - c.t) >= gap)) found.push(c);
+  }
+  return found.sort((a, b) => a.t - b.t);
 }
 
 /**

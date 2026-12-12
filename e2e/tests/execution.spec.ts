@@ -58,13 +58,15 @@ test("a lab run of a drawn play: find snaps, compare, adjust, delete", async ({ 
   expect(points).toBeGreaterThan(0);
   expect(reached).toBeGreaterThanOrEqual(points - 1);
   await expect(page.locator('[data-testid="rep-view"]:visible')).toContainText("SYNTHETIC DATA");
+  await expect(page.locator('[data-testid="rep-no-starts"]:visible')).toHaveCount(0);
   await expect(rows.first()).toContainText("Synthetic");
 
   // The field: drawn and recorded paths; the time controls move the playhead.
   await expect(page.locator('[data-testid="rep-drawn"]:visible')).toBeVisible();
-  expect(await page.locator('[data-testid="rep-recorded"]:visible').count()).toBeGreaterThanOrEqual(20);
   await page.locator('[data-testid="rep-go-+2 s"]:visible').click();
   await expect(page.locator('[data-testid="rep-t"]:visible')).toContainText("2.0");
+  // Trails of the players who move (from just before their movement to the time shown).
+  expect(await page.locator('[data-testid="rep-recorded"]:visible').count()).toBeGreaterThanOrEqual(4);
 
   // Adjust: move the snap, flip the direction, apply; the stored rep follows.
   const snapBefore = await page.locator('[data-testid="adj-snap"]:visible').textContent();

@@ -23,6 +23,7 @@ import {
   spotLineText,
   statusText,
   timeDiffText,
+  trailOf,
   viewBoxOf,
   withinError,
 } from "@/lib/execution-view";
@@ -143,6 +144,12 @@ export function RepView({ sessionId, repId }: { sessionId: string; repId: string
               {rep.assignments.length} of {rep.document.players.length} drawn players have a device.
             </p>
 
+            {noStarts(c) && (
+              <p className="text-sm font-semibold" role="note" data-testid="rep-no-starts">
+                ⚠ No drawn route or block started within a second of this snap: it may not be the snap of this play (a huddle breaking, a
+                walk back, another drill). Check the snap below or in the replay.
+              </p>
+            )}
             <section className="card p-3 flex flex-col gap-2" aria-labelledby="rv-field">
               <h2 id="rv-field" className="sr-only">
                 Field
@@ -150,7 +157,7 @@ export function RepView({ sessionId, repId }: { sessionId: string; repId: string
               <RepField doc={rep.document} rep={rep} c={c} t={t} />
               <TimeBar fromS={c.fromS} toS={c.toS} t={t} setT={setT} />
               <p className="text-xs muted" data-testid="rep-legend">
-                Dashed: the drawing, placed where the ball was. Solid: the stored positions around the snap, with a pale band as wide as the device’s
+                Dashed: the drawing, placed where the ball was. Solid: each moving player’s stored positions from just before their drawn movement up to the time shown, with a pale band as wide as the device’s
                 typical accuracy. ○ △ drawn players at the time shown; ● the stored position nearest that time (within 0.5 s; none when there is
                 none: nothing is interpolated). A thin line joins the two.
               </p>
@@ -226,8 +233,10 @@ function RepField({ doc, rep, c, t }: { doc: PlayDoc; rep: PlayRep; c: PlayRepRe
         {/* Recorded: bands, then paths */}
         <g aria-hidden>
           {c.players.map((p) => {
-            if (p.recorded.length < 2) return null;
-            const d = `M ${p.recorded.map((r) => `${r.x} ${r.y}`).join(" L ")}`;
+            const first = p.actions.length ? Math.min(...p.actions.map((a) => a.plannedStartS)) : null;
+            const trail = trailOf(p.recorded, first, t);
+            if (trail.length < 2) return null;
+            const d = `M ${trail.map((r) => `${r.x} ${r.y}`).join(" L ")}`;
             const band = (p.medianAccM ?? 0) * 2;
             return (
               <g key={p.playerId} data-testid="rep-recorded" data-player={p.playerId}>
@@ -363,6 +372,12 @@ function TimeBar({ fromS, toS, t, setT }: { fromS: number; toS: number; t: numbe
 
 // ---------------------------------------------------------------------------------------------
 // Results
+
+/** True when routes or blocks were compared and none of them started near the snap. */
+function noStarts(c: PlayRepResponse["comparison"]): boolean {
+  const acts = c.players.filter((p) => p.status === "compared").flatMap((p) => p.actions.filter((a) => a.kind !== "motion" && a.samples > 0));
+  return acts.length > 0 && acts.every((a) => a.startedS === null);
+}
 
 function startText(a: ActionComparison): string {
   if (a.kind === "motion") return "—";

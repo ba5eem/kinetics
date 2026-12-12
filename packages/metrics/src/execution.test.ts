@@ -151,6 +151,24 @@ describe("findSnaps", () => {
     expect(findSnaps(tracks, T0, T0 + 80_000)).toEqual([]);
   });
 
+  it("keeps the start of most athletes when a smaller group started a few seconds earlier (a huddle breaking)", () => {
+    // Devices 0–1 jog off at 10 s; devices 2–5 start at 13.5 s (the snap). 10 Hz, standing before.
+    const track = (id: string, startS: number) =>
+      buildTrack(
+        id,
+        Array.from({ length: 300 }, (_, k) => {
+          const tS = k / 10;
+          const moving = tS > startS;
+          return { seq: k, t: new Date(T0 + k * 100).toISOString(), x: moving ? (tS - startS) * 4 : 0, y: 0, hAcc: 1, speed: moving ? 4 : 0 } as never;
+        }),
+      );
+    const tracks = [track("a", 10), track("b", 10), ...["c", "d", "e", "f"].map((id) => track(id, 13.5))];
+    const snaps = findSnaps(tracks, T0, T0 + 30_000, { minStarted: 2 });
+    expect(snaps).toHaveLength(1);
+    expect(snaps[0]!.started).toBe(4);
+    expect(Math.abs(snaps[0]!.t - (T0 + 13_500))).toBeLessThanOrEqual(100);
+  });
+
   it("does not take one athlete's start for a snap", () => {
     const tracks = tracksOf(record(play(), { spot, dir: 1, snapsS: [12] })).filter((t) => ["dev-X", "dev-QB", "dev-RB"].includes(t.deviceId));
     expect(findSnaps(tracks, T0, T0 + 40_000)).toEqual([]);

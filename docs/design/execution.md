@@ -9,11 +9,11 @@ From the Docker stack (`docker compose up`): a Simulation Lab run of an **exampl
 | | |
 |---|---|
 | ![Plays run](../screenshots/p06-m04-plays.webp) | ![Rep, desktop](../screenshots/p06-m04-rep.webp) |
-| Plays run: play, window, suggested snaps, reps compared | A rep at +2 s: drawing (dashed) over stored positions (solid, accuracy band), the player-by-player list |
+| Plays run: play, window, 7 suggested snaps (the second, with 3 starters and the largest distance from the drawing, is a huddle breaking), 2 reps compared | A rep at +2 s, desktop 1366 px: drawing (dashed) and stored positions (solid, accuracy band) |
 | ![Rep on iPad, dark](../screenshots/p06-m04-rep-ipad-dark.webp) | ![Rep on a phone, outdoor](../screenshots/p06-m04-rep-phone-outdoor.webp) |
-| iPad 1194 px, dark theme | iPhone 13 emulation, outdoor theme: the list stacks per player |
+| iPad 1194 px, dark theme, at +2 s | iPhone 13 emulation, outdoor theme: the list stacks per player |
 | ![Watch-class devices](../screenshots/p06-m04-rep-watch.webp) | ![Lab](../screenshots/p06-m04-lab.webp) |
-| Watch-class devices (reported accuracy about 7 m): every player listed as not compared, with the reason | Simulation Lab: the "Play from the playbook" scenario |
+| Watch-class devices at 1 Hz (reported accuracy about 8 m): every player listed as not compared, with the reason (the suggested device list is unreliable at this accuracy) | Simulation Lab: the "Play from the playbook" scenario |
 
 ## 1. Requirements and where they are
 
@@ -26,8 +26,8 @@ From the Docker stack (`docker compose up`): a Simulation Lab run of an **exampl
 
 ## 2. Layout
 
-- **Plays run** (`/sessions/<id>/plays`; from the replay with its moment or range, from the live session, and from a lab run of a play): Play (from the playbook), When (a drill, the whole session, or the replay's moment or range), **Find snaps** / **Use as the snap**; the suggested snaps (time, how many started together, ball spot and direction, Compare); the reps already compared (play and version, snap, ball, link).
-- **Rep** (`/sessions/<id>/plays/<rep>`): a summary line (play and version, snap, ball and how it was set, how many players have a device); the field with playback and moments; the list "Drawn and recorded, player by player" (a grid on wide screens, stacked on phones, column names read to screen readers on every row); "Alignment: snap, ball and athletes" (snap ±0.1 s / ±1 s, ball Fitted or By hand with yard moves and Flip, a device per drawn player, Apply and compare, Discard, Delete rep with a second press); "What this comparison can and cannot tell you"; links to Plays run, Replay and the play.
+- **Plays run** (`/sessions/<id>/plays`; from the replay with its moment or range, from the live session, and from a lab run of a play): Play (from the playbook), When (a drill, the whole session, or the replay's moment or range), **Find snaps** / **Use as the snap**; the suggested snaps (time, how many started together, how many drawn players matched and how far from the drawing on average, ball spot and direction, Compare); the reps already compared (play and version, snap, ball, link).
+- **Rep** (`/sessions/<id>/plays/<rep>`): a summary line (play and version, snap, ball and how it was set, how many players have a device); a warning when no drawn route or block started within a second of the snap (probably not this play's snap); the field with playback and moments; the list "Drawn and recorded, player by player" (a grid on wide screens, stacked on phones, column names read to screen readers on every row); "Alignment: snap, ball and athletes" (snap ±0.1 s / ±1 s, ball Fitted or By hand with yard moves and Flip, a device per drawn player, Apply and compare, Discard, Delete rep with a second press); "What this comparison can and cannot tell you"; links to Plays run, Replay and the play.
 
 ## 3. Rules kept
 

@@ -2,7 +2,7 @@
 
 _Last updated: 2026-12-12_
 
-## Owner approval pending: **NO** — P06-M04 (Planned versus executed plays) is authorized and in progress.
+## Owner approval pending: **YES** — P06-M04 (Planned versus executed plays) is complete and awaits the owner's approval. Do not start P07-M01 until the owner approves.
 
 ## Milestones
 - **INIT, P00-M01, P01-M01–M04, P02-M01–M03, P03-M01–M04, P04-M01–M03, P05-M01:** approved and completed (owner, 2026-12-11).
@@ -19,10 +19,34 @@ _Last updated: 2026-12-12_
 - **P06-M01 — Advanced replay:** authorized 2026-12-12 ("Approved, continue", after the P05-M04 report recommended P06-M01). Approved 2026-12-12 ("Approved, continue"; D-037 Accepted, with the design additions in `docs/design/replay.md` §6).
 - **P06-M02 — Spatial analytics:** authorized 2026-12-12 ("Approved, continue", after the P06-M01 report recommended P06-M02). Approved 2026-12-12 ("Approved. Continue"; D-038 Accepted).
 - **P06-M03 — Digital playbook:** authorized 2026-12-12 ("Approved. Continue", after the P06-M02 report recommended P06-M03). Direction chosen by the owner 2026-12-12 ("Go with your recommendation: whiteboard editor, card table, timeline lanes"; D-039). Approved 2026-12-12 ("approve, continue"; D-039 Accepted).
-- **P06-M04 — Planned versus executed plays:** authorized 2026-12-12 ("approve, continue", after the P06-M03 report recommended P06-M04). Status: **In progress**.
+- **P06-M04 — Planned versus executed plays:** authorized 2026-12-12 ("approve, continue", after the P06-M03 report recommended P06-M04). Status: **Awaiting owner approval** (D-040 Proposed).
 
 ## Exact next task
-- P06-M04: research alignment methods; compare a play with recorded telemetry (alignment of snap, ball spot, direction and athletes; path and timing differences with their possible error); synthetic play reps in the Simulation Lab for testing; API, screen, tests, Docker, records; then stop for the owner's approval.
+- Wait for the owner's decision on P06-M04. If approved: mark P06-M04 "Approved and completed" in ROADMAP.md, D-040 Accepted, `docs/design/execution.md` status approved; then P07-M01 (Organizations and security) only when the owner authorizes it. If revisions are asked: they stay within P06-M04.
+
+## Record: P06-M04 (2026-12-12, awaiting approval)
+
+### What was produced (`docs/execution.md`, `docs/design/execution.md`, D-040)
+- Methods in `packages/metrics/src/execution.ts` (version `p06-m04`): snap suggestion from the group's start after standing (within 5 s the candidate with most starters wins); Hungarian assignment of devices to drawn players; least-squares ball spot and direction; per-player comparison (lined up, started, distance to the drawn path, closest approach to each drawn point with direction and time), every distance with its possible error, players with median accuracy worse than 5 m not compared. Research and sources (checked 2026-12-12) in `docs/execution.md` §1.
+- Reps: migration `007_play_reps.sql`, API `/v1/sessions/:id/plays` (list, suggest, create with a fitted or hand-placed ball, get with the comparison, change with a version check, delete) — telemetry schema §6i.
+- Screens: "Plays run" (`/sessions/:id/plays`, linked from replay with its moment or range, live and a lab run of a play) and the rep screen (`/sessions/:id/plays/:rep`): field with the drawing over the stored trails and accuracy bands, playback and moments; player-by-player list (stacked on phones); alignment panel (snap ±0.1/1 s, ball fitted or by hand, flip, devices); a warning when no drawn movement started near the snap.
+- Simulation Lab "Play from the playbook" scenario (`packages/simulator/src/football/playreps.ts`): one synthetic athlete per drawn player, rep after rep with deliberate small differences; Lab form has a Play select.
+- Screenshots (Docker stack, two Lab runs of an example play: vests 10 Hz, watches 1 Hz): `docs/screenshots/p06-m04-*.webp`.
+
+### Test results (2026-12-12, this cloud container)
+- `pnpm lint`, `pnpm -r typecheck`: pass.
+- `pnpm test`: 597 passed (metrics 103, web 240, server 68, simulator 135, playbook 18, field 18, telemetry 15).
+- Synthetic validation of the methods (10 seeds, 72 snaps; `docs/execution.md` §6): at 10 Hz / 1 m noise 69 of 72 snaps found within 2 s, no false candidates, players who move all assigned correctly (93.5 % of all players), spot error median 0.29 m, every drawn point reached; at 1 Hz 50 of 72 snaps found. Through the Lab (production ingestion): vests 10 Hz 6 of 6 snaps plus 1 false candidate (a huddle breaking); watches 1 Hz 4 of 4 plus 1 false.
+- `pnpm test:e2e` (full suite, fresh database): 38 of 38 passed (13.5 min), including the new `execution.spec.ts` (a Lab run of a play through the browser: find snaps, compare, adjust, apply, delete) and the accessibility checks of Plays run and the rep screen at 5 form factors × 3 themes.
+- Docker: server, web and simulator images rebuilt; postgres, server and web up and healthy; two Lab play runs through the stack; screenshots from the stack; stack stopped.
+
+### Limitations (P06-M04)
+- Synthetic only: not tried on real recordings or with real athletes; all parameters are assumptions.
+- No ball sensor: the snap is suggested from movement and can be wrong (a huddle breaking was suggested in both Lab runs); the coach confirms it. No possession, outcomes or untracked players are shown.
+- Consumer GNSS cannot separate linemen: the device suggestion can swap neighbours; at watch accuracy (about 8 m) every comparison is withheld and the suggested devices are unreliable.
+- At 1 Hz about a third of snaps are not suggested (a start needs two still speeds in a second); the coach can use a moment from the replay as the snap.
+- The synthetic athletes reach drawn points a median 1.2–1.4 s later than the drawing, because the drawing's timing is constant speed from a standing start.
+- One rep at a time: no averages across reps, no export of comparisons. Not tried on a real iPad or phone.
 
 ## Record: P06-M03 production editor (2026-12-12, approved)
 

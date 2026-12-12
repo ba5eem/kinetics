@@ -7,7 +7,7 @@ import type { PlayRepListResponse, SnapSuggestion, SuggestResponse } from "@kine
 import type { CollectionResponse, PlayCollection, StoredPlay } from "@kinetics/playbook";
 import { createRep, suggestReps } from "@/app/sessions/play-rep-actions";
 import { getJson } from "@/lib/api";
-import { clockText, dirText, parsePlaysQuery, repName, spotAcrossText, spotLineText } from "@/lib/execution-view";
+import { clockText, dirText, fmtYd1, parsePlaysQuery, repName, spotAcrossText, spotLineText } from "@/lib/execution-view";
 import { useTheme } from "../concepts/shared";
 import { TeamHeader, selectStyle } from "../team/parts";
 
@@ -212,7 +212,7 @@ export function PlayRepsView({ sessionId }: { sessionId: string }) {
                   <span className="muted">
                     {s.started !== null ? `${s.started} of ${s.of} athletes started moving together` : "your snap time"}
                     {s.suggestion
-                      ? ` · ${s.suggestion.assignments.length} of ${play.document.players.length} drawn players matched to a device · ball ${spotLineText(s.suggestion.spot, s.suggestion.dir)}, ${spotAcrossText(s.suggestion.spot, s.suggestion.dir)}, ${dirText(s.suggestion.dir)}`
+                      ? ` · ${s.suggestion.assignments.length} of ${play.document.players.length} drawn players matched to a device, on average ${fmtYd1(s.suggestion.meanDistanceM)} from the drawing · ball ${spotLineText(s.suggestion.spot, s.suggestion.dir)}, ${spotAcrossText(s.suggestion.spot, s.suggestion.dir)}, ${dirText(s.suggestion.dir)}`
                       : " · no positions to match"}
                   </span>
                   <button
@@ -232,7 +232,7 @@ export function PlayRepsView({ sessionId }: { sessionId: string }) {
           )}
           <p className="text-xs muted">
             A suggested snap is when the athletes the play has moving at the snap (at least {found?.minStarted ?? "a few"}) started from standing within one
-            second of each other. It follows the real snap by their reaction, and it can be a false start or another drill: check it in the comparison.
+            second of each other. It follows the real snap by their reaction, and it can be a false start, a huddle breaking or another drill: a real rep usually lines up closer to the drawing. Check it in the comparison.
           </p>
         </section>
 
