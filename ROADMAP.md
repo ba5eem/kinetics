@@ -27,8 +27,8 @@ Statuses: Not started · Authorized · Researching · In progress · Testing · 
 | P04-M02 | Field interactions | Approved and completed | Owner, 2026-12-11 |
 | P04-M03 | Visual and accessibility review | Approved and completed | Owner, 2026-12-11 |
 | P05-M01 | Foundational metrics | Approved and completed | Owner, 2026-12-11 |
-| P05-M02 | Individual athlete analysis | Awaiting owner approval | Authorized by owner, 2026-12-11 |
-| P05-M03 | Team analytics | Not started | — |
+| P05-M02 | Individual athlete analysis | Approved and completed | Owner, 2026-12-12 |
+| P05-M03 | Team analytics | In progress | Authorized by owner, 2026-12-12 |
 | P05-M04 | Explainable coaching observations | Not started | — |
 | P06-M01 | Advanced replay | Not started | — |
 | P06-M02 | Spatial analytics | Not started | — |
@@ -259,7 +259,7 @@ Dependencies default to "previous milestone approved" unless listed otherwise.
 - STOP.
 
 ### P05-M02 — Individual athlete analysis
-- **Status:** Awaiting owner approval (authorized by the owner 2026-12-11: "Approved, continue", after the P05-M01 report recommended P05-M02)
+- **Status:** Approved and completed (authorized 2026-12-11; approved by the owner 2026-12-12: "Approved, continue", after revisions D-033 and D-034)
 - **Revisions while awaiting approval (2026-12-12, owner requests):** live view no longer jumps; default theme restyled (D-033); resizable field, toolbar above and information panel below the field, hover explanations on every control (D-034).
 - **Result (2026-12-11, D-032 Proposed, `docs/athlete-analysis.md`):**
   - **API:** `GET /v1/athletes`, `/v1/athletes/:id/history` and `/v1/athletes/:id/sessions/:sessionId/timeline`. Everything is computed on request from stored telemetry, keyed by the opaque athlete id.
@@ -282,6 +282,7 @@ Dependencies default to "previous milestone approved" unless listed otherwise.
 - STOP.
 
 ### P05-M03 — Team analytics
+- **Status:** In progress (authorized by the owner 2026-12-12: "Approved, continue", after the P05-M02 report recommended P05-M03)
 - **Requirements:** Team workload, position-group comparisons, drill intensity, participation, performance distributions, session comparisons, development trends. Expose sample sizes, uncertainty and missing information.
 - **Acceptance criteria** *(derived)*: Every aggregate shows n, missing-data counts and uncertainty where applicable.
 - STOP.

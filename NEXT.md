@@ -1,8 +1,8 @@
 # NEXT — Current State
 
-_Last updated: 2026-12-11_
+_Last updated: 2026-12-12_
 
-## Owner approval pending: **YES** — P05-M02 (Individual athlete analysis) is complete and awaiting the owner's approval. Do not start another milestone.
+## Owner approval pending: **NO** — P05-M03 (Team analytics) is authorized and in progress.
 
 ## Milestones
 - **INIT, P00-M01, P01-M01–M04, P02-M01–M03, P03-M01–M04, P04-M01–M03, P05-M01:** approved and completed (owner, 2026-12-11).
@@ -13,12 +13,13 @@ _Last updated: 2026-12-11_
 - **P04-M02 — Field interactions:** approved 2026-12-11 ("Approved, continue"), with the design additions in `docs/design/field-interactions.md` §8 (D-029, Accepted).
 - **P04-M03 — Visual and accessibility review:** authorized 2026-12-11 ("Approved, continue", after the P04-M02 report recommended P04-M03). Approved 2026-12-11 ("Approve, continue"), with the changes in review §4 (D-030, Accepted). The portrait phone field stays a proposal.
 - **P05-M01 — Foundational metrics:** authorized 2026-12-11 ("Approve, continue", after the P04-M03 report recommended P05-M01). Approved 2026-12-11 ("Approved, continue"; D-031 Accepted).
-- **P05-M02 — Individual athlete analysis:** authorized 2026-12-11 ("Approved, continue", after the P05-M01 report recommended P05-M02). Status: **Awaiting owner approval** (D-032 Proposed).
+- **P05-M02 — Individual athlete analysis:** authorized 2026-12-11. Approved 2026-12-12 ("Approved, continue"; D-032 Accepted, with revisions D-033 and D-034).
+- **P05-M03 — Team analytics:** authorized 2026-12-12 ("Approved, continue", after the P05-M02 report recommended P05-M03). Status: **In progress**.
 
 ## Exact next task
-- Wait for the owner's decision on P05-M02. If approved: mark it approved in ROADMAP.md, set D-032 to Accepted, and start only the milestone the owner authorizes (recommended: P05-M03 Team analytics). If revisions are requested: make them within P05-M02.
+- Build P05-M03 Team analytics (ROADMAP.md): team workload, position-group comparisons, drill intensity, participation, distributions, session comparisons, development trends, each with n, missing counts and uncertainty.
 
-## Record: P05-M02 (awaiting approval, D-032 Proposed)
+## Record: P05-M02 (approved 2026-12-12, D-032)
 
 ### P05-M02 — what was produced (`docs/athlete-analysis.md`, D-032)
 - `packages/metrics/src/athlete.ts` (version `p05-m02`) contains:
