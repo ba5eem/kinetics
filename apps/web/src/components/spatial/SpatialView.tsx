@@ -437,7 +437,7 @@ function RegionsTable({ group, measure }: { group: SpatialAthleteRow[]; measure:
   const shown = Array.from({ length: REGION_COUNT }, (_, i) => i).filter((i) => t.values[i]! > 0);
   const share = measure === "time" ? t : measure === "distance" ? d : h;
   return (
-    <section className="card" aria-labelledby="sp-regions">
+    <div className="card">
       <div className="overflow-x-auto" tabIndex={0} role="region" aria-labelledby="sp-regions">
         <table className="w-full text-sm" data-testid="regions-table">
           <caption id="sp-regions" className="text-left px-3 pt-2 pb-1 text-sm font-semibold">
@@ -465,7 +465,7 @@ function RegionsTable({ group, measure }: { group: SpatialAthleteRow[]; measure:
           </tbody>
         </table>
       </div>
-    </section>
+    </div>
   );
 }
 
@@ -550,7 +550,7 @@ function AthletesTable(p: {
 }) {
   const full = p.routes.length >= MAX_ROUTES;
   return (
-    <section className="card" aria-labelledby="sp-athletes">
+    <div className="card">
       <div className="overflow-x-auto" tabIndex={0} role="region" aria-labelledby="sp-athletes">
         <table className="w-full text-sm" data-testid="spatial-athletes">
           <caption id="sp-athletes" className="text-left px-3 pt-2 pb-1 text-sm font-semibold">
@@ -624,7 +624,7 @@ function AthletesTable(p: {
           </tbody>
         </table>
       </div>
-    </section>
+    </div>
   );
 }
 
