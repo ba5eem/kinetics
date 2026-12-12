@@ -218,7 +218,7 @@ function RepField({ doc, rep, c, t }: { doc: PlayDoc; rep: PlayRep; c: PlayRepRe
   const shown = c.players.filter((p) => p.recorded.length > 0).length;
   const label = `Field around the play: the drawing of ${doc.name} placed at the ball, and the stored positions of ${shown} athletes, at ${fromSnapText(t)}. The table below gives the comparison.`;
   return (
-    <div data-testid="rep-field" data-t={t.toFixed(1)}>
+    <div className="mx-auto w-full max-w-4xl" data-testid="rep-field" data-t={t.toFixed(1)}>
       <ConceptField tone="rich" label={label} viewBox={vb} numbers>
         {/* Line of scrimmage, and the ball */}
         <line x1={rep.spot.x} x2={rep.spot.x} y1={-4} y2={60} stroke="var(--r-line)" strokeWidth={0.25} strokeDasharray="1 0.8" opacity={0.8} />
@@ -231,9 +231,9 @@ function RepField({ doc, rep, c, t }: { doc: PlayDoc; rep: PlayRep; c: PlayRepRe
             const band = (p.medianAccM ?? 0) * 2;
             return (
               <g key={p.playerId} data-testid="rep-recorded" data-player={p.playerId}>
-                {band > 0 && <path d={d} fill="none" stroke="var(--r-cover)" strokeOpacity={0.12} strokeWidth={band} strokeLinecap="round" strokeLinejoin="round" />}
-                <path d={d} fill="none" stroke="var(--r-surround)" strokeOpacity={0.6} strokeWidth={0.6} strokeLinejoin="round" />
-                <path d={d} fill="none" stroke="var(--trail)" strokeWidth={0.3} strokeLinejoin="round" />
+                {band > 0 && <path d={d} fill="none" stroke="var(--r-cover)" strokeOpacity={0.08} strokeWidth={band} strokeLinecap="round" strokeLinejoin="round" />}
+                <path d={d} fill="none" stroke="var(--r-surround)" strokeOpacity={0.5} strokeWidth={0.4} strokeLinejoin="round" />
+                <path d={d} fill="none" stroke="var(--trail)" strokeWidth={0.2} strokeLinejoin="round" />
               </g>
             );
           })}
@@ -367,7 +367,7 @@ function TimeBar({ fromS, toS, t, setT }: { fromS: number; toS: number; t: numbe
 function startText(a: ActionComparison): string {
   if (a.kind === "motion") return "—";
   if (a.startedS === null) return "not seen (already moving, or no start within 1 s of the drawing)";
-  return `${fromSnapText(a.startedS)} (${timeDiffText(a.startedS - a.plannedStartS)} than drawn)`;
+  return `${fromSnapText(a.startedS)} (${timeDiffText(a.startedS - a.plannedStartS)})`;
 }
 
 function PointsCell({ a, u }: { a: ActionComparison; u: number | null }) {
@@ -380,7 +380,7 @@ function PointsCell({ a, u }: { a: ActionComparison; u: number | null }) {
             "no stored position after the previous point"
           ) : p.reached ? (
             <>
-              closest {fmtYd1(p.closestM)} ({offsetText(p.alongM, p.acrossM)}){withinError(p.closestM, u) ? ", within the possible error" : ""}, {timeDiffText(p.closestS! - p.plannedS)} than drawn
+              closest {fmtYd1(p.closestM)} ({offsetText(p.alongM, p.acrossM)}){withinError(p.closestM, u) ? ", within the possible error" : ""}, {timeDiffText(p.closestS! - p.plannedS)}
             </>
           ) : (
             <>✕ not reached: closest {fmtYd1(p.closestM)} ({offsetText(p.alongM, p.acrossM)})</>
@@ -403,79 +403,85 @@ function ResultsTable({ doc, c, athletes, params }: { doc: PlayDoc; c: PlayRepRe
         (the device’s typical accuracy{c.spotSource === "fitted" ? ", plus the fitted ball spot’s" : ""}); a distance within it may be no difference at all.
         Times are from the snap you set.
       </p>
-      <div className="overflow-x-auto">
-        <table className="w-full text-sm align-top" data-testid="rep-results">
-          <thead>
-            <tr className="text-left muted text-xs">
-              <th className="py-1 pr-3 font-semibold">Drawn</th>
-              <th className="py-1 pr-3 font-semibold">Athlete</th>
-              <th className="py-1 pr-3 font-semibold">Lined up</th>
-              <th className="py-1 pr-3 font-semibold">Movement</th>
-              <th className="py-1 pr-3 font-semibold">±</th>
-            </tr>
-          </thead>
-          <tbody>
-            {c.players.map((p: PlayerComparison) => {
-              const glyph = p.side === "offense" ? "○" : "△";
-              const msg = statusText(p, params);
-              return (
-                <tr key={p.playerId} style={{ borderTop: "1px solid var(--border)" }} data-testid="rep-row" data-status={p.status} data-label={p.label}>
-                  <td className="py-1.5 pr-3 font-semibold whitespace-nowrap">
-                    <span aria-hidden>{glyph} </span>
-                    {p.label}
-                    <span className="sr-only"> ({p.side})</span>
-                  </td>
-                  <td className="py-1.5 pr-3">{p.deviceId ? athleteText(athletes.get(p.deviceId)) : <span className="muted">—</span>}</td>
-                  {p.status !== "compared" ? (
-                    <td className="py-1.5 pr-3 muted" colSpan={3}>
-                      {msg}
-                    </td>
-                  ) : (
-                    <>
-                      <td className="py-1.5 pr-3">
-                        {p.alignment.distanceM === null ? (
-                          "no stored position at the snap"
-                        ) : (
-                          <>
-                            {offsetText(p.alignment.alongM, p.alignment.acrossM)}
-                            {withinError(p.alignment.distanceM, p.uncertaintyM) ? <span className="muted"> (within the possible error)</span> : ""}
-                          </>
-                        )}
-                      </td>
-                      <td className="py-1.5 pr-3">
-                        {p.actions.length === 0 ? (
-                          <span className="muted">Nothing drawn after the alignment.</span>
-                        ) : (
-                          <ul className="flex flex-col gap-1.5">
-                            {p.actions.map((a) => (
-                              <li key={a.actionId} data-testid="rep-action">
-                                <b>{kind(a.kind)}</b>{" "}
-                                <span className="muted">
-                                  (drawn {fromSnapText(a.plannedStartS)} to {fromSnapText(a.plannedEndS)})
-                                </span>
-                                {a.kind !== "motion" && <div>Started: {startText(a)}</div>}
-                                <div>
-                                  Path: {a.pathMedianM === null ? "no stored positions" : `typically ${fmtYd1(a.pathMedianM)} from the drawn line, 90 % within ${fmtYd1(a.pathP90M)}`}{" "}
-                                  <span className="muted">({a.samples} positions)</span>
-                                </div>
-                                <PointsCell a={a} u={p.uncertaintyM} />
-                              </li>
-                            ))}
-                          </ul>
-                        )}
-                      </td>
-                      <td className="py-1.5 pr-3 num whitespace-nowrap">
-                        {fmtYd1(p.uncertaintyM)}
-                        <div className="muted text-xs">{p.intervalS !== null ? `every ${p.intervalS < 1 ? p.intervalS.toFixed(1) : Math.round(p.intervalS)} s` : ""}</div>
-                      </td>
-                    </>
-                  )}
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+      {/* A list rather than a table, so a phone can stack each player (the column labels show on narrow screens). */}
+      <div className="hidden md:grid grid-cols-[7rem_11rem_minmax(9rem,14rem)_1fr_5rem] gap-x-3 text-left muted text-xs font-semibold" aria-hidden>
+        <span>Drawn</span>
+        <span>Athlete</span>
+        <span>Lined up</span>
+        <span>Movement</span>
+        <span>±</span>
       </div>
+      <ul className="text-sm" data-testid="rep-results">
+        {c.players.map((p: PlayerComparison) => {
+          const glyph = p.side === "offense" ? "○" : "△";
+          const msg = statusText(p, params);
+          const lab = (t: string) => <span className="md:sr-only label text-xs muted">{t}: </span>;
+          return (
+            <li
+              key={p.playerId}
+              className="grid grid-cols-[auto_1fr] md:grid-cols-[7rem_11rem_minmax(9rem,14rem)_1fr_5rem] gap-x-3 gap-y-1 py-2 md:py-1.5"
+              style={{ borderTop: "1px solid var(--border)" }}
+              data-testid="rep-row"
+              data-status={p.status}
+              data-label={p.label}
+            >
+              <span className="font-semibold whitespace-nowrap">
+                <span aria-hidden>{glyph} </span>
+                {p.label}
+                <span className="sr-only"> ({p.side})</span>
+              </span>
+              <span>
+                <span className="sr-only">Athlete: </span>
+                {p.deviceId ? athleteText(athletes.get(p.deviceId)) : <span className="muted">no device</span>}
+              </span>
+              {p.status !== "compared" ? (
+                <span className="muted col-span-2 md:col-span-3">{msg}</span>
+              ) : (
+                <>
+                  <span className="col-span-2 md:col-span-1">
+                    {lab("Lined up")}
+                    {p.alignment.distanceM === null ? (
+                      "no stored position at the snap"
+                    ) : (
+                      <>
+                        {offsetText(p.alignment.alongM, p.alignment.acrossM)}
+                        {withinError(p.alignment.distanceM, p.uncertaintyM) ? <span className="muted"> (within the possible error)</span> : ""}
+                      </>
+                    )}
+                  </span>
+                  <div className="col-span-2 md:col-span-1">
+                    {p.actions.length === 0 ? (
+                      <span className="muted">Nothing drawn after the alignment.</span>
+                    ) : (
+                      <ul className="flex flex-col gap-1.5">
+                        {p.actions.map((a) => (
+                          <li key={a.actionId} data-testid="rep-action">
+                            <b>{kind(a.kind)}</b>{" "}
+                            <span className="muted">
+                              (drawn {fromSnapText(a.plannedStartS)} to {fromSnapText(a.plannedEndS)})
+                            </span>
+                            {a.kind !== "motion" && <div>Started: {startText(a)}</div>}
+                            <div>
+                              Path: {a.pathMedianM === null ? "no stored positions" : `typically ${fmtYd1(a.pathMedianM)} from the drawn line, 90 % within ${fmtYd1(a.pathP90M)}`}{" "}
+                              <span className="muted">({a.samples} positions)</span>
+                            </div>
+                            <PointsCell a={a} u={p.uncertaintyM} />
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                  <span className="col-span-2 md:col-span-1 num">
+                    {lab("±")}
+                    {fmtYd1(p.uncertaintyM)}
+                    <span className="muted text-xs md:block"> {p.intervalS !== null ? `every ${p.intervalS < 1 ? p.intervalS.toFixed(1) : Math.round(p.intervalS)} s` : ""}</span>
+                  </span>
+                </>
+              )}
+            </li>
+          );
+        })}
+      </ul>
       <p className="text-xs muted">
         “Closest” is where the athlete came nearest to a drawn point after the previous one, and when; “not reached” means never within{" "}
         {fmtYd1(params.reachM)} plus the possible error. “Started” is when the athlete went from standing to moving. Timing is only as exact as the
@@ -559,7 +565,7 @@ function AdjustPanel(p: {
           {draft.spot ? `${spotLineText(draft.spot, draft.dir)}, ${spotAcrossText(draft.spot, draft.dir)}, ${dirText(draft.dir)}` : "from the athletes’ alignment"}
         </span>
       </div>
-      <div className="overflow-x-auto">
+      <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Who wore which device (scrolls sideways on narrow screens)">
         <table className="text-sm">
           <caption className="text-left label text-xs muted pb-1">Who wore which device</caption>
           <tbody>

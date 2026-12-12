@@ -4,6 +4,8 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { SYNTHETIC_DEMO_FIELD } from "@kinetics/field";
 import { ROUTES, actionFromTemplate, newPlay } from "@kinetics/playbook";
+import type { PlayRep, SuggestResponse } from "@kinetics/metrics";
+import { testPlay } from "../../packages/simulator/src/football/test-play";
 import { buildRoster, createSyntheticSession, runPhantomSquad } from "@kinetics/simulator";
 import { API_PORT, TOKEN } from "../playwright.config";
 
@@ -100,6 +102,28 @@ test("accessibility and layout at every form factor (axe, 44 px targets, no side
   pbDoc.notesOnField.push({ id: "n1", x: 8, y: 6, text: "Read the safety" });
   const pbCol = await (await request.post(`${API}/v1/playbook/collections`, { headers: { authorization: `Bearer ${TOKEN}` }, data: { name: `A11y playbook ${Date.now()}` } })).json();
   const pbPlay = await (await request.post(`${API}/v1/playbook/collections/${pbCol.id}/plays`, { headers: { authorization: `Bearer ${TOKEN}` }, data: { document: pbDoc } })).json();
+  // P06-M04: synthetic athletes run a drawn play (vest-class devices, about 80 s: two reps); one rep is compared.
+  const exPlay = await (await request.post(`${API}/v1/playbook/collections/${pbCol.id}/plays`, { headers: auth, data: { document: { ...testPlay(), name: "A11y doubles" } } })).json();
+  const exRoster = buildRoster(22, field, 2, "none", { scenario: "play", seed: 5, profile: "vest-gnss-10hz", play: exPlay.document });
+  const exStart = Date.now() - 90_000;
+  const exSession = await createSyntheticSession(target, { field, hz: 2, name: `A11y plays ${Date.now()}`, roster: exRoster });
+  await runPhantomSquad({ target, sessionId: exSession.id, roster: exRoster, field, hz: 2, count: 170, startMs: exStart });
+  expect((await request.post(`${API}/v1/sessions/${exSession.id}/end`, { headers: auth })).ok()).toBe(true);
+  const exFound: SuggestResponse = await (
+    await request.post(`${API}/v1/sessions/${exSession.id}/plays/suggest`, {
+      headers: auth,
+      data: { playId: exPlay.id, from: new Date(exStart).toISOString(), to: new Date(exStart + 85_000).toISOString() },
+    })
+  ).json();
+  const exSnap = exFound.snaps[0]!;
+  const exRep: PlayRep = await (
+    await request.post(`${API}/v1/sessions/${exSession.id}/plays`, {
+      headers: auth,
+      data: { playId: exPlay.id, label: "A11y rep", snapAt: exSnap.snapAt, spot: null, dir: null, assignments: exSnap.suggestion?.assignments ?? [] },
+    })
+  ).json();
+  expect(exRep.id).toBeTruthy();
+
   const pbReady = async (p: Page) => {
     await expect(p.locator('[data-testid="play-player"]:visible')).toHaveCount(22, { timeout: 20_000 });
   };
@@ -174,6 +198,8 @@ test("accessibility and layout at every form factor (axe, 44 px targets, no side
       },
     },
     { id: "playbook-card", path: `/playbook/plays/${pbPlay.id}?view=card`, themed: true, ready: async (p) => { await pbReady(p); await expect(p.getByTestId("assign-row")).toHaveCount(22); } },
+    { id: "plays-run", path: `/sessions/${exSession.id}/plays?play=${exPlay.id}`, themed: true, ready: async (p) => { await expect(p.locator('[data-testid="rep-link"]:visible')).toHaveCount(1, { timeout: 20_000 }); } },
+    { id: "rep-view", path: `/sessions/${exSession.id}/plays/${exRep.id}`, themed: true, ready: async (p) => { await expect(p.locator('[data-testid="rep-row"]:visible')).toHaveCount(22, { timeout: 20_000 }); } },
     { id: "lab", path: "/lab", themed: false, ready: async (p) => { await expect(p.getByRole("heading", { name: "Simulation Lab" })).toBeVisible(); } },
   ];
 

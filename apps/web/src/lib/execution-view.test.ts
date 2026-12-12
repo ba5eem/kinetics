@@ -34,9 +34,9 @@ describe("execution view wording", () => {
   });
 
   it("says time differences and times from the snap", () => {
-    expect(timeDiffText(0.34)).toBe("0.3 s later");
-    expect(timeDiffText(-0.2)).toBe("0.2 s earlier");
-    expect(timeDiffText(0.01)).toBe("on time");
+    expect(timeDiffText(0.34)).toBe("0.3 s later than drawn");
+    expect(timeDiffText(-0.2)).toBe("0.2 s earlier than drawn");
+    expect(timeDiffText(0.01)).toBe("as drawn");
     expect(fromSnapText(0)).toBe("snap");
     expect(fromSnapText(1.42)).toBe("+1.4 s");
     expect(fromSnapText(-0.8)).toBe("−0.8 s");

@@ -36,7 +36,8 @@ export function PlayRepsView({ sessionId }: { sessionId: string }) {
   const [data, setData] = useState<PlayRepListResponse | null>(null);
   const [plays, setPlays] = useState<PlayOption[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [playId, setPlayId] = useState("");
+  // A link may name the play (the Simulation Lab's run of a play does).
+  const [playId, setPlayId] = useState(() => new URLSearchParams(search).get("play") ?? "");
   const [windowId, setWindowId] = useState<string>("");
   const [found, setFound] = useState<SuggestResponse | null>(null);
   const [status, setStatus] = useState("");
@@ -239,7 +240,7 @@ export function PlayRepsView({ sessionId }: { sessionId: string }) {
           <h2 id="rl-h" className="font-semibold">Reps compared ({data?.reps.length ?? 0})</h2>
           {data && data.reps.length === 0 && <p className="text-sm muted">None yet. Find a play above.</p>}
           {data && data.reps.length > 0 && (
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Reps compared (scrolls sideways on narrow screens)">
               <table className="w-full text-sm" data-testid="rep-list">
                 <thead>
                   <tr className="text-left muted text-xs">
@@ -254,7 +255,7 @@ export function PlayRepsView({ sessionId }: { sessionId: string }) {
                   {data.reps.map((r) => (
                     <tr key={r.id} style={{ borderTop: "1px solid var(--border)" }}>
                       <td className="py-1 pr-3">
-                        <Link href={`/sessions/${sessionId}/plays/${r.id}?theme=${theme}`} className="min-h-11 inline-flex items-center font-semibold" data-testid="rep-link" data-tip="Open the comparison of this rep">
+                        <Link href={`/sessions/${sessionId}/plays/${r.id}?theme=${theme}`} className="min-h-11 min-w-11 inline-flex items-center font-semibold" data-testid="rep-link" data-tip="Open the comparison of this rep">
                           {repName(r)}
                         </Link>
                       </td>

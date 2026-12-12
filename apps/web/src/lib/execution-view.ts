@@ -40,8 +40,8 @@ export function offsetText(along: number | null, across: number | null): string 
 /** A time difference: "0.3 s later", "0.2 s earlier", "on time". */
 export function timeDiffText(d: number | null): string {
   if (d === null) return "—";
-  if (Math.abs(d) < 0.05) return "on time";
-  return `${Math.abs(d).toFixed(1)} s ${d > 0 ? "later" : "earlier"}`;
+  if (Math.abs(d) < 0.05) return "as drawn";
+  return `${Math.abs(d).toFixed(1)} s ${d > 0 ? "later" : "earlier"} than drawn`;
 }
 
 /** Seconds from the snap: "snap", "+1.4 s", "−0.8 s". */

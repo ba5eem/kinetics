@@ -161,6 +161,9 @@ export function RunView({ id }: { id: string }) {
         <div className="flex flex-wrap gap-2">
           <Link href={`/sessions/${run.sessionId}`} className={secondaryCls} style={{ borderColor: "var(--border)", color: "var(--text)" }} data-tip="Watch live: open this run's synthetic session on the live field">Watch live</Link>
           <Link href={`/sessions/${run.sessionId}/replay`} className={secondaryCls} style={{ borderColor: "var(--border)", color: "var(--text)" }} data-tip="Replay: play this run's session back from its stored data, with a timeline">Replay</Link>
+          {run.spec.play && (
+            <Link href={`/sessions/${run.sessionId}/plays?play=${encodeURIComponent(run.spec.play.id)}`} className={secondaryCls} style={{ borderColor: "var(--border)", color: "var(--text)" }} data-testid="run-plays" data-tip="Plays run: find this run's reps of the drawn play and compare each with the drawing">Plays run</Link>
+          )}
           <a href={`/lab/export/${run.sessionId}?format=csv`} className={secondaryCls} style={{ borderColor: "var(--border)", color: "var(--text)" }} data-testid="export-csv" data-tip="Export CSV: download this run's stored telemetry as a CSV file, every row marked synthetic">Export CSV</a>
           <a href={`/lab/export/${run.sessionId}?format=json`} className={secondaryCls} style={{ borderColor: "var(--border)", color: "var(--text)" }} data-testid="export-json" data-tip="Export JSON: download this run's stored telemetry and full lab configuration as a JSON file">Export JSON</a>
         </div>
