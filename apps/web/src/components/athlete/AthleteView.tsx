@@ -147,8 +147,8 @@ export function AthleteView({ athleteId }: { athleteId: string }) {
   return (
     <div className="concept min-h-full flex-1" data-theme={theme} data-testid="athlete-view">
       <header className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 pt-2.5 pb-2">
-        <Link href="/" className="min-h-11 inline-flex items-center font-bold text-[17px] no-underline" style={{ color: "var(--text)" }}>Kinetics</Link>
-        <Link href="/athletes" className="min-h-11 inline-flex items-center text-[15px] no-underline" style={{ color: "var(--text-2)" }}>Athletes</Link>
+        <Link href="/" className="min-h-11 inline-flex items-center font-bold text-[17px] no-underline" style={{ color: "var(--text)" }} data-tip="Kinetics: go to the start page (sessions and teams)">Kinetics</Link>
+        <Link href="/athletes" className="min-h-11 inline-flex items-center text-[15px] no-underline" style={{ color: "var(--text-2)" }} data-tip="Athletes: go to the list of every athlete with their session history">Athletes</Link>
         <h1 className="text-[17px] font-semibold" data-testid="athlete-heading">
           {latest ? <>#{latest.marker} {latest.athleteLabel}</> : "Loading athlete…"}
           {latest?.playingPosition && <span className="font-normal muted"> · {latest.playingPosition}</span>}
@@ -173,7 +173,7 @@ export function AthleteView({ athleteId }: { athleteId: string }) {
         <section aria-label="What to show" className="card px-4 py-3 flex flex-wrap items-end gap-x-6 gap-y-3">
           <label className="flex flex-col gap-1 text-sm min-w-0 max-w-full">
             <span className="font-semibold">Device</span>
-            <select className="min-h-11 max-w-full rounded-full px-3 text-sm font-semibold" style={selectStyle} value={group ?? ""} onChange={(e) => setGroup(e.target.value)} data-testid="group-select">
+            <select className="min-h-11 max-w-full rounded-full px-3 text-sm font-semibold" style={selectStyle} value={group ?? ""} onChange={(e) => setGroup(e.target.value)} data-testid="group-select" data-tip="Device: show only sessions recorded with this kind of device, so values stay comparable">
               {groups.map((g) => (
                 <option key={g.value} value={g.value}>
                   {g.label} ({g.count} {g.count === 1 ? "session" : "sessions"})
@@ -183,7 +183,7 @@ export function AthleteView({ athleteId }: { athleteId: string }) {
           </label>
           <label className="flex flex-col gap-1 text-sm min-w-0 max-w-full">
             <span className="font-semibold">Activity</span>
-            <select className="min-h-11 max-w-full rounded-full px-3 text-sm font-semibold" style={selectStyle} value={activity} onChange={(e) => setActivity(e.target.value)} data-testid="activity-select">
+            <select className="min-h-11 max-w-full rounded-full px-3 text-sm font-semibold" style={selectStyle} value={activity} onChange={(e) => setActivity(e.target.value)} data-testid="activity-select" data-tip="Activity: show only whole sessions or one kind of drill">
               {activities.map((a) => (
                 <option key={a.value} value={a.value}>
                   {a.label} ({a.count})
@@ -222,7 +222,7 @@ export function AthleteView({ athleteId }: { athleteId: string }) {
               <span className="font-semibold">Sprint from (mph)</span>
               <input inputMode="decimal" className="min-h-11 w-28 rounded-full px-3 num" style={inputStyle} placeholder={P ? mpsToMph(P.vSprint).toFixed(1) : ""} value={thresholds.sprint} onChange={(e) => setThresholds({ ...thresholds, sprint: e.target.value })} />
             </label>
-            <button type="submit" className="min-h-11 rounded-full px-4 text-sm font-semibold" style={{ border: "var(--border-w) solid var(--border)", color: "var(--text)" }}>
+            <button type="submit" className="min-h-11 rounded-full px-4 text-sm font-semibold" style={{ border: "var(--border-w) solid var(--border)", color: "var(--text)" }} data-tip="Apply thresholds: recompute high-speed and sprint values across this athlete's history with the speeds entered (leave a box empty for the default)">
               Apply thresholds
             </button>
           </form>
@@ -331,7 +331,7 @@ function TrendSection(p: {
         <span className="flex-1" />
         <label className="flex flex-col gap-1 text-sm pl-4">
           <span className="font-semibold">Metric</span>
-          <select className="min-h-11 rounded-full px-3 text-sm font-semibold" style={selectStyle} value={p.metricId} onChange={(e) => p.onMetric(e.target.value)} data-testid="trend-metric">
+          <select className="min-h-11 rounded-full px-3 text-sm font-semibold" style={selectStyle} value={p.metricId} onChange={(e) => p.onMetric(e.target.value)} data-testid="trend-metric" data-tip="Metric: choose which measure the Over time chart shows">
             {ANALYSIS_METRICS.map((m) => (
               <option key={m.id} value={m.id}>{m.label}</option>
             ))}
@@ -444,7 +444,7 @@ function Timeline({ athleteId, sessionId, params }: { athleteId: string; session
             </ul>
           </details>
           <p className="text-xs pt-1">
-            <Link href={`/sessions/${tl.session.id}/metrics`} className="inline-flex min-h-11 items-center underline">All athletes&apos; metrics for this session</Link>
+            <Link href={`/sessions/${tl.session.id}/metrics`} className="inline-flex min-h-11 items-center underline" data-tip="All athletes' metrics: open the metrics table for every athlete in this session">All athletes&apos; metrics for this session</Link>
           </p>
         </div>
       )}
@@ -480,7 +480,7 @@ function Records({ entries, group, onSelect }: { entries: HistoryEntry[]; group:
               <th scope="row" className="text-left px-4 py-1.5 font-normal">{r.label}</th>
               <td className="px-2 text-right num font-bold whitespace-nowrap">{fmtValue(r.value, r.unit)} <span className="font-normal muted">{displayUnit(r.unit)}</span></td>
               <td className="px-2">
-                <button type="button" className="min-h-11 text-left underline" onClick={() => onSelect(r.key)}>
+                <button type="button" className="min-h-11 text-left underline" onClick={() => onSelect(r.key)} data-tip={`${r.sessionName}: show the timeline of the session where this record was set`}>
                   {fmtDateTime(r.at)} · {r.sessionName}
                 </button>
               </td>
@@ -508,6 +508,7 @@ function Compare(p: { entries: HistoryEntry[]; scoped: HistoryEntry[]; a: string
         value={value?.key ?? ""}
         onChange={(e) => p.onChange({ a: which === "a" ? e.target.value : (A?.key ?? null), b: which === "b" ? e.target.value : (B?.key ?? null) })}
         data-testid={`compare-${which}`}
+        data-tip={which === "a" ? "Earlier (A): choose the first session or drill to compare" : "Later (B): choose the second session or drill to compare"}
       >
         <option value="" disabled>Choose a session or drill</option>
         {p.entries.map((e) => (
@@ -574,7 +575,7 @@ function Sprints({ entries, group, sort, onSort }: { entries: HistoryEntry[]; gr
         <span className="flex-1" />
         <label className="flex flex-col gap-1 text-sm pl-4">
           <span className="font-semibold">Sort by</span>
-          <select className="min-h-11 rounded-full px-3 text-sm" style={selectStyle} value={sort} onChange={(e) => onSort(e.target.value as SprintSort)} data-testid="sprint-sort">
+          <select className="min-h-11 rounded-full px-3 text-sm" style={selectStyle} value={sort} onChange={(e) => onSort(e.target.value as SprintSort)} data-testid="sprint-sort" data-tip="Sort by: change the order of the sprint list">
             <option value="peak">Peak speed</option>
             <option value="distance">Distance</option>
             <option value="duration">Duration</option>
@@ -725,7 +726,7 @@ function SessionsTable({ entries, group, selected, onSelect }: { entries: Histor
             <tr key={e.key} style={{ borderTop: "1px solid var(--border)", background: selected === e.key ? "var(--subtle)" : undefined }} data-testid="history-row" data-key={e.key}>
               <td className="px-4 py-1.5 whitespace-nowrap">{fmtDateTime(e.window.from)}</td>
               <td className="px-2">
-                <Link href={`/sessions/${e.sessionId}/metrics`} className="underline">{e.sessionName}</Link> · {windowName(e)}
+                <Link href={`/sessions/${e.sessionId}/metrics`} className="underline" data-tip={`${e.sessionName}: open the metrics table for every athlete in this session`}>{e.sessionName}</Link> · {windowName(e)}
               </td>
               <td className="px-2">{e.playingPosition ?? DASH}</td>
               <td className="px-2 text-xs">{e.sensor.key === group ? "this device" : <span className="font-semibold">other: {e.sensor.label}</span>}</td>
@@ -741,7 +742,7 @@ function SessionsTable({ entries, group, selected, onSelect }: { entries: Histor
               })}
               <td className="px-2 text-right num">{pct(e.quality.coverage)}</td>
               <td className="px-4">
-                <button type="button" className="min-h-11 min-w-11 px-2 underline" aria-pressed={selected === e.key} onClick={() => onSelect(e.key)} aria-label={`Show the timeline of ${e.sessionName}`}>
+                <button type="button" className="min-h-11 min-w-11 px-2 underline" aria-pressed={selected === e.key} onClick={() => onSelect(e.key)} aria-label={`Show the timeline of ${e.sessionName}`} data-tip={`Show: show the timeline of ${e.sessionName} for this athlete`}>
                   Show
                 </button>
               </td>

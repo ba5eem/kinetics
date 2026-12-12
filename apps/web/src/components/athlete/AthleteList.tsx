@@ -33,7 +33,7 @@ export function AthleteList() {
             {a.sessions} {a.sessions === 1 ? "session" : "sessions"} · last {fmtDate(a.lastAt)}
           </span>
           <span className="flex-1" />
-          <Link href={`/athletes/${encodeURIComponent(a.athleteId)}`} className="min-h-11 inline-flex items-center rounded-full border px-4 font-semibold no-underline" style={{ borderColor: "var(--border)", color: "var(--text)" }}>
+          <Link href={`/athletes/${encodeURIComponent(a.athleteId)}`} className="min-h-11 inline-flex items-center rounded-full border px-4 font-semibold no-underline" style={{ borderColor: "var(--border)", color: "var(--text)" }} data-tip={`History: open ${a.label}'s sessions, trends and timelines`}>
             History
           </Link>
         </li>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { FIELD_WIDTH_M, YARD_M, type FieldCalibration } from "@kinetics/field";
 import { fmtAccuracy } from "@/lib/format";
 import { placeLabels, textWidth, type LabelRequest, type MarkerSpot } from "@/lib/field-layout";
@@ -28,6 +28,7 @@ import { FIELD_BOUNDS, FULL_VIEW, ZOOM_STEP, centreOn, fitTo, inBox, nextAthlete
 import { attentionOf, type DeviceView, type HistoryPoint } from "@/lib/live-state";
 import { directionOf, teamStyle, type TeamStyle } from "@/lib/live-view";
 import { ConceptField, attentionText, speedText } from "../concepts/shared";
+import { InfoRow, ToolRow } from "./FieldLayout";
 
 /*
  * The production field (P04-M01, docs/design/live-coaching.md) with the P04-M02
@@ -77,6 +78,12 @@ export function LiveField(p: {
   avail: Availability;
   /** Heart rate in this session is simulated: say so wherever bpm is drawn (P03-M03 labelling). */
   simulatedHr: boolean;
+  /** Toolbar rows drawn above the View row (mode, drawing, filters). */
+  toolbar?: ReactNode;
+  /** Extra controls at the end of the View row (field size). */
+  viewExtra?: ReactNode;
+  /** Extra rows at the end of the information panel. */
+  info?: ReactNode;
 }) {
   const [view, setView] = useState<FieldView>(FULL_VIEW);
   const [announce, setAnnounce] = useState("");
@@ -275,14 +282,36 @@ export function LiveField(p: {
   const ctl = "min-h-11 min-w-11 rounded-full px-3 text-sm font-semibold";
   const outline = { border: "var(--border-w) solid var(--border)", color: "var(--text)" } as const;
 
+  // On a phone the field comes first and its toolbar follows it, so the field is on screen without scrolling (D-034).
   return (
-    <div className="relative">
+    <div className="relative flex flex-col gap-2">
+      <div className="card ruled max-sm:order-2" data-testid="field-toolbar">
+        {p.toolbar}
+        <ToolRow label="View" group="Field view and size">
+          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Zoom" data-testid="zoom-controls">
+            <button type="button" className={ctl} style={outline} aria-label="Zoom out" data-tip="Zoom out: show more of the field (keyboard: −)" disabled={view.zoom <= 1} onClick={() => setView((v) => zoomAt(v, 1 / ZOOM_STEP))}>−</button>
+            <span className="num text-sm min-w-10 text-center" data-testid="zoom-level" aria-live="polite" data-tip="Current zoom: 1.0× is the whole field">{zoomText(view.zoom)}</span>
+            <button type="button" className={ctl} style={outline} aria-label="Zoom in" data-tip="Zoom in on the centre of the view (keyboard: +; or Ctrl + scroll, or pinch, at a point)" disabled={view.zoom >= 6} onClick={() => setView((v) => zoomAt(v, ZOOM_STEP))}>+</button>
+            <button type="button" className={ctl} style={outline} data-tip="Whole field: zoom back out to show the entire field (keyboard: 0)" disabled={view.zoom <= 1} onClick={() => setView(FULL_VIEW)}>Whole field</button>
+            <button type="button" className={ctl} style={outline} data-tip={`Fit: zoom to frame the ${p.isolated ? "isolated" : "shown"} athletes${windowMs > 0 ? " and their movement history" : ""}`} disabled={groupPoints.length === 0} onClick={() => setView(fitTo(fitPoints(), 4))}>
+              Fit {p.isolated ? "isolated" : "shown"}
+            </button>
+            {sel && (
+              <button type="button" className={ctl} style={outline} data-tip={`Centre the view on #${sel.marker}, keeping the zoom (keyboard: C)`} onClick={() => setView((v) => centreOn(v, sel.lastFix!.x, sel.lastFix!.y))}>
+                Centre on #{sel.marker}
+              </button>
+            )}
+          </div>
+          {p.viewExtra}
+        </ToolRow>
+      </div>
+
       <div
         ref={wrapRef}
         tabIndex={0}
         role="group"
         aria-label="Field. Keyboard: arrow keys move, plus and minus zoom, 0 shows the whole field, ] and [ select the next or previous athlete, C centres on the selected athlete, Escape clears the selection."
-        className="rounded-[14px] focus-visible:outline-4 focus-visible:outline-offset-2"
+        className="max-sm:order-1 rounded-[14px] focus-visible:outline-4 focus-visible:outline-offset-2"
         style={{ touchAction: view.zoom > 1 ? "none" : "pan-y", outlineColor: "var(--sel)", cursor: view.zoom > 1 ? "grab" : undefined }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
@@ -300,7 +329,7 @@ export function LiveField(p: {
         data-testid="field-surface"
         data-zoom={view.zoom.toFixed(2)}
       >
-        <ConceptField tone="rich" label={summary} viewBox={box} svgRef={svgRef} className="max-h-[calc(100dvh-330px)] sm:min-h-[240px] select-none">
+        <ConceptField tone="rich" label={summary} viewBox={box} svgRef={svgRef} className="max-h-[var(--field-max-h,calc(100dvh-330px))] sm:min-h-[220px] select-none">
           {coverage && coverage.maxS > 0 && <CoverageCells c={coverage} k={k} />}
           {windowMs > 0 &&
             p.end !== null &&
@@ -370,62 +399,64 @@ export function LiveField(p: {
           })}
         </ConceptField>
       </div>
-      <p className="sr-only" aria-live="polite" data-testid="field-announce">{announce}</p>
+      <p className="sr-only max-sm:order-1" aria-live="polite" data-testid="field-announce">{announce}</p>
 
-      <div className="flex flex-wrap items-center gap-2 mt-2" role="group" aria-label="Zoom" data-testid="zoom-controls">
-        <button type="button" className={ctl} style={outline} aria-label="Zoom out" disabled={view.zoom <= 1} onClick={() => setView((v) => zoomAt(v, 1 / ZOOM_STEP))}>−</button>
-        <span className="num text-sm min-w-10 text-center" data-testid="zoom-level" aria-live="polite">{zoomText(view.zoom)}</span>
-        <button type="button" className={ctl} style={outline} aria-label="Zoom in" disabled={view.zoom >= 6} onClick={() => setView((v) => zoomAt(v, ZOOM_STEP))}>+</button>
-        <button type="button" className={ctl} style={outline} disabled={view.zoom <= 1} onClick={() => setView(FULL_VIEW)}>Whole field</button>
-        <button type="button" className={ctl} style={outline} disabled={groupPoints.length === 0} onClick={() => setView(fitTo(fitPoints(), 4))}>
-          Fit {p.isolated ? "isolated" : "shown"}
-        </button>
-        {sel && (
-          <button type="button" className={ctl} style={outline} onClick={() => setView((v) => centreOn(v, sel.lastFix!.x, sel.lastFix!.y))}>
-            Centre on #{sel.marker}
-          </button>
+      <div className="card ruled max-sm:order-3" data-testid="field-info" aria-label="About the field" role="group">
+        <InfoRow label="Legend">
+          <span className="muted" data-testid="field-legend">
+            <b>Filled</b> = live position · <b>hollow, dashed</b> = last known position (stale, offline or no fix) · <b>pointer</b> = direction the device reports
+            {p.teams.length >= 2 && (
+              <>
+                {" "}· <TeamSwatch style="dark" /> {p.teams[0]} · <TeamSwatch style="light" /> {p.teams[1]}
+                {p.teams.length > 2 && <> · other teams dark (see the roster)</>}
+              </>
+            )}
+            {p.accuracy === "all" && <> · dashed yellow ring = reported position accuracy</>}
+            {windowMs > 0 && !bands && <> · yellow = the last {p.historyWindow === "10s" ? "10 s" : p.historyWindow === "1m" ? "minute" : "3 minutes"} of received positions, not a prediction</>}
+          </span>
+        </InfoRow>
+        {bands && (
+          <InfoRow label={p.mode === "hr" ? "Heart rate" : "Speed"}>
+            <BandLegend bands={bands} mode={p.mode as "speed" | "hr"} windowMs={windowMs} simulated={p.simulatedHr} />
+          </InfoRow>
         )}
-        <span className="text-xs muted">Drag to move when zoomed · pinch or Ctrl + scroll to zoom · on the focused field: arrows, + −, 0, [ ] and C</span>
+        {(p.mode === "coverage" || p.mode === "spacing") && (
+          <InfoRow label={p.mode === "coverage" ? "Coverage" : "Spacing"}>
+            <ModeSummary mode={p.mode} coverage={coverage} coverWindow={coverWindow} spacing={spacing} mixedTeams={mixedTeams} group={group} avail={p.avail} markerOf={(id) => p.list.find((d) => d.deviceId === id)?.marker ?? "?"} />
+          </InfoRow>
+        )}
+        <InfoRow label="Accuracy">
+          <span data-testid="accuracy-summary">
+            Position accuracy, as the devices report it:{" "}
+            {acc.reporting === 0
+              ? acc.live === 0
+                ? "no live positions."
+                : "not reported by any device on the field."
+              : `median ${fmtAccuracy(acc.medianM)} · best ${fmtAccuracy(acc.best!.m)} (#${acc.best!.marker}) · worst ${fmtAccuracy(acc.worst!.m)} (#${acc.worst!.marker})${acc.live > acc.reporting ? ` · ${acc.live - acc.reporting} of ${acc.live} live athletes report none` : ""}.`}
+          </span>
+        </InfoRow>
+        {/* Fixed one-line rows: these change several times a second as athletes cross the sideline or overlap,
+            so they never wrap and the page below never jumps. The full list is in the tooltip and in the roster. */}
+        <InfoRow label="Not on field" className="truncate">
+          <span
+            className={notDrawn.length > 0 ? "num font-semibold rounded-full px-2 py-0.5" : "muted"}
+            style={notDrawn.length > 0 ? { background: "var(--warn-bg)", color: "var(--warn-fg)" } : undefined}
+            data-tip={notDrawn.length > 0 ? notDrawnText : undefined}
+            data-testid="not-on-field"
+          >
+            {notDrawn.length > 0 ? <>{notDrawn.length}: {notDrawnText}</> : "None: every athlete with a position is drawn"}
+          </span>
+        </InfoRow>
+        <InfoRow label="Labels" className="truncate">
+          <span className="muted" data-testid="hidden-labels">
+            {hidden.length > 0 ? <>{hidden.length} label{hidden.length > 1 ? "s" : ""} hidden where athletes overlap (zoom in, or see the roster)</> : "All labels shown"}
+          </span>
+        </InfoRow>
+        {p.info}
+        <InfoRow label="Keys">
+          <span className="muted">Drag to move when zoomed · pinch or Ctrl + scroll to zoom · on the focused field: arrows, + −, 0, [ ] and C · Escape clears the selection</span>
+        </InfoRow>
       </div>
-
-      {/* Always one line high, so the page below does not jump as athletes cross the sideline several times a second.
-          The full list is in the tooltip and in the roster. */}
-      <p
-        className="mt-1.5 block h-6 w-fit max-w-full truncate rounded-full px-3 py-1 text-xs font-semibold num"
-        style={notDrawn.length > 0 ? { background: "var(--warn-bg)", color: "var(--warn-fg)" } : undefined}
-        title={notDrawn.length > 0 ? notDrawnText : undefined}
-        aria-hidden={notDrawn.length === 0 || undefined}
-        data-testid="not-on-field"
-      >
-        {notDrawn.length > 0 && <>Not on the field ({notDrawn.length}): {notDrawnText}</>}
-      </p>
-
-      <ModeSummary mode={p.mode} coverage={coverage} coverWindow={coverWindow} spacing={spacing} mixedTeams={mixedTeams} group={group} avail={p.avail} markerOf={(id) => p.list.find((d) => d.deviceId === id)?.marker ?? "?"} />
-
-      <p className="text-xs muted mt-1.5" data-testid="field-legend">
-        <b>Filled</b> = live position · <b>hollow, dashed</b> = last known position (stale, offline or no fix) · <b>pointer</b> = direction the device reports
-        {p.teams.length >= 2 && (
-          <>
-            {" "}· <TeamSwatch style="dark" /> {p.teams[0]} · <TeamSwatch style="light" /> {p.teams[1]}
-            {p.teams.length > 2 && <> · other teams dark (see the roster)</>}
-          </>
-        )}
-        {p.accuracy === "all" && <> · dashed yellow ring = reported position accuracy</>}
-        {windowMs > 0 && !bands && <> · yellow = the last {p.historyWindow === "10s" ? "10 s" : p.historyWindow === "1m" ? "minute" : "3 minutes"} of received positions, not a prediction</>}
-      </p>
-      {/* Its own fixed line: as athletes cross, this appears and disappears several times a second. */}
-      <p className="text-xs muted h-4 truncate" data-testid="hidden-labels">
-        {hidden.length > 0 && <>{hidden.length} label{hidden.length > 1 ? "s" : ""} hidden where athletes overlap (zoom in, or see the roster)</>}
-      </p>
-      {bands && <BandLegend bands={bands} mode={p.mode as "speed" | "hr"} windowMs={windowMs} simulated={p.simulatedHr} />}
-      <p className="text-xs muted mt-1" data-testid="accuracy-summary">
-        Position accuracy, as the devices report it:{" "}
-        {acc.reporting === 0
-          ? acc.live === 0
-            ? "no live positions."
-            : "not reported by any device on the field."
-          : `median ${fmtAccuracy(acc.medianM)} · best ${fmtAccuracy(acc.best!.m)} (#${acc.best!.marker}) · worst ${fmtAccuracy(acc.worst!.m)} (#${acc.worst!.marker})${acc.live > acc.reporting ? ` · ${acc.live - acc.reporting} of ${acc.live} live athletes report none` : ""}.`}
-      </p>
     </div>
   );
 }
@@ -489,7 +520,7 @@ function ModeSummary(p: {
   avail: Availability;
   markerOf: (id: string) => string;
 }) {
-  const box = "card px-3 py-2 mt-2 text-sm";
+  const box = "";
   if (p.mode === "coverage") {
     const c = p.coverage;
     const mins = p.coverWindow / 60_000;
@@ -521,7 +552,7 @@ function ModeSummary(p: {
 
 function BandLegend({ bands, mode, windowMs, simulated }: { bands: Band[]; mode: "speed" | "hr"; windowMs: number; simulated: boolean }) {
   return (
-    <div className="text-xs mt-1 flex flex-wrap items-center gap-x-3 gap-y-1" data-testid="band-legend">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1" data-testid="band-legend">
       {mode === "hr" && simulated && (
         <b style={{ color: "var(--attn)" }} data-testid="hr-sim-note">SIMULATED: every bpm on the field is from a model, not measured.</b>
       )}

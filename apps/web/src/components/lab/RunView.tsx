@@ -81,7 +81,7 @@ export function RunView({ id }: { id: string }) {
   return (
     <main className="flex-1 w-full max-w-4xl mx-auto p-6 flex flex-col gap-5">
       <header className="flex flex-wrap items-center gap-3">
-        <Link href="/lab" className="font-bold text-lg no-underline" style={{ color: "var(--text)" }}>Simulation Lab</Link>
+        <Link href="/lab" className="font-bold text-lg no-underline" style={{ color: "var(--text)" }} data-tip="Simulation Lab: go back to the lab's simulations and teams">Simulation Lab</Link>
         <h1 className="text-2xl font-bold tracking-tight">{run.name}</h1>
         <SyntheticChip />
         <span className="text-sm font-semibold" data-testid="run-status" aria-live="polite">{STATUS_TEXT[run.status]}</span>
@@ -106,11 +106,11 @@ export function RunView({ id }: { id: string }) {
         {active && (
           <div className="flex flex-wrap items-center gap-2">
             {run.status === "running" ? (
-              <button type="button" className={primaryCls} style={{ background: "var(--accent)", color: "var(--on-accent)" }} disabled={pending} onClick={() => act(() => controlRun(run.id, { action: "pause" }))}>
+              <button type="button" className={primaryCls} style={{ background: "var(--accent)", color: "var(--on-accent)" }} disabled={pending} onClick={() => act(() => controlRun(run.id, { action: "pause" }))} data-tip="Pause: freeze the simulated clock; the phantom devices stop sending until you resume">
                 Pause
               </button>
             ) : (
-              <button type="button" className={primaryCls} style={{ background: "var(--accent)", color: "var(--on-accent)" }} disabled={pending} onClick={() => act(() => controlRun(run.id, { action: "resume" }))}>
+              <button type="button" className={primaryCls} style={{ background: "var(--accent)", color: "var(--on-accent)" }} disabled={pending} onClick={() => act(() => controlRun(run.id, { action: "resume" }))} data-tip="Resume: start the simulated clock again from where it was paused">
                 Resume
               </button>
             )}
@@ -124,13 +124,14 @@ export function RunView({ id }: { id: string }) {
                   className={secondaryCls + " num"}
                   style={{ borderColor: run.rate === r ? "var(--text)" : "var(--border)", borderWidth: run.rate === r ? 2 : 1 }}
                   onClick={() => act(() => controlRun(run.id, { action: "speed", rate: r }))}
+                  data-tip={r > run.maxRate ? `${r}×: not available, this run allows at most ${run.maxRate}× for its number of devices and sampling` : `${r}×: run the simulated clock at ${r} times real time`}
                 >
                   {r}×
                 </button>
               ))}
             </div>
             <span className="flex-1" />
-            <button type="button" className={secondaryCls} style={{ borderColor: "var(--down)", color: "var(--down)" }} disabled={pending} onClick={() => act(() => controlRun(run.id, { action: "stop" }))}>
+            <button type="button" className={secondaryCls} style={{ borderColor: "var(--down)", color: "var(--down)" }} disabled={pending} onClick={() => act(() => controlRun(run.id, { action: "stop" }))} data-tip="Stop simulation: end this run now, without asking; the rest of the scenario is never simulated, and the telemetry recorded so far is kept">
               Stop simulation
             </button>
           </div>
@@ -143,6 +144,7 @@ export function RunView({ id }: { id: string }) {
               style={{ background: "var(--accent)", color: "var(--on-accent)" }}
               disabled={pending}
               onClick={() => act(() => reproduceRun(run.id), (d) => router.push(`/lab/runs/${(d as LabRun).id}`))}
+              data-tip="Reproduce this run: start a new simulation with the same seed, settings, team copy and failures, and open it"
             >
               Reproduce this run
             </button>
@@ -157,10 +159,10 @@ export function RunView({ id }: { id: string }) {
 
       <Card title="Watch and export" id="run-links">
         <div className="flex flex-wrap gap-2">
-          <Link href={`/sessions/${run.sessionId}`} className={secondaryCls} style={{ borderColor: "var(--border)", color: "var(--text)" }}>Watch live</Link>
-          <Link href={`/sessions/${run.sessionId}/replay`} className={secondaryCls} style={{ borderColor: "var(--border)", color: "var(--text)" }}>Replay</Link>
-          <a href={`/lab/export/${run.sessionId}?format=csv`} className={secondaryCls} style={{ borderColor: "var(--border)", color: "var(--text)" }} data-testid="export-csv">Export CSV</a>
-          <a href={`/lab/export/${run.sessionId}?format=json`} className={secondaryCls} style={{ borderColor: "var(--border)", color: "var(--text)" }} data-testid="export-json">Export JSON</a>
+          <Link href={`/sessions/${run.sessionId}`} className={secondaryCls} style={{ borderColor: "var(--border)", color: "var(--text)" }} data-tip="Watch live: open this run's synthetic session on the live field">Watch live</Link>
+          <Link href={`/sessions/${run.sessionId}/replay`} className={secondaryCls} style={{ borderColor: "var(--border)", color: "var(--text)" }} data-tip="Replay: play this run's session back from its stored data, with a timeline">Replay</Link>
+          <a href={`/lab/export/${run.sessionId}?format=csv`} className={secondaryCls} style={{ borderColor: "var(--border)", color: "var(--text)" }} data-testid="export-csv" data-tip="Export CSV: download this run's stored telemetry as a CSV file, every row marked synthetic">Export CSV</a>
+          <a href={`/lab/export/${run.sessionId}?format=json`} className={secondaryCls} style={{ borderColor: "var(--border)", color: "var(--text)" }} data-testid="export-json" data-tip="Export JSON: download this run's stored telemetry and full lab configuration as a JSON file">Export JSON</a>
         </div>
         <p className="text-xs" style={{ color: "var(--text-2)" }}>
           Exports mark every row synthetic and carry the full lab configuration (JSON). Session <span className="num">{run.sessionId}</span>.
@@ -179,20 +181,20 @@ export function RunView({ id }: { id: string }) {
             }}
           >
             <Field label="Disconnect a device now" htmlFor="dc-device" className="min-w-[220px] flex-1">
-              <select id="dc-device" className={inputCls} style={fieldStyle} value={dev} onChange={(e) => setDev(e.target.value)}>
+              <select id="dc-device" className={inputCls} style={fieldStyle} value={dev} onChange={(e) => setDev(e.target.value)} data-tip="Device: choose which simulated device to disconnect">
                 {run.devices.map((x) => (
                   <option key={x.index} value={x.index}>{deviceName(x.index)}</option>
                 ))}
               </select>
             </Field>
             <Field label="Duration" htmlFor="dc-duration">
-              <select id="dc-duration" className={inputCls} style={fieldStyle} value={dur} onChange={(e) => setDur(e.target.value)}>
+              <select id="dc-duration" className={inputCls} style={fieldStyle} value={dur} onChange={(e) => setDur(e.target.value)} data-tip="Duration: choose how long the device stays disconnected">
                 {DISCONNECT.map((x, i) => (
                   <option key={x.label} value={i}>{x.label}</option>
                 ))}
               </select>
             </Field>
-            <button type="submit" className={secondaryCls} style={{ borderColor: "var(--border)" }} disabled={pending}>Disconnect</button>
+            <button type="submit" className={secondaryCls} style={{ borderColor: "var(--border)" }} disabled={pending} data-tip="Disconnect: stop the chosen device sending from its next sample, for the chosen duration (recorded, so a reproduction does the same)">Disconnect</button>
           </form>
         )}
         <div className="relative overflow-x-auto" tabIndex={0}>
@@ -246,7 +248,7 @@ export function RunView({ id }: { id: string }) {
           {run.reproducedFrom && (
             <>
               <dt style={{ color: "var(--text-2)" }}>Reproduces</dt>
-              <dd><Link href={`/lab/runs/${run.reproducedFrom}`} className="underline">{run.reproducedFrom}</Link></dd>
+              <dd><Link href={`/lab/runs/${run.reproducedFrom}`} className="underline" data-tip={`${run.reproducedFrom}: open the original run this one reproduces`}>{run.reproducedFrom}</Link></dd>
             </>
           )}
         </dl>

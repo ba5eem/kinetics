@@ -29,9 +29,9 @@ export function Tactical({ live }: ConceptProps) {
   return (
     <div className="px-4 pb-3 flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
-        <Segmented label="Trails" options={[{ id: "on", label: "Trails 10 s" }, { id: "off", label: "No trails" }]} value={trails} onChange={setTrails} />
-        <Segmented label="Marker labels" options={[{ id: "number", label: "Numbers" }, { id: "speed", label: "+ Speed" }]} value={labels} onChange={setLabels} />
-        <Segmented label="Show" options={[{ id: "all", label: "Everyone" }, { id: "attention", label: "Needs attention" }]} value={show} onChange={setShow} />
+        <Segmented label="Trails" options={[{ id: "on", label: "Trails 10 s", tip: "Trails 10 s: draw a line through each athlete's positions from the last 10 seconds" }, { id: "off", label: "No trails", tip: "No trails: draw only each athlete's current marker" }]} value={trails} onChange={setTrails} />
+        <Segmented label="Marker labels" options={[{ id: "number", label: "Numbers", tip: "Numbers: label markers with the athlete's number only" }, { id: "speed", label: "+ Speed", tip: "+ Speed: also show each athlete's current speed in mph on the field" }]} value={labels} onChange={setLabels} />
+        <Segmented label="Show" options={[{ id: "all", label: "Everyone", tip: "Everyone: draw every athlete at full strength" }, { id: "attention", label: "Needs attention", tip: "Needs attention: fade athletes who are live with a position fix, so stale, offline and no-fix athletes stand out" }]} value={show} onChange={setShow} />
         <span className="text-xs muted ml-auto">Tap a player for detail.</span>
       </div>
 
@@ -82,7 +82,7 @@ export function Tactical({ live }: ConceptProps) {
           >
             <div className="flex items-baseline justify-between">
               <b className="text-xl num">#{selected.marker}</b>
-              <button type="button" className="min-h-11 px-2 muted" onClick={() => setSel(null)} aria-label="Close detail">✕</button>
+              <button type="button" className="min-h-11 px-2 muted" onClick={() => setSel(null)} aria-label="Close detail" data-tip="Close: hide this athlete's card and clear the selection">✕</button>
             </div>
             <div className="muted mb-2">{selected.athleteLabel}</div>
             <div className="text-4xl font-semibold num leading-none mb-2">

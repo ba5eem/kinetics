@@ -141,7 +141,7 @@ export function Replay({ sessionId }: { sessionId: string }) {
   return (
     <div className="flex flex-col gap-4 p-4 md:p-6">
       <header className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <Link href="/" className="min-h-11 inline-flex items-center font-bold text-[17px] no-underline" style={{ color: "var(--text)" }}>Kinetics</Link>
+        <Link href="/" className="min-h-11 inline-flex items-center font-bold text-[17px] no-underline" style={{ color: "var(--text)" }} data-tip="Kinetics: go to the start page (sessions and teams)">Kinetics</Link>
         <h1 className="text-lg font-semibold">{session.name} · Replay</h1>
         {session.synthetic && <SyntheticChip label="SYNTHETIC DATA" />}
         {!session.synthetic && <SyntheticChip label="DEVELOPER TEST · REAL LOCATION" />}
@@ -150,11 +150,11 @@ export function Replay({ sessionId }: { sessionId: string }) {
           {data.sampleCount} stored samples · {session.endedAt ? `ended ${fmtTime(session.endedAt)}` : "session still in progress"}
         </span>
         {!session.endedAt && (
-          <button type="button" className={pill} style={{ borderColor: "var(--border)", color: "var(--text)" }} onClick={reload}>
+          <button type="button" className={pill} style={{ borderColor: "var(--border)", color: "var(--text)" }} onClick={reload} data-tip="Load newer data: fetch the samples stored since this page loaded (the session is still in progress)">
             Load newer data
           </button>
         )}
-        <Link href={`/sessions/${sessionId}`} className={`${pill} inline-flex items-center no-underline`} style={{ borderColor: "var(--border)", color: "var(--text)" }}>
+        <Link href={`/sessions/${sessionId}`} className={`${pill} inline-flex items-center no-underline`} style={{ borderColor: "var(--border)", color: "var(--text)" }} data-tip={session.endedAt ? "Session: open this session's page" : "Live view: go back to the live field for this session"}>
           {session.endedAt ? "Session" : "Live view"}
         </Link>
       </header>
@@ -197,6 +197,7 @@ export function Replay({ sessionId }: { sessionId: string }) {
               <button
                 type="button"
                 data-testid="play-button"
+                data-tip={playing ? "Pause: stop playback at this moment" : atEnd ? "Replay: play the recording again from the start" : "Play: play the recording from this moment at the chosen speed"}
                 className="min-h-11 min-w-28 rounded-full px-5 font-semibold"
                 style={{ background: "var(--accent)", color: "var(--on-accent)" }}
                 onClick={() => {
@@ -209,11 +210,11 @@ export function Replay({ sessionId }: { sessionId: string }) {
               >
                 {playing ? "❚❚ Pause" : atEnd ? "↺ Replay" : "▶ Play"}
               </button>
-              <button type="button" className={pill} style={{ borderColor: "var(--border)", color: "var(--text)" }} onClick={() => seek(posMs - 5000)} >
+              <button type="button" className={pill} style={{ borderColor: "var(--border)", color: "var(--text)" }} onClick={() => seek(posMs - 5000)} data-tip="−5 s: jump back 5 seconds in the recording">
                 <span aria-hidden="true">−5 s</span>
                 <span className="sr-only">Back 5 seconds</span>
               </button>
-              <button type="button" className={pill} style={{ borderColor: "var(--border)", color: "var(--text)" }} onClick={() => seek(posMs + 5000)} >
+              <button type="button" className={pill} style={{ borderColor: "var(--border)", color: "var(--text)" }} onClick={() => seek(posMs + 5000)} data-tip="+5 s: jump forward 5 seconds in the recording">
                 <span aria-hidden="true">+5 s</span>
                 <span className="sr-only">Forward 5 seconds</span>
               </button>
@@ -231,6 +232,7 @@ export function Replay({ sessionId }: { sessionId: string }) {
                     className="min-h-11 min-w-11 rounded-full px-3 font-semibold num border"
                     style={speed === s ? { background: "var(--accent)", color: "var(--on-accent)", borderColor: "var(--accent)" } : { borderColor: "var(--border)", color: "var(--text)" }}
                     onClick={() => setSpeed(s)}
+                    data-tip={`${s}×: play back at ${s} times real time`}
                   >
                     {s}×
                   </button>
@@ -240,6 +242,7 @@ export function Replay({ sessionId }: { sessionId: string }) {
             <input
               type="range"
               data-testid="replay-slider"
+              data-tip="Timeline: drag or use the arrow keys to move to any moment of the recording"
               aria-label="Timeline"
               aria-valuetext={`${fmtElapsed(posMs)} of ${fmtElapsed(durationMs)}`}
               min={0}

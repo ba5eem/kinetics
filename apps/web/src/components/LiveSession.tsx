@@ -49,7 +49,7 @@ export function LiveSession({ sessionId }: { sessionId: string }) {
   return (
     <div className="flex flex-col gap-4 p-4 md:p-6">
       <header className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <Link href="/" className="min-h-11 inline-flex items-center font-bold text-[17px] no-underline" style={{ color: "var(--text)" }}>Kinetics</Link>
+        <Link href="/" className="min-h-11 inline-flex items-center font-bold text-[17px] no-underline" style={{ color: "var(--text)" }} data-tip="Kinetics: go to the start page (sessions and teams)">Kinetics</Link>
         <h1 className="text-lg font-semibold">{session?.name ?? "Loading session…"}</h1>
         {session?.synthetic && <SyntheticChip label="SYNTHETIC DATA" />}
         {session && !session.synthetic && <SyntheticChip label="DEVELOPER TEST · REAL LOCATION" />}
@@ -64,13 +64,14 @@ export function LiveSession({ sessionId }: { sessionId: string }) {
         <span className="num text-sm" style={{ color: "var(--text-2)" }} data-testid="socket-state" aria-live="polite">
           {endedAt ? `Session ended ${fmtTime(endedAt)}` : socket === "open" ? "Connected" : socket === "connecting" ? "Connecting…" : "Disconnected — retrying"}
         </span>
-        <Link href={`/sessions/${sessionId}`} className="min-h-11 inline-flex items-center rounded-full px-4 font-semibold no-underline" style={{ border: "1px solid var(--border)", color: "var(--text)" }}>
+        <Link href={`/sessions/${sessionId}`} className="min-h-11 inline-flex items-center rounded-full px-4 font-semibold no-underline" style={{ border: "1px solid var(--border)", color: "var(--text)" }} data-tip="Live view: go back to the field view of this session">
           Live view
         </Link>
         <Link
           href={`/sessions/${sessionId}/replay`}
           className="min-h-11 inline-flex items-center rounded-full px-4 font-semibold no-underline"
           style={endedAt ? { background: "var(--accent)", color: "var(--on-accent)" } : { border: "1px solid var(--border)", color: "var(--text)" }}
+          data-tip="Replay: play this session back from its stored data, with a timeline"
         >
           Replay
         </Link>
@@ -99,6 +100,7 @@ export function LiveSession({ sessionId }: { sessionId: string }) {
             onClick={loadPath}
             className="min-h-11 rounded-full px-4 font-semibold"
             style={{ background: "var(--accent)", color: "var(--on-accent)" }}
+            data-tip={path ? "Reload recorded paths: fetch every athlete's stored path again, including samples since the last load" : "Show recorded paths: draw every athlete's stored path on the field as a yellow line"}
           >
             {path ? "Reload recorded paths" : "Show recorded paths"}
           </button>

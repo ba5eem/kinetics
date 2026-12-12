@@ -353,3 +353,21 @@ Owner approvals are recorded only when given explicitly.
 - **The switch is still labelled "Light"** although the theme is dark. Renaming it is the owner's call.
 - **The field drawing is unchanged** (§4: identical in every theme).
 - **Checks:** a contrast guard for every theme in `tokens.test.ts`, which now also checks lime and solid buttons; axe at every form factor (`a11y.spec.ts`); screenshots at 1366 px and 390 px.
+
+## D-034 — Live view: resizable field, one toolbar, one information panel, hover explanations
+- **Date:** 2026-12-12 · **Status:** Accepted (owner instruction, 2026-12-12: "I agree: 1. Resizable field … 2. Cleaner area below the field … 3. Hover explanations …"). Recorded as revision 3 of P05-M02, which is still awaiting approval.
+- **Resizable field:**
+  - A drag handle between the field and the roster on wide screens (≥ 1024 px). It is a WAI-ARIA window splitter (`role="separator"`): left and right arrows move it 20 px, Home and End move it as far as it goes.
+  - Presets Compact / Standard / Large set the roster width (480 / 380 / 300 px) and the field's height cap. On narrower screens the roster is below the field, so the presets change only the height cap.
+  - The roster stays between 300 and 640 px and the field keeps at least 480 px.
+  - The choice is kept in this browser only (`localStorage` `kinetics.fieldSize`); nothing is sent to the server. Logic and limits: `apps/web/src/lib/field-size.ts` (unit tested).
+- **One toolbar above the field:** one ruled card with labelled rows: **Draw** (mode, movement history, labels, accuracy rings), **Show** (team, position, attention, others) and **View** (zoom, whole field, fit, centre, size presets).
+- **One information panel below the field:** one ruled card with labelled rows, each in a fixed place: Legend, Speed or Heart rate bands (in those modes), Coverage or Spacing (in those modes), Accuracy, Not on field, Labels, Unavailable, Keys. Rows that change several times a second (Not on field, Labels) are always present and one line high, so nothing below them moves (keeps the revision 1 fix).
+- **On a phone** (< 640 px) the field comes first and its toolbar follows it, so the field is on screen without scrolling. The tab order still reaches the toolbar first; this mismatch is limited to phones and accepted to keep the field visible.
+- **Hover explanations:** every button, option, link and select says what clicking it does ("Isolate: hide everyone except #7 on the field (the roster still lists them)").
+  - One global tooltip (`apps/web/src/components/Hints.tsx`) reads `data-tip`; any `title` is converted, so the browser's own tooltip never appears as well.
+  - Shown after a 350 ms mouse hover, at once on keyboard focus (`:focus-visible`), and on a 500 ms touch long press (the click that would follow is cancelled, so a long press never changes anything).
+  - It stays while the pointer is on the control or on the tooltip and closes on Escape (WCAG 2.2 SC 1.4.13). While shown, the control is described by it (`aria-describedby`). Shown by focus or touch, it never takes the pointer, so it cannot block the next tap.
+  - Unavailable options say why ("Heart rate: not available now. No device in this session reports heart rate.").
+- **Alternatives considered:** a collapsible options drawer (hides controls coaches use during play); native `title` tooltips (no keyboard or touch, slow, unstyled); a tooltip library (a dependency for ~150 lines).
+- **Limitations:** on a 1366 × 900 laptop the toolbar pushes the bottom edge of the field slightly below the fold at Standard; Compact or scrolling shows it. The handle is for mouse and keyboard; on touch screens the presets are the way to resize. Tooltip texts are written by hand and must be kept in step with behaviour.

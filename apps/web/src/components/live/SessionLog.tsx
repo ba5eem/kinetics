@@ -64,7 +64,7 @@ export function SessionLog(p: {
               <b>{drill.label}</b>
               {drill.source === "simulator" && <span className="muted"> · from the simulator</span>}
             </span>
-            <button type="button" className={btn} style={outline} disabled={disabled} onClick={() => send({ kind: "drill_end", label: drill.label, t: t() })}>
+            <button type="button" className={btn} style={outline} disabled={disabled} data-tip="End drill: record that this drill ended now, in the session log" onClick={() => send({ kind: "drill_end", label: drill.label, t: t() })}>
               End drill
             </button>
           </>
@@ -78,7 +78,7 @@ export function SessionLog(p: {
           >
             <label className="sr-only" htmlFor="drill-name">Drill name</label>
             <input id="drill-name" className={input} style={inputStyle} placeholder="Drill name, e.g. 7-on-7" maxLength={80} value={drillName} onChange={(e) => setDrillName(e.target.value)} disabled={p.ended} />
-            <button type="submit" className={btn} style={outline} disabled={disabled || !drillName.trim()}>Start drill</button>
+            <button type="submit" className={btn} style={outline} disabled={disabled || !drillName.trim()} data-tip="Start drill: record that the named drill started now; the Metrics page can then show this drill on its own">Start drill</button>
           </form>
         )}
         <span className="flex-1" />
@@ -106,12 +106,12 @@ export function SessionLog(p: {
           disabled={p.ended}
         />
         {p.selected && (
-          <label className="min-h-11 inline-flex items-center gap-2 text-sm">
+          <label className="min-h-11 inline-flex items-center gap-2 text-sm" data-tip={`About #${p.selected.marker}: link the mark to this athlete`}>
             <input type="checkbox" className="w-5 h-5" checked={about} onChange={(e) => setAbout(e.target.checked)} disabled={p.ended} />
             About #{p.selected.marker}
           </label>
         )}
-        <button type="submit" className={btn} style={{ background: "var(--accent)", color: "var(--on-accent)" }} disabled={disabled}>
+        <button type="submit" className={btn} style={{ background: "var(--accent)", color: "var(--on-accent)" }} disabled={disabled} data-tip="Mark moment: record this moment, with the note, in the session log below">
           Mark moment
         </button>
       </form>

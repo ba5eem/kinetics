@@ -103,7 +103,7 @@ export function MetricsView({ sessionId }: { sessionId: string }) {
   return (
     <div className="concept min-h-full flex-1" data-theme={theme} data-testid="metrics-view">
       <header className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 pt-2.5 pb-2">
-        <Link href="/" className="min-h-11 inline-flex items-center font-bold text-[17px] no-underline" style={{ color: "var(--text)" }}>Kinetics</Link>
+        <Link href="/" className="min-h-11 inline-flex items-center font-bold text-[17px] no-underline" style={{ color: "var(--text)" }} data-tip="Kinetics: go to the start page (sessions and teams)">Kinetics</Link>
         <h1 className="text-[17px] font-semibold">
           Metrics <span className="font-normal muted">· {session?.name ?? "Loading session…"}</span>
         </h1>
@@ -132,6 +132,7 @@ export function MetricsView({ sessionId }: { sessionId: string }) {
               value={windowId}
               onChange={(e) => setWindowId(e.target.value)}
               data-testid="window-select"
+              data-tip="Window: compute the metrics for the whole session or for one drill"
             >
               {(data?.windows ?? [{ id: "session", kind: "session" as const, label: null, from: "", to: "", open: false }]).map((w) => (
                 <option key={w.id} value={w.id}>
@@ -172,7 +173,7 @@ export function MetricsView({ sessionId }: { sessionId: string }) {
                 onChange={(e) => setThresholds({ ...thresholds, sprint: e.target.value })}
               />
             </label>
-            <button type="submit" className="min-h-11 rounded-full px-4 text-sm font-semibold" style={{ border: "var(--border-w) solid var(--border)", color: "var(--text)" }}>
+            <button type="submit" className="min-h-11 rounded-full px-4 text-sm font-semibold" style={{ border: "var(--border-w) solid var(--border)", color: "var(--text)" }} data-tip="Apply thresholds: recompute high-speed and sprint distance with the speeds entered (leave a box empty for the default)">
               Apply thresholds
             </button>
           </form>
@@ -182,6 +183,7 @@ export function MetricsView({ sessionId }: { sessionId: string }) {
             className="min-h-11 rounded-full px-4 text-sm font-semibold"
             style={{ background: "var(--accent)", color: "var(--on-accent)" }}
             onClick={() => setTick((n) => n + 1)}
+            data-tip="Recompute: fetch the metrics again from the stored telemetry, including data received since the last computation"
           >
             Recompute
           </button>
@@ -207,9 +209,9 @@ export function MetricsView({ sessionId }: { sessionId: string }) {
       </div>
 
       <nav aria-label="Other views" className="flex flex-wrap gap-2 px-4 pb-4 text-sm">
-        <Link href={`/sessions/${sessionId}?theme=${theme}`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }}>Live view</Link>
-        <Link href={`/sessions/${sessionId}/replay`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }}>Replay (stored data)</Link>
-        <Link href={`/sessions/${sessionId}/data`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }}>Device data table</Link>
+        <Link href={`/sessions/${sessionId}?theme=${theme}`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }} data-tip="Live view: go back to the live field for this session">Live view</Link>
+        <Link href={`/sessions/${sessionId}/replay`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }} data-tip="Replay: play this session back from its stored data, with a timeline">Replay (stored data)</Link>
+        <Link href={`/sessions/${sessionId}/data`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }} data-tip="Device data table: every athlete's latest values as a table, with units and sources">Device data table</Link>
       </nav>
     </div>
   );
@@ -260,7 +262,7 @@ function MetricsTable({ rows, onHrMax }: { rows: AthleteMetricsRow[]; onHrMax: (
                       href={`/athletes/${encodeURIComponent(a.athleteId)}`}
                       className="inline-flex min-h-11 items-center underline"
                       style={{ color: "var(--text-2)" }}
-                      title="This athlete's history across sessions"
+                      data-tip={`${a.athleteLabel}: open this athlete's history across sessions`}
                       data-testid="athlete-link"
                     >
                       {a.athleteLabel}

@@ -102,7 +102,7 @@ export function NewRunForm({ catalog, teams }: { catalog: LabCatalog; teams: Lab
             <input id="lab-name" className={inputCls} style={fieldStyle} maxLength={100} value={f.name} onChange={(e) => set("name", e.target.value)} />
           </Field>
           <Field label="Virtual team" htmlFor="lab-team" hint={f.teamId ? "Slots are filled by position; missing positions get generated athletes." : "Without a team, synthetic athletes are generated from the seed."}>
-            <select id="lab-team" className={inputCls} style={fieldStyle} value={f.teamId} onChange={(e) => set("teamId", e.target.value)}>
+            <select id="lab-team" className={inputCls} style={fieldStyle} value={f.teamId} onChange={(e) => set("teamId", e.target.value)} data-tip="Virtual team: choose a saved synthetic team, or no team to generate athletes from the seed">
               <option value="">No team (generated squad)</option>
               {teams.map((t) => (
                 <option key={t.id} value={t.id}>{t.name} ({t.members.length})</option>
@@ -115,6 +115,7 @@ export function NewRunForm({ catalog, teams }: { catalog: LabCatalog; teams: Lab
               className={inputCls}
               style={fieldStyle}
               value={f.scenario}
+              data-tip="Scenario: choose the drill or game the synthetic athletes act out; sets the default length"
               onChange={(e) => {
                 const s = catalog.scenarios.find((x) => x.name === e.target.value);
                 setF((x) => ({ ...x, scenario: e.target.value, minutes: String(s?.defaultMinutes ?? x.minutes), athletes: s?.fixedSquad ? "" : x.athletes }));
@@ -136,7 +137,7 @@ export function NewRunForm({ catalog, teams }: { catalog: LabCatalog; teams: Lab
           <Field label="Seed" htmlFor="lab-seed" hint="The same seed and settings give the same telemetry.">
             <div className="flex gap-2">
               <input id="lab-seed" type="number" min={0} step={1} className={inputCls + " num"} style={fieldStyle} value={f.seed} onChange={(e) => set("seed", e.target.value)} />
-              <button type="button" className={secondaryCls} style={{ borderColor: "var(--border)" }} onClick={() => set("seed", String(newSeed()))}>New seed</button>
+              <button type="button" className={secondaryCls} style={{ borderColor: "var(--border)" }} onClick={() => set("seed", String(newSeed()))} data-tip="New seed: replace the seed with a random one, so the simulation produces different telemetry">New seed</button>
             </div>
           </Field>
         </div>
@@ -145,21 +146,21 @@ export function NewRunForm({ catalog, teams }: { catalog: LabCatalog; teams: Lab
       <Card title="Devices" step="2">
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Device profile" htmlFor="lab-profile" hint={profile ? `${profile.description} Capabilities: ${Object.entries(profile.capabilities).filter(([, v]) => v).map(([k]) => k).join(", ")}.` : undefined} className="sm:col-span-2">
-            <select id="lab-profile" className={inputCls} style={fieldStyle} value={f.profile} onChange={(e) => set("profile", e.target.value)}>
+            <select id="lab-profile" className={inputCls} style={fieldStyle} value={f.profile} onChange={(e) => set("profile", e.target.value)} data-tip="Device profile: choose which kind of simulated device each athlete wears, with its sensors and default impairments">
               {catalog.profiles.map((p) => (
                 <option key={p.name} value={p.name}>{p.name}</option>
               ))}
             </select>
           </Field>
           <Field label="Sampling rate" htmlFor="lab-hz">
-            <select id="lab-hz" className={inputCls + " num"} style={fieldStyle} value={f.samplingHz} onChange={(e) => set("samplingHz", e.target.value)}>
+            <select id="lab-hz" className={inputCls + " num"} style={fieldStyle} value={f.samplingHz} onChange={(e) => set("samplingHz", e.target.value)} data-tip="Sampling rate: choose how many samples per second each simulated device measures">
               {catalog.samplingHz.map((hz) => (
                 <option key={hz} value={hz}>{hz} Hz</option>
               ))}
             </select>
           </Field>
           <Field label="Simulation speed" htmlFor="lab-rate" hint={preview ? `This setup allows up to ${Math.floor(maxRate * 10) / 10}×.` : undefined}>
-            <select id="lab-rate" className={inputCls + " num"} style={fieldStyle} value={rate} onChange={(e) => set("rate", e.target.value)}>
+            <select id="lab-rate" className={inputCls + " num"} style={fieldStyle} value={rate} onChange={(e) => set("rate", e.target.value)} data-tip="Simulation speed: choose how many times faster than real time the simulated clock runs; faster speeds are disabled when the setup sends too much data">
               {catalog.rates.map((r) => (
                 <option key={r} value={r} disabled={r > maxRate}>{r}×{r > maxRate ? " (too fast for this setup)" : ""}</option>
               ))}
@@ -194,7 +195,7 @@ export function NewRunForm({ catalog, teams }: { catalog: LabCatalog; teams: Lab
             <fieldset key={i} className="grid gap-2 sm:grid-cols-[2fr_2fr_1fr_1fr_auto] items-end rounded-xl border p-3" style={{ borderColor: "var(--border)" }} data-testid="failure-row">
               <legend className="sr-only">Failure {i + 1}</legend>
               <Field label="Device" htmlFor={`fail-dev-${i}`}>
-                <select id={`fail-dev-${i}`} className={inputCls} style={fieldStyle} value={r.device} onChange={(e) => setFailure(i, { device: e.target.value })}>
+                <select id={`fail-dev-${i}`} className={inputCls} style={fieldStyle} value={r.device} onChange={(e) => setFailure(i, { device: e.target.value })} data-tip="Device: choose which simulated device this failure happens to">
                   <option value="">Choose…</option>
                   {deviceOptions.map((o) => (
                     <option key={o.value} value={o.value}>{o.label}</option>
@@ -202,7 +203,7 @@ export function NewRunForm({ catalog, teams }: { catalog: LabCatalog; teams: Lab
                 </select>
               </Field>
               <Field label="Failure" htmlFor={`fail-kind-${i}`}>
-                <select id={`fail-kind-${i}`} className={inputCls} style={fieldStyle} value={r.kind} onChange={(e) => setFailure(i, { kind: e.target.value as LabFailureKind })}>
+                <select id={`fail-kind-${i}`} className={inputCls} style={fieldStyle} value={r.kind} onChange={(e) => setFailure(i, { kind: e.target.value as LabFailureKind })} data-tip="Failure: choose what goes wrong with the device">
                   {catalog.failureKinds.map((k) => (
                     <option key={k.kind} value={k.kind}>{k.description}</option>
                   ))}
@@ -214,7 +215,7 @@ export function NewRunForm({ catalog, teams }: { catalog: LabCatalog; teams: Lab
               <Field label="For (s)" htmlFor={`fail-for-${i}`} hint={r.kind === "outage" ? "Blank = for good" : undefined}>
                 <input id={`fail-for-${i}`} type="number" min={1} step="any" disabled={r.kind !== "outage"} className={inputCls + " num"} style={fieldStyle} value={r.kind === "outage" ? r.durationS : ""} onChange={(e) => setFailure(i, { durationS: e.target.value })} />
               </Field>
-              <button type="button" className={secondaryCls} style={{ borderColor: "var(--border)" }} onClick={() => set("failures", f.failures.filter((_, k) => k !== i))} aria-label={`Remove failure ${i + 1}`}>
+              <button type="button" className={secondaryCls} style={{ borderColor: "var(--border)" }} onClick={() => set("failures", f.failures.filter((_, k) => k !== i))} aria-label={`Remove failure ${i + 1}`} data-tip={`Remove: delete planned failure ${i + 1} from this simulation`}>
                 Remove
               </button>
             </fieldset>
@@ -226,6 +227,7 @@ export function NewRunForm({ catalog, teams }: { catalog: LabCatalog; teams: Lab
             className={secondaryCls}
             style={{ borderColor: "var(--border)" }}
             disabled={f.failures.length >= 50}
+            data-tip={f.failures.length >= 50 ? "Add a failure: not available, at most 50 failures can be planned" : "Add a failure: plan a device failure at a set simulated time"}
             onClick={() => set("failures", [...f.failures, { device: "", kind: "outage", atS: "30", durationS: "20" }])}
           >
             Add a failure
@@ -243,7 +245,7 @@ export function NewRunForm({ catalog, teams }: { catalog: LabCatalog; teams: Lab
         {(localError ?? previewError) && <ErrorText>{localError ?? previewError}</ErrorText>}
         {error && <ErrorText>{error}</ErrorText>}
         <div>
-          <button type="submit" disabled={pending} className={primaryCls} style={{ background: "var(--accent)", color: "var(--on-accent)" }}>
+          <button type="submit" disabled={pending} className={primaryCls} style={{ background: "var(--accent)", color: "var(--on-accent)" }} data-tip="Start simulation: create a new synthetic session, start the phantom devices with these settings and open the run">
             {pending ? "Starting…" : "Start simulation"}
           </button>
         </div>

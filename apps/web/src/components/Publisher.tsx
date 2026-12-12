@@ -304,7 +304,7 @@ export function Publisher() {
             Ingestion token
             <input type="password" autoComplete="off" className={input} style={inputStyle} value={token} onChange={(e) => setToken(e.target.value)} />
           </label>
-          <label className="flex items-center gap-2 text-sm min-h-11">
+          <label className="flex items-center gap-2 text-sm min-h-11" data-tip="Remember the token: keep the token in this browser's storage after connecting; untick to remove it when you connect">
             <input type="checkbox" className="size-5" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
             Remember the token on this device
           </label>
@@ -319,6 +319,7 @@ export function Publisher() {
                 className="min-h-11 flex-1 rounded-full border font-semibold"
                 style={mode === m ? { background: "var(--accent)", color: "var(--on-accent)", borderColor: "var(--accent)" } : { borderColor: "var(--border)", color: "var(--text)" }}
                 onClick={() => setMode(m)}
+                data-tip={m === "create" ? "New test session: create a new developer test session from this phone's location" : "Join session: send this phone's location to an existing developer test session by its id"}
               >
                 {m === "create" ? "New test session" : "Join session"}
               </button>
@@ -334,7 +335,7 @@ export function Publisher() {
               <div className="flex flex-col gap-2 text-sm">
                 <span className="font-semibold">Field origin (back-left corner)</span>
                 <span style={{ color: "var(--text-2)" }}>Stand at the corner you will treat as the field’s origin, then:</span>
-                <button type="button" disabled={busy || secure === false} className="min-h-11 rounded-full border font-semibold" style={{ borderColor: "var(--border)", color: "var(--text)" }} onClick={takeOrigin}>
+                <button type="button" disabled={busy || secure === false} className="min-h-11 rounded-full border font-semibold" style={{ borderColor: "var(--border)", color: "var(--text)" }} onClick={takeOrigin} data-tip={secure === false ? "Use my current location: not available, location needs a secure (HTTPS) page" : "Use my current location: read this phone's position once and use it as the field's back-left corner"}>
                   Use my current location
                 </button>
                 <span className="num" data-testid="origin">
@@ -345,7 +346,7 @@ export function Publisher() {
                 Field direction (degrees from north along the sideline, 0–359)
                 <input inputMode="decimal" className={input} style={inputStyle} value={bearing} onChange={(e) => setBearing(e.target.value)} />
               </label>
-              <label className="flex items-start gap-2 text-sm min-h-11">
+              <label className="flex items-start gap-2 text-sm min-h-11" data-tip="Consent: confirm you are an adult developer testing on yourself; required to create the session">
                 <input type="checkbox" className="size-5 mt-0.5" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
                 I am an adult developer, testing on myself only, outdoors and non-contact. My real location will be stored on this
                 Kinetics server.
@@ -357,7 +358,7 @@ export function Publisher() {
               <input className={input} style={inputStyle} value={joinId} placeholder="ses_…" onChange={(e) => setJoinId(e.target.value)} />
             </label>
           )}
-          <button type="button" disabled={busy} className={primary} style={{ background: "var(--accent)", color: "var(--on-accent)" }} onClick={() => void connect()}>
+          <button type="button" disabled={busy} className={primary} style={{ background: "var(--accent)", color: "var(--on-accent)" }} onClick={() => void connect()} data-tip={mode === "create" ? "Create session and continue: create the developer test session on the server and register this phone as its device" : "Join and continue: load that session and register this phone as a device in it"}>
             {busy ? "Working…" : mode === "create" ? "Create session and continue" : "Join and continue"}
           </button>
           {error && <p role="alert" className="text-sm" style={{ color: "var(--down)" }}>{error}</p>}
@@ -375,12 +376,12 @@ export function Publisher() {
           </p>
 
           {phase === "ready" && (
-            <button type="button" className={primary} style={{ background: "var(--accent)", color: "var(--on-accent)" }} onClick={start}>
+            <button type="button" className={primary} style={{ background: "var(--accent)", color: "var(--on-accent)" }} onClick={start} data-tip="Start sending my location: start reading this phone's location and send it to the session every second">
               Start sending my location
             </button>
           )}
           {phase === "recording" && (
-            <button type="button" className={primary} style={{ background: "var(--down)", color: "var(--on-solid)" }} onClick={() => void stop()}>
+            <button type="button" className={primary} style={{ background: "var(--down)", color: "var(--on-solid)" }} onClick={() => void stop()} data-tip="Stop: stop tracking on this device and send the queued samples once; samples that cannot be sent then are lost">
               Stop
             </button>
           )}
@@ -416,7 +417,7 @@ export function Publisher() {
           {phase === "stopped" && (
             <>
               {stopReason && <p className="text-sm" data-testid="stop-reason">{stopReason}</p>}
-              <button type="button" className="min-h-11 rounded-full border font-semibold" style={{ borderColor: "var(--border)", color: "var(--text)" }} onClick={() => void endSession()}>
+              <button type="button" className="min-h-11 rounded-full border font-semibold" style={{ borderColor: "var(--border)", color: "var(--text)" }} onClick={() => void endSession()} data-tip="End the session on the server: close the session for good; the server then rejects any further telemetry for it">
                 End the session on the server
               </button>
             </>

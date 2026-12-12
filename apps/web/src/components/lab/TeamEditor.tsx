@@ -69,7 +69,7 @@ export function TeamEditor({ id }: { id: string }) {
   return (
     <main className="flex-1 w-full max-w-6xl mx-auto p-6 flex flex-col gap-5">
       <header className="flex flex-wrap items-center gap-3">
-        <Link href="/lab" className="font-bold text-lg no-underline" style={{ color: "var(--text)" }}>Simulation Lab</Link>
+        <Link href="/lab" className="font-bold text-lg no-underline" style={{ color: "var(--text)" }} data-tip="Simulation Lab: go back to the lab's simulations and teams (unsaved changes here are lost)">Simulation Lab</Link>
         <h1 className="text-2xl font-bold tracking-tight">Team: {team.name}</h1>
         <SyntheticChip />
       </header>
@@ -120,7 +120,7 @@ export function TeamEditor({ id }: { id: string }) {
                       <input aria-label={`Row ${i + 1} name`} maxLength={40} className={cell} style={fieldStyle} value={r.name} onChange={(e) => setRow(i, { name: e.target.value })} />
                     </td>
                     <td className="p-1">
-                      <select aria-label={`Row ${i + 1} position`} className={cell} style={fieldStyle} value={r.position} onChange={(e) => setRow(i, { position: e.target.value })}>
+                      <select aria-label={`Row ${i + 1} position`} className={cell} style={fieldStyle} value={r.position} onChange={(e) => setRow(i, { position: e.target.value })} data-tip="Position: choose this synthetic athlete's position, which sets how they move in simulations">
                         {catalog.positions.map((p) => (
                           <option key={p} value={p}>{p}</option>
                         ))}
@@ -143,7 +143,7 @@ export function TeamEditor({ id }: { id: string }) {
                       </td>
                     ))}
                     <td className="p-1">
-                      <button type="button" className={secondaryCls} style={{ borderColor: "var(--border)" }} onClick={() => setRows((rs) => rs.filter((_, k) => k !== i))} disabled={rows.length <= 1}>
+                      <button type="button" className={secondaryCls} style={{ borderColor: "var(--border)" }} onClick={() => setRows((rs) => rs.filter((_, k) => k !== i))} disabled={rows.length <= 1} data-tip={rows.length <= 1 ? "Remove: not available, a team needs at least one athlete" : `Remove: take ${r.name || `row ${i + 1}`} off the team (takes effect when you save)`}>
                         Remove
                       </button>
                     </td>
@@ -158,6 +158,7 @@ export function TeamEditor({ id }: { id: string }) {
               className={secondaryCls}
               style={{ borderColor: "var(--border)" }}
               disabled={rows.length >= 60}
+              data-tip={rows.length >= 60 ? "Add an athlete: not available, a team has at most 60 athletes" : "Add an athlete: add a row for a new synthetic athlete with the next free number (takes effect when you save)"}
               onClick={() => {
                 const used = new Set(rows.map((r) => Number(r.number)));
                 const free = Array.from({ length: 100 }, (_, n) => n).find((n) => !used.has(n)) ?? 0;
@@ -171,13 +172,14 @@ export function TeamEditor({ id }: { id: string }) {
         {error && <ErrorText>{error}</ErrorText>}
         {saved && <p role="status" className="text-sm">{saved}</p>}
         <div className="flex flex-wrap gap-2">
-          <button type="submit" className={primaryCls} style={{ background: "var(--accent)", color: "var(--on-accent)" }} disabled={pending}>{pending ? "Saving…" : "Save team"}</button>
+          <button type="submit" className={primaryCls} style={{ background: "var(--accent)", color: "var(--on-accent)" }} disabled={pending} data-tip="Save team: store the name and athletes; new simulations use them, earlier runs keep their own copy">{pending ? "Saving…" : "Save team"}</button>
           <span className="flex-1" />
           <button
             type="button"
             className={secondaryCls}
             style={{ borderColor: "var(--down)", color: "var(--down)" }}
             disabled={pending}
+            data-tip="Delete team: permanently delete this team and its athletes right away, without asking; recorded simulations keep their own copy"
             onClick={() =>
               start(async () => {
                 const r = await deleteTeam(team.id);

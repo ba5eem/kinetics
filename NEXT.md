@@ -98,6 +98,13 @@ _Last updated: 2026-12-11_
 - **Docker:** the web image was rebuilt and the stack came up healthy; the screenshots below were taken from it, then the stack was taken down.
 - **Screenshots:** `docs/screenshots/d033-live.webp`, `d033-athlete.webp`, `d033-home.webp`, `d033-phone.webp`.
 
+### P05-M02 revision 3 (2026-12-12): resizable field, toolbar, information panel, hover explanations (owner instruction, D-034)
+- **Resizable field:** drag handle between the field and the roster (mouse and keyboard), presets Compact / Standard / Large, remembered in this browser.
+- **Toolbar above the field:** one ruled card with Draw, Show and View rows. **Information panel below it:** one ruled card with labelled rows in fixed places (Legend, bands, Coverage/Spacing, Accuracy, Not on field, Labels, Unavailable, Keys). On a phone the field comes first, then its toolbar.
+- **Hover explanations:** every button, option, link and select on every screen says what clicking it does, on mouse hover, keyboard focus and touch long press.
+- **Tests:** `pnpm test` 451 passed (web 200, incl. 4 new for field size; server 50; simulator 123; metrics 45; field 18; telemetry 15). Typecheck and lint pass. Full e2e 28 of 28 passed, including the new `layout.spec.ts` (drag, keyboard, presets, reload; tooltip on hover, focus and long press). Docker: server and web images rebuilt, stack healthy, screenshots taken from it, stack taken down.
+- **Screenshots:** `docs/screenshots/d034-live.webp`, `d034-tip.webp`, `d034-resized.webp`, `d034-phone.webp`.
+
 ### P05-M02 limitations
 - The 20 % duration, 90 % coverage and rate-band limits, and "median of 4", are assumptions.
 - Conditions (weather, surface, temperature, fatigue) are not recorded and are not part of the verdict.

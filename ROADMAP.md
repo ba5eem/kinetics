@@ -260,6 +260,7 @@ Dependencies default to "previous milestone approved" unless listed otherwise.
 
 ### P05-M02 — Individual athlete analysis
 - **Status:** Awaiting owner approval (authorized by the owner 2026-12-11: "Approved, continue", after the P05-M01 report recommended P05-M02)
+- **Revisions while awaiting approval (2026-12-12, owner requests):** live view no longer jumps; default theme restyled (D-033); resizable field, toolbar above and information panel below the field, hover explanations on every control (D-034).
 - **Result (2026-12-11, D-032 Proposed, `docs/athlete-analysis.md`):**
   - **API:** `GET /v1/athletes`, `/v1/athletes/:id/history` and `/v1/athletes/:id/sessions/:sessionId/timeline`. Everything is computed on request from stored telemetry, keyed by the opaque athlete id.
   - **Pages:** `/athletes` and `/athletes/<id>`, with:

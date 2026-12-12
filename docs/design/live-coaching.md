@@ -53,12 +53,12 @@ The field follows live-session.md §4, plus:
 
 ## 3. Layout
 
-The column structure of live-session.md §1 is unchanged: field column plus roster tower at 1024 px and wider, one column below. The field column now holds, from the top:
+The column structure of live-session.md §1 is unchanged: field column plus roster tower at 1024 px and wider, one column below. Since D-034 a drag handle between them (mouse or keyboard) and the size presets set the roster width, remembered in the browser. The field column now holds, from the top:
 
 1. Attention strip.
-2. Field, its "Not on the field" line and the legend.
-3. View controls: trails, marker labels, accuracy rings.
-4. **Show** (group filter): All teams | each team · Position (a menu) · Everyone | Needs attention.
+2. **Toolbar** (since P05-M02 revision 3, D-034): one ruled card with labelled rows. **Draw**: mode, movement history, marker labels, accuracy rings. **Show** (group filter): All teams | each team · Position (a menu) · Everyone | Needs attention · Others dimmed | hidden. **View**: zoom, whole field, fit, centre, field size (Compact / Standard / Large).
+3. Field.
+4. **Information panel** (D-034): one ruled card with labelled rows in fixed places: Legend, Speed or Heart-rate bands, Coverage or Spacing, Accuracy, Not on field, Labels, Unavailable, Keys. On a phone the field comes before the toolbar.
 5. Athlete detail.
 6. Comparison (when anyone is compared).
 7. Session log: drill, mark, events, **End session**.

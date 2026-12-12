@@ -34,6 +34,7 @@ export function Instrument({ live }: ConceptProps) {
                   key={d.deviceId}
                   type="button"
                   onClick={() => toggle(d.deviceId)}
+                  data-tip={sel === d.deviceId ? `#${d.marker}: clear the selection` : `#${d.marker}: select this athlete and show their detail below the field`}
                   className="min-h-11 rounded-full px-3 text-sm font-semibold num"
                   style={{ background: "var(--warn-bg)", color: "var(--warn-fg)", outline: sel === d.deviceId ? "2px solid var(--sel)" : undefined }}
                 >
@@ -88,7 +89,7 @@ export function Instrument({ live }: ConceptProps) {
                   }}
                 >
                   <td className="px-3 py-[3px] num font-bold">
-                    <button type="button" className="min-w-6 text-left" aria-pressed={on} aria-label={`Select #${d.marker} ${d.athleteLabel}`} onClick={(e) => { e.stopPropagation(); toggle(d.deviceId); }}>
+                    <button type="button" className="min-w-6 text-left" aria-pressed={on} aria-label={`Select #${d.marker} ${d.athleteLabel}`} data-tip={on ? `#${d.marker}: clear the selection` : `#${d.marker}: select ${d.athleteLabel} on the field and show their detail`} onClick={(e) => { e.stopPropagation(); toggle(d.deviceId); }}>
                       {d.marker}
                     </button>
                   </td>

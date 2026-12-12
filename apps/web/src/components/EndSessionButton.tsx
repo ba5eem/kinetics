@@ -11,7 +11,7 @@ export function EndSessionButton({ sessionId }: { sessionId: string }) {
   const pill = "min-h-11 rounded-full px-4 font-semibold";
   if (!confirming) {
     return (
-      <button type="button" className={`${pill} border`} style={{ borderColor: "var(--border)", color: "var(--text)" }} onClick={() => setConfirming(true)}>
+      <button type="button" className={`${pill} border`} style={{ borderColor: "var(--border)", color: "var(--text)" }} onClick={() => setConfirming(true)} data-tip="End session: stop tracking every device. You will be asked to confirm">
         End session
       </button>
     );
@@ -24,6 +24,7 @@ export function EndSessionButton({ sessionId }: { sessionId: string }) {
         disabled={pending}
         className={`${pill} disabled:opacity-60`}
         style={{ background: "var(--down)", color: "var(--on-solid)" }}
+        data-tip="Confirm end: stop tracking now. The session cannot be resumed; its data stays for replay and metrics"
         onClick={() =>
           start(async () => {
             const r = await endSession(sessionId);
@@ -34,7 +35,7 @@ export function EndSessionButton({ sessionId }: { sessionId: string }) {
       >
         {pending ? "Ending…" : "Confirm end"}
       </button>
-      <button type="button" className={`${pill} border`} style={{ borderColor: "var(--border)", color: "var(--text)" }} onClick={() => { setConfirming(false); setError(null); }}>
+      <button type="button" className={`${pill} border`} style={{ borderColor: "var(--border)", color: "var(--text)" }} onClick={() => { setConfirming(false); setError(null); }} data-tip="Cancel: keep the session running">
         Cancel
       </button>
       {error && <span role="alert" className="text-sm" style={{ color: "var(--down)" }}>{error}</span>}

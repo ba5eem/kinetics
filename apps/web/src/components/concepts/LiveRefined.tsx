@@ -76,6 +76,7 @@ export function LiveRefined({ live }: ConceptProps) {
                   type="button"
                   aria-pressed={sel === d.deviceId}
                   onClick={() => toggle(d.deviceId)}
+                  data-tip={sel === d.deviceId ? `#${d.marker}: clear the selection` : `#${d.marker}: select this athlete and show their detail below the field`}
                   className="min-h-11 rounded-full px-3 text-sm font-semibold num whitespace-nowrap"
                   style={{ background: "var(--warn-bg)", color: "var(--warn-fg)", outline: sel === d.deviceId ? "3px solid var(--sel)" : undefined }}
                 >
@@ -89,9 +90,9 @@ export function LiveRefined({ live }: ConceptProps) {
         <LiveField list={list} history={history} end={end} now={now} sel={sel} onSelect={toggle} trails={trails} labels={labels} show={show} />
 
         <div className="flex flex-wrap items-center gap-2" aria-label="Field view">
-          <Segmented label="Trails" options={[{ id: "off", label: "No trails" }, { id: "on", label: "Trails 10 s" }]} value={trails} onChange={setTrails} />
-          <Segmented label="Marker labels" options={[{ id: "number", label: "Numbers" }, { id: "speed", label: "+ Speed" }]} value={labels} onChange={setLabels} />
-          <Segmented label="Show" options={[{ id: "all", label: "Everyone" }, { id: "attention", label: "Needs attention" }]} value={show} onChange={setShow} />
+          <Segmented label="Trails" options={[{ id: "off", label: "No trails", tip: "No trails: draw only each athlete's current marker" }, { id: "on", label: "Trails 10 s", tip: "Trails 10 s: draw a line through each athlete's positions from the last 10 seconds" }]} value={trails} onChange={setTrails} />
+          <Segmented label="Marker labels" options={[{ id: "number", label: "Numbers", tip: "Numbers: label markers with the athlete's number only" }, { id: "speed", label: "+ Speed", tip: "+ Speed: also show each athlete's current speed in mph on the field" }]} value={labels} onChange={setLabels} />
+          <Segmented label="Show" options={[{ id: "all", label: "Everyone", tip: "Everyone: draw every athlete at full strength" }, { id: "attention", label: "Needs attention", tip: "Needs attention: fade athletes who are live with a position fix, so stale, offline and no-fix athletes stand out" }]} value={show} onChange={setShow} />
         </div>
 
         <Detail d={selected} now={now} history={selected ? history[selected.deviceId] ?? [] : []} end={end} onClose={() => setSel(null)} />
@@ -256,7 +257,7 @@ function Detail(p: { d: DeviceView | null; now: number; history: HistoryPoint[];
         <div className="text-xs muted mb-1">Speed · last 3 min · 0–18 mph</div>
         <Sparkline points={p.history} pick={(h) => h.speed} end={p.end} windowMs={180_000} min={0} max={8} width={300} height={44} fluid label={`#${d.marker} speed over the last 3 minutes`} />
       </div>
-      <button type="button" onClick={p.onClose} className="min-h-11 min-w-11 rounded-full self-start justify-self-end" style={{ border: "var(--border-w) solid var(--border)" }} aria-label="Close athlete detail">
+      <button type="button" onClick={p.onClose} className="min-h-11 min-w-11 rounded-full self-start justify-self-end" style={{ border: "var(--border-w) solid var(--border)" }} aria-label="Close athlete detail" data-tip="Close: clear the selection (Escape)">
         ✕
       </button>
     </section>
@@ -316,6 +317,7 @@ function Roster(p: { list: DeviceView[]; history: Record<string, HistoryPoint[]>
                     className="min-w-7 min-h-7 text-left"
                     aria-pressed={on}
                     aria-label={`#${d.marker} ${d.athleteLabel}`}
+                    data-tip={on ? `#${d.marker}: clear the selection` : `#${d.marker}: select ${d.athleteLabel} on the field and show their detail (arrow keys move the selection)`}
                     onClick={(e) => {
                       e.stopPropagation();
                       p.setSel(on ? null : d.deviceId);

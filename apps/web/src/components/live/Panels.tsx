@@ -98,17 +98,23 @@ export function Detail(p: {
           aria-pressed={p.compared}
           disabled={!p.compared && p.compareFull}
           onClick={p.onCompare}
-          title={!p.compared && p.compareFull ? `At most ${MAX_COMPARE} athletes are compared at once` : undefined}
+          data-tip={
+            p.compared
+              ? `Comparing: remove #${d.marker} from the comparison`
+              : p.compareFull
+                ? `Compare: not available now. At most ${MAX_COMPARE} athletes are compared at once; remove one first`
+                : `Compare: add #${d.marker} to the side-by-side comparison below (up to ${MAX_COMPARE})`
+          }
         >
           {p.compared ? "✓ Comparing" : "Compare"}
         </button>
-        <button type="button" className={btn} style={p.isolated ? { background: "var(--accent)", color: "var(--on-accent)" } : outline} aria-pressed={p.isolated} onClick={p.onIsolate}>
+        <button type="button" className={btn} style={p.isolated ? { background: "var(--accent)", color: "var(--on-accent)" } : outline} aria-pressed={p.isolated} onClick={p.onIsolate} data-tip={p.isolated ? "Isolated: draw every athlete on the field again" : `Isolate: hide everyone except #${d.marker} on the field (the roster still lists them)`}>
           {p.isolated ? "✓ Isolated" : "Isolate"}
         </button>
-        <button type="button" className={btn} style={outline} onClick={p.onMark} disabled={!p.canMark}>
+        <button type="button" className={btn} style={outline} onClick={p.onMark} disabled={!p.canMark} data-tip={`Mark #${d.marker}: record this moment in the session log, about this athlete`}>
           Mark #{d.marker}
         </button>
-        <button type="button" onClick={p.onClose} className="min-h-11 min-w-11 rounded-full" style={outline} aria-label="Close athlete detail">✕</button>
+        <button type="button" onClick={p.onClose} className="min-h-11 min-w-11 rounded-full" style={outline} aria-label="Close athlete detail" data-tip="Close: clear the selection (Escape)">✕</button>
       </div>
       <dl className="col-span-full text-sm grid gap-x-6 gap-y-1 grid-cols-[repeat(auto-fill,minmax(250px,1fr))]">
         {facts.map(([k, v, id]) => (
@@ -145,8 +151,8 @@ export function Compare(p: {
         <h2 className="text-sm font-semibold">Comparison · {rows.length} of {MAX_COMPARE}</h2>
         <span className="text-xs muted">Same scales for everyone: speed 0–18 mph and heart rate {HR_MIN}–{HR_MAX} bpm over the last 3 min. Measured values only; not a ranking.</span>
         <span className="flex-1" />
-        <button type="button" className="min-h-11 rounded-full px-3 text-sm font-semibold" style={outline} onClick={p.onIsolate}>Isolate on field</button>
-        <button type="button" className="min-h-11 rounded-full px-3 text-sm font-semibold" style={outline} onClick={p.onClear}>Clear comparison</button>
+        <button type="button" className="min-h-11 rounded-full px-3 text-sm font-semibold" style={outline} onClick={p.onIsolate} data-tip="Isolate: hide everyone except the compared athletes on the field">Isolate on field</button>
+        <button type="button" className="min-h-11 rounded-full px-3 text-sm font-semibold" style={outline} onClick={p.onClear} data-tip="Clear comparison: remove every athlete from the comparison">Clear comparison</button>
       </div>
       <div className="relative overflow-x-auto" tabIndex={0} role="region" aria-label="Comparison table (scrolls sideways on a narrow screen)">
       <table className="w-full min-w-[600px] text-sm table-fixed">
@@ -197,7 +203,7 @@ export function Compare(p: {
                   )}
                 </td>
                 <td className="text-right">
-                  <button type="button" className="min-h-11 min-w-11 rounded-full" style={outline} aria-label={`Remove #${d.marker} from the comparison`} onClick={() => p.onRemove(d.deviceId)}>✕</button>
+                  <button type="button" className="min-h-11 min-w-11 rounded-full" style={outline} aria-label={`Remove #${d.marker} from the comparison`} data-tip={`Remove #${d.marker} from the comparison`} onClick={() => p.onRemove(d.deviceId)}>✕</button>
                 </td>
               </tr>
             );
@@ -246,7 +252,7 @@ export function Roster(p: {
       {p.filterText !== null && (
         <p className="px-3 py-2 text-xs flex flex-wrap items-center gap-2" style={{ borderBottom: "var(--border-w) solid var(--border)" }} data-testid="roster-filter-note">
           <span>Showing {p.list.length} of {p.total} · {p.filterText}</span>
-          <button type="button" className="min-h-11 rounded-full px-3 font-semibold" style={outline} onClick={p.onClearFilter}>Show everyone</button>
+          <button type="button" className="min-h-11 rounded-full px-3 font-semibold" style={outline} onClick={p.onClearFilter} data-tip="Show everyone: clear the team, position and attention filters">Show everyone</button>
         </p>
       )}
       <table className="w-full text-sm table-fixed">
@@ -293,6 +299,7 @@ export function Roster(p: {
                     data-device={d.deviceId}
                     className="w-full min-w-7 min-h-7 pointer-coarse:min-h-11 text-left inline-flex items-center gap-1.5"
                     aria-pressed={on}
+                    data-tip={on ? `#${d.marker}: clear the selection` : `#${d.marker}: select ${d.athleteLabel} on the field and show their detail (arrow keys move the selection)`}
                     aria-label={`#${d.marker}${d.playingPosition ? ` ${d.playingPosition}` : ""} ${d.athleteLabel}${d.team ? `, ${d.team}` : ""}${cmp ? ", in the comparison" : ""}`}
                     onClick={(e) => {
                       e.stopPropagation();

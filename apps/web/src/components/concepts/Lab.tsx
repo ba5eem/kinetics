@@ -47,9 +47,9 @@ export function Lab({ live }: ConceptProps) {
         </ConceptField>
         <div className="flex flex-col gap-2">
           <div className="flex flex-wrap gap-2">
-            <Segmented label="Metric" options={[{ id: "speed", label: "Speed" }, { id: "hr", label: "Heart rate" }]} value={metric} onChange={setMetric} />
-            <Segmented label="Order" options={[{ id: "roster", label: "Roster order" }, { id: "value", label: "By current value" }]} value={order} onChange={setOrder} />
-            <Segmented label="Window" options={[{ id: "60", label: "60 s" }, { id: "180", label: "3 min" }]} value={win} onChange={setWin} />
+            <Segmented label="Metric" options={[{ id: "speed", label: "Speed", tip: "Speed: chart each athlete's speed on the cards" }, { id: "hr", label: "Heart rate", tip: "Heart rate: chart each athlete's heart rate on the cards (simulated for phantom devices)" }]} value={metric} onChange={setMetric} />
+            <Segmented label="Order" options={[{ id: "roster", label: "Roster order", tip: "Roster order: list the cards in roster order" }, { id: "value", label: "By current value", tip: "By current value: list the cards by each athlete's latest value of the chosen metric" }]} value={order} onChange={setOrder} />
+            <Segmented label="Window" options={[{ id: "60", label: "60 s", tip: "60 s: show the last 60 seconds on every card" }, { id: "180", label: "3 min", tip: "3 min: show the last 3 minutes on every card" }]} value={win} onChange={setWin} />
           </div>
           <p className="text-sm muted">
             Every card uses the same axis ({m.axis}) and window, so shapes compare directly. Each athlete is compared

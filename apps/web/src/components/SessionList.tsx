@@ -37,15 +37,15 @@ export function SessionList() {
             {s.endedAt ? `Ended ${fmtTime(s.endedAt)}` : `● In progress since ${fmtTime(s.startedAt)}`}
           </span>
           <span className="flex-1" />
-          <Link href={`/sessions/${s.id}`} className="min-h-11 inline-flex items-center rounded-full border px-4 font-semibold no-underline" style={{ borderColor: "var(--border)", color: "var(--text)" }}>
+          <Link href={`/sessions/${s.id}`} className="min-h-11 inline-flex items-center rounded-full border px-4 font-semibold no-underline" style={{ borderColor: "var(--border)", color: "var(--text)" }} data-tip={s.endedAt ? `Open: open ${s.name} and its final field, metrics and log` : `Live: watch ${s.name} live on the field`}>
             {s.endedAt ? "Open" : "Live"}
           </Link>
           {!s.endedAt && (
-            <Link href={`/concepts/${s.id}/live`} className="min-h-11 inline-flex items-center rounded-full border px-4 font-semibold no-underline" style={{ borderColor: "var(--border)", color: "var(--text)" }}>
+            <Link href={`/concepts/${s.id}/live`} className="min-h-11 inline-flex items-center rounded-full border px-4 font-semibold no-underline" style={{ borderColor: "var(--border)", color: "var(--text)" }} data-tip="Design preview: show this live session in the three design concepts from P02-M03">
               Design preview
             </Link>
           )}
-          <Link href={`/sessions/${s.id}/replay`} className="min-h-11 inline-flex items-center rounded-full border px-4 font-semibold no-underline" style={{ borderColor: "var(--border)", color: "var(--text)" }}>
+          <Link href={`/sessions/${s.id}/replay`} className="min-h-11 inline-flex items-center rounded-full border px-4 font-semibold no-underline" style={{ borderColor: "var(--border)", color: "var(--text)" }} data-tip={`Replay: play ${s.name} back from its stored data, with a timeline`}>
             Replay
           </Link>
         </li>

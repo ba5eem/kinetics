@@ -33,7 +33,7 @@ export function LabHome() {
   return (
     <main className="flex-1 w-full max-w-4xl mx-auto p-6 flex flex-col gap-5">
       <header className="flex flex-wrap items-center gap-3">
-        <Link href="/" className="min-h-11 inline-flex items-center font-bold text-lg no-underline" style={{ color: "var(--text)" }}>Kinetics</Link>
+        <Link href="/" className="min-h-11 inline-flex items-center font-bold text-lg no-underline" style={{ color: "var(--text)" }} data-tip="Kinetics: go to the start page (sessions and teams)">Kinetics</Link>
         <h1 className="text-2xl font-bold tracking-tight">Simulation Lab</h1>
         <SyntheticChip />
       </header>
@@ -67,7 +67,7 @@ function Runs({ runs }: { runs: LabRun[] }) {
               </span>
               {r.reproducedFrom && <span className="text-xs" style={{ color: "var(--text-2)" }}>reproduction</span>}
               <span className="flex-1" />
-              <Link href={`/lab/runs/${r.id}`} className={secondaryCls} style={{ borderColor: "var(--border)", color: "var(--text)" }}>Open</Link>
+              <Link href={`/lab/runs/${r.id}`} className={secondaryCls} style={{ borderColor: "var(--border)", color: "var(--text)" }} data-tip={`Open: show ${r.name} with its clock controls, devices, links and result`}>Open</Link>
             </li>
           ))}
         </ul>
@@ -90,7 +90,7 @@ function Teams({ teams }: { teams: LabTeam[] }) {
             <b>{t.name}</b>
             <span className="text-sm num" style={{ color: "var(--text-2)" }}>{t.members.length} synthetic athletes</span>
             <span className="flex-1" />
-            <Link href={`/lab/teams/${t.id}`} className={secondaryCls} style={{ borderColor: "var(--border)", color: "var(--text)" }}>Edit</Link>
+            <Link href={`/lab/teams/${t.id}`} className={secondaryCls} style={{ borderColor: "var(--border)", color: "var(--text)" }} data-tip={`Edit: change the name and synthetic athletes of ${t.name}`}>Edit</Link>
           </li>
         ))}
       </ul>
@@ -109,7 +109,7 @@ function Teams({ teams }: { teams: LabTeam[] }) {
         <Field label="New team name" htmlFor="team-name" className="flex-1 min-w-[220px]">
           <input id="team-name" className={inputCls} style={fieldStyle} maxLength={80} required value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
-        <button type="submit" disabled={pending} className={secondaryCls} style={{ borderColor: "var(--border)" }}>
+        <button type="submit" disabled={pending} className={secondaryCls} style={{ borderColor: "var(--border)" }} data-tip="Create a synthetic team: make a team with this name and 28 generated synthetic athletes, then open it for editing">
           {pending ? "Creating…" : "Create a synthetic team"}
         </button>
       </form>

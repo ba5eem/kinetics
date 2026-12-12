@@ -13,10 +13,10 @@ import { CONCEPTS, type ConceptId } from "./catalog";
 /* P02-M02 design concepts: shared pieces. Previews, not the final interface. */
 
 export type Theme = "light" | "dark" | "outdoor";
-export const THEMES: { id: Theme; label: string }[] = [
-  { id: "light", label: "Light" },
-  { id: "dark", label: "Dark" },
-  { id: "outdoor", label: "Outdoor" },
+export const THEMES: { id: Theme; label: string; tip: string }[] = [
+  { id: "light", label: "Light", tip: "Light: switch to the default dark green theme (remembered in this browser)" },
+  { id: "dark", label: "Dark", tip: "Dark: switch to the dark theme (remembered in this browser)" },
+  { id: "outdoor", label: "Outdoor", tip: "Outdoor: switch to the high-contrast theme for bright sunlight (remembered in this browser)" },
 ];
 const THEME_KEY = "kinetics.theme";
 
@@ -49,7 +49,8 @@ export function useTheme(): [Theme, (t: Theme) => void] {
 export function Segmented<T extends string>(p: {
   label: string;
   /** `unavailable`: why the option cannot be chosen now (P04-M02). It stays focusable, and its accessible name says why. */
-  options: { id: T; label: string; unavailable?: string | null }[];
+  /** `tip`: what choosing the option does, shown on hover, focus and long press (D-034). */
+  options: { id: T; label: string; unavailable?: string | null; tip?: string }[];
   value: T;
   onChange: (v: T) => void;
 }) {
@@ -87,7 +88,7 @@ export function Segmented<T extends string>(p: {
             tabIndex={on || (!p.options.some((x) => x.id === p.value) && o === p.options[0]) ? 0 : -1}
             aria-disabled={off || undefined}
             aria-label={off ? `${o.label} (not available: ${o.unavailable})` : undefined}
-            title={o.unavailable ?? undefined}
+            data-tip={off ? `${o.label}: not available now. ${o.unavailable}` : o.tip}
             data-unavailable={off ? "true" : undefined}
             onClick={() => !off && p.onChange(o.id)}
             className="min-h-11 px-3 rounded-full text-sm font-semibold"
@@ -116,7 +117,7 @@ export function ConceptHeader(p: {
   const started = p.session ? Date.parse(p.session.startedAt) : null;
   return (
     <header className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 pt-2.5 pb-2">
-      <Link href="/" className="min-h-11 inline-flex items-center font-bold text-[17px] no-underline" style={{ color: "var(--text)" }}>Kinetics</Link>
+      <Link href="/" className="min-h-11 inline-flex items-center font-bold text-[17px] no-underline" style={{ color: "var(--text)" }} data-tip="Kinetics: go to the start page (sessions and teams)">Kinetics</Link>
       <h1 className="text-[17px] font-semibold">{p.session?.name ?? "Loading session…"}</h1>
       {p.session?.synthetic && <SyntheticChip label="SYNTHETIC DATA" />}
       {p.session && !p.session.synthetic && <SyntheticChip label="DEVELOPER TEST · REAL LOCATION" />}
@@ -169,13 +170,14 @@ export function PreviewNav(p: { sessionId: string; concept: ConceptId; theme: Th
           key={x.id}
           href={`/concepts/${p.sessionId}/${x.id}${q}`}
           aria-current={x.id === p.concept ? "page" : undefined}
+          data-tip={x.id === p.concept ? `${x.letter} ${x.name}: the design preview you are viewing now` : `${x.letter} ${x.name}: show this session in the ${x.name} design preview`}
           className="min-h-11 inline-flex items-center px-3 rounded-full no-underline font-semibold"
           style={x.id === p.concept ? { background: "var(--accent)", color: "var(--on-accent)" } : { color: "var(--text)", border: "var(--border-w) solid var(--border)" }}
         >
           {x.letter} {x.name}
         </Link>
       ))}
-      <Link href={`/sessions/${p.sessionId}`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }}>
+      <Link href={`/sessions/${p.sessionId}`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }} data-tip="Live view: go back to the working live field for this session">
         Live view
       </Link>
     </nav>
