@@ -79,6 +79,18 @@ _Last updated: 2026-12-11_
   - The stack was taken down.
   - The first `up` after starting the Docker daemon in this container failed DNS for `postgres`. `down` then `up` worked. This was seen only in this sandbox.
 
+### P05-M02 revision (2026-12-12, after owner testing: "the screen jumps a lot")
+- **What was jumping:** measured on a 28-athlete 10 Hz Lab run. Everything below the live field moved 10–30 px several times a second (about 5 layout shifts per second). Three things caused it:
+  - the "Not on the field" line wrapped between one and two lines as athletes crossed the sideline;
+  - the "labels hidden" note appeared and disappeared inside the legend;
+  - the attention strip changed height between its two states.
+- **Fixed:** each of these now has a constant height. The not-on-field list is one line with a count, and the full list is in its tooltip and in the roster. Re-measured: no layout changes in 30 s.
+- **Still flickers (not changed; owner decision):** the attention strip switches between "All live" and "#n no position fix" whenever a single 10 Hz sample lacks a position.
+- **Measured in Chromium in this container (not on a Mac):**
+  - Live view: about 12–40 MB JavaScript heap, main thread about 8 % busy.
+  - Containers: server about 300 MB, postgres about 150–270 MB, web about 80 MB.
+- Tests: web 189 passed; e2e `live`, `field`, `a11y` 5 passed.
+
 ### P05-M02 limitations
 - The 20 % duration, 90 % coverage and rate-band limits, and "median of 4", are assumptions.
 - Conditions (weather, surface, temperature, fatigue) are not recorded and are not part of the verdict.

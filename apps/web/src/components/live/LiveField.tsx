@@ -86,6 +86,7 @@ export function LiveField(p: {
 
   const drawnAll = p.list.filter(onField);
   const notDrawn = p.list.filter((d) => !onField(d));
+  const notDrawnText = notDrawn.map((d) => `#${d.marker} ${d.lastFix ? "outside the drawn area" : "no position yet"}`).join(", ");
   const visible = (d: DeviceView) => (p.isolated ? p.isolated.includes(d.deviceId) : p.others === "hide" ? p.inFilter(d) || d.deviceId === p.sel : true);
   const drawn = drawnAll.filter(visible);
   /** The group the modes measure: drawn and in the filter. */
@@ -387,12 +388,17 @@ export function LiveField(p: {
         <span className="text-xs muted">Drag to move when zoomed · pinch or Ctrl + scroll to zoom · on the focused field: arrows, + −, 0, [ ] and C</span>
       </div>
 
-      {notDrawn.length > 0 && (
-        // Below the field, not over it: athletes in the team area beside the sideline sit where an overlay would be.
-        <p className="mt-1.5 inline-block rounded-full px-3 py-1 text-xs font-semibold num" style={{ background: "var(--warn-bg)", color: "var(--warn-fg)" }} data-testid="not-on-field">
-          Not on the field: {notDrawn.map((d) => `#${d.marker} ${d.lastFix ? "outside the drawn area" : "no position yet"}`).join(", ")}
-        </p>
-      )}
+      {/* Always one line high, so the page below does not jump as athletes cross the sideline several times a second.
+          The full list is in the tooltip and in the roster. */}
+      <p
+        className="mt-1.5 block h-6 w-fit max-w-full truncate rounded-full px-3 py-1 text-xs font-semibold num"
+        style={notDrawn.length > 0 ? { background: "var(--warn-bg)", color: "var(--warn-fg)" } : undefined}
+        title={notDrawn.length > 0 ? notDrawnText : undefined}
+        aria-hidden={notDrawn.length === 0 || undefined}
+        data-testid="not-on-field"
+      >
+        {notDrawn.length > 0 && <>Not on the field ({notDrawn.length}): {notDrawnText}</>}
+      </p>
 
       <ModeSummary mode={p.mode} coverage={coverage} coverWindow={coverWindow} spacing={spacing} mixedTeams={mixedTeams} group={group} avail={p.avail} markerOf={(id) => p.list.find((d) => d.deviceId === id)?.marker ?? "?"} />
 
@@ -406,7 +412,10 @@ export function LiveField(p: {
         )}
         {p.accuracy === "all" && <> · dashed yellow ring = reported position accuracy</>}
         {windowMs > 0 && !bands && <> · yellow = the last {p.historyWindow === "10s" ? "10 s" : p.historyWindow === "1m" ? "minute" : "3 minutes"} of received positions, not a prediction</>}
-        {hidden.length > 0 && <> · {hidden.length} label{hidden.length > 1 ? "s" : ""} hidden where athletes overlap (zoom in, or see the roster)</>}
+      </p>
+      {/* Its own fixed line: as athletes cross, this appears and disappears several times a second. */}
+      <p className="text-xs muted h-4 truncate" data-testid="hidden-labels">
+        {hidden.length > 0 && <>{hidden.length} label{hidden.length > 1 ? "s" : ""} hidden where athletes overlap (zoom in, or see the roster)</>}
       </p>
       {bands && <BandLegend bands={bands} mode={p.mode as "speed" | "hr"} windowMs={windowMs} simulated={p.simulatedHr} />}
       <p className="text-xs muted mt-1" data-testid="accuracy-summary">

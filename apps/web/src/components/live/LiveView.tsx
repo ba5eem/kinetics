@@ -115,7 +115,7 @@ export function LiveView({ sessionId }: { sessionId: string }) {
       ) : (
         <div className="grid grid-cols-[minmax(0,1fr)] gap-3 px-4 pb-3 lg:grid-cols-[minmax(0,1fr)_340px] xl:grid-cols-[minmax(0,1fr)_380px] items-start">
           <div className="flex flex-col gap-2 min-w-0">
-            <section aria-label="Needs attention" className="card relative px-3 py-1.5 flex items-center gap-2 min-h-12 overflow-x-auto" data-testid="attention-strip">
+            <section aria-label="Needs attention" className="card relative px-3 py-1.5 flex items-center gap-2 min-h-[58px] overflow-x-auto" data-testid="attention-strip">
               {attention.length === 0 ? (
                 <span className="text-sm" style={{ color: "var(--up)" }}>✓ All {list.length} athletes live with a position fix.</span>
               ) : (
