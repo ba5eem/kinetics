@@ -1,7 +1,7 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, token } from "./auth";
 import type { StoredPlay } from "@kinetics/playbook";
 import { testPlay } from "../../packages/simulator/src/football/test-play";
-import { API_PORT, TOKEN } from "../playwright.config";
+import { API_PORT } from "../playwright.config";
 
 /**
  * P06-M04 planned versus executed plays: a drawn play is run by synthetic athletes in the
@@ -9,7 +9,7 @@ import { API_PORT, TOKEN } from "../playwright.config";
  * the drawing, changes the alignment and deletes the rep.
  */
 const API = `http://127.0.0.1:${API_PORT}`;
-const auth = { authorization: `Bearer ${TOKEN}` };
+const auth = { get authorization() { return `Bearer ${token()}`; } }; // read when used, after setup
 
 test.setTimeout(180_000);
 

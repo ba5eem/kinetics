@@ -102,16 +102,18 @@ or use your own PostgreSQL 16 (for example `brew install postgresql@16`) and cre
 psql postgres -c "CREATE ROLE kinetics LOGIN PASSWORD 'kinetics'" -c "CREATE DATABASE kinetics OWNER kinetics"
 ```
 
-**Run.** The first `pnpm dev` creates `.env` from `.env.example` with a random development token:
+**Run.** The first `pnpm dev` creates `.env` from `.env.example`:
 
 ```bash
 pnpm dev               # API on :4000 (runs migrations on start) + web on :3000
 ```
 
-In a second terminal, start the phantom squad (22 synthetic athletes at 1 Hz):
+**First run.** Open http://localhost:3000. A new install asks for the **setup code** the API prints when it starts (or set `KINETICS_SETUP_CODE` in `.env`), then creates your organization and its first administrator. Add coaches and viewers under **Administration** ([`docs/security.md`](docs/security.md)).
+
+In a second terminal, start the phantom squad (22 synthetic athletes at 1 Hz). It needs a coach API token: create one under **Administration → API tokens**, then:
 
 ```bash
-pnpm simulate
+KINETICS_API_TOKEN=kt_… pnpm simulate
 ```
 
 Open the "Watch live" link it prints, or http://localhost:3000.

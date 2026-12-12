@@ -15,9 +15,9 @@ COPY packages/metrics packages/metrics
 COPY packages/playbook packages/playbook
 COPY packages/telemetry packages/telemetry
 COPY apps/web apps/web
-# The browser-visible API address is inlined at build time.
-ARG NEXT_PUBLIC_API_URL=http://localhost:4000
-ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
+# The web server forwards /v1/* to the API; Next.js fixes the rewrite target at build time.
+ARG INTERNAL_API_URL=http://server:4000
+ENV INTERNAL_API_URL=$INTERNAL_API_URL
 RUN pnpm --filter @kinetics/web build
 WORKDIR /repo/apps/web
 EXPOSE 3000

@@ -1,16 +1,16 @@
-import { expect, test } from "@playwright/test";
+import { apiTarget, expect, test, token } from "./auth";
 import { SYNTHETIC_DEMO_FIELD } from "@kinetics/field";
 import type { AthleteHistoryResponse, HistoryEntry } from "@kinetics/metrics";
 import { buildRoster, createSyntheticSession, runPhantomSquad, type PhantomSpec } from "@kinetics/simulator";
-import { API_PORT, TOKEN } from "../playwright.config";
+import { API_PORT } from "../playwright.config";
 
 /**
  * P05-M02: one athlete's history across sessions, compared only with their own earlier values and only
  * like with like: the same kind of sensor, the same kind of data and the same activity.
  */
 const API = `http://127.0.0.1:${API_PORT}`;
-const target = { baseUrl: API, token: TOKEN };
-const headers = { authorization: `Bearer ${TOKEN}` };
+const target = apiTarget(API);
+const headers = { get authorization() { return `Bearer ${token()}`; } }; // read when used, after setup
 const field = SYNTHETIC_DEMO_FIELD;
 
 test("athlete analysis: history, own-median cards, like-for-like comparison, records, timeline", async ({ page, request }) => {

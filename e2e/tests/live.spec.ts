@@ -1,8 +1,8 @@
-import { expect, test } from "@playwright/test";
+import { apiTarget, expect, test, token } from "./auth";
 import { SYNTHETIC_DEMO_FIELD } from "@kinetics/field";
 import type { SessionDevice, SessionEvent } from "@kinetics/telemetry";
 import { buildRoster, createSyntheticSession, postSessionEvent, runPhantomSquad } from "@kinetics/simulator";
-import { API_PORT, TOKEN } from "../playwright.config";
+import { API_PORT } from "../playwright.config";
 
 /**
  * P04-M01: the production live coaching view, driven by the real pipeline
@@ -10,7 +10,7 @@ import { API_PORT, TOKEN } from "../playwright.config";
  */
 
 const API = `http://127.0.0.1:${API_PORT}`;
-const target = { baseUrl: API, token: TOKEN };
+const target = apiTarget(API);
 const field = SYNTHETIC_DEMO_FIELD;
 
 test("live view: teams, direction, drill, inspection, filters, comparison, event marking, stale vs live", async ({ page, request }) => {
@@ -114,7 +114,7 @@ test("live view: teams, direction, drill, inspection, filters, comparison, event
   await expect(detail.getByTestId("detail-direction")).toHaveText("— not live");
 
   // After the session ends nothing more can be recorded.
-  await request.post(`${API}/v1/sessions/${session.id}/end`, { headers: { authorization: `Bearer ${TOKEN}` } });
+  await request.post(`${API}/v1/sessions/${session.id}/end`, { headers: { authorization: `Bearer ${token()}` } });
   await expect(view.getByTestId("session-clock")).toContainText("ENDED");
   await expect(view.getByRole("button", { name: "Mark moment" })).toBeDisabled();
   await expect(view.getByTestId("session-log")).toContainText("The session has ended");

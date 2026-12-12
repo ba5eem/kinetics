@@ -1,13 +1,13 @@
-import { expect, test } from "@playwright/test";
+import { apiTarget, expect, test, token } from "./auth";
 import { SYNTHETIC_DEMO_FIELD } from "@kinetics/field";
 import { gridLimit, groupGrid, groupRegions, groupSpacing, type SpatialResponse } from "@kinetics/metrics";
 import { buildRoster, createSyntheticSession, runPhantomSquad } from "@kinetics/simulator";
-import { API_PORT, TOKEN } from "../playwright.config";
+import { API_PORT } from "../playwright.config";
 
 const API = `http://127.0.0.1:${API_PORT}`;
-const target = { baseUrl: API, token: TOKEN };
+const target = apiTarget(API);
 const field = SYNTHETIC_DEMO_FIELD;
-const headers = { authorization: `Bearer ${TOKEN}` };
+const headers = { get authorization() { return `Bearer ${token()}`; } }; // read when used, after setup
 const noSleep = async () => {};
 
 test("spatial analytics: heatmap, regions, spacing, routes and links with the replay (P06-M02)", async ({ page, request }) => {

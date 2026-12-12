@@ -46,6 +46,7 @@ next-env.d.ts
 **/next-env.d.ts
 e2e/test-results/
 e2e/playwright-report/
+e2e/.auth/
 !.env.example
 
 # local HTTPS certificate authority exported for phone testing (docs/iphone-testing.md)

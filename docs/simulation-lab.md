@@ -15,7 +15,7 @@ Written 2026-12-11.
 ## 1. How it works
 
 ```
-/lab (web)  ──Server Function (loopback only, token)──▶  /v1/lab/*  (API)
+/lab (web)  ──Server Function (coach's sign-in cookie)──▶  /v1/lab/*  (API)
                                                            │
                                                      LabManager (in the API process)
                                                            │  SimClock: pause / speed
@@ -25,7 +25,8 @@ Written 2026-12-11.
 
 - **The phantoms run inside the API process.**
   - The `LabManager` is in `apps/server/src/lab/`.
-  - Its devices still post to the API's own `/v1/telemetry` over HTTP with the ingestion token, exactly like the CLI simulator. Nothing writes to the telemetry tables directly.
+  - Its devices still post to the API's own `/v1/telemetry` over HTTP, each with the device credential issued when it was registered, exactly like the CLI simulator. Nothing writes to the telemetry tables directly.
+  - Since P07-M01 a run registers its devices with an internal API token made for the coach who started it, in that coach's organization. The token is revoked when the run ends, and every internal token is revoked when the API starts; internal tokens are not listed under Administration.
   - So the lab exercises validation, deduplication, late detection, the live hub, replay and export end to end.
 - **A run is a squad of `PhantomDevice`s driven by a `SimClock`** (`packages/simulator/src/clock.ts`).
   - Simulated time runs at the chosen speed and can be paused.
@@ -118,7 +119,7 @@ The run page shows the simulated start time.
 
 ## 4. Export
 
-`GET /v1/sessions/:id/export?format=csv|json` needs the ingestion token, because an export is a copy of data leaving the system. In the web app, **Export CSV** / **Export JSON** download through `/lab/export/<session>`, which is loopback only.
+`GET /v1/sessions/:id/export?format=csv|json` needs a coach or administrator of the session's organization, because an export is a copy of data leaving the system; every export is recorded in the access audit (`session.export`). In the web app, **Export CSV** / **Export JSON** download from `/v1/sessions/<session>/export` with the coach's sign-in.
 
 The export works for any session; a developer-test session is labelled `DEVELOPER-TEST`.
 
@@ -158,12 +159,12 @@ So each run may use at most **2,000 samples and 500 HTTP requests per wall-clock
 | Every sample is synthetic | Phantom samples carry `synthetic: true`; the API refuses a mismatch with the session (`synthetic_mismatch`, P01-M02) | same: every stored sample, and every exported row |
 | Heart rate is labelled | `source.hr = synthetic.hr-model/1` (P03-M03) | same |
 | Exports say so | `synthetic` on every row, the filename, a header, the JSON notice | same; e2e checks the downloaded CSV |
-| Only the token holder can change anything | Every lab change and the export need the token; the web app calls them only for requests addressed to loopback | same (401 without the token) |
+| Only a coach can change anything | Every lab change and the export need a coach or administrator of the organization (P07-M01); teams and runs of another organization answer 404 | same, and `security.test.ts` |
 | Visible in the app | A SYNTHETIC chip and the synthetic-data notice on every lab page; lab sessions show as synthetic in the live view and replay | e2e `lab.spec.ts` |
 
 ## 7. API
 
-All changes need `Authorization: Bearer <DEV_INGEST_TOKEN>`. Reads are open, like the rest of the API until P07.
+Since P07-M01 every route needs a sign-in (cookie) or an API token of the organization: reads need a viewer, changes a coach ([`security.md`](security.md)).
 
 | Method and path | What |
 |---|---|
@@ -187,7 +188,7 @@ All changes need `Authorization: Bearer <DEV_INGEST_TOKEN>`. Reads are open, lik
 - **Lab timestamps are in the past** (§3), so a lab session's device times do not match its wall-clock start.
 - **Planned battery failures** drain linearly from 50% to a 5% shutdown at the chosen time. Other battery settings come from the profile.
 - **Lab pages use the walking-skeleton styling** (light theme only), like the home and session pages. The approved production design (P02-M03) applies to the coaching views built in P04. The lab pages have not been through the P04-M03 accessibility review.
-- **No login.** Like every change in the web app until P07, the lab works only on the computer running Kinetics (loopback) with the shared development token.
+- **Organization-scoped since P07-M01.** Teams and runs belong to the organization of the coach who made them.
 
 ## 9. Screenshots
 

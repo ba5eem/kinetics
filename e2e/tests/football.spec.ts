@@ -1,14 +1,14 @@
-import { expect, test } from "@playwright/test";
+import { apiTarget, expect, test } from "./auth";
 import { SYNTHETIC_DEMO_FIELD } from "@kinetics/field";
 import { SCENARIO_NAMES, buildRoster, createSyntheticSession, runPhantomSquad } from "@kinetics/simulator";
 import type { TrajectoryResponse } from "@kinetics/telemetry";
 import { testPlay } from "../../packages/simulator/src/football/test-play";
-import { API_PORT, TOKEN } from "../playwright.config";
+import { API_PORT } from "../playwright.config";
 
 /** P03-M02: every football scenario runs through the production ingestion API and is stored as sent. */
 
 const API = `http://127.0.0.1:${API_PORT}`;
-const target = { baseUrl: API, token: TOKEN };
+const target = apiTarget(API);
 const field = SYNTHETIC_DEMO_FIELD;
 
 for (const name of SCENARIO_NAMES) {

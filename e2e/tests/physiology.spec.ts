@@ -1,13 +1,13 @@
-import { expect, test } from "@playwright/test";
+import { apiTarget, expect, test } from "./auth";
 import { SYNTHETIC_DEMO_FIELD } from "@kinetics/field";
 import { buildRoster, createSyntheticSession, runPhantomSquad } from "@kinetics/simulator";
 import { SYNTHETIC_HR_SOURCE, type TrajectoryResponse } from "@kinetics/telemetry";
-import { API_PORT, TOKEN } from "../playwright.config";
+import { API_PORT } from "../playwright.config";
 
 /** P03-M03: synthetic heart rate is labelled synthetic when stored, streamed and displayed. */
 
 const API = `http://127.0.0.1:${API_PORT}`;
-const target = { baseUrl: API, token: TOKEN };
+const target = apiTarget(API);
 const field = SYNTHETIC_DEMO_FIELD;
 
 test("synthetic heart rate responds to the drill, is stored with its provenance and is labelled on every view", async ({ page, request }) => {

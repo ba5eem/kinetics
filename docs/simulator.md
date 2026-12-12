@@ -76,7 +76,13 @@ Run `pnpm simulate -- --list-profiles` to see them.
 
 ## Command line
 
-Docker, the primary way to run it:
+**Authorization (P07-M01).** The simulator creates its session and registers its devices with a **coach API token** of your organization (create one under **Administration → API tokens** in the web app) given as `KINETICS_API_TOKEN` or `--token`. Each phantom device then sends its telemetry with its own **device credential**, issued by the API when the device is registered and valid only for that device in that session, exactly as a real device would.
+
+```bash
+export KINETICS_API_TOKEN=kt_…   # the token shown once when you created it
+```
+
+Docker, the primary way to run it (pass the token into the container with `-e KINETICS_API_TOKEN`, or set it in `.env`):
 
 ```bash
 docker compose run --rm simulator --profile phone-gnss --athletes 11 --seed 7

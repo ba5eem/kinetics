@@ -1,13 +1,10 @@
-// Creates .env from .env.example on first run, with a random development token.
-// Never overwrites an existing .env.
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { randomBytes } from "node:crypto";
+// Creates .env from .env.example on first run. Never overwrites an existing .env.
+// The file holds no secret by default: the first-run setup code is printed by the server (P07-M01).
+import { copyFileSync, existsSync } from "node:fs";
 
 const root = new URL("../", import.meta.url);
 const env = new URL(".env", root);
 if (!existsSync(env)) {
-  const example = readFileSync(new URL(".env.example", root), "utf8");
-  const token = randomBytes(24).toString("hex");
-  writeFileSync(env, example.replace(/^DEV_INGEST_TOKEN=.*$/m, `DEV_INGEST_TOKEN=${token}`), { mode: 0o600 });
-  console.log("Created .env with a random DEV_INGEST_TOKEN (local development only). Edit DATABASE_URL there if needed.");
+  copyFileSync(new URL(".env.example", root), env);
+  console.log("Created .env from .env.example. Edit DATABASE_URL there if needed.");
 }

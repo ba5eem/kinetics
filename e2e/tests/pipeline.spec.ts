@@ -1,11 +1,11 @@
-import { expect, test } from "@playwright/test";
+import { apiTarget, expect, test, token } from "./auth";
 import { SYNTHETIC_DEMO_FIELD } from "@kinetics/field";
 import { buildRoster, createSyntheticSession, runPhantomDevice, runPhantomSquad } from "@kinetics/simulator";
 import { TELEMETRY_SCHEMA_ID, type TrajectoryResponse } from "@kinetics/telemetry";
-import { API_PORT, TOKEN } from "../playwright.config";
+import { API_PORT } from "../playwright.config";
 
 const API = `http://127.0.0.1:${API_PORT}`;
-const target = { baseUrl: API, token: TOKEN };
+const target = apiTarget(API);
 
 test("a phantom device's telemetry is persisted, streamed live and replayable", async ({ page, request }) => {
   const [spec] = buildRoster(1, SYNTHETIC_DEMO_FIELD, 1, "none");
@@ -66,7 +66,7 @@ test("ending the session stops tracking and is shown live", async ({ page, reque
   await expect(page.getByTestId("socket-state")).toHaveText("Connected");
   await expect(page.getByTestId("athlete-dot")).toHaveAttribute("data-seq", "1");
 
-  const headers = { authorization: `Bearer ${TOKEN}` };
+  const headers = { authorization: `Bearer ${token()}` };
   expect((await request.post(`${API}/v1/sessions/${session.id}/end`, { headers })).ok()).toBe(true);
   await expect(page.getByTestId("socket-state")).toContainText("Session ended");
   await expect(page.getByTestId("device-state")).toContainText("Offline");

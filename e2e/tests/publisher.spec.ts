@@ -1,13 +1,15 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./auth";
 import { fieldToGeo, type FieldCalibration } from "@kinetics/field";
 import type { SessionSummary, TrajectoryResponse } from "@kinetics/telemetry";
-import { API_PORT, TOKEN } from "../playwright.config";
+import { API_PORT } from "../playwright.config";
 
 /**
  * P01-M04 phone publisher, exercised in desktop Chromium with EMULATED
  * geolocation. This is not an iPhone or Safari test: it proves the page, the
- * gateway and the ingestion path; physical iPhone testing is documented in
- * docs/iphone-testing.md and recorded separately.
+ * sign-in, the device credential and the ingestion path; physical iPhone testing
+ * is documented in docs/iphone-testing.md and recorded separately.
+ * P07-M01: the coach's sign-in creates the session; the phone sends with the
+ * device credential issued for it, which is never stored in the browser.
  */
 
 const API = `http://127.0.0.1:${API_PORT}`;
@@ -28,7 +30,6 @@ test("a developer test session records a phone's browser location through the pr
   await page.goto("/publish");
   await expect(page.getByText("Adult developer test only")).toBeVisible();
 
-  await page.getByLabel("Ingestion token").fill(TOKEN);
   await page.getByLabel("Session name").fill(name);
   await page.getByRole("button", { name: "Use my current location" }).click();
   await expect(page.getByTestId("origin")).toContainText("21.250000, -157.900000");
@@ -40,6 +41,8 @@ test("a developer test session records a phone's browser location through the pr
   await page.getByLabel(/I am an adult developer/).check();
   await page.getByRole("button", { name: "Create session and continue" }).click();
   await expect(page.getByTestId("publisher-state")).toHaveText("Ready");
+  // The device credential lives in the page's memory only.
+  expect(await page.evaluate(() => JSON.stringify({ ...localStorage }))).not.toMatch(/kt_|kd_|ks_/);
 
   await page.getByRole("button", { name: "Start sending my location" }).click();
   await expect(page.getByTestId("publisher-state")).toContainText("Recording");
@@ -90,19 +93,12 @@ test("a developer test session records a phone's browser location through the pr
   await expect(page.getByTestId("replay-source")).toContainText("4 stored samples");
 });
 
-test("the publish gateway forwards only the publisher's routes, and only with the token", async ({ request }) => {
-  const ok = { authorization: `Bearer ${TOKEN}` };
-  // Not on the allowlist (reads that are not the publisher's, or admin routes): not found.
-  expect((await request.get("/api/publish/v1/sessions", { headers: ok })).status()).toBe(404);
-  expect((await request.get("/api/publish/v1/sessions/ses_x/trajectory", { headers: ok })).status()).toBe(404);
-  expect((await request.get("/api/publish/health", { headers: ok })).status()).toBe(404);
-  // On the allowlist but without the right token: unauthorized, and nothing reaches the API.
-  expect((await request.post("/api/publish/v1/sessions", { data: { name: "x" } })).status()).toBe(401);
-  expect((await request.post("/api/publish/v1/sessions", { headers: { authorization: "Bearer wrong" }, data: { name: "x" } })).status()).toBe(401);
-  // A real session without consent is refused by the API itself.
-  const r = await request.post("/api/publish/v1/sessions", {
-    headers: ok,
-    data: { name: "no consent", synthetic: false, purpose: "developer_test", field: { originLat: 0, originLon: 0, bearingDeg: 0 } },
-  });
-  expect(r.status()).toBe(400);
+test("the publisher keeps no secret in the browser's storage, and telemetry needs a device credential", async ({ page, request }) => {
+  await page.goto("/publish");
+  await expect(page.getByText("Adult developer test only")).toBeVisible();
+  const stored = await page.evaluate(() => JSON.stringify({ ...localStorage }));
+  expect(stored).not.toMatch(/kt_|kd_|ks_/);
+  // The coach's API token is not a device credential.
+  const r = await request.post(`${API}/v1/telemetry`, { data: { schema: "x", sessionId: "ses_x", deviceId: "d", samples: [] } });
+  expect([401, 403]).toContain(r.status());
 });

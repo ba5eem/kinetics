@@ -1,7 +1,8 @@
-import { expect, test, type Page } from "@playwright/test";
+import { type Page } from "@playwright/test";
+import { apiTarget, expect, test } from "./auth";
 import { SYNTHETIC_DEMO_FIELD } from "@kinetics/field";
 import { buildRoster, createSyntheticSession, runPhantomSquad } from "@kinetics/simulator";
-import { API_PORT, TOKEN } from "../playwright.config";
+import { API_PORT } from "../playwright.config";
 
 /**
  * P05-M02 revision 3 (D-034): a resizable field (drag handle, keyboard, presets, remembered in this
@@ -10,7 +11,7 @@ import { API_PORT, TOKEN } from "../playwright.config";
  */
 
 const API = `http://127.0.0.1:${API_PORT}`;
-const target = { baseUrl: API, token: TOKEN };
+const target = apiTarget(API);
 const field = SYNTHETIC_DEMO_FIELD;
 
 async function liveSession(name: string) {

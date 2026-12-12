@@ -12,7 +12,7 @@ Every telemetry batch names its schema: `"schema": "kinetics.telemetry/1"`. The 
 
 Telemetry is accepted only from a device registered to an open session (D-016).
 
-`POST /v1/sessions` (token required) creates a session. Besides `name`, `sport` and `field` (`originLat`, `originLon`, `bearingDeg`), it takes:
+`POST /v1/sessions` (coach or administrator, [`security.md`](security.md)) creates a session. Besides `name`, `sport` and `field` (`originLat`, `originLon`, `bearingDeg`), it takes:
 
 | Field | Type | Notes |
 |---|---|---|
@@ -48,7 +48,7 @@ New registrations are pushed to live viewers as `device_registered`.
 
 ### Session events (P04-M01)
 
-`POST /v1/sessions/:id/events` (token required) records a moment a coach marks, or a drill starting or ending. `GET /v1/sessions/:id/events` lists them in timeline order.
+`POST /v1/sessions/:id/events` (coach) records a moment a coach marks, or a drill starting or ending. `GET /v1/sessions/:id/events` lists them in timeline order.
 
 | Field | Type | Notes |
 |---|---|---|
@@ -62,7 +62,9 @@ The response adds `id`, `sessionId` and `createdAt` (when the server recorded it
 
 ## 3. Telemetry batch
 
-`POST /v1/telemetry` with `Authorization: Bearer <token>`. One request carries 1–500 samples from one device.
+`POST /v1/telemetry` with `Authorization: Bearer <device credential>`. One request carries 1–500 samples from one device.
+
+**Device credentials (P07-M01).** `POST /v1/sessions/:id/devices` (coach) registers a device and answers with its `credential` (`kd_…`), shown once. It is valid only for that `deviceId` in that `sessionId`, and only until the session ends. `POST /v1/sessions/:id/devices/:deviceId/credential` (coach) issues a new one and revokes the old (a phone that lost its page). Each issue is audited (`device.authorize`).
 
 ```jsonc
 {
@@ -108,7 +110,8 @@ Other errors:
 - 422 `synthetic_mismatch`.
 - 404: unknown session or unregistered device.
 - 409: the session has ended.
-- 401: bad token.
+- 401: missing, unknown or revoked credential.
+- 403 `credential_not_for_this_device`: the credential belongs to another device or session.
 
 ### Handling imperfect telemetry
 
@@ -156,11 +159,11 @@ Measured payload (2026-12-11, Docker stack): 262 772 bytes for 855 samples (abou
 
 ## 6a. Export (`GET /v1/sessions/:id/export?format=csv|json`, P03-M04)
 
-Every stored sample of a session, ordered by device and sequence number; needs the ingestion token. Units are in the CSV column names. Unknown values are empty (CSV) or `null` (JSON), never 0. Every row carries `synthetic` and its provenance (`position_source`, `hr_source`). The JSON format `kinetics.export/1` adds the session, the devices (with `team` and `playingPosition` since P04-M01), the session events, a notice and, for Simulation Lab sessions, the full run specification. Since P04-M01 the CSV ends with `team` and `playing_position` columns. See [`simulation-lab.md`](simulation-lab.md) §4.
+Every stored sample of a session, ordered by device and sequence number; needs a coach; every export is audited. Units are in the CSV column names. Unknown values are empty (CSV) or `null` (JSON), never 0. Every row carries `synthetic` and its provenance (`position_source`, `hr_source`). The JSON format `kinetics.export/1` adds the session, the devices (with `team` and `playingPosition` since P04-M01), the session events, a notice and, for Simulation Lab sessions, the full run specification. Since P04-M01 the CSV ends with `team` and `playing_position` columns. See [`simulation-lab.md`](simulation-lab.md) §4.
 
 ## 6b. Metrics (`GET /v1/sessions/:id/metrics`, P05-M01)
 
-Foundational metrics computed on request from stored samples; definitions in [`metrics.md`](metrics.md). Like the trajectory, it needs no token (P07 adds authentication).
+Foundational metrics computed on request from stored samples; definitions in [`metrics.md`](metrics.md). Like the trajectory, it needs a viewer of the session's organization.
 
 | Query | Meaning | Errors (400) |
 |---|---|---|
@@ -172,7 +175,7 @@ Response: `sessionId`, `version` (definitions, `p05-m01`), `computedAt`, `window
 
 ## 6c. Athlete analysis (`/v1/athletes…`, P05-M02)
 
-One athlete's history across sessions, by the opaque `athleteId` of `session_device`; definitions and comparison rules in [`athlete-analysis.md`](athlete-analysis.md). No token yet (P07 adds authentication and athlete-level access control).
+One athlete's history across sessions, by the opaque `athleteId` of `session_device`; definitions and comparison rules in [`athlete-analysis.md`](athlete-analysis.md). Needs a viewer of the organization; each read is audited (`athlete.history_read`). Athlete-level access control comes with P07-M02.
 
 | Route | Returns | Errors |
 |---|---|---|
@@ -204,12 +207,12 @@ At most the 50 most recent sessions are read for a history, within the same samp
 - Groups (team, chosen athletes) are summed by the app from these values (`groupGrid`, `groupRegions`, `groupSpacing` in `@kinetics/metrics`).
 
 ## 6h. Digital playbook (`/v1/playbook`, P06-M03)
-- Collections of plays; each play is a `kinetics.play/1` document of intended movement (not telemetry). Routes, document fields, limits, timing and the version check (409 `version_conflict`) are in [`playbook.md`](playbook.md) §1 and §3. Reads are open; changes need the development token.
+- Collections of plays; each play is a `kinetics.play/1` document of intended movement (not telemetry). Routes, document fields, limits, timing and the version check (409 `version_conflict`) are in [`playbook.md`](playbook.md) §1 and §3. Reads need a viewer, changes a coach, of the collection's organization.
 
 ## 6i. Planned versus executed plays (`/v1/sessions/:id/plays`, P06-M04)
 - `GET /v1/sessions/:id/plays`: the session's reps (newest snap last) and `windows` (whole session and drills) to search; `synthetic`.
-- `POST /v1/sessions/:id/plays/suggest` (token): `{playId, from, to}` (at most 30 min) returns snap candidates (`snapAt`, how many started of how many tracked) each with a suggested assignment, spot and direction; `{playId, at}` treats `at` as the snap. `minStarted` is the play's threshold.
-- `POST /v1/sessions/:id/plays` (token): `{playId, label, snapAt, spot|null, dir|null, assignments: [{playerId, deviceId}]}`; a null spot is fitted from the alignment (400 `cannot_fit` when it cannot be). The play document and version are copied into the rep.
+- `POST /v1/sessions/:id/plays/suggest` (coach): `{playId, from, to}` (at most 30 min) returns snap candidates (`snapAt`, how many started of how many tracked) each with a suggested assignment, spot and direction; `{playId, at}` treats `at` as the snap. `minStarted` is the play's threshold.
+- `POST /v1/sessions/:id/plays` (coach): `{playId, label, snapAt, spot|null, dir|null, assignments: [{playerId, deviceId}]}`; a null spot is fitted from the alignment (400 `cannot_fit` when it cannot be). The play document and version are copied into the rep.
 - `GET /v1/sessions/:id/plays/:rep`: the rep, its athletes (labels, synthetic flag), the fitted placement for its assignments, the comparison and `params`. `PUT` changes label, snap, spot, direction or assignments with a version check (409 with `current`); `DELETE` removes the rep (never telemetry).
 - Definitions and limits: [`execution.md`](execution.md). At most 500 reps per session.
 
@@ -218,4 +221,4 @@ At most the 50 most recent sessions are read for a history, within the same samp
 - The stale (3×) and offline (10×) multipliers, the 5-minute clock tolerance and the 100 ms coalescing interval are assumptions. Tune them with real devices.
 - "Last seen" ages in the browser compare server receive time with the browser clock. Clock skew between the two shifts the displayed age.
 - Phantom heart rate is **synthetic**, from the P03-M03 physiology model (`source.hr = "synthetic.hr-model/1"`; `docs/physiology.md`). It is illustrative, never measured, and not for medical use. Sessions recorded before P03-M03 carry the older test signal (`phantom.test-signal`). Stored and live samples expose this provenance as `hrSource`, and `hrProvenance()` classifies it.
-- Authentication is a single development token until P07.
+- Since P07-M01 every route needs a sign-in, API token or (telemetry) device credential; see [`security.md`](security.md).

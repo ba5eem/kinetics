@@ -1,7 +1,8 @@
 import { YARD_M } from "@kinetics/field";
 import { newPlay, type StoredPlay } from "@kinetics/playbook";
-import { expect, test, type Page } from "@playwright/test";
-import { API_PORT, TOKEN } from "../playwright.config";
+import { type Page } from "@playwright/test";
+import { expect, test, token } from "./auth";
+import { API_PORT } from "../playwright.config";
 
 /**
  * P06-M03 digital playbook: the play editor (D-039) — the Field view (whiteboard with the
@@ -9,7 +10,7 @@ import { API_PORT, TOKEN } from "../playwright.config";
  * the same play document through the production API.
  */
 const API = `http://127.0.0.1:${API_PORT}`;
-const auth = { authorization: `Bearer ${TOKEN}` };
+const auth = { get authorization() { return `Bearer ${token()}`; } }; // read when used, after setup
 
 async function stored(page: Page, id: string): Promise<StoredPlay> {
   return (await page.request.get(`${API}/v1/playbook/plays/${id}`)).json();

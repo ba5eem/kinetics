@@ -1,13 +1,14 @@
-import { expect, test, type Page } from "@playwright/test";
+import { type Page } from "@playwright/test";
+import { apiTarget, expect, test, token } from "./auth";
 import { SYNTHETIC_DEMO_FIELD } from "@kinetics/field";
 import { buildRoster, createSyntheticSession, joinSyntheticSession, runPhantomSquad } from "@kinetics/simulator";
 import { TELEMETRY_SCHEMA_ID, type StoredSample, type TrajectoryResponse } from "@kinetics/telemetry";
-import { API_PORT, TOKEN } from "../playwright.config";
+import { API_PORT } from "../playwright.config";
 
 const API = `http://127.0.0.1:${API_PORT}`;
-const target = { baseUrl: API, token: TOKEN };
+const target = apiTarget(API);
 const field = SYNTHETIC_DEMO_FIELD;
-const headers = { authorization: `Bearer ${TOKEN}` };
+const headers = { get authorization() { return `Bearer ${token()}`; } }; // read when used, after setup
 const noSleep = async () => {};
 
 test("a coach starts a session in the web app, phantoms join it, and the coach ends it", async ({ page, request }) => {

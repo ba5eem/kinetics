@@ -5,10 +5,10 @@
 #   KINETICS_HTTPS_HOST=192.168.1.20 docker compose --profile https up --build
 #                                             # + HTTPS on your LAN for phone testing (docs/iphone-testing.md)
 #
-# Optional: copy .env.example to .env to override DEV_INGEST_TOKEN or ports.
-# Ports are published on 127.0.0.1 only: the read API has no login until P07.
-
-x-dev-token: &dev-token ${DEV_INGEST_TOKEN:-local-dev-only-token-change-me}
+# First run: open http://localhost:3000 and create the first organization and administrator with the
+# setup code the server prints (`docker compose logs server`), or set KINETICS_SETUP_CODE (P07-M01).
+# Optional: copy .env.example to .env to override ports or set KINETICS_SETUP_CODE / KINETICS_API_TOKEN.
+# Ports are published on 127.0.0.1 only; the optional https profile is the one exception.
 
 services:
   postgres:
@@ -34,8 +34,8 @@ services:
     restart: unless-stopped
     environment:
       DATABASE_URL: postgres://kinetics:kinetics@postgres:5432/kinetics
-      DEV_INGEST_TOKEN: *dev-token
-      WEB_ORIGIN: http://localhost:${WEB_PORT:-3000}
+      WEB_ORIGIN: http://localhost:${WEB_PORT:-3000},https://${KINETICS_HTTPS_HOST:-localhost}:${HTTPS_PORT:-8443}
+      KINETICS_SETUP_CODE: ${KINETICS_SETUP_CODE:-}
     depends_on:
       postgres:
         condition: service_healthy
@@ -52,11 +52,10 @@ services:
       context: .
       dockerfile: apps/web/Dockerfile
       args:
-        NEXT_PUBLIC_API_URL: http://localhost:${API_PORT:-4000}
+        # Where the web server forwards /v1 (the browser never calls the API directly).
+        INTERNAL_API_URL: http://server:4000
     environment:
-      # Server-side only (session start/stop); never sent to the browser.
       INTERNAL_API_URL: http://server:4000
-      DEV_INGEST_TOKEN: *dev-token
     restart: unless-stopped
     depends_on:
       server:
@@ -74,7 +73,8 @@ services:
     environment:
       KINETICS_API_URL: http://server:4000
       KINETICS_WEB_URL: http://localhost:${WEB_PORT:-3000}
-      DEV_INGEST_TOKEN: *dev-token
+      # A coach API token (Administration → API tokens): docker compose run --rm -e KINETICS_API_TOKEN=kt_… simulator
+      KINETICS_API_TOKEN: ${KINETICS_API_TOKEN:-}
     depends_on:
       server:
         condition: service_healthy

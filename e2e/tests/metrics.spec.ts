@@ -1,16 +1,16 @@
-import { expect, test } from "@playwright/test";
+import { apiTarget, expect, test, token } from "./auth";
 import { SYNTHETIC_DEMO_FIELD } from "@kinetics/field";
 import type { MetricsResponse } from "@kinetics/metrics";
 import { buildRoster, createSyntheticSession, runPhantomSquad } from "@kinetics/simulator";
-import { API_PORT, TOKEN } from "../playwright.config";
+import { API_PORT } from "../playwright.config";
 
 /**
  * P05-M01: foundational metrics computed by the API from stored telemetry and shown per athlete,
  * for the whole session and for a drill, with thresholds, maximum heart rates and missing-value reasons.
  */
 const API = `http://127.0.0.1:${API_PORT}`;
-const target = { baseUrl: API, token: TOKEN };
-const headers = { authorization: `Bearer ${TOKEN}` };
+const target = apiTarget(API);
+const headers = { get authorization() { return `Bearer ${token()}`; } }; // read when used, after setup
 
 test("metrics: session and drill windows, thresholds, max HR, reasons for missing values", async ({ page, request }) => {
   test.setTimeout(120_000);

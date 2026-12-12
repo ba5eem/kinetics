@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./auth";
 import type { LabRun, TrajectoryResponse } from "@kinetics/telemetry";
 import { API_PORT } from "../playwright.config";
 

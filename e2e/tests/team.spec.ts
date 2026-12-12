@@ -1,16 +1,16 @@
-import { expect, test } from "@playwright/test";
+import { apiTarget, expect, test, token } from "./auth";
 import { SYNTHETIC_DEMO_FIELD } from "@kinetics/field";
 import type { HistoryEntry } from "@kinetics/metrics";
 import { buildRoster, createSyntheticSession, runPhantomSquad } from "@kinetics/simulator";
-import { API_PORT, TOKEN } from "../playwright.config";
+import { API_PORT } from "../playwright.config";
 
 /**
  * P05-M03: team analytics from stored telemetry. Every aggregate shows n, missing counts and, where it
  * applies, uncertainty; groups are never ranked; sessions are compared with caveats.
  */
 const API = `http://127.0.0.1:${API_PORT}`;
-const target = { baseUrl: API, token: TOKEN };
-const headers = { authorization: `Bearer ${TOKEN}` };
+const target = apiTarget(API);
+const headers = { get authorization() { return `Bearer ${token()}`; } }; // read when used, after setup
 const field = SYNTHETIC_DEMO_FIELD;
 
 test("team report and team across sessions: n, missing, intervals, drills, participation", async ({ page, request }) => {

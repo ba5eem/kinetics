@@ -24,7 +24,7 @@ Then start Kinetics with that address:
 KINETICS_HTTPS_HOST=192.168.1.20 docker compose --profile https up --build
 ```
 
-This publishes the web app at `https://192.168.1.20:8443` on your local network (the other ports stay on `127.0.0.1`). Anyone on the same network can open the pages, but only someone with the ingestion token can send or create anything. Use a home network you trust, and stop it when you are done (`docker compose --profile https down`).
+This publishes the web app at `https://192.168.1.20:8443` on your local network (the other ports stay on `127.0.0.1`). Anyone on the same network can reach the sign-in page, but only someone who signs in as a coach can create a session or register a device. Use a home network you trust, and stop it when you are done (`docker compose --profile https down`).
 
 If you change `KINETICS_HTTPS_HOST`, run the same command again; Caddy issues a new certificate for the new address.
 
@@ -42,15 +42,15 @@ This file is not secret, but don't commit it (it's specific to your computer). S
 
 To undo this after testing, remove the profile in Settings → General → VPN & Device Management. If you run `docker compose down -v`, the authority is deleted and a new one is created next time: install the new file.
 
-## 3. Get the token
-The phone needs the development ingestion token. With Docker and no `.env`, it is `local-dev-only-token-change-me`. If you set `DEV_INGEST_TOKEN` in `.env`, use that value.
+## 3. Sign in (P07-M01)
+The phone signs in to Kinetics like any browser, with a **coach** or **administrator** account of your organization (create one under **Administration** on the computer). When the phone registers itself in a session, the server issues it a **device credential** that works for that one device in that one session; the page keeps it in memory only and the server refuses it once the session ends.
 
 ## 4. Allow Safari to use location
 On the iPhone: Settings → Privacy & Security → Location Services → On. Then Location Services → **Safari Websites** → "While Using the App", with **Precise Location** on.
 
 ## 5. Run the test
 1. On the iPhone, open `https://192.168.1.20:8443/publish` in Safari (your address). There must be no certificate warning; if there is, repeat step 2.
-2. Enter the token.
+2. Sign in with your coach account; Kinetics returns you to the publisher page.
 3. Go outdoors. Stand at the spot you want to be the field's **back-left corner** (the left end of the far sideline, looking from where you will watch), and tap **Use my current location**. Allow location when Safari asks. Wait until the accuracy shown is 10 m or better; tap again if it isn't.
 4. Enter the **field direction**: the compass bearing, in degrees, of the sideline as you walk from that corner toward the other end zone (the iPhone Compass app shows it; 0 = north, 90 = east). It is fine to approximate for this test.
 5. Tick the adult-developer box and tap **Create session and continue**, then **Start sending my location**.

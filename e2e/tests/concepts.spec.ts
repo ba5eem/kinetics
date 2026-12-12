@@ -1,12 +1,12 @@
-import { expect, test } from "@playwright/test";
+import { apiTarget, expect, test } from "./auth";
 import { SYNTHETIC_DEMO_FIELD } from "@kinetics/field";
 import { buildRoster, createSyntheticSession, runPhantomSquad } from "@kinetics/simulator";
-import { API_PORT, TOKEN } from "../playwright.config";
+import { API_PORT } from "../playwright.config";
 
 /** P02-M02: the three design concepts are driven by the real live pipeline. */
 
 const API = `http://127.0.0.1:${API_PORT}`;
-const target = { baseUrl: API, token: TOKEN };
+const target = apiTarget(API);
 const field = SYNTHETIC_DEMO_FIELD;
 
 test("design previews (refined A+B and concepts A–C) show the live squad, flag stopped athletes and switch theme", async ({ page }) => {

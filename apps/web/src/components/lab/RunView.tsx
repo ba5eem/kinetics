@@ -169,8 +169,8 @@ export function RunView({ id }: { id: string }) {
           {run.spec.play && (
             <Link href={`/sessions/${run.sessionId}/plays?play=${encodeURIComponent(run.spec.play.id)}`} className={secondaryCls} style={{ borderColor: "var(--border)", color: "var(--text)" }} data-testid="run-plays" data-tip="Plays run: find this run's reps of the drawn play and compare each with the drawing">Plays run</Link>
           )}
-          <a href={`/lab/export/${run.sessionId}?format=csv`} className={secondaryCls} style={{ borderColor: "var(--border)", color: "var(--text)" }} data-testid="export-csv" data-tip="Export CSV: download this run's stored telemetry as a CSV file, every row marked synthetic">Export CSV</a>
-          <a href={`/lab/export/${run.sessionId}?format=json`} className={secondaryCls} style={{ borderColor: "var(--border)", color: "var(--text)" }} data-testid="export-json" data-tip="Export JSON: download this run's stored telemetry and full lab configuration as a JSON file">Export JSON</a>
+          <a href={`/v1/sessions/${run.sessionId}/export?format=csv`} className={secondaryCls} style={{ borderColor: "var(--border)", color: "var(--text)" }} data-testid="export-csv" data-tip="Export CSV: download this run's stored telemetry as a CSV file, every row marked synthetic">Export CSV</a>
+          <a href={`/v1/sessions/${run.sessionId}/export?format=json`} className={secondaryCls} style={{ borderColor: "var(--border)", color: "var(--text)" }} data-testid="export-json" data-tip="Export JSON: download this run's stored telemetry and full lab configuration as a JSON file">Export JSON</a>
         </div>
         <p className="text-xs" style={{ color: "var(--text-2)" }}>
           Exports mark every row synthetic and carry the full lab configuration (JSON). Session <span className="num">{run.sessionId}</span>.

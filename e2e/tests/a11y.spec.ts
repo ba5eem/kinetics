@@ -1,13 +1,14 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Page } from "@playwright/test";
+import { type Page } from "@playwright/test";
+import { apiTarget, expect, test, token } from "./auth";
 import { SYNTHETIC_DEMO_FIELD } from "@kinetics/field";
 import { ROUTES, actionFromTemplate, newPlay } from "@kinetics/playbook";
 import type { PlayRep, SuggestResponse } from "@kinetics/metrics";
 import { testPlay } from "../../packages/simulator/src/football/test-play";
 import { buildRoster, createSyntheticSession, runPhantomSquad } from "@kinetics/simulator";
-import { API_PORT, TOKEN } from "../playwright.config";
+import { API_PORT } from "../playwright.config";
 
 /**
  * P04-M03: visual and accessibility review, kept as a regression check.
@@ -21,7 +22,7 @@ import { API_PORT, TOKEN } from "../playwright.config";
  */
 const OUT = process.env.REVIEW_OUT;
 const API = `http://127.0.0.1:${API_PORT}`;
-const target = { baseUrl: API, token: TOKEN };
+const target = apiTarget(API);
 
 const FORM_FACTORS = [
   { id: "desktop", width: 1440, height: 900, touch: false },
@@ -79,14 +80,14 @@ test("accessibility and layout at every form factor (axe, 44 px targets, no side
   const few = roster.slice(0, 6);
   const ended = await createSyntheticSession(target, { field, hz: 2, name: `A11y ended ${Date.now()}`, roster: few });
   await runPhantomSquad({ target, sessionId: ended.id, roster: few, field, hz: 2, count: 30, startMs: Date.now() - 20_000 });
-  expect((await request.post(`${API}/v1/sessions/${ended.id}/end`, { headers: { authorization: `Bearer ${TOKEN}` } })).ok()).toBe(true);
+  expect((await request.post(`${API}/v1/sessions/${ended.id}/end`, { headers: { authorization: `Bearer ${token()}` } })).ok()).toBe(true);
   // P06-M02: the spatial view needs positions inside a window: one drill around 20 s of data.
   const spatialStart = Date.now() - 30_000;
   // Athletes other than `few`, so the athlete page checked below keeps its own history.
   const others = roster.slice(6, 12);
   const spatial = await createSyntheticSession(target, { field, hz: 2, name: `A11y spatial ${Date.now()}`, roster: others });
   await runPhantomSquad({ target, sessionId: spatial.id, roster: others, field, hz: 2, count: 40, startMs: spatialStart });
-  const auth = { authorization: `Bearer ${TOKEN}` };
+  const auth = { authorization: `Bearer ${token()}` };
   const spatialDrill = await (
     await request.post(`${API}/v1/sessions/${spatial.id}/events`, { headers: auth, data: { kind: "drill_start", label: "Spatial", t: new Date(spatialStart).toISOString() } })
   ).json();
@@ -100,8 +101,8 @@ test("accessibility and layout at every form factor (axe, 44 px targets, no side
   const pbX = pbDoc.players.find((x) => x.label === "X")!;
   pbDoc.actions.unshift({ id: "m1", playerId: pbX.id, kind: "motion", points: [{ x: -1.4, y: -4 }], speedMps: 3, delayS: 0 });
   pbDoc.notesOnField.push({ id: "n1", x: 8, y: 6, text: "Read the safety" });
-  const pbCol = await (await request.post(`${API}/v1/playbook/collections`, { headers: { authorization: `Bearer ${TOKEN}` }, data: { name: `A11y playbook ${Date.now()}` } })).json();
-  const pbPlay = await (await request.post(`${API}/v1/playbook/collections/${pbCol.id}/plays`, { headers: { authorization: `Bearer ${TOKEN}` }, data: { document: pbDoc } })).json();
+  const pbCol = await (await request.post(`${API}/v1/playbook/collections`, { headers: { authorization: `Bearer ${token()}` }, data: { name: `A11y playbook ${Date.now()}` } })).json();
+  const pbPlay = await (await request.post(`${API}/v1/playbook/collections/${pbCol.id}/plays`, { headers: { authorization: `Bearer ${token()}` }, data: { document: pbDoc } })).json();
   // P06-M04: synthetic athletes run a drawn play (vest-class devices, about 80 s: two reps); one rep is compared.
   const exCol = await (await request.post(`${API}/v1/playbook/collections`, { headers: auth, data: { name: `A11y plays run ${Date.now()}` } })).json();
   const exPlay = await (await request.post(`${API}/v1/playbook/collections/${exCol.id}/plays`, { headers: auth, data: { document: { ...testPlay(), name: "A11y doubles" } } })).json();
@@ -206,6 +207,8 @@ test("accessibility and layout at every form factor (axe, 44 px targets, no side
     { id: "plays-run", path: `/sessions/${exSession.id}/plays?play=${exPlay.id}`, themed: true, ready: async (p) => { await expect(p.locator('[data-testid="rep-link"]:visible')).toHaveCount(1, { timeout: 20_000 }); } },
     { id: "rep-view", path: `/sessions/${exSession.id}/plays/${exRep.id}`, themed: true, ready: async (p) => { await expect(p.locator('[data-testid="rep-row"]:visible')).toHaveCount(22, { timeout: 20_000 }); } },
     { id: "lab", path: "/lab", themed: false, ready: async (p) => { await expect(p.getByRole("heading", { name: "Simulation Lab" })).toBeVisible(); } },
+    { id: "account", path: "/account", themed: false, ready: async (p) => { await expect(p.getByTestId("password-form")).toBeVisible({ timeout: 20_000 }); } },
+    { id: "admin", path: "/admin", themed: false, ready: async (p) => { await expect(p.getByTestId("audit-row").first()).toBeVisible({ timeout: 20_000 }); await expect(p.getByTestId("token-row").first()).toBeVisible(); } },
   ];
 
   const problems: string[] = [];
@@ -239,6 +242,38 @@ test("accessibility and layout at every form factor (axe, 44 px targets, no side
     await ctx.close();
   }
   if (OUT) writeFileSync(join(OUT, "results.json"), JSON.stringify({ problems, report }, null, 2));
+  expect(problems).toEqual([]);
+});
+
+test("signed-out pages (sign-in, first-run setup) pass the same checks at every form factor", async ({ browser }) => {
+  const problems: string[] = [];
+  if (OUT) mkdirSync(join(OUT, "shots"), { recursive: true });
+  for (const ff of FORM_FACTORS) {
+    const ctx = await browser.newContext({ storageState: { cookies: [], origins: [] }, viewport: { width: ff.width, height: ff.height }, hasTouch: ff.touch, reducedMotion: "reduce" });
+    const page = await ctx.newPage();
+    for (const s of [
+      { id: "signin", path: "/signin?next=%2Fplaybook", ready: async () => { await expect(page.getByTestId("signin-form")).toBeVisible(); } },
+      { id: "signin-error", path: "/signin", ready: async () => {
+        await page.getByLabel("Username").fill("nobody-here");
+        await page.getByLabel("Password").fill("not a password anyone uses");
+        await page.getByTestId("signin-submit").click();
+        await expect(page.getByRole("alert").filter({ hasText: /./ })).toBeVisible();
+      } },
+      { id: "setup", path: "/setup", ready: async () => { await expect(page.getByRole("heading").first()).toBeVisible(); } },
+    ]) {
+      const name = `${s.id}-${ff.id}`;
+      await page.goto(s.path);
+      await s.ready();
+      await page.waitForTimeout(300);
+      const axe = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"]).analyze();
+      const m = await measure(page);
+      for (const v of axe.violations) problems.push(`${name}: axe ${v.id} (${v.impact}) ×${v.nodes.length}: ${v.nodes[0]?.target.join(" ")}`);
+      if (ff.touch) for (const t of m.small) problems.push(`${name}: target under 44 px: ${t}`);
+      if (m.overflowX > 0) problems.push(`${name}: page scrolls sideways by ${m.overflowX} px (${m.wide.join("; ")})`);
+      if (OUT) await page.screenshot({ path: join(OUT, "shots", `${name}-light.png`), fullPage: true });
+    }
+    await ctx.close();
+  }
   expect(problems).toEqual([]);
 });
 

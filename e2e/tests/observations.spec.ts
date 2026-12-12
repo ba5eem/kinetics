@@ -1,7 +1,7 @@
-import { expect, test } from "@playwright/test";
+import { apiTarget, expect, test, token } from "./auth";
 import { SYNTHETIC_DEMO_FIELD } from "@kinetics/field";
 import { buildRoster, createSyntheticSession, runPhantomSquad, type MotionState } from "@kinetics/simulator";
-import { API_PORT, TOKEN } from "../playwright.config";
+import { API_PORT } from "../playwright.config";
 
 /**
  * P05-M04: explainable observations from documented rules, each with its measurements and a link to
@@ -9,8 +9,8 @@ import { API_PORT, TOKEN } from "../playwright.config";
  * a drill, another's stay level, and a third device never sends anything.
  */
 const API = `http://127.0.0.1:${API_PORT}`;
-const target = { baseUrl: API, token: TOKEN };
-const headers = { authorization: `Bearer ${TOKEN}` };
+const target = apiTarget(API);
+const headers = { get authorization() { return `Bearer ${token()}`; } }; // read when used, after setup
 const field = SYNTHETIC_DEMO_FIELD;
 
 /** Back and forth along the field at `speed(t)`, with the speed reported as the device's own. */
