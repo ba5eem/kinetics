@@ -23,6 +23,7 @@ import type { LabManager } from "./lab/manager";
 import { getRunBySession } from "./lab/repo";
 import { registerLabRoutes } from "./lab/routes";
 import { registerAthleteRoutes, sessionOnDataTimeline } from "./athletes";
+import { registerTeamRoutes } from "./team";
 import { LiveHub } from "./live-hub";
 import * as repo from "./repo";
 
@@ -343,6 +344,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   });
 
   registerAthleteRoutes(app, { pool, now });
+  registerTeamRoutes(app, { pool, now });
 
   if (deps.lab) registerLabRoutes(app, { pool, lab: deps.lab, requireToken, parse });
 

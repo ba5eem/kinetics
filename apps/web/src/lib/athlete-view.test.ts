@@ -13,6 +13,7 @@ function entry(o: { key: string; sensor: string; from: string; kind?: "session" 
     synthetic: true,
     window: { id: o.key.split("/")[1]!, kind: o.kind ?? "session", label: o.label ?? null, from: o.from, to: o.from, open: false },
     deviceId: "d",
+    athleteId: "a",
     athleteLabel: "A",
     marker: "1",
     team: null,

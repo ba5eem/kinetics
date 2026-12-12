@@ -28,7 +28,7 @@ Statuses: Not started · Authorized · Researching · In progress · Testing · 
 | P04-M03 | Visual and accessibility review | Approved and completed | Owner, 2026-12-11 |
 | P05-M01 | Foundational metrics | Approved and completed | Owner, 2026-12-11 |
 | P05-M02 | Individual athlete analysis | Approved and completed | Owner, 2026-12-12 |
-| P05-M03 | Team analytics | In progress | Authorized by owner, 2026-12-12 |
+| P05-M03 | Team analytics | Awaiting owner approval | Authorized by owner, 2026-12-12 |
 | P05-M04 | Explainable coaching observations | Not started | — |
 | P06-M01 | Advanced replay | Not started | — |
 | P06-M02 | Spatial analytics | Not started | — |
@@ -282,7 +282,7 @@ Dependencies default to "previous milestone approved" unless listed otherwise.
 - STOP.
 
 ### P05-M03 — Team analytics
-- **Status:** In progress (authorized by the owner 2026-12-12: "Approved, continue", after the P05-M02 report recommended P05-M03)
+- **Status:** Awaiting owner approval (authorized by the owner 2026-12-12: "Approved, continue", after the P05-M02 report recommended P05-M03). Delivered: `docs/team-analytics.md`, D-035.
 - **Requirements:** Team workload, position-group comparisons, drill intensity, participation, performance distributions, session comparisons, development trends. Expose sample sizes, uncertainty and missing information.
 - **Acceptance criteria** *(derived)*: Every aggregate shows n, missing-data counts and uncertainty where applicable.
 - STOP.

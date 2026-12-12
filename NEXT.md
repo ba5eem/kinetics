@@ -2,7 +2,7 @@
 
 _Last updated: 2026-12-12_
 
-## Owner approval pending: **NO** — P05-M03 (Team analytics) is authorized and in progress.
+## Owner approval pending: **YES** — P05-M03 (Team analytics) is complete and awaiting owner approval. Do not start anything new.
 
 ## Milestones
 - **INIT, P00-M01, P01-M01–M04, P02-M01–M03, P03-M01–M04, P04-M01–M03, P05-M01:** approved and completed (owner, 2026-12-11).
@@ -14,10 +14,58 @@ _Last updated: 2026-12-12_
 - **P04-M03 — Visual and accessibility review:** authorized 2026-12-11 ("Approved, continue", after the P04-M02 report recommended P04-M03). Approved 2026-12-11 ("Approve, continue"), with the changes in review §4 (D-030, Accepted). The portrait phone field stays a proposal.
 - **P05-M01 — Foundational metrics:** authorized 2026-12-11 ("Approve, continue", after the P04-M03 report recommended P05-M01). Approved 2026-12-11 ("Approved, continue"; D-031 Accepted).
 - **P05-M02 — Individual athlete analysis:** authorized 2026-12-11. Approved 2026-12-12 ("Approved, continue"; D-032 Accepted, with revisions D-033 and D-034).
-- **P05-M03 — Team analytics:** authorized 2026-12-12 ("Approved, continue", after the P05-M02 report recommended P05-M03). Status: **In progress**.
+- **P05-M03 — Team analytics:** authorized 2026-12-12 ("Approved, continue", after the P05-M02 report recommended P05-M03). Status: **Awaiting owner approval** (D-035 Proposed).
 
 ## Exact next task
-- Build P05-M03 Team analytics (ROADMAP.md): team workload, position-group comparisons, drill intensity, participation, distributions, session comparisons, development trends, each with n, missing counts and uncertainty.
+- Wait for the owner's decision on P05-M03. If approved: record the approval (ROADMAP, D-035 Accepted) and start only the milestone the owner authorizes (recommended: P05-M04 Explainable coaching observations). If revisions are requested, they stay within P05-M03.
+
+## Record: P05-M03 (awaiting owner approval, D-035)
+
+### P05-M03 — what was produced (`docs/team-analytics.md`, D-035)
+- `packages/metrics/src/team.ts` (version `p05-m03`):
+  - position groups;
+  - per-minute rates on measured time (`distance.rate`, `hsr.rate`, at least 60 s);
+  - median, IQR (type 7) and a distribution-free 95 % interval for the median (exact binomial, from n = 6, actual coverage shown);
+  - group summaries split by way of measuring, with missing counts by reason;
+  - participation and gaps;
+  - drill intensity;
+  - one metric across sessions with caveats (length > 20 % different, fewer than half the athletes, under 75 % in common, no interval);
+  - attendance and activities.
+- `HistoryEntry` now carries `athleteId`.
+- API (`docs/telemetry-schema.md` §6d):
+  - `GET /v1/sessions/:id/team`: every device × every window.
+  - `GET /v1/team/sessions?team=&activity=`: the 12 newest sessions with that team label.
+- Pages:
+  - `/sessions/<id>/team` (team report): window, Group by (position group / team / everyone), metric, way of measuring; participation; strip chart and table per group (n of total, median (IQR), interval, range, missing, flags); every metric for all athletes; drill intensity.
+  - `/team` (across sessions): team, activity, position group, metric, way of measuring; per-session chart (IQR bar, interval whiskers, n, hollow "!" for caveats) and table; participation per athlete.
+  - Links: start page → `/team`; live view and metrics page → Team report.
+- Nothing is ranked: fixed group order and roster order, no top lists.
+- Found and fixed while building: duplicate React keys (history keys are per session and window, not per athlete). The across-sessions caveat now counts athletes in common of the larger session, so a session that adds many athletes is flagged too.
+- Screenshots (Docker stack, Simulation Lab data, deviceScaleFactor 2):
+  - `docs/screenshots/p05-m03-report.webp`
+  - `p05-m03-tip.webp`
+  - `p05-m03-trends.webp`
+  - `p05-m03-phone-dark.webp`
+
+### P05-M03 test results (2026-12-12, this cloud container)
+- `pnpm lint`, `pnpm typecheck`: pass.
+- `pnpm test`: 474 passed.
+  - metrics: 61 (16 new in `team.test.ts`)
+  - server: 52 (2 new team API tests)
+  - web: 205 (5 new in `team-view.test.ts`)
+  - simulator: 123, field: 18, telemetry: 15
+- `pnpm test:e2e` (full suite): 29 of 29 passed.
+  - New `team.spec.ts`: two sessions of one synthetic team (8 athletes, then 3), 66 s each with a drill. It checks the API (every device × window, `invalid_team`); the team report (participation, n of n with an interval for everyone, "too few for an interval" for small position groups, accelerations missing with the 10 Hz reason, drill rate, drill switches the window); `/team` (two sessions, the caveat on the smaller session, participation 3 × "2 of 2" and 5 × "1 of 2", the drill as activity); links from the trend table and the live view.
+  - `a11y.spec.ts` now also checks `/sessions/<id>/team` and `/team` at every form factor and theme (axe, 44 px targets, no sideways scroll).
+- Docker: server and web images rebuilt; postgres, server and web healthy. A new Simulation Lab run (28 athletes, 1 Hz watches, conditioning) was added; the team pages were checked against it and the screenshots taken from the stack. The first `up` failed with a DNS error for `postgres` again; `down` then `up` worked. The stack was taken down.
+
+### P05-M03 limitations
+- Synthetic data only. Nothing has been checked against real athletes or devices.
+- Teams are exact-match device labels until P07 adds team records.
+- The 60 s rate minimum and the 20 % and 75 % caveat limits are assumptions.
+- The interval covers the spread between athletes only, not device measurement error.
+- High-speed and sprint thresholds are the P05-M01 college-derived speeds.
+- The across-sessions chart labels points by date only; several sessions on one day share a label (the table gives the names).
 
 ## Record: P05-M02 (approved 2026-12-12, D-032)
 

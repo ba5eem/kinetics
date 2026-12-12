@@ -475,3 +475,25 @@ export async function deviceSamplesBetween(
   if (truncated) rows.length = limit;
   return { samples: rows.map(toStored), truncated };
 }
+
+/** Team labels recorded on session devices (P05-M03), with how many sessions each appears in. */
+export async function listTeamLabels(pool: Pool, limit = 200): Promise<{ team: string; sessions: number; athletes: number }[]> {
+  const { rows } = await pool.query<{ team: string; sessions: string; athletes: string }>(
+    `SELECT d.team, count(DISTINCT d.session_id) AS sessions, count(DISTINCT d.athlete_id) AS athletes
+     FROM session_device d WHERE d.team IS NOT NULL
+     GROUP BY d.team ORDER BY d.team LIMIT $1`,
+    [limit],
+  );
+  return rows.map((r) => ({ team: r.team, sessions: Number(r.sessions), athletes: Number(r.athletes) }));
+}
+
+/** Sessions, newest first, that have at least one device (with the team label, when given). */
+export async function sessionsWithTeam(pool: Pool, team: string | null, limit: number): Promise<SessionSummary[]> {
+  const { rows } = await pool.query<SessionRow>(
+    `SELECT s.* FROM session s
+     WHERE EXISTS (SELECT 1 FROM session_device d WHERE d.session_id = s.id AND ($1::text IS NULL OR d.team = $1))
+     ORDER BY s.started_at DESC, s.id LIMIT $2`,
+    [team, limit],
+  );
+  return rows.map(toSession);
+}

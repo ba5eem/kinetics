@@ -1,3 +1,4 @@
+import { POSITION_GROUPS } from "@kinetics/metrics";
 import { headingToField, type FieldCalibration } from "@kinetics/field";
 import type { SessionEvent } from "@kinetics/telemetry";
 import { attentionOf, type DeviceView } from "./live-state";
@@ -38,15 +39,8 @@ export function positionsOf(list: Pick<DeviceView, "playingPosition">[]): string
  * Football position groups (P04-M02), as coaches group units in practice. Only
  * groups with at least one athlete in the session are offered.
  */
-export const POSITION_GROUPS: { id: string; label: string; positions: string[] }[] = [
-  { id: "group:backs", label: "Backs", positions: ["QB", "RB", "FB", "HB"] },
-  { id: "group:receivers", label: "Receivers", positions: ["WR", "TE"] },
-  { id: "group:ol", label: "Offensive line", positions: ["OL", "C", "G", "T"] },
-  { id: "group:dl", label: "Defensive line", positions: ["DL", "DE", "DT", "NT"] },
-  { id: "group:lb", label: "Linebackers", positions: ["LB", "ILB", "OLB", "MLB"] },
-  { id: "group:db", label: "Defensive backs", positions: ["CB", "S", "FS", "SS", "DB"] },
-  { id: "group:st", label: "Specialists", positions: ["K", "P", "LS"] },
-];
+/** Football position groups, shared with team analytics (P05-M03). */
+export { POSITION_GROUPS };
 
 /** Position groups that have at least one of the session's positions. */
 export const positionGroupsOf = (positions: string[]) => POSITION_GROUPS.filter((g) => g.positions.some((p) => positions.includes(p)));

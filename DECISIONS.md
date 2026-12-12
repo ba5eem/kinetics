@@ -371,3 +371,20 @@ Owner approvals are recorded only when given explicitly.
   - Unavailable options say why ("Heart rate: not available now. No device in this session reports heart rate.").
 - **Alternatives considered:** a collapsible options drawer (hides controls coaches use during play); native `title` tooltips (no keyboard or touch, slow, unstyled); a tooltip library (a dependency for ~150 lines).
 - **Limitations:** on a 1366 × 900 laptop the toolbar pushes the bottom edge of the field slightly below the fold at Standard; Compact or scrolling shows it. The handle is for mouse and keyboard; on touch screens the presets are the way to resize. Tooltip texts are written by hand and must be kept in step with behaviour.
+
+## D-035 — P05-M03 team analytics
+- **Date:** 2026-12-12 · **Status:** Proposed (awaiting owner approval of P05-M03)
+- **Team summaries come from the same per-athlete window entries as the athlete history** (`packages/metrics/src/team.ts`, version `p05-m03`; `GET /v1/sessions/:id/team`, `GET /v1/team/sessions`). Nothing new is stored, so every summary can be traced to sessions, windows and devices. The statistics run in the browser from the shared package, so the API and the page cannot disagree. Alternative: server-side aggregates. Rejected for now: no measured need, and it would hide the per-athlete values the charts show.
+- **Median, IQR and a distribution-free 95 % interval for the median** (order statistics, exact binomial rule; Campbell & Gardner 1988, Bland). This assumes nothing about the distribution, and its real coverage is shown. Below n = 6 there is no such interval, and the page says so rather than showing a narrower one. Alternatives: mean ± SD or a t-interval (assume normality, and are sensitive to one unusual athlete in groups of 3–8); a bootstrap (unstable at these n and not reproducible without a fixed seed). Measurement error between devices is not in the interval; the page says so and gives the published size.
+- **Groups measured differently are split, never combined**, using the P05-M02 comparison groups. Each split has its own n.
+- **Per-minute rates use measured time** (`coverage × window length`) and need at least 60 s. A drop-out does not lower a rate. Because rates depend on window length (Delaney et al. 2015, 2017), differing lengths get the same 20 % caveat as totals. The 60 s minimum is an assumption.
+- **Position groups** are the live view's football groups (Backs, Receivers, OL, DL, LB, DB, Specialists). This is a project convention, not a published standard. Teams are the device team labels until P07 adds team records.
+- **No ranking** (design guide §8): groups appear in a fixed order and athletes in roster order. Dots are identified only on hover. There is no comparison with other teams and no best/worst wording.
+- **Across sessions**: one point per session and way of measuring, oldest first, with no fitted line. Caveats against the previous session:
+  - window length more than 20 % different;
+  - fewer than half as many athletes;
+  - under 75 % of athletes in common, taken of the larger session so that additions count as well as losses;
+  - no interval.
+  
+  The 12 newest sessions are read. The 75 % limit is an assumption.
+- **Limitations:** synthetic data only; teams are exact-match labels; the 60 s, 75 % and 20 % limits are not validated; thresholds are the P05-M01 college-derived speeds.

@@ -83,6 +83,13 @@ All movement metrics need position or speed (any GNSS device) and are null with 
 - **Limitations:** threshold from college football [S14]; no published high school threshold was found. The only high school football GPS study found reports plays of 5.7 ± 2.1 s but its abstract gives no cut-offs [S27]. Individualised thresholds (% of each athlete's maximum) are an alternative [S28], not implemented.
 - **Tests:** included in the sprint scenario (dips and short bursts above `vHsr` count).
 
+### Distance and high-speed distance per minute — `distance.rate`, `hsr.rate` v0 (P05-M03)
+- **Definition:** distance (or high-speed distance) per minute of *measured* time in the window. Full entry, uncertainty and limitations: `docs/team-analytics.md`.
+- **Formula:** `total ÷ (coverage × window length / 60)`. **Units:** m/min (shown as yd/min).
+- **Sampling requirements:** at least 60 s of measured time; otherwise null (`window_too_short`). Flagged `partial_coverage` below 90 % coverage.
+- **Limitations:** depends on window length (shorter windows show higher rates [S42, S43]); assumes missing time was like measured time.
+- **Tests:** `packages/metrics/src/team.test.ts`.
+
 ### Sprints — `sprint.count`, `sprint.duration`, `sprint.distance` v0
 - **Definition:** a run of intervals at or above `vSprint`; runs separated by a dip shorter than `sprintMergeS` within one segment are merged (the dip's distance counts); runs shorter than `sprintMinS` are dropped [S35]. Never merged across a data gap. Each sprint is also returned with start, end, duration, distance and peak speed. **Units:** count, s, m.
 - **Limitations:** at ~1 Hz, short sprints are missed or merged (`low_rate`); thresholds as above.

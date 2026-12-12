@@ -576,3 +576,73 @@ describe("individual athlete analysis (P05-M02)", () => {
     expect((await get("/v1/athletes/ath-1/sessions/ses_none/timeline")).statusCode).toBe(404);
   });
 });
+
+describe("team analytics (P05-M03)", () => {
+  const post = (id: string, payload: unknown) =>
+    app.inject({ method: "POST", url: `/v1/sessions/${id}/events`, headers: auth, payload: payload as Record<string, unknown> });
+
+  /** A session on 2026-01-<day> 15:00 UTC with two athletes of team "Varsity" (3 and 5 m/s, 1 Hz) and one of "JV" with no data; a 30 s drill. */
+  async function teamPractice(day: number) {
+    const id = await newSession();
+    await pool.query("UPDATE session_device SET team = 'Varsity', playing_position = 'WR' WHERE session_id = $1", [id]);
+    for (const [dev, ath, team] of [["dev-2", "ath-2", "Varsity"], ["dev-3", "ath-3", "JV"]] as const) {
+      const d = await app.inject({
+        method: "POST", url: `/v1/sessions/${id}/devices`, headers: auth,
+        payload: { deviceId: dev, athleteId: ath, athleteLabel: `Phantom ${dev}`, marker: dev.slice(4), expectedIntervalS: 1, synthetic: true, capabilities: CAPS, team, playingPosition: "CB" },
+      });
+      expect(d.statusCode).toBe(201);
+    }
+    const t0 = Date.UTC(2026, 0, day, 15, 0, 0);
+    for (const [dev, v] of [["dev-1", 3], ["dev-2", 5]] as const) {
+      const samples = [];
+      for (let s = 0; s <= 40; s++) samples.push({ ...sample(s, 10 + v * s, 20, { speed: v }), t: new Date(t0 + s * 1000).toISOString() });
+      expect((await ingest(id, samples, auth, dev)).statusCode).toBe(202);
+    }
+    await pool.query("UPDATE session SET started_at = $2 WHERE id = $1", [id, new Date(t0)]);
+    expect((await post(id, { kind: "drill_start", label: "Gassers", t: new Date(t0).toISOString() })).statusCode).toBe(201);
+    expect((await post(id, { kind: "drill_end", label: "Gassers", t: new Date(t0 + 30_000).toISOString() })).statusCode).toBe(201);
+    await pool.query("UPDATE session SET ended_at = $2 WHERE id = $1", [id, new Date(t0 + 40_000)]);
+    return id;
+  }
+
+  it("returns every athlete in every window of one session", async () => {
+    const id = await teamPractice(10);
+    const r = await app.inject({ method: "GET", url: `/v1/sessions/${id}/team` });
+    expect(r.statusCode).toBe(200);
+    const body = r.json();
+    expect(body).toMatchObject({ version: "p05-m03", metricsVersion: "p05-m01", truncated: false });
+    expect(body.windows.map((w: { kind: string }) => w.kind)).toEqual(["session", "drill"]);
+    expect(body.entries).toHaveLength(6); // 3 athletes × 2 windows
+    const drill = body.entries.filter((e: { window: { kind: string } }) => e.window.kind === "drill");
+    const dist = (e: { metrics: { id: string; value: number | null }[] }) => e.metrics.find((m) => m.id === "distance")!.value;
+    expect(drill.map((e: { athleteId: string }) => e.athleteId)).toEqual(["ath-1", "ath-2", "ath-3"]);
+    expect(dist(drill[0])).toBeCloseTo(90, 3);
+    expect(dist(drill[1])).toBeCloseTo(150, 3);
+    expect(dist(drill[2])).toBeNull(); // no data: unknown, not 0
+    expect((await app.inject({ method: "GET", url: "/v1/sessions/ses_none/team" })).statusCode).toBe(404);
+    expect((await app.inject({ method: "GET", url: `/v1/sessions/${id}/team?vHsr=1` })).json().error).toBe("invalid_vHsr");
+  });
+
+  it("returns one activity across sessions for a team label, newest first, with teams and activities", async () => {
+    const older = await teamPractice(10);
+    const newer = await teamPractice(12);
+    const r = await app.inject({ method: "GET", url: "/v1/team/sessions?team=Varsity&activity=drill:gassers" });
+    expect(r.statusCode).toBe(200);
+    const body = r.json();
+    expect(body).toMatchObject({ version: "p05-m03", team: "Varsity", activity: "drill:gassers", sessionsOmitted: 0 });
+    expect(body.teams).toEqual([{ team: "JV", sessions: 2, athletes: 1 }, { team: "Varsity", sessions: 2, athletes: 2 }]);
+    expect(body.activities).toEqual([{ id: "session", label: "Whole sessions", sessions: 2 }, { id: "drill:gassers", label: "Drill: Gassers", sessions: 2 }]);
+    expect(body.sessions.map((s: { id: string; found: boolean }) => [s.id, s.found])).toEqual([[newer, true], [older, true]]);
+    // Only Varsity athletes, one drill window each per session.
+    expect(body.entries).toHaveLength(4);
+    expect(new Set(body.entries.map((e: { athleteId: string }) => e.athleteId))).toEqual(new Set(["ath-1", "ath-2"]));
+    expect(body.entries.every((e: { window: { label: string } }) => e.window.label === "Gassers")).toBe(true);
+
+    const all = (await app.inject({ method: "GET", url: "/v1/team/sessions" })).json();
+    expect(all.team).toBeNull();
+    expect(all.entries).toHaveLength(6);
+    expect((await app.inject({ method: "GET", url: "/v1/team/sessions?activity=drill:nothing" })).json().sessions.every((s: { found: boolean }) => !s.found)).toBe(true);
+    expect((await app.inject({ method: "GET", url: "/v1/team/sessions?activity=bogus" })).json().error).toBe("invalid_activity");
+    expect((await app.inject({ method: "GET", url: `/v1/team/sessions?team=${"x".repeat(41)}` })).json().error).toBe("invalid_team");
+  });
+});

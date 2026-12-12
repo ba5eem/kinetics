@@ -18,6 +18,10 @@ export default function Home() {
         <Link href="/athletes" className="underline font-semibold" data-tip="Athletes: open the list of athletes, each with their own history across sessions">Athletes</Link>: each athlete&apos;s own history across sessions, records, sprints
         and comparisons.
       </p>
+      <p className="text-sm">
+        <Link href="/team" className="underline font-semibold" data-tip="Team across sessions: a team's or position group's medians session by session, with sample sizes and uncertainty">Team across sessions</Link>: a
+        group&apos;s workload and intensity session by session, with n, missing data and uncertainty.
+      </p>
       <section aria-labelledby="sessions" className="flex flex-col gap-3">
         <h2 id="sessions" className="text-lg font-semibold">Sessions</h2>
         <SessionList />

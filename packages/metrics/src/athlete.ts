@@ -87,6 +87,8 @@ export interface HistoryEntry extends Omit<AthleteMetrics, "params"> {
   synthetic: boolean;
   window: MetricsWindow;
   deviceId: string;
+  /** The opaque athlete id the device was bound to (P05-M03 groups athletes across sessions by it). */
+  athleteId: string;
   athleteLabel: string;
   marker: string;
   team: string | null;
@@ -156,6 +158,7 @@ export function historyEntries(o: {
       synthetic: o.device.synthetic,
       window: w,
       deviceId: o.device.deviceId,
+      athleteId: o.device.athleteId,
       athleteLabel: o.device.athleteLabel,
       marker: o.device.marker,
       team: o.device.team,

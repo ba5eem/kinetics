@@ -237,8 +237,16 @@ Most entries were verified via search-result listings and abstracts; full texts 
 | S39 | Shaw et al. (2020). Validity of the session-RPE method… (secondary source for Edwards' and Banister's TRIMP formulas). *Front Physiol* 11:480 — full text | https://pmc.ncbi.nlm.nih.gov/articles/PMC7240108/ |
 | S40 | Daanen et al. (2012). A systematic review on heart-rate recovery to monitor changes in training status in athletes. *IJSPP* 7:251–60 — abstract only | https://pubmed.ncbi.nlm.nih.gov/22357753/ |
 | S41 | Buchheit (2014). Monitoring training status with HR measures: do all roads lead to Rome? *Front Physiol* 5:73 — full text | https://pmc.ncbi.nlm.nih.gov/articles/PMC3936188/ |
+| S42 | Delaney, Scott, Thornton et al. (2015). Establishing duration-specific running intensities from match-play analysis in rugby league. *IJSPP* — abstract only | https://pubmed.ncbi.nlm.nih.gov/26023738/ |
+| S43 | Delaney, Thornton, Pryor et al. (2017). Peak running intensity of international rugby: implications for training prescription. *IJSPP* — abstract only | https://pubmed.ncbi.nlm.nih.gov/27967337/ |
+| S44 | Campbell & Gardner (1988). Calculating confidence intervals for some non-parametric analyses. *BMJ* 296:1454 — citation only | https://pubmed.ncbi.nlm.nih.gov/3132290/ |
+| S45 | Bland, M. *An Introduction to Medical Statistics*, web supplement: confidence interval for a median (cites Conover 1980) — web page | https://www-users.york.ac.uk/~mb55/intro/cicent.htm |
+| S46 | Johnston, Watsford, Kelly, Pine & Spurrs (2014). Validity and interunit reliability of 10 Hz and 15 Hz GPS units for assessing athlete movement demands. *J Strength Cond Res* — abstract only | https://pubmed.ncbi.nlm.nih.gov/24276300/ |
+| S47 | Thornton, Delaney, Duthie & Dascombe (2019). Developing athlete monitoring systems in team sports: data analysis and visualization. *IJSPP* — abstract only | https://pubmed.ncbi.nlm.nih.gov/30676144/ |
 
 S25–S41 were found and read by a research pass on 2026-12-11 (PubMed abstracts via Europe PMC). Not verified: primary texts of Edwards (1993) and Banister (1991); the standard error of Tanaka's equation; Gleason's velocity cut-offs (not in the abstract); any validated stationary-speed cut-off; any acceleration validation at ~1 Hz.
+
+S42–S47 were found by a research pass on 2026-12-12 (abstracts via Europe PMC; S45 read as a web page; S44 by citation only). The minimum n of 6 for a 95 % interval for a median was computed from the exact binomial rule, not taken from a table. Thornton et al. [S47] discuss analysis and visualisation of monitoring data in general; they were not found to recommend median and IQR specifically.
 
 ---
 

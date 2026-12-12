@@ -182,6 +182,11 @@ One athlete's history across sessions, by the opaque `athleteId` of `session_dev
 
 At most the 50 most recent sessions are read for a history, within the same sample budget as the session metrics.
 
+## 6d. Team analytics (`/v1/sessions/:id/team`, `/v1/team/sessions`, P05-M03)
+- `GET /v1/sessions/:id/team?vHsr=&vSprint=`: every device of the session in every window (whole session and each drill), as P05-M02 history entries (with `athleteId`), plus the windows and thresholds used.
+- `GET /v1/team/sessions?team=&activity=`: one activity (`session` or `drill:<label, lower case>`) across the 12 newest sessions with that team label (all sessions when `team` is empty), the team labels and activities found, and `sessionsOmitted`.
+- Both are computed on request from stored samples; nothing new is stored. Statistics are computed in the client from the same `@kinetics/metrics` code. Definitions: `docs/team-analytics.md`.
+
 ## 7. Known limitations
 - `recent` raises the live stream's volume to the received sample rate. Measured 2026-12-11 on this machine (Simulation Lab scrimmage, 28 vest-profile devices at 10 Hz, one viewer, 15 s): 271 samples/s, 98.7 KB/s of uncompressed JSON (373 bytes per sample including the update envelope). Not measured on a school network or an older iPad; compression or a compact format is a P10 item.
 - The stale (3×) and offline (10×) multipliers, the 5-minute clock tolerance and the 100 ms coalescing interval are assumptions. Tune them with real devices.

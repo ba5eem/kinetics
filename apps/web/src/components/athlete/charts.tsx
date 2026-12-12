@@ -8,7 +8,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
  * Both have a hover layer; keyboard and screen-reader users get the same data as a table.
  */
 
-function useWidth<T extends HTMLElement>(initial = 720) {
+export function useWidth<T extends HTMLElement>(initial = 720) {
   const ref = useRef<T>(null);
   const [w, setW] = useState(initial);
   useEffect(() => {
