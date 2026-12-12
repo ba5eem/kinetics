@@ -140,3 +140,9 @@ textarea:hover {
 .concept .card { background: var(--surface); border: var(--border-w) solid var(--border); border-radius: var(--radius-card); }
 .concept .muted { color: var(--text-2); }
 /* No marker transitions: positions step from sample to sample (D-007, research §2 Motion). */
+
+/* P06-M03 playbook: a play card prints alone, in black on white. */
+@media print {
+  .concept .print-hide { display: none !important; }
+  .concept .play-card { break-inside: avoid; border: 1px solid #000; }
+}

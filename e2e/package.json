@@ -11,6 +11,7 @@
     "@axe-core/playwright": "4.14.1",
     "@kinetics/field": "workspace:*",
     "@kinetics/metrics": "workspace:*",
+    "@kinetics/playbook": "workspace:*",
     "@kinetics/simulator": "workspace:*",
     "@kinetics/telemetry": "workspace:*",
     "@playwright/test": "1.66.0",

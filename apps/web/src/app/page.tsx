@@ -22,6 +22,10 @@ export default function Home() {
         <Link href="/team" className="underline font-semibold" data-tip="Team across sessions: a team's or position group's medians session by session, with sample sizes and uncertainty">Team across sessions</Link>: a
         group&apos;s workload and intensity session by session, with n, missing data and uncertainty.
       </p>
+      <p className="text-sm">
+        <Link href="/playbook" className="underline font-semibold" data-tip="Playbook: collections of plays, drawn in three design previews (P06-M03)">Playbook</Link>: formations, routes, notes and
+        animated plays in collections (design previews A, B and C).
+      </p>
       <section aria-labelledby="sessions" className="flex flex-col gap-3">
         <h2 id="sessions" className="text-lg font-semibold">Sessions</h2>
         <SessionList />

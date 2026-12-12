@@ -219,3 +219,26 @@ function pathLen(doc: PlayDoc, a: PlayAction): number {
 }
 
 export const fmtPlayTime = (t: number) => `${t < 0 ? "−" : t > 0 ? "+" : ""}${Math.abs(t).toFixed(1)} s`;
+
+/** Add a player on a free spot near the ball (3 yd behind the line for offense, 4 yd beyond it for defense). Null when the side is full. */
+export function addPlayer(doc: PlayDoc, side: PlayPlayer["side"], label: string): { doc: PlayDoc; id: string } | null {
+  if (doc.players.filter((p) => p.side === side).length >= 11) return null;
+  const x = (side === "offense" ? -3 : 4) * YARD_M;
+  let y = 0;
+  for (let k = 0; k < 40; k++) {
+    y = (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 2 * YARD_M;
+    if (!doc.players.some((p) => Math.hypot(p.x - x, p.y - y) < 1.5 * YARD_M)) break;
+  }
+  const id = nextId(doc, side === "offense" ? "o" : "d");
+  return { doc: { ...doc, players: [...doc.players, { id, side, label, x, y }] }, id };
+}
+
+/** Where a new action of `kind` for a player starts: after their motions (motion), or after all their actions (route, block). */
+export function drawStart(doc: PlayDoc, playerId: string, kind: ActionKind): PlayPoint {
+  const acts = actionsOf(doc, playerId);
+  const prior = kind === "motion" ? acts.filter((a) => a.kind === "motion") : acts;
+  const last = prior[prior.length - 1];
+  if (last) return last.points[last.points.length - 1]!;
+  const p = doc.players.find((x) => x.id === playerId)!;
+  return { x: p.x, y: p.y };
+}
