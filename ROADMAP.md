@@ -32,8 +32,8 @@ Statuses: Not started · Authorized · Researching · In progress · Testing · 
 | P05-M04 | Explainable coaching observations | Approved and completed | Owner, 2026-12-12 |
 | P06-M01 | Advanced replay | Approved and completed | Owner, 2026-12-12 |
 | P06-M02 | Spatial analytics | Approved and completed | Owner, 2026-12-12 |
-| P06-M03 | Digital playbook | Awaiting owner approval | Authorized by owner, 2026-12-12 |
-| P06-M04 | Planned versus executed plays | Not started | — |
+| P06-M03 | Digital playbook | Approved and completed | Owner, 2026-12-12 |
+| P06-M04 | Planned versus executed plays | In progress | Authorized by owner, 2026-12-12 |
 | P07-M01 | Organizations and security | Not started | — |
 | P07-M02 | Teams and sessions | Not started | — |
 | P07-M03 | Field configuration | Not started | — |
@@ -310,12 +310,13 @@ Dependencies default to "previous milestone approved" unless listed otherwise.
 - STOP.
 
 ### P06-M03 — Digital playbook
-- **Status:** Awaiting owner approval (authorized by the owner 2026-12-12: "Approved. Continue", after the P06-M02 report recommended P06-M03). Design approval process followed: research and three functional concepts (`docs/design/playbook-concepts.md`); the owner chose the direction 2026-12-12 ("Go with your recommendation: whiteboard editor, card table, timeline lanes"; D-039).
+- **Status:** Approved and completed (owner, 2026-12-12: "approve, continue"; authorized 2026-12-12: "Approved. Continue", after the P06-M02 report recommended P06-M03). Design approval process followed: research and three functional concepts (`docs/design/playbook-concepts.md`); the owner chose the direction 2026-12-12 ("Go with your recommendation: whiteboard editor, card table, timeline lanes"; D-039).
 - **Done (2026-12-12):** play model, timing, templates and API (`docs/playbook.md`); collections; the play editor at `/playbook/plays/<id>` with the Field view (whiteboard and timing lanes) and the Card view (assignment table, printable card) (`docs/design/playbook.md`); the previews removed.
 - **Requirements:** Create formations, position athletes, draw movement routes, annotate plays, animate intended movement, save play collections.
 - STOP.
 
 ### P06-M04 — Planned versus executed plays
+- **Status:** In progress (authorized by the owner 2026-12-12: "approve, continue", after the P06-M03 report recommended P06-M04)
 - **Requirements:** Research appropriate spatial and temporal alignment methods. Compare intended movement with recorded trajectories where accuracy permits. Do not fabricate ball possession, untracked opponents or unrecorded game events.
 - STOP.
 

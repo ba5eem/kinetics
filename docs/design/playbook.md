@@ -1,6 +1,6 @@
 # Play editor (P06-M03)
 
-_Written 2026-12-12. Direction chosen by the owner on 2026-12-12: "Go with your recommendation: whiteboard editor, card table, timeline lanes" (D-039). Status: **awaiting the owner's approval with P06-M03**. Research and the three concepts it came from: [`playbook-concepts.md`](playbook-concepts.md). Model, timing and API: [`../playbook.md`](../playbook.md)._
+_Written 2026-12-12. Direction chosen by the owner on 2026-12-12: "Go with your recommendation: whiteboard editor, card table, timeline lanes" (D-039). Status: **approved** by the owner with P06-M03, 2026-12-12 ("approve, continue"). Research and the three concepts it came from: [`playbook-concepts.md`](playbook-concepts.md). Model, timing and API: [`../playbook.md`](../playbook.md)._
 
 The playbook keeps plays in collections. A play is the movement a coach intends: formation, routes, blocks, motions, notes, and planned speeds for the animation. It names positions, not athletes.
 

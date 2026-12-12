@@ -2,7 +2,7 @@
 
 _Last updated: 2026-12-12_
 
-## Owner approval pending: **YES** — P06-M03 (Digital playbook) is complete and awaits the owner's approval.
+## Owner approval pending: **NO** — P06-M04 (Planned versus executed plays) is authorized and in progress.
 
 ## Milestones
 - **INIT, P00-M01, P01-M01–M04, P02-M01–M03, P03-M01–M04, P04-M01–M03, P05-M01:** approved and completed (owner, 2026-12-11).
@@ -18,12 +18,13 @@ _Last updated: 2026-12-12_
 - **P05-M04 — Explainable coaching observations:** authorized 2026-12-12 ("Approved, continue", after the P05-M03 report recommended P05-M04). Approved 2026-12-12 ("Approved, continue"; D-036 Accepted).
 - **P06-M01 — Advanced replay:** authorized 2026-12-12 ("Approved, continue", after the P05-M04 report recommended P06-M01). Approved 2026-12-12 ("Approved, continue"; D-037 Accepted, with the design additions in `docs/design/replay.md` §6).
 - **P06-M02 — Spatial analytics:** authorized 2026-12-12 ("Approved, continue", after the P06-M01 report recommended P06-M02). Approved 2026-12-12 ("Approved. Continue"; D-038 Accepted).
-- **P06-M03 — Digital playbook:** authorized 2026-12-12 ("Approved. Continue", after the P06-M02 report recommended P06-M03). Direction chosen by the owner 2026-12-12 ("Go with your recommendation: whiteboard editor, card table, timeline lanes"; D-039). Status: **Awaiting owner approval**.
+- **P06-M03 — Digital playbook:** authorized 2026-12-12 ("Approved. Continue", after the P06-M02 report recommended P06-M03). Direction chosen by the owner 2026-12-12 ("Go with your recommendation: whiteboard editor, card table, timeline lanes"; D-039). Approved 2026-12-12 ("approve, continue"; D-039 Accepted).
+- **P06-M04 — Planned versus executed plays:** authorized 2026-12-12 ("approve, continue", after the P06-M03 report recommended P06-M04). Status: **In progress**.
 
 ## Exact next task
-- Wait for the owner's approval of P06-M03. Do not start P06-M04 (Planned versus executed plays) until the owner approves it explicitly.
+- P06-M04: research alignment methods; compare a play with recorded telemetry (alignment of snap, ball spot, direction and athletes; path and timing differences with their possible error); synthetic play reps in the Simulation Lab for testing; API, screen, tests, Docker, records; then stop for the owner's approval.
 
-## Record: P06-M03 production editor (2026-12-12, awaiting approval)
+## Record: P06-M03 production editor (2026-12-12, approved)
 
 ### What was produced (`docs/design/playbook.md`, D-039)
 - The play editor at `/playbook/plays/<id>`. It has two views of the same unsaved play (`?view=card`); switching views keeps changes, the selection and undo:
