@@ -101,8 +101,11 @@ export function observationLinks(o: Observation, theme: string): { href: string;
   const metrics = { href: `/sessions/${o.sessionId}/metrics?${new URLSearchParams({ window: o.window.id, theme })}`, label: "Metrics for this window", tip: "Metrics: every athlete's values in this window, with data quality" };
   if (!o.subject) return [metrics, { href: `/sessions/${o.sessionId}/team?theme=${theme}`, label: "Team report", tip: "Team report: participation and group summaries for this session" }];
   const q = new URLSearchParams({ session: o.sessionId, window: o.window.id, theme });
+  // P06-M01: the replay of the same window, with the athlete isolated and charted.
+  const r = new URLSearchParams({ ...(o.window.id === "session" ? {} : { drill: o.window.id }), focus: o.subject.deviceId, theme });
   return [
     { href: `/athletes/${encodeURIComponent(o.subject.athleteId)}?${q}`, label: "Timeline", tip: `Timeline: ${o.subject.athleteLabel}'s speed, heart rate, drills and sprints through this session` },
     metrics,
+    { href: `/sessions/${o.sessionId}/replay?${r}`, label: "Replay", tip: `Replay: watch ${o.window.id === "session" ? "this session" : "this drill"} on the field with #${o.subject.marker} isolated and charted` },
   ];
 }

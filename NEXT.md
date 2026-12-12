@@ -2,7 +2,7 @@
 
 _Last updated: 2026-12-12_
 
-## Owner approval pending: **NO** — P06-M01 (Advanced replay) is authorized and in progress.
+## Owner approval pending: **YES** — P06-M01 (Advanced replay) is complete and awaiting owner approval, with the design additions in `docs/design/replay.md` §6. Do not start anything new.
 
 ## Milestones
 - **INIT, P00-M01, P01-M01–M04, P02-M01–M03, P03-M01–M04, P04-M01–M03, P05-M01:** approved and completed (owner, 2026-12-11).
@@ -16,10 +16,41 @@ _Last updated: 2026-12-12_
 - **P05-M02 — Individual athlete analysis:** authorized 2026-12-11. Approved 2026-12-12 ("Approved, continue"; D-032 Accepted, with revisions D-033 and D-034).
 - **P05-M03 — Team analytics:** authorized 2026-12-12 ("Approved, continue", after the P05-M02 report recommended P05-M03). Approved 2026-12-12 ("Approved, continue"; D-035 Accepted).
 - **P05-M04 — Explainable coaching observations:** authorized 2026-12-12 ("Approved, continue", after the P05-M03 report recommended P05-M04). Approved 2026-12-12 ("Approved, continue"; D-036 Accepted).
-- **P06-M01 — Advanced replay:** authorized 2026-12-12 ("Approved, continue", after the P05-M04 report recommended P06-M01). Status: **In progress**.
+- **P06-M01 — Advanced replay:** authorized 2026-12-12 ("Approved, continue", after the P05-M04 report recommended P06-M01). Status: **Awaiting owner approval** (D-037 Proposed).
 
 ## Exact next task
-- Build P06-M01 Advanced replay (ROADMAP.md): synchronized charts, event markers, athlete isolation, movement trails, drill segmentation, time-range selection, from persisted telemetry.
+- Wait for the owner's decision on P06-M01. If revisions are requested, they stay within P06-M01. If approved, record the approval (ROADMAP, D-037 Accepted, this file); the recommended next milestone is P06-M02 Spatial analytics, which needs its own authorization.
+
+## Record: P06-M01 (awaiting owner approval, D-037)
+
+### P06-M01 — what was produced (`docs/design/replay.md`, D-037)
+- `GET /v1/sessions/:id/replay` (`apps/server/src/replay.ts`, telemetry schema §6f): every stored sample as columns, rounded for transport, gzip via Node's zlib, limit 1,000,000 samples. Measured: 5-minute 28-athlete 10 Hz session 26.8 MB (`/trajectory`) → 3.7 MB → 0.87 MB gzipped; a 12-minute session that `/trajectory` truncated now loads whole (9.9 MB, 2.2 MB gzipped).
+- New replay page (`apps/web/src/components/replay/`), replacing the walking-skeleton replay:
+  - the approved live field, toolbar, information panel, roster, detail and themes, fed by `deviceViewAt` (each device as it was at the playhead);
+  - "At this moment" strip (drill, recent mark); Playback card with a timeline strip (drill bands, ▲ marks, range, playhead), ◀ Event / Event ▶, slider and Range row (Start here / End here / Whole recording, drag on the strip, Select drill; kept in the URL);
+  - movement trail option "Range"; isolation of the charted athletes;
+  - synchronized speed and heart-rate charts for up to three athletes (shared playhead and hover, drills shaded, marks, min/max thinning that keeps peaks, table alternative);
+  - Drills and marks lists; the stored-values table.
+- Observations cards and tables link to the replay of their drill with the athlete isolated and charted.
+- `LiveField` accepts a trail length override; `Detail` can hide Mark. Observation links got a 44 px minimum width (found by the accessibility test).
+- Screenshots (Docker stack, Lab scrimmage with three demo marks posted through the API, deviceScaleFactor 2): `docs/screenshots/p06-m01-replay.webp`, `p06-m01-timeline.webp`, `p06-m01-charts.webp`, `p06-m01-ipad-dark.webp`, `p06-m01-phone-outdoor.webp`.
+
+### P06-M01 test results (2026-12-12, this cloud container)
+- `pnpm lint`, `pnpm typecheck`: pass.
+- `pnpm test`: 501 passed — web 220 (`replay.test.ts` 20, 12 of them new; observation links), server 55 (2 new: columns, order, rounding, nulls, gzip, 404/400, empty session), metrics 70, simulator 123, field 18, telemetry 15.
+- `pnpm test:e2e` (full suite): 31 of 31 passed (9.2 minutes).
+  - `replay.spec.ts`: the two P01 tests updated for the new field (positions compared at 0.01 m, fix time); new advanced test: two drills and a mark through the API, strip and lists, event jumps, Select drill, playback stopping at the range end, range kept on refresh, Start here / End here, Range trail, one and two charted athletes with hover values and the table, click-to-seek inside the range, Isolate charted, and a `?drill=&focus=` link.
+  - `a11y.spec.ts`: replay now in all three themes plus a new "replay-charts" state; it found the observation "Replay" link at 38 px wide, which was fixed.
+  - An earlier full run on the accumulated local e2e database had one failure on the athlete page (see Limitations); the database was recreated and the suite rerun.
+- Docker: images rebuilt; postgres, server and web up and healthy; Lab run (28 athletes, 10 Hz vests, 4-minute scrimmage, battery failure) replayed; 53–57 frames per second playing at 4× with trails and two charts (production build, headless Chromium); stack stopped.
+
+### Limitations (P06-M01)
+- The whole session is loaded at once (up to 1,000,000 samples, about an hour of 28 athletes at 10 Hz); longer sessions are cut at the end and say so.
+- Marks cannot be added, edited or deleted in the replay. The demo marks in the screenshots were posted through the events API during a synthetic run.
+- Frame rates were measured only in headless Chromium in this container, not on an iPad or Chromebook.
+- On iPad landscape the toolbar pushes the field partly below the fold, as in the live view (D-034).
+- Whole-team range trails at 10 Hz are dense; isolating first is needed to read them.
+- The local e2e database keeps earlier runs. With many accumulated runs, the a11y check of the athlete page failed once because the default comparison group had no data (no trend chart); on a fresh database it passes. CI uses a fresh database. This fixture fragility predates P06-M01.
 
 ## Record: P05-M04 (approved 2026-12-12, D-036)
 

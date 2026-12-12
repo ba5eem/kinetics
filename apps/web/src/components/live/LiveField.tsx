@@ -75,6 +75,9 @@ export function LiveField(p: {
   calibration: Pick<FieldCalibration, "bearingDeg"> | null;
   mode: FieldMode;
   historyWindow: HistoryWindow;
+  /** Replay (P06-M01): a movement-history length that overrides `historyWindow` (e.g. "since the range start"), and how to say it. */
+  historyMs?: number;
+  historyText?: string;
   avail: Availability;
   /** Heart rate in this session is simulated: say so wherever bpm is drawn (P03-M03 labelling). */
   simulatedHr: boolean;
@@ -123,12 +126,12 @@ export function LiveField(p: {
 
   // Movement history: a window chosen by the coach; speed and heart-rate modes colour it by band.
   // In coverage mode the window sets the coverage period and no trails are drawn over the squares.
-  const windowMs = p.mode === "coverage" ? 0 : HISTORY_MS[p.historyWindow];
+  const windowMs = p.mode === "coverage" ? 0 : (p.historyMs ?? HISTORY_MS[p.historyWindow]);
   const bands: Band[] | null = p.mode === "speed" ? SPEED_BANDS : p.mode === "hr" ? HR_BANDS : null;
   const pick = p.mode === "speed" ? (h: HistoryPoint) => h.speed : p.mode === "hr" ? (h: HistoryPoint) => h.hr : null;
 
   // Coverage and spacing measure the group (filter and isolation), never the dimmed athletes.
-  const coverWindow = HISTORY_MS[p.historyWindow] || HISTORY_MS["3m"];
+  const coverWindow = p.historyMs || HISTORY_MS[p.historyWindow] || HISTORY_MS["3m"];
   const coverage = p.mode === "coverage" && p.end !== null ? coverageOf(group.map((d) => p.history[d.deviceId] ?? []), p.end, coverWindow) : null;
   const groupTeams = new Set(group.map((d) => d.team));
   const mixedTeams = p.teams.length >= 2 && groupTeams.size > 1;
@@ -412,7 +415,7 @@ export function LiveField(p: {
               </>
             )}
             {p.accuracy === "all" && <> · dashed yellow ring = reported position accuracy</>}
-            {windowMs > 0 && !bands && <> · yellow = the last {p.historyWindow === "10s" ? "10 s" : p.historyWindow === "1m" ? "minute" : "3 minutes"} of received positions, not a prediction</>}
+            {windowMs > 0 && !bands && <> · yellow = {p.historyText ?? `the last ${p.historyWindow === "10s" ? "10 s" : p.historyWindow === "1m" ? "minute" : "3 minutes"}`} of received positions, not a prediction</>}
           </span>
         </InfoRow>
         {bands && (
@@ -524,11 +527,11 @@ function ModeSummary(p: {
   if (p.mode === "coverage") {
     const c = p.coverage;
     const mins = p.coverWindow / 60_000;
-    if (!c || c.totalS === 0) return <p className={box} data-testid="mode-summary">Coverage: no positions on the playing surface in the last {mins < 1 ? `${p.coverWindow / 1000} s` : `${mins} min`} for the athletes shown.</p>;
+    if (!c || c.totalS === 0) return <p className={box} data-testid="mode-summary">Coverage: no positions on the playing surface in the last {mins < 1 ? `${Math.round(p.coverWindow / 1000)} s` : `${+mins.toFixed(1)} min`} for the athletes shown.</p>;
     const top = c.seconds.indexOf(c.maxS);
     return (
       <p className={box} data-testid="mode-summary">
-        <b>Coverage</b> · {c.athletes} athlete{c.athletes === 1 ? "" : "s"}, last {mins < 1 ? `${p.coverWindow / 1000} s` : `${mins} min`}: time in {c.visited} of {COVERAGE_COLS * COVERAGE_ROWS} five-yard squares. Most time ({Math.round((c.maxS / c.totalS) * 100)}%): {coverageCellText(top % COVERAGE_COLS, Math.floor(top / COVERAGE_COLS))}. Brighter = more time; from received positions only, gaps are not filled in.
+        <b>Coverage</b> · {c.athletes} athlete{c.athletes === 1 ? "" : "s"}, last {mins < 1 ? `${Math.round(p.coverWindow / 1000)} s` : `${+mins.toFixed(1)} min`}: time in {c.visited} of {COVERAGE_COLS * COVERAGE_ROWS} five-yard squares. Most time ({Math.round((c.maxS / c.totalS) * 100)}%): {coverageCellText(top % COVERAGE_COLS, Math.floor(top / COVERAGE_COLS))}. Brighter = more time; from received positions only, gaps are not filled in.
       </p>
     );
   }
@@ -619,7 +622,7 @@ function Marker(p: { d: DeviceView; k: number; style: TeamStyle; direction: numb
     pointer = `${x + ux * tip},${y + uy * tip} ${x + ux * base + vx * w},${y + uy * base + vy * w} ${x + ux * base - vx * w},${y + uy * base - vy * w}`;
   }
   return (
-    <g data-testid="athlete-dot" data-device={d.deviceId} data-state={a ?? "live"} data-team-style={p.style} data-dim={p.dim ? "true" : undefined} opacity={p.dim ? 0.3 : 1} style={{ cursor: "pointer" }}>
+    <g data-testid="athlete-dot" data-device={d.deviceId} data-state={a ?? "live"} data-x={x.toFixed(2)} data-y={y.toFixed(2)} data-fix-t={d.lastFix!.t} data-team-style={p.style} data-dim={p.dim ? "true" : undefined} opacity={p.dim ? 0.3 : 1} style={{ cursor: "pointer" }}>
       <circle cx={x} cy={y} r={HIT_R * k} fill="transparent" />
       {p.selected && <circle cx={x} cy={y} r={r + 0.75 * k} fill="none" stroke="var(--r-sel)" strokeWidth={0.5 * k} />}
       {pointer && <polygon points={pointer} fill="var(--r-dir)" stroke="var(--r-surround)" strokeWidth={0.12 * k} strokeLinejoin="round" data-testid="direction" />}

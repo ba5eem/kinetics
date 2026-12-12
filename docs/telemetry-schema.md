@@ -190,6 +190,13 @@ At most the 50 most recent sessions are read for a history, within the same samp
 ## 6e. Observations (`GET /v1/sessions/:id/observations`, P05-M04)
 - The rules of `docs/observations.md`, applied on request to the same window values as the team report. Returns the rules with versions, the observations (rule, window, athlete or group, evidence in SI units with times), and per rule how many athletes or windows were checked, how many fired, and why others were not checked. Nothing is stored.
 
+## 6f. Replay columns (`GET /v1/sessions/:id/replay`, P06-M01)
+- Every stored sample of the session, for the advanced replay (`docs/design/replay.md`, D-037). Nothing is interpolated, averaged or thinned.
+- `t0`: device time of the earliest sample (ISO, or `null` when nothing was recorded). `devices[]`: one entry per **registered** device, in registration order, with columns of equal length: `dt` (ms after `t0`), `seq`, `x`, `y` (field metres), `hAcc` (m), `speed` (m/s), `heading` (°), `hr` (bpm), `hrSrc` (index into `hrSources`), `battery` (0–1), and `synthetic` (true if any of the device's samples is). Unknown is `null`, never 0.
+- Order: device time, then `seq`. Values are rounded for transport: positions, accuracy, speed and battery to 0.01; heading and heart rate to 0.1. Geographic position and arrival times are not included (the full form is `/trajectory` and the export).
+- At most 1,000,000 samples (`limit`); the earliest ones are returned and `truncated` is true when there were more. `rows` is the number returned.
+- Gzip (`content-encoding: gzip`, `vary: accept-encoding`) when the client accepts it and the body is over 1 KB, using Node's own zlib. Measured sizes are in `docs/design/replay.md` §5.
+
 ## 7. Known limitations
 - `recent` raises the live stream's volume to the received sample rate. Measured 2026-12-11 on this machine (Simulation Lab scrimmage, 28 vest-profile devices at 10 Hz, one viewer, 15 s): 271 samples/s, 98.7 KB/s of uncompressed JSON (373 bytes per sample including the update envelope). Not measured on a school network or an older iPad; compression or a compact format is a P10 item.
 - The stale (3×) and offline (10×) multipliers, the 5-minute clock tolerance and the 100 ms coalescing interval are assumptions. Tune them with real devices.

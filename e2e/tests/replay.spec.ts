@@ -66,9 +66,11 @@ async function expectPositionsMatch(page: Page, traj: TrajectoryResponse, startM
       await expect(dot).toHaveCount(0);
       continue;
     }
-    await expect(dot).toHaveAttribute("data-x", fix.x!.toFixed(2));
-    await expect(dot).toHaveAttribute("data-y", fix.y!.toFixed(2));
-    await expect(dot).toHaveAttribute("data-seq", String(fix.seq));
+    // The replay carries positions rounded to 0.01 m (D-037).
+    const r2 = (v: number) => (Math.round(v * 100) / 100).toFixed(2);
+    await expect(dot).toHaveAttribute("data-x", r2(fix.x!));
+    await expect(dot).toHaveAttribute("data-y", r2(fix.y!));
+    await expect(dot).toHaveAttribute("data-fix-t", fix.t);
     const row = page.locator(`[data-testid="replay-row"][data-device="${d.deviceId}"]`);
     await expect(row.getByTestId("replay-seq")).toContainText(`#${sample!.seq} `);
   }
@@ -132,4 +134,117 @@ test("replay shows stored telemetry: scrub, refresh, play, pause and speed", asy
 
   expect(consoleErrors).toEqual([]);
   await page.screenshot({ path: "test-results/p01-m03-replay.png", fullPage: true });
+});
+
+test("advanced replay: drills, marks, a time range, isolation, trails and synchronized charts (P06-M01)", async ({ page, request }) => {
+  const roster = buildRoster(6, field, 5, "none");
+  const session = await createSyntheticSession(target, { field, hz: 5, name: "E2E advanced replay", roster });
+  const t0 = Date.now() - 60_000;
+  // 40 s of telemetry at 5 Hz, device timestamps from t0.
+  await runPhantomSquad({ target, sessionId: session.id, roster, field, hz: 5, count: 200, startMs: t0, sleep: noSleep });
+  const iso = (s: number) => new Date(t0 + s * 1000).toISOString();
+  const ev = (data: Record<string, unknown>) => request.post(`${API}/v1/sessions/${session.id}/events`, { headers, data });
+  for (const e of [
+    { kind: "drill_start", label: "Warm-up", t: iso(0) },
+    { kind: "drill_end", label: "Warm-up", t: iso(12) },
+    { kind: "drill_start", label: "Flying 20s", t: iso(20) },
+    { kind: "drill_end", label: "Flying 20s", t: iso(32) },
+    { kind: "mark", label: "Rep 2: good finish", deviceId: roster[1]!.deviceId, t: iso(25) },
+  ]) expect((await ev(e)).ok()).toBe(true);
+  expect((await request.post(`${API}/v1/sessions/${session.id}/end`, { headers })).ok()).toBe(true);
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+
+  await page.goto(`/sessions/${session.id}/replay`);
+  await expect(page.getByTestId("replay-view")).toBeVisible();
+  await expect(page.getByTestId("athlete-dot")).toHaveCount(6);
+
+  // Drill segmentation and event markers, on the strip and in the lists.
+  await expect(page.getByTestId("strip-drill")).toHaveCount(2);
+  await expect(page.getByTestId("strip-mark")).toHaveCount(1);
+  await expect(page.getByTestId("segment-row")).toHaveCount(2);
+  await expect(page.getByTestId("segment-row").nth(1)).toContainText("Flying 20s");
+  await expect(page.getByTestId("segment-row").nth(1)).toContainText("0:20–0:32");
+  await expect(page.getByTestId("mark-row")).toContainText("Rep 2: good finish");
+  await expect(page.getByTestId("mark-row")).toContainText(`#${roster[1]!.marker}`);
+
+  // Jump between events.
+  await page.getByTestId("next-event").click();
+  await expect(page.getByTestId("replay-clock")).toHaveAttribute("data-pos-ms", "12000");
+  await page.getByTestId("next-event").click();
+  await expect(page.getByTestId("replay-clock")).toHaveAttribute("data-pos-ms", "20000");
+  await expect(page.getByTestId("moment-drill")).toContainText("Flying 20s");
+  await page.getByTestId("mark-row").getByRole("button").click();
+  await expect(page.getByTestId("replay-clock")).toHaveAttribute("data-pos-ms", "25000");
+  await expect(page.getByTestId("moment-mark")).toContainText("Rep 2: good finish");
+
+  // Select a drill as the range: playback stays inside it.
+  await page.getByTestId("segment-row").nth(1).getByRole("button", { name: "Select drill" }).click();
+  await expect(page.getByTestId("range-text")).toContainText("0:20–0:32");
+  await expect(page.getByTestId("strip-range")).toBeVisible();
+  await expect(page).toHaveURL(/from=20&to=32/);
+  await expect(page.getByTestId("replay-clock")).toHaveAttribute("data-pos-ms", "20000");
+  await page.getByRole("button", { name: "16×" }).click();
+  await page.getByTestId("play-button").click();
+  await expect(page.getByTestId("play-button")).toHaveText("↺ Replay", { timeout: 5000 });
+  await expect(page.getByTestId("replay-clock")).toHaveAttribute("data-pos-ms", "32000");
+  // A refresh keeps the range.
+  await page.reload();
+  await expect(page.getByTestId("range-text")).toContainText("0:20–0:32");
+
+  // Set a range with the buttons; the slider keeps to it.
+  await page.getByTestId("replay-slider").fill("24000");
+  await page.getByTestId("range-start").click();
+  await expect(page.getByTestId("range-text")).toContainText("0:24–0:32");
+  await page.getByTestId("replay-slider").fill("28000");
+  await page.getByTestId("range-end").click();
+  await expect(page.getByTestId("range-text")).toContainText("0:24–0:28");
+  await page.getByTestId("replay-slider").fill("1000");
+  await expect(page.getByTestId("replay-clock")).toHaveAttribute("data-pos-ms", "24000");
+  // Movement trail over the range.
+  await page.getByRole("radio", { name: "Range", exact: true }).click();
+  await expect(page.getByRole("radio", { name: "Range", exact: true })).toHaveAttribute("aria-checked", "true");
+
+  // Select an athlete: their speed is charted with the playhead; compare a second.
+  await expect(page.getByTestId("charts-empty")).toBeVisible();
+  await page.locator(`[data-testid="tower-row"][data-device="${roster[1]!.deviceId}"]`).click();
+  await expect(page.locator('[data-testid="sync-chart"][data-measure="mph"]')).toHaveCount(1);
+  await expect(page.locator('[data-testid="sync-chart"][data-measure="mph"] [data-testid="chart-playhead"]')).toHaveCount(1);
+  await page.getByTestId("athlete-detail").getByRole("button", { name: "Compare" }).click();
+  await page.locator(`[data-testid="tower-row"][data-device="${roster[2]!.deviceId}"]`).click();
+  await page.getByTestId("athlete-detail").getByRole("button", { name: "Compare" }).click();
+  await expect(page.locator('[data-testid="sync-chart"][data-measure="mph"] [data-testid="chart-line"]')).toHaveCount(2);
+  await expect(page.getByTestId("chart-legend")).toContainText(`#${roster[1]!.marker}`);
+  await page.getByTestId("chart-table").locator("summary").click();
+  await expect(page.getByTestId("chart-row")).toHaveCount(2);
+  await expect(page.getByTestId("chart-row").first()).toContainText("mph");
+  // A click on the chart moves the playhead (inside the range).
+  const box = (await page.locator('[data-testid="sync-chart"][data-measure="mph"] svg').boundingBox())!;
+  // Hovering shows the values of both athletes at that moment, on every panel.
+  await page.mouse.move(box.x + box.width * 0.5, box.y + box.height / 2);
+  await expect(page.getByTestId("chart-tip").first()).toContainText(`#${roster[1]!.marker}:`);
+  await expect(page.getByTestId("chart-tip").first()).toContainText(`#${roster[2]!.marker}:`);
+  await page.mouse.click(box.x + box.width * 0.75, box.y + box.height / 2);
+  const pos = Number(await page.getByTestId("replay-clock").getAttribute("data-pos-ms"));
+  expect(pos).toBeGreaterThan(25_000);
+  expect(pos).toBeLessThanOrEqual(28_000);
+
+  // Isolate the charted athletes.
+  await page.getByTestId("isolate-charted").click();
+  await expect(page.getByTestId("isolation-note")).toBeVisible();
+  await expect(page.getByTestId("athlete-dot")).toHaveCount(2);
+
+  // Whole recording again.
+  await page.getByTestId("range-clear").click();
+  await expect(page.getByTestId("range-text")).toContainText("whole recording");
+
+  // A link from another view opens a drill with an athlete isolated and charted.
+  const drill = (await (await request.get(`${API}/v1/sessions/${session.id}/events`)).json()).events.find((e: { label: string }) => e.label === "Flying 20s").id;
+  await page.goto(`/sessions/${session.id}/replay?drill=${drill}&focus=${roster[3]!.deviceId}`);
+  await expect(page.getByTestId("range-text")).toContainText("0:20–0:32");
+  await expect(page.getByTestId("athlete-dot")).toHaveCount(1);
+  await expect(page.locator('[data-testid="sync-chart"][data-measure="mph"] [data-testid="chart-line"]')).toHaveCount(1);
+
+  expect(errors).toEqual([]);
+  await page.screenshot({ path: "test-results/p06-m01-replay.png", fullPage: true });
 });

@@ -100,7 +100,21 @@ test("accessibility and layout at every form factor (axe, 44 px targets, no side
     },
     { id: "live-ended", path: `/sessions/${ended.id}`, themed: true, ready: async (p) => { await expect(p.getByTestId("athlete-dot").first()).toBeVisible({ timeout: 20_000 }); } },
     { id: "data", path: `/sessions/${live.id}/data`, themed: false, ready: async (p) => { await expect(p.getByRole("table")).toBeVisible({ timeout: 20_000 }); } },
-    { id: "replay", path: `/sessions/${ended.id}/replay`, themed: false, ready: async (p) => { await expect(p.getByRole("button", { name: /Play/ })).toBeVisible({ timeout: 20_000 }); } },
+    { id: "replay", path: `/sessions/${ended.id}/replay`, themed: true, ready: async (p) => { await expect(p.getByRole("button", { name: /Play/ })).toBeVisible({ timeout: 20_000 }); } },
+    {
+      id: "replay-charts",
+      path: `/sessions/${ended.id}/replay`,
+      themed: true,
+      ready: async (p) => {
+        await expect(p.getByTestId("athlete-dot").first()).toBeVisible({ timeout: 20_000 });
+        await p.getByTestId("replay-slider").fill("8000");
+        await p.getByTestId("range-start").click();
+        await p.getByTestId("tower-row").first().getByRole("button").click();
+        await p.getByTestId("athlete-detail").getByRole("button", { name: "Compare" }).click();
+        await p.getByTestId("chart-table").locator("summary").click();
+        await expect(p.getByTestId("chart-row")).toHaveCount(1);
+      },
+    },
     { id: "metrics", path: `/sessions/${ended.id}/metrics`, themed: true, ready: async (p) => { await expect(p.getByTestId("metrics-row")).toHaveCount(6, { timeout: 20_000 }); } },
     { id: "athletes", path: "/athletes", themed: false, ready: async (p) => { await expect(p.getByTestId("athlete-item").first()).toBeVisible({ timeout: 20_000 }); } },
     { id: "athlete", path: `/athletes/${few[0]!.athleteId}`, themed: true, ready: async (p) => { await expect(p.getByTestId("history-row").first()).toBeVisible({ timeout: 20_000 }); await expect(p.getByTestId("trend-chart")).toBeVisible(); } },

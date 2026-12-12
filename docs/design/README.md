@@ -35,7 +35,7 @@
 
 ### D5 Report and replay
 
-The replay uses the same field as Live.
+The replay uses the same field as Live. The P06-M01 replay (timeline, range, drills, marks, synchronized charts) is specified in [`replay.md`](replay.md), awaiting owner approval.
 
 ![D5 report](screens/D-Report.png)
 

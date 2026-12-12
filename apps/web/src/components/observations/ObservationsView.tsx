@@ -192,7 +192,7 @@ function ObservationItem({ o, theme }: { o: Observation; theme: string }) {
       </details>
       <div className="flex flex-wrap gap-x-4 text-xs">
         {observationLinks(o, theme).map((l) => (
-          <Link key={l.href} href={l.href} className="min-h-11 inline-flex items-center underline" data-tip={l.tip}>
+          <Link key={l.href} href={l.href} className="min-h-11 min-w-11 inline-flex items-center justify-center underline" data-tip={l.tip}>
             {l.label}
           </Link>
         ))}
@@ -239,7 +239,7 @@ function DataTable({ items, theme, label }: { items: Observation[]; theme: strin
               <td className="px-3 py-1 text-xs">
                 <span className="flex flex-wrap gap-x-3">
                   {observationLinks(o, theme).map((l) => (
-                    <Link key={l.href} href={l.href} className="min-h-11 inline-flex items-center underline whitespace-nowrap" data-tip={l.tip}>
+                    <Link key={l.href} href={l.href} className="min-h-11 min-w-11 inline-flex items-center justify-center underline whitespace-nowrap" data-tip={l.tip}>
                       {l.label}
                     </Link>
                   ))}

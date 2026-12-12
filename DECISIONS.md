@@ -397,3 +397,20 @@ Owner approvals are recorded only when given explicitly.
 - **Sprint decline rule:** median peak of the later half of a drill's sprints is at least 5 % and at least 0.3 m/s below the earlier half. It needs 4 or more sprints, 90 % data coverage and at least 5 Hz. Medians of halves rather than a fitted slope, so one odd repetition does not decide the result and a coach can check it by eye. Both limits are assumptions; no published within-device error of peak speed was found.
 - **Wording:** each observation is one sentence of what the data shows. Each rule also says what it does not mean. No cause, no fatigue, fitness, injury or medical language (a unit test checks the rule texts). There is no ranking; data observations are shown as tables in roster order.
 - **Limitations:** synthetic data only; thresholds not validated; "comparable repetitions" relies on the coach's drill marks; only within-session rules (across-session changes are shown on the athlete page, P05-M02).
+
+## D-037 — P06-M01 advanced replay
+- **Date:** 2026-12-12 · **Status:** Proposed (awaiting owner approval of P06-M01, with the design additions in `docs/design/replay.md` §6)
+- **The replay uses the approved live field and its controls** (D-028, D-029, D-034): each device is shown as the live view would have drawn it at the playhead (`deviceViewAt` in `apps/web/src/lib/replay.ts`), so pan and zoom, modes, trails, filters, isolation, roster and detail work unchanged. The P01 walking-skeleton replay is replaced.
+  - Alternative: a separate replay field. Rejected: two fields to keep in step, and coaches would learn two.
+- **A compact replay endpoint, `GET /v1/sessions/:id/replay`**: columns, millisecond offsets, values rounded to 0.01 or 0.1, gzip from Node's zlib (no dependency). Measured: a 5-minute, 28-athlete 10 Hz session is 26.8 MB as `/trajectory`, 3.7 MB as columns and 0.87 MB gzipped; a 12-minute one no longer hits a row limit (66 MB and truncated before; 9.9 MB, 2.2 MB gzipped now). Limit 1,000,000 samples.
+  - Alternative: thin the trajectory (`stepMs`). Rejected: replay would lose samples and sprint peaks.
+  - Alternative: load windows of the session on demand. Deferred: not needed at the measured sizes; revisit for sessions over an hour (P10).
+  - The rounding (1 cm, 0.01 m/s, 0.1°, 0.1 bpm) is far below the accuracy of any supported device; the full values stay in the database, `/trajectory` and the export.
+- **Drills are segments by the metrics window rule** (`windowsOf`), so a drill means the same span in replay, metrics, team report and observations. Coach marks are ▲ on the strip and in a list; marks cannot be added in the replay.
+- **Time range:** selected by dragging the strip, by Start here / End here, or by choosing a drill; kept in the URL (`from`, `to`). Playback, the slider and the charts keep to it; a jump outside it clears it.
+- **Charts:** speed and heart rate in separate panels (never two axes) for the selected athlete or up to three compared ones; line pattern and direct label identify athletes (not colour); lime is the playhead. Long series are thinned by keeping each step's lowest and highest sample, never averaged. A table gives the values at the playhead and each athlete's highest value in the shown part.
+- **Movement trails** gain a "Range" option (from the range start to the playhead). Trails and coverage use samples up to the playhead only.
+- **Links:** observation cards open the replay of their drill with the athlete isolated and charted (`?drill=&focus=`).
+- **Measured** (Docker production build, headless Chromium in the cloud container): 53–57 frames per second playing 28 athletes at 4× with trails and two charts; not measured on an iPad or Chromebook.
+- **Not done:** editing marks in replay; loading parts of very long sessions; video synchronisation (no video in Kinetics).
+

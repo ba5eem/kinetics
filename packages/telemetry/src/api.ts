@@ -87,6 +87,49 @@ export interface TrajectoryResponse {
   truncated: boolean;
 }
 
+/**
+ * P06-M01: one device's stored samples for replay, as columns (docs/telemetry-schema.md §6f).
+ * Entry i of every column is sample i, in device-time order (ties by seq). `null` = not reported.
+ * Values are rounded for transport: positions, accuracy, speed and battery to 0.01, heading and heart rate to 0.1.
+ */
+export interface ReplayColumns {
+  deviceId: string;
+  /** Device time, ms after the response's `t0`. */
+  dt: number[];
+  seq: number[];
+  /** Field frame, metres. */
+  x: (number | null)[];
+  y: (number | null)[];
+  /** Reported horizontal accuracy, metres. */
+  hAcc: (number | null)[];
+  /** m/s. */
+  speed: (number | null)[];
+  /** Degrees from true north, as reported. */
+  heading: (number | null)[];
+  /** bpm. */
+  hr: (number | null)[];
+  /** Index into the response's `hrSources` (null when there is no heart rate). */
+  hrSrc: (number | null)[];
+  /** Battery level, 0–1. */
+  battery: (number | null)[];
+  /** True if any of this device's samples is synthetic. */
+  synthetic: boolean;
+}
+
+export interface ReplayResponse {
+  version: string;
+  sessionId: string;
+  /** Device time of the earliest sample (null when nothing was recorded). */
+  t0: string | null;
+  devices: ReplayColumns[];
+  hrSources: string[];
+  /** Samples returned, and the most one response carries. */
+  rows: number;
+  limit: number;
+  /** True when the limit was reached: the response is the earliest `limit` samples of the session. */
+  truncated: boolean;
+}
+
 export interface IngestResponse {
   accepted: number;
   duplicates: number;

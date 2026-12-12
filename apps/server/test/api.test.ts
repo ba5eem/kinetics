@@ -3,7 +3,8 @@ import pg from "pg";
 import WebSocket from "ws";
 import type { FastifyInstance } from "fastify";
 import { FIELD_LENGTH_M, FIELD_WIDTH_M, fieldToGeo, SYNTHETIC_DEMO_FIELD } from "@kinetics/field";
-import { TELEMETRY_SCHEMA_ID, type LiveMessage, type TrajectoryResponse } from "@kinetics/telemetry";
+import { gunzipSync } from "node:zlib";
+import { TELEMETRY_SCHEMA_ID, type LiveMessage, type ReplayResponse, type TrajectoryResponse } from "@kinetics/telemetry";
 import { buildApp } from "../src/app";
 import { migrate } from "../src/migrate";
 import { trajectory as trajectoryRepo } from "../src/repo";
@@ -339,6 +340,54 @@ describe("team membership and session events (P04-M01)", () => {
     // Events are recorded only while the session runs.
     await app.inject({ method: "POST", url: `/v1/sessions/${id}/end`, headers: auth });
     expect((await post(id, { kind: "mark" })).statusCode).toBe(409);
+  });
+});
+
+describe("advanced replay (P06-M01)", () => {
+  it("returns every stored sample as rounded columns in device-time order, gzipped when asked", async () => {
+    const id = await newSession();
+    await register(id, "dev-2", { marker: "7", athleteId: "ath-2", capabilities: { ...CAPS, hr: true } });
+    await ingest(id, [sample(5, 50, 20, { speed: 3.14159, heading: 90.04 }), sample(2, 51.234, 20)]);
+    await ingest(id, [sample(3), { seq: 4, t: new Date(Date.UTC(2026, 0, 11, 15, 0, 4)).toISOString(), speed: 1, synthetic: true }]);
+    await ingest(id, [sample(1, 60, 25, { hr: 151.26, source: { position: null, hr: "synthetic.hr-model/1" } })], auth, "dev-2");
+    const r = await app.inject({ method: "GET", url: `/v1/sessions/${id}/replay` });
+    expect(r.statusCode).toBe(200);
+    expect(r.headers["content-encoding"]).toBeUndefined();
+    const body = r.json() as ReplayResponse;
+    expect(body).toMatchObject({ version: "p06-m01", sessionId: id, t0: "2026-01-11T15:00:01.000Z", rows: 5, truncated: false, hrSources: ["synthetic.hr-model/1"] });
+    const d1 = body.devices.find((d) => d.deviceId === "dev-1")!;
+    expect(d1.seq).toEqual([2, 3, 4, 5]); // late arrival in its true place
+    expect(d1.dt).toEqual([1000, 2000, 3000, 4000]);
+    expect(d1.x[0]).toBeCloseTo(51.23, 2);
+    expect(Math.round(d1.x[0]! * 100)).toBe(d1.x[0]! * 100); // rounded to 0.01 m
+    expect(d1.x[2]).toBeNull(); // no position: null, never 0
+    expect(d1.speed[3]).toBe(3.14);
+    expect(d1.heading[3]).toBe(90);
+    expect(d1.hr).toEqual([null, null, null, null]);
+    expect(d1.hrSrc).toEqual([null, null, null, null]);
+    expect(d1.synthetic).toBe(true);
+    const d2 = body.devices.find((d) => d.deviceId === "dev-2")!;
+    expect(d2).toMatchObject({ dt: [0], hr: [151.3], hrSrc: [0] });
+
+    // Small bodies are sent as they are; larger ones gzipped when the client accepts it.
+    const small = await app.inject({ method: "GET", url: `/v1/sessions/${id}/replay`, headers: { "accept-encoding": "gzip, deflate" } });
+    expect(small.headers["content-encoding"]).toBeUndefined();
+    await ingest(id, Array.from({ length: 50 }, (_, i) => sample(10 + i, 40 + i / 3, 20)));
+    const full = (await app.inject({ method: "GET", url: `/v1/sessions/${id}/replay` })).json() as ReplayResponse;
+    const gz = await app.inject({ method: "GET", url: `/v1/sessions/${id}/replay`, headers: { "accept-encoding": "gzip, deflate" } });
+    expect(gz.headers["content-encoding"]).toBe("gzip");
+    expect(gz.headers.vary).toBe("accept-encoding");
+    expect(JSON.parse(gunzipSync(gz.rawPayload).toString("utf8"))).toEqual(full);
+
+    expect((await app.inject({ method: "GET", url: "/v1/sessions/ses_missing/replay" })).statusCode).toBe(404);
+    expect((await app.inject({ method: "GET", url: "/v1/sessions/bad%20id/replay" })).statusCode).toBe(400);
+  });
+
+  it("lists every registered device, even with nothing recorded", async () => {
+    const id = await newSession();
+    const body = (await app.inject({ method: "GET", url: `/v1/sessions/${id}/replay` })).json() as ReplayResponse;
+    expect(body).toMatchObject({ t0: null, rows: 0, truncated: false });
+    expect(body.devices).toEqual([expect.objectContaining({ deviceId: "dev-1", dt: [] })]);
   });
 });
 

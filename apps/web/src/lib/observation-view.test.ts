@@ -65,7 +65,8 @@ describe("observation text (P05-M04)", () => {
 
   it("links an athlete's observation to their timeline and the window's metrics, and a group's to the team report", () => {
     const o = obs({ rule: "data.none", evidence: [] });
-    expect(observationLinks(o, "dark").map((l) => l.href)).toEqual(["/athletes/ath%201?session=ses_1&window=session&theme=dark", "/sessions/ses_1/metrics?window=session&theme=dark"]);
+    expect(observationLinks(o, "dark").map((l) => l.href)).toEqual(["/athletes/ath%201?session=ses_1&window=session&theme=dark", "/sessions/ses_1/metrics?window=session&theme=dark", "/sessions/ses_1/replay?focus=dev-1&theme=dark"]);
+    expect(observationLinks({ ...o, window: { ...o.window, id: "evt_9" } }, "light")[2]!.href).toBe("/sessions/ses_1/replay?drill=evt_9&focus=dev-1&theme=light");
     expect(observationLinks({ ...o, subject: null }, "light").map((l) => l.href)).toEqual(["/sessions/ses_1/metrics?window=session&theme=light", "/sessions/ses_1/team?theme=light"]);
   });
 

@@ -49,6 +49,9 @@ export function Detail(p: {
   onCompare: () => void;
   onMark: () => void;
   canMark: boolean;
+  /** Replay (P06-M01): no Mark button (marks are recorded live), and what "Compare" adds the athlete to. */
+  hideMark?: boolean;
+  compareTarget?: string;
   /** Athlete isolation (P04-M02): only this athlete drawn on the field. */
   isolated: boolean;
   onIsolate: () => void;
@@ -103,7 +106,7 @@ export function Detail(p: {
               ? `Comparing: remove #${d.marker} from the comparison`
               : p.compareFull
                 ? `Compare: not available now. At most ${MAX_COMPARE} athletes are compared at once; remove one first`
-                : `Compare: add #${d.marker} to the side-by-side comparison below (up to ${MAX_COMPARE})`
+                : `Compare: add #${d.marker} to ${p.compareTarget ?? "the side-by-side comparison below"} (up to ${MAX_COMPARE})`
           }
         >
           {p.compared ? "✓ Comparing" : "Compare"}
@@ -111,9 +114,11 @@ export function Detail(p: {
         <button type="button" className={btn} style={p.isolated ? { background: "var(--accent)", color: "var(--on-accent)" } : outline} aria-pressed={p.isolated} onClick={p.onIsolate} data-tip={p.isolated ? "Isolated: draw every athlete on the field again" : `Isolate: hide everyone except #${d.marker} on the field (the roster still lists them)`}>
           {p.isolated ? "✓ Isolated" : "Isolate"}
         </button>
-        <button type="button" className={btn} style={outline} onClick={p.onMark} disabled={!p.canMark} data-tip={`Mark #${d.marker}: record this moment in the session log, about this athlete`}>
-          Mark #{d.marker}
-        </button>
+        {!p.hideMark && (
+          <button type="button" className={btn} style={outline} onClick={p.onMark} disabled={!p.canMark} data-tip={`Mark #${d.marker}: record this moment in the session log, about this athlete`}>
+            Mark #{d.marker}
+          </button>
+        )}
         <button type="button" onClick={p.onClose} className="min-h-11 min-w-11 rounded-full" style={outline} aria-label="Close athlete detail" data-tip="Close: clear the selection (Escape)">✕</button>
       </div>
       <dl className="col-span-full text-sm grid gap-x-6 gap-y-1 grid-cols-[repeat(auto-fill,minmax(250px,1fr))]">
