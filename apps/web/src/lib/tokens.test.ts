@@ -11,13 +11,21 @@ import { describe, expect, it } from "vitest";
 
 const css = readFileSync(join(__dirname, "../app/globals.css"), "utf8");
 
+/** Every hex token set by rules whose selector list contains `selector`, in stylesheet order. */
 function block(selector: string): Record<string, string> {
-  const start = css.indexOf(`${selector} {`);
-  if (start < 0) throw new Error(`no block ${selector}`);
-  const body = css.slice(start, css.indexOf("}", start));
-  return Object.fromEntries([...body.matchAll(/--([\w-]+):\s*(#[0-9a-fA-F]{6})/g)].map((m) => [m[1], m[2].toLowerCase()]));
+  const out: Record<string, string> = {};
+  let found = false;
+  for (const m of css.matchAll(/([^{}]+)\{([^}]*)\}/g)) {
+    const selectors = m[1]!.replace(/\/\*[\s\S]*?\*\//g, "").split(",").map((x) => x.trim());
+    if (!selectors.includes(selector)) continue;
+    found = true;
+    for (const t of m[2]!.matchAll(/--([\w-]+):\s*(#[0-9a-fA-F]{6})/g)) out[t[1]!] = t[2]!.toLowerCase();
+  }
+  if (!found) throw new Error(`no block ${selector}`);
+  return out;
 }
 
+// "Light" is the default: the shared tokens (:root, .concept), restyled 2026-12-12 (Node-inspired theme).
 const base = block(".concept");
 const themes = {
   light: base,
@@ -43,6 +51,7 @@ const TEXT: [string, string][] = [
   ["up", "surface"],
   ["attn", "surface"],
   ["warn-fg", "warn-bg"],
+  ["down", "surface"],
   ["r-mk-text", "r-mk-fill"], // marker number
   ["r-plate-fg", "r-plate-bg"], // selected athlete plate
   ["r-num", "r-surround"], // speed labels (drawn with a surround-coloured halo)
@@ -86,4 +95,14 @@ describe("design token contrast", () => {
         expect(contrast(t[fg], t[bg])).toBeGreaterThanOrEqual(3);
       });
   }
+});
+
+describe("default (Light) theme: accent and solid buttons", () => {
+  it("primary actions and selected controls: on-accent on accent ≥ 4.5", () => expect(contrast(base["on-accent"]!, base.accent!)).toBeGreaterThanOrEqual(4.5));
+  it("destructive buttons: on-solid on down ≥ 4.5", () => expect(contrast(base["on-solid"]!, base.down!)).toBeGreaterThanOrEqual(4.5));
+  it("keyboard focus: focus on page and surface ≥ 3", () => {
+    expect(contrast(base.focus!, base.page!)).toBeGreaterThanOrEqual(3);
+    expect(contrast(base.focus!, base.surface!)).toBeGreaterThanOrEqual(3);
+  });
+  it("accent on page (lime text, prompt) ≥ 4.5", () => expect(contrast(base.accent!, base.page!)).toBeGreaterThanOrEqual(4.5));
 });

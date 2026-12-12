@@ -1,43 +1,79 @@
 @import "tailwindcss";
 
-/* Tokens from docs/design/README.md §5 (light theme). Walking skeleton only. */
-:root {
-  --page: #f9fafb;
-  --surface: #ffffff;
-  --subtle: #f3f4f6;
-  --border: #e5e7eb;
-  --text: #111827;
-  --text-2: #4b5563;
-  --up: #047857;
-  --down: #c2410c;
-  --warn-fg: #92400e;
-  --warn-bg: #fef3c7;
+/*
+ * Shared theme tokens (docs/design/README.md §5). The default ("Light" in the theme switch) is the
+ * Node-inspired developer-tool theme (owner, 2026-12-12): near-black green, dark green panels, muted
+ * borders, off-white text, lime only for primary actions, selected states and keyboard focus.
+ * Dark and Outdoor are unchanged and override these on themed screens (.concept[data-theme]).
+ */
+:root,
+.concept {
+  --page: #121711; --surface: #1b231a; --subtle: #222c21; --border: #384636; --border-w: 1px;
+  --text: #ecf2e9; --text-2: #9aab96;
+  --up: #7fd6c4; --down: #f2a66a; --warn-fg: #f2d27f; --warn-bg: #332d14;
+  --sel: #a8e77c; --attn: #f2a66a;
+  /* primary actions and selected controls; text on solid status colours */
+  --accent: #a8e77c; --on-accent: #121711; --on-solid: #121711;
+  --focus: #a8e77c; --focus-w: 2px; --hover: rgba(168, 231, 124, 0.35);
+  --radius-ctl: 6px; --radius-card: 8px; --radius-panel: 8px;
+  --font-sans: "Inter Variable", Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  /* headings, tabs, labels, counters and command inputs */
+  --font-label: var(--font-mono);
+  /* quiet field (instrument, lab): the field recedes so athletes lead */
+  --q-surround: #161d15; --q-turf: #1f291e; --q-endzone: #1d2730; --q-line: #3e4e3c; --q-num: #3e4e3c;
+  --q-mk-fill: #ecf2e9; --q-mk-text: #121711; --q-mk-ring: #121711;
+  color-scheme: dark;
 }
 
 body {
   background: var(--page);
   color: var(--text);
-  font-family: "Inter Variable", Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-family: var(--font-sans);
 }
 
 .num {
-  font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 
 :focus-visible {
-  outline: 3px solid #2563eb;
+  outline: var(--focus-w) solid var(--focus);
   outline-offset: 2px;
 }
 
+:is(h1, h2, h3, h4, th, label, legend, summary, [role="radio"], [role="tab"], .label) {
+  font-family: var(--font-label);
+}
+
+/* Controls: thin borders, modest radii, subtle hover. */
+:is(button, a, select, input, textarea, summary, span, p, div, section, label, li).rounded-full:not(.h-2) {
+  border-radius: var(--radius-ctl);
+}
+:is(button, select, summary, [role="radio"]):not(:disabled):not([aria-disabled="true"]):hover,
+a.rounded-full:hover {
+  box-shadow: inset 0 0 0 1px var(--hover);
+}
+input:not([type="checkbox"]):not([type="radio"]):hover,
+textarea:hover {
+  box-shadow: inset 0 0 0 1px var(--hover);
+}
+:is(div, p, section, li, ul, form, a, article, details).rounded-2xl { border-radius: var(--radius-panel); }
+::selection { background: #3d5a2c; color: var(--text); }
+
+/* A terminal command: one wide input row with a short prompt. */
+.cmd {
+  display: flex; align-items: center; gap: 0.5rem; width: 100%;
+  min-height: 2.75rem; padding: 0 0.75rem;
+  background: var(--page); border: var(--border-w) solid var(--border); border-radius: var(--radius-ctl);
+  font-family: var(--font-mono); font-size: 0.875rem;
+}
+.cmd > span { color: var(--accent); user-select: none; }
+.cmd > input { flex: 1; min-width: 0; background: transparent; color: var(--text); font: inherit; border: 0; outline: none; box-shadow: none; }
+.cmd:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
+
 /* ---- Themed screens: the P02-M02/M03 design previews and the production live view (P04-M01). Tokens: docs/design/README.md §5. ---- */
 .concept {
-  --page: #f9fafb; --surface: #ffffff; --subtle: #f3f4f6; --border: #e5e7eb; --border-w: 1px;
-  --text: #111827; --text-2: #4b5563; --up: #047857; --down: #c2410c; --warn-fg: #92400e; --warn-bg: #fef3c7;
-  --sel: #2563eb; --attn: #c2410c;
-  /* quiet field (instrument, lab): the field recedes so athletes lead */
-  --q-surround: #e3e9e4; --q-turf: #d3e0d6; --q-endzone: #c8d2dd; --q-line: #ffffff; --q-num: #ffffff;
-  --q-mk-fill: #111827; --q-mk-text: #ffffff; --q-mk-ring: #ffffff;
   /* rich field (tactical board, refined live): identical in every theme (docs/design/README.md §4) */
   --r-surround: #16331f; --r-turf: #2e6b3c; --r-endzone: #1e3a5f; --r-line: #fefefe; --r-num: #fefefe;
   --r-mk-fill: #0a0a0a; --r-mk-text: #ffffff; --r-mk-ring: #ffffff; --trail: #facc15;
@@ -50,7 +86,14 @@ body {
   --r-cover: #ffffff; --r-space: #ffffff;
   background: var(--page); color: var(--text);
 }
+.concept[data-theme="dark"],
+.concept[data-theme="outdoor"] {
+  --accent: var(--text); --on-accent: var(--page); --focus: #2563eb; --focus-w: 3px; --hover: transparent;
+  --radius-ctl: 9999px; --radius-card: 14px; --radius-panel: 1rem; --font-label: var(--font-sans);
+}
 .concept[data-theme="dark"] {
+  --on-solid: #ffffff;
+  color-scheme: dark;
   --page: #0b0e13; --surface: #141922; --subtle: #1e2530; --border: #2a3240;
   --text: #f3f4f6; --text-2: #a8b0bd; --up: #34d399; --down: #fb923c; --warn-fg: #fcd34d; --warn-bg: #3a2a0a;
   --sel: #60a5fa; --attn: #fb923c;
@@ -58,6 +101,8 @@ body {
   --q-mk-fill: #f3f4f6; --q-mk-text: #0b0e13; --q-mk-ring: #0b0e13;
 }
 .concept[data-theme="outdoor"] {
+  --on-solid: #ffffff;
+  color-scheme: light;
   --page: #ffffff; --surface: #ffffff; --subtle: #e8e8e8; --border: #000000; --border-w: 2px;
   --text: #000000; --text-2: #1a1a1a; --up: #00602e; --down: #a12a00; --warn-fg: #6b2a00; --warn-bg: #ffe58a;
   --sel: #0033cc; --attn: #a12a00;
@@ -65,6 +110,6 @@ body {
   --q-mk-fill: #000000; --q-mk-text: #ffffff; --q-mk-ring: #ffffff;
   --r-line: #ffffff; --r-mk-ring: #ffffff; --trail: #ffe500;
 }
-.concept .card { background: var(--surface); border: var(--border-w) solid var(--border); border-radius: 14px; }
+.concept .card { background: var(--surface); border: var(--border-w) solid var(--border); border-radius: var(--radius-card); }
 .concept .muted { color: var(--text-2); }
 /* No marker transitions: positions step from sample to sample (D-007, research §2 Motion). */

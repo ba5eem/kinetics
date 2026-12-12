@@ -91,7 +91,7 @@ export function Segmented<T extends string>(p: {
             data-unavailable={off ? "true" : undefined}
             onClick={() => !off && p.onChange(o.id)}
             className="min-h-11 px-3 rounded-full text-sm font-semibold"
-            style={on ? { background: "var(--text)", color: "var(--page)" } : off ? { color: "var(--text-2)", textDecoration: "line-through", cursor: "not-allowed" } : { color: "var(--text)" }}
+            style={on ? { background: "var(--accent)", color: "var(--on-accent)" } : off ? { color: "var(--text-2)", textDecoration: "line-through", cursor: "not-allowed" } : { color: "var(--text)" }}
           >
             {o.label}
           </button>
@@ -170,7 +170,7 @@ export function PreviewNav(p: { sessionId: string; concept: ConceptId; theme: Th
           href={`/concepts/${p.sessionId}/${x.id}${q}`}
           aria-current={x.id === p.concept ? "page" : undefined}
           className="min-h-11 inline-flex items-center px-3 rounded-full no-underline font-semibold"
-          style={x.id === p.concept ? { background: "var(--text)", color: "var(--page)" } : { color: "var(--text)", border: "var(--border-w) solid var(--border)" }}
+          style={x.id === p.concept ? { background: "var(--accent)", color: "var(--on-accent)" } : { color: "var(--text)", border: "var(--border-w) solid var(--border)" }}
         >
           {x.letter} {x.name}
         </Link>

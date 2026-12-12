@@ -94,7 +94,7 @@ export function Detail(p: {
         <button
           type="button"
           className={btn}
-          style={p.compared ? { background: "var(--text)", color: "var(--page)" } : outline}
+          style={p.compared ? { background: "var(--accent)", color: "var(--on-accent)" } : outline}
           aria-pressed={p.compared}
           disabled={!p.compared && p.compareFull}
           onClick={p.onCompare}
@@ -102,7 +102,7 @@ export function Detail(p: {
         >
           {p.compared ? "✓ Comparing" : "Compare"}
         </button>
-        <button type="button" className={btn} style={p.isolated ? { background: "var(--text)", color: "var(--page)" } : outline} aria-pressed={p.isolated} onClick={p.onIsolate}>
+        <button type="button" className={btn} style={p.isolated ? { background: "var(--accent)", color: "var(--on-accent)" } : outline} aria-pressed={p.isolated} onClick={p.onIsolate}>
           {p.isolated ? "✓ Isolated" : "Isolate"}
         </button>
         <button type="button" className={btn} style={outline} onClick={p.onMark} disabled={!p.canMark}>

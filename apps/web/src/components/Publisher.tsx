@@ -59,7 +59,7 @@ const card = "rounded-2xl border p-4 flex flex-col gap-3";
 const cardStyle = { background: "var(--surface)", borderColor: "var(--border)" };
 const input = "min-h-11 rounded-xl border px-3 w-full";
 const inputStyle = { background: "var(--surface)", borderColor: "var(--border)", color: "var(--text)" };
-const primary = "min-h-12 rounded-full px-5 font-semibold text-white w-full disabled:opacity-60";
+const primary = "min-h-12 rounded-full px-5 font-semibold w-full disabled:opacity-60";
 
 export function Publisher() {
   const [phase, setPhase] = useState<Phase>("setup");
@@ -317,7 +317,7 @@ export function Publisher() {
                 role="tab"
                 aria-selected={mode === m}
                 className="min-h-11 flex-1 rounded-full border font-semibold"
-                style={mode === m ? { background: "var(--text)", color: "var(--surface)", borderColor: "var(--text)" } : { borderColor: "var(--border)", color: "var(--text)" }}
+                style={mode === m ? { background: "var(--accent)", color: "var(--on-accent)", borderColor: "var(--accent)" } : { borderColor: "var(--border)", color: "var(--text)" }}
                 onClick={() => setMode(m)}
               >
                 {m === "create" ? "New test session" : "Join session"}
@@ -357,7 +357,7 @@ export function Publisher() {
               <input className={input} style={inputStyle} value={joinId} placeholder="ses_…" onChange={(e) => setJoinId(e.target.value)} />
             </label>
           )}
-          <button type="button" disabled={busy} className={primary} style={{ background: "var(--text)" }} onClick={() => void connect()}>
+          <button type="button" disabled={busy} className={primary} style={{ background: "var(--accent)", color: "var(--on-accent)" }} onClick={() => void connect()}>
             {busy ? "Working…" : mode === "create" ? "Create session and continue" : "Join and continue"}
           </button>
           {error && <p role="alert" className="text-sm" style={{ color: "var(--down)" }}>{error}</p>}
@@ -375,12 +375,12 @@ export function Publisher() {
           </p>
 
           {phase === "ready" && (
-            <button type="button" className={primary} style={{ background: "var(--up)" }} onClick={start}>
+            <button type="button" className={primary} style={{ background: "var(--accent)", color: "var(--on-accent)" }} onClick={start}>
               Start sending my location
             </button>
           )}
           {phase === "recording" && (
-            <button type="button" className={primary} style={{ background: "var(--down)" }} onClick={() => void stop()}>
+            <button type="button" className={primary} style={{ background: "var(--down)", color: "var(--on-solid)" }} onClick={() => void stop()}>
               Stop
             </button>
           )}

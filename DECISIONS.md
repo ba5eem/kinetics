@@ -335,3 +335,21 @@ Owner approvals are recorded only when given explicitly.
 - **"Position-specific performance" is implemented as the athlete's own medians by the position recorded in each session.** There is no comparison with other players at the position: design guide §8 forbids ranking minors and allows comparison only with the athlete's own history. Peer and group comparisons are the subject of P05-M03 and need their own decision.
 - **The maximum heart rate for an athlete is entered by the coach and kept in that browser only** (`kinetics.athleteHrMax.<id>`), as in D-031.
 - **Charts:** single-series SVG in text inks; speed and heart rate in separate panels, never a dual axis; hover tooltips (pointer only; keyboard and screen-reader users get the table alternative each chart has); drills shaded and sprints marked with a glyph.
+
+## D-033 — Default ("Light") theme restyled: Node-inspired developer tool
+- **Date:** 2026-12-12 · **Status:** Accepted (owner instruction, 2026-12-12: "Keep 'Dark' & 'Outdoor' change light to this", with the palette, typography and control rules given). It was given while P05-M02 was awaiting approval and is recorded as a revision of that milestone.
+- **Palette:**
+  - page `#121711`, panels `#1B231A`, borders `#384636`, text `#ECF2E9`, secondary text `#9AAB96`;
+  - lime `#A8E77C` only for primary actions, selected states and keyboard focus;
+  - up/down changed to teal `#7FD6C4` and orange `#F2A66A`, so that lime keeps its one meaning.
+- **Typography:** IBM Plex Mono for headings, tabs, labels, table headers, counters and command inputs; Inter for longer text.
+- **Controls:** 1 px borders, 6 px control radius, 8 px panel radius, and a subtle lime inset ring on hover. Keyboard focus is a 2 px lime outline.
+- **Implementation:** shared CSS tokens in `apps/web/src/app/globals.css` (`:root` and `.concept`).
+  - New tokens: `--accent`, `--on-accent`, `--on-solid`, `--focus`, `--focus-w`, `--hover`, `--radius-ctl`, `--radius-card`, `--radius-panel`, `--font-label`.
+  - Selected and primary controls now use `--accent` instead of `--text`. In Dark and Outdoor `--accent` equals `--text`, so those themes look as before.
+  - Destructive buttons use `--down` with `--on-solid` text.
+  - The "waiting for devices" command is a terminal-style input row (`CommandLine`).
+- **Scope:** the default theme now also styles the screens that have no theme switch (start page, Lab, replay, data table, athlete list, publisher). Dark and Outdoor are unchanged.
+- **The switch is still labelled "Light"** although the theme is dark. Renaming it is the owner's call.
+- **The field drawing is unchanged** (§4: identical in every theme).
+- **Checks:** a contrast guard for every theme in `tokens.test.ts`, which now also checks lime and solid buttons; axe at every form factor (`a11y.spec.ts`); screenshots at 1366 px and 390 px.

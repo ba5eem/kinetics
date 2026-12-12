@@ -243,7 +243,7 @@ export function NewRunForm({ catalog, teams }: { catalog: LabCatalog; teams: Lab
         {(localError ?? previewError) && <ErrorText>{localError ?? previewError}</ErrorText>}
         {error && <ErrorText>{error}</ErrorText>}
         <div>
-          <button type="submit" disabled={pending} className={primaryCls} style={{ background: "var(--up)" }}>
+          <button type="submit" disabled={pending} className={primaryCls} style={{ background: "var(--accent)", color: "var(--on-accent)" }}>
             {pending ? "Starting…" : "Start simulation"}
           </button>
         </div>

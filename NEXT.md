@@ -91,6 +91,13 @@ _Last updated: 2026-12-11_
   - Containers: server about 300 MB, postgres about 150–270 MB, web about 80 MB.
 - Tests: web 189 passed; e2e `live`, `field`, `a11y` 5 passed.
 
+### P05-M02 revision 2 (2026-12-12): default theme restyled (owner instruction, D-033)
+- **What changed:** "Light" is now the Node-inspired developer-tool theme: near-black green, dark green panels, lime only for primary actions, selected states and focus. Labels and headings are in IBM Plex Mono, and the waiting command is a terminal-style input row. Dark and Outdoor are unchanged.
+- **Unit tests:** web 196 passed; `tokens.test.ts` now reads the shared tokens and checks lime and solid buttons.
+- **End-to-end:** 25 of 26 passed on the full run. The failure was `replay.spec.ts`, which looked for the command as page text; it now checks the command input, and the file passes (2 tests).
+- **Docker:** the web image was rebuilt and the stack came up healthy; the screenshots below were taken from it, then the stack was taken down.
+- **Screenshots:** `docs/screenshots/d033-live.webp`, `d033-athlete.webp`, `d033-home.webp`, `d033-phone.webp`.
+
 ### P05-M02 limitations
 - The 20 % duration, 90 % coverage and rate-band limits, and "median of 4", are assumptions.
 - Conditions (weather, surface, temperature, fatigue) are not recorded and are not part of the verdict.

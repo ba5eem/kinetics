@@ -21,8 +21,8 @@ export function StartSessionForm() {
         <button
           type="submit"
           disabled={pending}
-          className="min-h-11 rounded-full px-5 font-semibold text-white disabled:opacity-60"
-          style={{ background: "var(--up)" }}
+          className="min-h-11 rounded-full px-5 font-semibold disabled:opacity-60"
+          style={{ background: "var(--accent)", color: "var(--on-accent)" }}
         >
           {pending ? "Starting…" : "Start session"}
         </button>

@@ -106,11 +106,11 @@ export function RunView({ id }: { id: string }) {
         {active && (
           <div className="flex flex-wrap items-center gap-2">
             {run.status === "running" ? (
-              <button type="button" className={primaryCls} style={{ background: "var(--text)" }} disabled={pending} onClick={() => act(() => controlRun(run.id, { action: "pause" }))}>
+              <button type="button" className={primaryCls} style={{ background: "var(--accent)", color: "var(--on-accent)" }} disabled={pending} onClick={() => act(() => controlRun(run.id, { action: "pause" }))}>
                 Pause
               </button>
             ) : (
-              <button type="button" className={primaryCls} style={{ background: "var(--up)" }} disabled={pending} onClick={() => act(() => controlRun(run.id, { action: "resume" }))}>
+              <button type="button" className={primaryCls} style={{ background: "var(--accent)", color: "var(--on-accent)" }} disabled={pending} onClick={() => act(() => controlRun(run.id, { action: "resume" }))}>
                 Resume
               </button>
             )}
@@ -140,7 +140,7 @@ export function RunView({ id }: { id: string }) {
             <button
               type="button"
               className={primaryCls}
-              style={{ background: "var(--up)" }}
+              style={{ background: "var(--accent)", color: "var(--on-accent)" }}
               disabled={pending}
               onClick={() => act(() => reproduceRun(run.id), (d) => router.push(`/lab/runs/${(d as LabRun).id}`))}
             >

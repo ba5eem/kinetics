@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { CommandLine } from "../CommandLine";
 import { useEffect, useMemo, useState } from "react";
 import { fmtTime } from "@/lib/format";
 import { attentionOf } from "@/lib/live-state";
@@ -98,7 +99,7 @@ export function LiveView({ sessionId }: { sessionId: string }) {
         </span>
         <Segmented label="Theme" options={THEMES} value={theme} onChange={setTheme} />
         {endedAt && (
-          <Link href={`/sessions/${sessionId}/replay`} className="min-h-11 inline-flex items-center rounded-full px-4 font-semibold no-underline" style={{ background: "var(--text)", color: "var(--page)" }}>
+          <Link href={`/sessions/${sessionId}/replay`} className="min-h-11 inline-flex items-center rounded-full px-4 font-semibold no-underline" style={{ background: "var(--accent)", color: "var(--on-accent)" }}>
             Replay
           </Link>
         )}
@@ -108,10 +109,12 @@ export function LiveView({ sessionId }: { sessionId: string }) {
       {live.error ? (
         <p role="alert" className="px-4">{live.error}</p>
       ) : list.length === 0 ? (
-        <p className="card mx-4 p-4">
-          Waiting for devices. Connect the phantom squad with <code className="num">docker compose run --rm simulator --session {sessionId}</code>, or start a
-          run in the <Link href="/lab">Simulation Lab</Link>.
-        </p>
+        <div className="card mx-4 p-4 flex flex-col gap-3">
+          <p>
+            Waiting for devices. Connect the phantom squad with this command, or start a run in the <Link href="/lab">Simulation Lab</Link>.
+          </p>
+          <CommandLine command={`docker compose run --rm simulator --session ${sessionId}`} label="Command that connects the phantom squad to this session" />
+        </div>
       ) : (
         <div className="grid grid-cols-[minmax(0,1fr)] gap-3 px-4 pb-3 lg:grid-cols-[minmax(0,1fr)_340px] xl:grid-cols-[minmax(0,1fr)_380px] items-start">
           <div className="flex flex-col gap-2 min-w-0">

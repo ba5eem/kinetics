@@ -180,7 +180,7 @@ export function MetricsView({ sessionId }: { sessionId: string }) {
           <button
             type="button"
             className="min-h-11 rounded-full px-4 text-sm font-semibold"
-            style={{ background: "var(--text)", color: "var(--page)" }}
+            style={{ background: "var(--accent)", color: "var(--on-accent)" }}
             onClick={() => setTick((n) => n + 1)}
           >
             Recompute

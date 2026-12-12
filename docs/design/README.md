@@ -99,7 +99,7 @@ The field is SVG in a field-fixed frame: x runs 0–120 yd along the field, incl
 
 ## 5. Themes and tokens
 
-Every screen ships in three themes, chosen by a Light / Dark / Outdoor segmented switch in the header. Outdoor is a high-contrast mode for iPads in direct sun. The app should also respect `prefers-color-scheme` and `prefers-contrast: more` (which maps to Outdoor) as defaults.
+Every screen ships in three themes, chosen by a Light / Dark / Outdoor segmented switch in the header. **"Light" was restyled by the owner on 2026-12-12 (D-033)** as a Node.js-inspired developer-tool theme: a near-black green page, dark green panels and lime reserved for primary actions, selected states and keyboard focus. It is the default theme and also styles the screens that have no theme switch (start page, Lab, replay, athlete list). The table keeps the original Light values for the record; the current default values are in the second table. Outdoor is a high-contrast mode for iPads in direct sun. The app should also respect `prefers-color-scheme` and `prefers-contrast: more` (which maps to Outdoor) as defaults.
 
 | Token | Light | Dark | Outdoor (HC) |
 |---|---|---|---|
@@ -113,6 +113,22 @@ Every screen ships in three themes, chosen by a Light / Dark / Outdoor segmented
 | down / below own avg, problems | `#C2410C` | `#FB923C` | `#A12A00` |
 | warning text on warning fill | `#92400E` on `#FEF3C7` | `#FCD34D` on `#3A2A0A` | `#6B2A00` on `#FFE58A` |
 | synthetic-data chip | warning colours | warning colours | warning colours |
+
+**Default ("Light") theme since 2026-12-12 (D-033):**
+
+| Token | Value | Use |
+|---|---|---|
+| page | `#121711` | background |
+| surface (panel) | `#1B231A` | cards, panels |
+| subtle fill | `#222C21` | control backgrounds |
+| border | `#384636` 1 px | thin borders |
+| text / text secondary | `#ECF2E9` / `#9AAB96` | |
+| accent (lime) | `#A8E77C`, text `#121711` on it | primary actions, selected states, keyboard focus only |
+| up / down | `#7FD6C4` / `#F2A66A` | own-history changes; down is also the destructive-button fill (dark text) |
+| warning | `#F2D27F` on `#332D14` | |
+| radii | controls 6 px, panels 8 px | |
+
+Contrast on surface (computed 2026-12-12): text 14.2, secondary 6.6, up 9.5, down 8.0, lime 11.1, warning pair 9.4, text on lime 12.4. The guard is `apps/web/src/lib/tokens.test.ts`. Borders are 1.6:1 against panels, as in the original Light theme; controls are also told apart by their fill.
 
 **Measured contrast** (WCAG ratio, computed 2026-12-11 from the hex values):
 
@@ -131,6 +147,7 @@ All text pairs must reach at least 4.5:1, or 7:1 in Outdoor. Outdoor also uses 2
 ## 6. Typography
 
 - **Inter** for UI text. **IBM Plex Mono** with tabular figures for every number that changes: speeds, distances, clocks and counts. That way digits do not jitter as values update.
+- **Default ("Light") theme since 2026-12-12 (D-033):** IBM Plex Mono also for headings, tabs, option groups, labels, table headers and command inputs; Inter for longer text. A terminal command is shown as one wide read-only input row with a `$` prompt (`CommandLine`). Dark and Outdoor keep Inter for headings and labels.
 - **Sizes:** big live number 44–48 px; screen title 28–32 px; body 14–15 px; labels 12–13 px. Nothing below 12 px on iPad.
 - **Units are always shown next to the number** (mph, yd, bpm, ±m). Display uses US units for US football; internal values are SI.
 

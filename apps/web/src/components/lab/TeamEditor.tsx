@@ -171,7 +171,7 @@ export function TeamEditor({ id }: { id: string }) {
         {error && <ErrorText>{error}</ErrorText>}
         {saved && <p role="status" className="text-sm">{saved}</p>}
         <div className="flex flex-wrap gap-2">
-          <button type="submit" className={primaryCls} style={{ background: "var(--up)" }} disabled={pending}>{pending ? "Saving…" : "Save team"}</button>
+          <button type="submit" className={primaryCls} style={{ background: "var(--accent)", color: "var(--on-accent)" }} disabled={pending}>{pending ? "Saving…" : "Save team"}</button>
           <span className="flex-1" />
           <button
             type="button"

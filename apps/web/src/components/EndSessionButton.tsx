@@ -22,8 +22,8 @@ export function EndSessionButton({ sessionId }: { sessionId: string }) {
       <button
         type="button"
         disabled={pending}
-        className={`${pill} text-white disabled:opacity-60`}
-        style={{ background: "var(--down)" }}
+        className={`${pill} disabled:opacity-60`}
+        style={{ background: "var(--down)", color: "var(--on-solid)" }}
         onClick={() =>
           start(async () => {
             const r = await endSession(sessionId);

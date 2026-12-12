@@ -197,8 +197,8 @@ export function Replay({ sessionId }: { sessionId: string }) {
               <button
                 type="button"
                 data-testid="play-button"
-                className="min-h-11 min-w-28 rounded-full px-5 font-semibold text-white"
-                style={{ background: "var(--text)" }}
+                className="min-h-11 min-w-28 rounded-full px-5 font-semibold"
+                style={{ background: "var(--accent)", color: "var(--on-accent)" }}
                 onClick={() => {
                   if (playing) setPlaying(false);
                   else {
@@ -229,7 +229,7 @@ export function Replay({ sessionId }: { sessionId: string }) {
                     type="button"
                     aria-pressed={speed === s}
                     className="min-h-11 min-w-11 rounded-full px-3 font-semibold num border"
-                    style={speed === s ? { background: "var(--text)", color: "var(--surface)", borderColor: "var(--text)" } : { borderColor: "var(--border)", color: "var(--text)" }}
+                    style={speed === s ? { background: "var(--accent)", color: "var(--on-accent)", borderColor: "var(--accent)" } : { borderColor: "var(--border)", color: "var(--text)" }}
                     onClick={() => setSpeed(s)}
                   >
                     {s}×

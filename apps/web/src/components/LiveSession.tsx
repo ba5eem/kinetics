@@ -3,6 +3,7 @@
 import { useCallback, useState } from "react";
 import type { ConnectionState, TrajectoryResponse } from "@kinetics/telemetry";
 import Link from "next/link";
+import { CommandLine } from "./CommandLine";
 import { AthleteMarker } from "./AthleteMarker";
 import { EndSessionButton } from "./EndSessionButton";
 import { Field } from "./Field";
@@ -69,7 +70,7 @@ export function LiveSession({ sessionId }: { sessionId: string }) {
         <Link
           href={`/sessions/${sessionId}/replay`}
           className="min-h-11 inline-flex items-center rounded-full px-4 font-semibold no-underline"
-          style={endedAt ? { background: "var(--text)", color: "var(--surface)" } : { border: "1px solid var(--border)", color: "var(--text)" }}
+          style={endedAt ? { background: "var(--accent)", color: "var(--on-accent)" } : { border: "1px solid var(--border)", color: "var(--text)" }}
         >
           Replay
         </Link>
@@ -96,8 +97,8 @@ export function LiveSession({ sessionId }: { sessionId: string }) {
           <button
             type="button"
             onClick={loadPath}
-            className="min-h-11 rounded-full px-4 font-semibold text-white"
-            style={{ background: "var(--text)" }}
+            className="min-h-11 rounded-full px-4 font-semibold"
+            style={{ background: "var(--accent)", color: "var(--on-accent)" }}
           >
             {path ? "Reload recorded paths" : "Show recorded paths"}
           </button>
@@ -151,10 +152,10 @@ function batteryText(d: DeviceView): string {
 function AthleteTable({ devices, now, sessionId }: { devices: DeviceView[]; now: number; sessionId: string }) {
   if (devices.length === 0) {
     return (
-      <p className="rounded-2xl p-4 border" style={{ background: "var(--surface)", borderColor: "var(--border)" }}>
-        Waiting for devices. Connect the phantom squad to this session with{" "}
-        <code className="num">docker compose run --rm simulator --session {sessionId}</code>.
-      </p>
+      <div className="rounded-2xl p-4 border flex flex-col gap-3" style={{ background: "var(--surface)", borderColor: "var(--border)" }}>
+        <p>Waiting for devices. Connect the phantom squad to this session with this command:</p>
+        <CommandLine command={`docker compose run --rm simulator --session ${sessionId}`} label="Command that connects the phantom squad to this session" />
+      </div>
     );
   }
   const th = "text-left font-semibold px-3 py-2 whitespace-nowrap";

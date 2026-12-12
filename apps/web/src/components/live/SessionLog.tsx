@@ -111,7 +111,7 @@ export function SessionLog(p: {
             About #{p.selected.marker}
           </label>
         )}
-        <button type="submit" className={btn} style={{ background: "var(--text)", color: "var(--page)" }} disabled={disabled}>
+        <button type="submit" className={btn} style={{ background: "var(--accent)", color: "var(--on-accent)" }} disabled={disabled}>
           Mark moment
         </button>
       </form>

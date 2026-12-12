@@ -18,7 +18,7 @@ test("a coach starts a session in the web app, phantoms join it, and the coach e
   await expect(page).toHaveURL(/\/sessions\/ses_[A-Za-z0-9_-]+$/);
   const sessionId = page.url().split("/").pop()!;
   await expect(page.getByRole("heading", { name })).toBeVisible();
-  await expect(page.getByText(`--session ${sessionId}`)).toBeVisible();
+  await expect(page.getByTestId("command-line").getByRole("textbox")).toHaveValue(`docker compose run --rm simulator --session ${sessionId}`);
 
   const roster = buildRoster(3, field, 5, "none");
   await joinSyntheticSession(target, { sessionId, hz: 5, roster });
