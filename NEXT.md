@@ -2,7 +2,7 @@
 
 _Last updated: 2026-12-12_
 
-## Owner approval pending: **NO** — P07-M01 (Organizations and security) is authorized and in progress.
+## Owner approval pending: **YES** — P07-M01 (Organizations and security) is complete and awaits the owner's approval. Do not start P07-M02 until the owner approves.
 
 ## Milestones
 - **INIT, P00-M01, P01-M01–M04, P02-M01–M03, P03-M01–M04, P04-M01–M03, P05-M01:** approved and completed (owner, 2026-12-11).
@@ -20,10 +20,31 @@ _Last updated: 2026-12-12_
 - **P06-M02 — Spatial analytics:** authorized 2026-12-12 ("Approved, continue", after the P06-M01 report recommended P06-M02). Approved 2026-12-12 ("Approved. Continue"; D-038 Accepted).
 - **P06-M03 — Digital playbook:** authorized 2026-12-12 ("Approved. Continue", after the P06-M02 report recommended P06-M03). Direction chosen by the owner 2026-12-12 ("Go with your recommendation: whiteboard editor, card table, timeline lanes"; D-039). Approved 2026-12-12 ("approve, continue"; D-039 Accepted).
 - **P06-M04 — Planned versus executed plays:** authorized 2026-12-12 ("approve, continue", after the P06-M03 report recommended P06-M04). Approved 2026-12-12 ("Approved. Continue"; D-040 Accepted).
-- **P07-M01 — Organizations and security:** authorized 2026-12-12 ("Approved. Continue", after the P06-M04 report recommended P07-M01). Status: **In progress**.
+- **P07-M01 — Organizations and security:** authorized 2026-12-12 ("Approved. Continue", after the P06-M04 report recommended P07-M01). Status: **Awaiting owner approval** (D-041 Proposed).
 
 ## Exact next task
-- P07-M01: research (authentication for self-hosted schools, roles, device authorization, auditing; FERPA, COPPA, state student-privacy laws, GDPR — facts with dates, no compliance claims); a design decision record; organizations, accounts, sessions and roles in the server; organization isolation on every route; device credentials scoped to a session; an access audit log; sign-in and administration screens; tests (including cross-organization access attempts), Docker, records; then stop for the owner's approval.
+- Wait for the owner's decision on P07-M01. If approved: mark P07-M01 approved in ROADMAP/NEXT, D-041 Accepted; then P07-M02 (Teams and sessions) only once the owner authorizes it. If revisions are requested, they stay within P07-M01.
+- Real student data stays prohibited until the owner explicitly authorizes it.
+
+## Record: P07-M01 (2026-12-12, awaiting approval)
+
+### What was produced (`docs/security.md`, `docs/privacy-law.md`, `docs/design/accounts.md`, D-041)
+- Migration `008_organizations_security.sql`: organization, account, auth_session, api_token, device_credential, audit_event; `org_id` on session, lab_team, play_collection (earlier data goes to the first organization).
+- API (`apps/server/src/auth/`): first-run setup with a setup code; sign-in/out with an HttpOnly, SameSite=Lax cookie (Secure behind HTTPS), 7-day lifetime, 24 h idle; scrypt N=2^17; 15-character passwords, small blocklist; lockout 10 per username per 15 min; viewer/coach/admin; account administration; API tokens (shown once, capped at the creator's role, expiring); per-device per-session telemetry credentials, refused after the session ends; every route declares its access, another organization's records answer 404; Origin check on cookie changes and WebSocket upgrades; access audit without secrets. CLI `pnpm admin create-org|reset-password|list-orgs`.
+- Web: `/signin`, `/setup`, `/account`, `/admin` (accounts, tokens, audit), account bar, role-aware controls (viewers see notes instead of change controls), `/v1` forwarded by the web server (single origin, WebSocket included); phone publisher on sign-in + device credential (memory only); server actions forward the person's cookie. Shared `DEV_INGEST_TOKEN` and loopback-only actions removed.
+- Simulator/Lab: coach API token (`KINETICS_API_TOKEN`), device credentials per session and device; Lab runs use an internal per-run token, revoked at the end and on API start.
+- Screenshots (Docker stack, synthetic demo organization): `docs/screenshots/p07-m01-{setup,signin,admin,account,viewer-home,live-coach}.webp`.
+
+### Test results (2026-12-12, this cloud container)
+- `pnpm lint`, `pnpm -r typecheck`: pass.
+- `pnpm test`: 622 passed (server 91 incl. 20 security and 3 config, web 241, simulator 136, metrics 103, playbook 18, field 18, telemetry 15).
+- `pnpm test:e2e` (full suite, fresh database): 43 of 43 passed (13.7 min), including first-run setup through the pages, `accounts.spec.ts` (sign-in, viewer limits, disabling, API tokens, audit) and accessibility of sign-in, setup, account and administration at 5 form factors. Two earlier full runs failed 9 and 2 tests; causes fixed: a simulator bug (device credentials keyed by device only), tests still using the coach token for telemetry or reading the API without the cookie, and hidden page copies that Next.js keeps with cacheComponents (e2e test ids now match visible elements, per Next's testing guide).
+- Docker: images rebuilt; `docker compose up` found a real bug (an empty `KINETICS_SETUP_CODE` from Compose stopped the API), fixed with a test; then postgres, server, web healthy; setup, accounts and token made through the pages; the simulator container sent a squad with the coach token and device credentials; the live view through the web origin showed 8 athletes with the socket connected; stack stopped.
+
+### Limitations (P07-M01)
+- No breached-password corpus; no multi-factor sign-in; lockout can be used to lock out a known username; no IP addresses in the audit; no audit retention/export; isolation in the application, not PostgreSQL row-level security; no independent security or legal review; no compliance claim. Details in `docs/security.md` §8.
+- The cause of the hidden page copies seen under load was not pinned down (no soft navigation was observed when idle); users and screen readers never see them.
+- Not tried on a real iPhone (the publisher's sign-in path is tested in desktop Chromium only).
 
 ## Record: P06-M04 (2026-12-12, approved)
 

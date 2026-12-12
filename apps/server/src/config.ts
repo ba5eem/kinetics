@@ -11,7 +11,11 @@ const envSchema = z.object({
    * First-run setup code (P07-M01). When no account exists, the server prints a random one at start;
    * set this to choose it (automated installs, tests). Ignored once an administrator exists.
    */
-  KINETICS_SETUP_CODE: z.string().trim().min(12, "KINETICS_SETUP_CODE must be at least 12 characters").optional(),
+  // Empty counts as unset: Docker Compose passes `${KINETICS_SETUP_CODE:-}` as "" when it is not set.
+  KINETICS_SETUP_CODE: z.preprocess(
+    (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+    z.string().trim().min(12, "KINETICS_SETUP_CODE must be at least 12 characters").optional(),
+  ),
   /** scrypt cost as log2 N; 17 (OWASP minimum) unless a slow machine needs less. Tests use less. */
   KINETICS_SCRYPT_LOG_N: z.coerce.number().int().min(10).max(20).default(17),
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
