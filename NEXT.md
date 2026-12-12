@@ -2,7 +2,7 @@
 
 _Last updated: 2026-12-12_
 
-## Owner approval pending: **YES** — P07-M02 (Teams and sessions) is complete and awaiting the owner's approval. Do not start P07-M03 until the owner approves.
+## Owner approval pending: **NO** — P07-M03 (Field configuration) is authorized and in progress.
 
 ## Milestones
 - **INIT, P00-M01, P01-M01–M04, P02-M01–M03, P03-M01–M04, P04-M01–M03, P05-M01:** approved and completed (owner, 2026-12-11).
@@ -21,13 +21,14 @@ _Last updated: 2026-12-12_
 - **P06-M03 — Digital playbook:** authorized 2026-12-12 ("Approved. Continue", after the P06-M02 report recommended P06-M03). Direction chosen by the owner 2026-12-12 ("Go with your recommendation: whiteboard editor, card table, timeline lanes"; D-039). Approved 2026-12-12 ("approve, continue"; D-039 Accepted).
 - **P06-M04 — Planned versus executed plays:** authorized 2026-12-12 ("approve, continue", after the P06-M03 report recommended P06-M04). Approved 2026-12-12 ("Approved. Continue"; D-040 Accepted).
 - **P07-M01 — Organizations and security:** authorized 2026-12-12 ("Approved. Continue", after the P06-M04 report recommended P07-M01). Approved 2026-12-12 ("Approved. Continue"; D-041 Accepted).
-- **P07-M02 — Teams and sessions:** authorized 2026-12-12 ("Approved. Continue", after the P07-M01 report recommended P07-M02). Status: **Awaiting owner approval** (D-042 Proposed; screens in `docs/design/teams.md`).
+- **P07-M02 — Teams and sessions:** authorized 2026-12-12 ("Approved. Continue", after the P07-M01 report recommended P07-M02). Approved 2026-12-12 ("Approved. Continue"; D-042 Accepted).
+- **P07-M03 — Field configuration:** authorized 2026-12-12 ("Approved. Continue", after the P07-M02 report recommended P07-M03). Status: **In progress**.
 
 ## Exact next task
-- Wait for the owner's decision on P07-M02. If approved: record the approval (ROADMAP, NEXT, D-042 Accepted), then P07-M03 (Field configuration) only once the owner authorizes it. If revisions are requested: make them within P07-M02.
+- P07-M03: research (field dimensions for American football and other sports, geographic orientation, GPS-to-field calibration methods, coordinate transformations); decision record; venues and fields per organization (standard and custom geometry, orientation, calibration from surveyed or walked corner points); sessions use a venue's field; transformations tested against known examples; screens as additions within Direction D; tests, Docker, records; then stop for the owner's approval.
 - Real student data stays prohibited until the owner explicitly authorizes it.
 
-## Record: P07-M02 (2026-12-12, awaiting approval)
+## Record: P07-M02 (2026-12-12, approved)
 
 ### What was produced (`docs/teams.md`, `docs/design/teams.md`, D-042)
 - Research (`docs/teams.md` §1, checked 2026-12-12): school team structure (assumption); NFHS numbering facts found only in search summaries (NFHS pages returned 403), so numbering rules are not enforced; 34 CFR § 99.3 directory information vs student ID numbers (search summary); minimization.

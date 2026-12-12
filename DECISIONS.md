@@ -468,7 +468,7 @@ Owner approvals are recorded only when given explicitly.
 
 
 ## D-042 — P07-M02 teams, seasons, rosters and session records
-- **Date:** 2026-12-12 · **Status:** Proposed (submitted with P07-M02 for the owner's approval). Details: `docs/teams.md`, `docs/design/teams.md`.
+- **Date:** 2026-12-12 · **Status:** Accepted. Approved by the owner with P07-M02, 2026-12-12: "Approved. Continue". Details: `docs/teams.md`, `docs/design/teams.md`.
 - **Organization = school or club; team → season → roster.** Teams have a free-text level (Varsity, JV, U14…) and a sport; seasons have calendar dates; practices and games are sessions of a season (`session.kind`, `season_id`, `opponent`). Nothing is football-specific beyond the default sport.
   - Alternative: a district → school → team hierarchy. Deferred: one organization per school keeps isolation simple; a district runs several.
   - Alternative: scheduled events separate from sessions. Deferred: a session is created when it starts; planning ahead is later work.
