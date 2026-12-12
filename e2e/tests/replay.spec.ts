@@ -1,7 +1,7 @@
 import { type Page } from "@playwright/test";
 import { apiTarget, expect, test, token } from "./auth";
 import { SYNTHETIC_DEMO_FIELD } from "@kinetics/field";
-import { buildRoster, createSyntheticSession, joinSyntheticSession, runPhantomSquad } from "@kinetics/simulator";
+import { buildRoster, createSyntheticSession, credentialKey, joinSyntheticSession, runPhantomSquad } from "@kinetics/simulator";
 import { TELEMETRY_SCHEMA_ID, type StoredSample, type TrajectoryResponse } from "@kinetics/telemetry";
 import { API_PORT } from "../playwright.config";
 
@@ -32,8 +32,9 @@ test("a coach starts a session in the web app, phantoms join it, and the coach e
   await expect(page.getByTestId("session-clock")).toContainText("ENDED");
   await expect(page.getByRole("button", { name: "End session" })).toHaveCount(0);
 
+  // The device's own credential is refused once the session has ended.
   const late = await request.post(`${API}/v1/telemetry`, {
-    headers,
+    headers: { authorization: `Bearer ${target.deviceTokens?.get(credentialKey(sessionId, roster[0]!.deviceId))}` },
     data: { schema: TELEMETRY_SCHEMA_ID, sessionId, deviceId: roster[0]!.deviceId, samples: [{ seq: 99, t: new Date().toISOString(), synthetic: true }] },
   });
   expect(late.status()).toBe(409);

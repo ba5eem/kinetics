@@ -1,6 +1,6 @@
 import { apiTarget, expect, test, token } from "./auth";
 import { SYNTHETIC_DEMO_FIELD } from "@kinetics/field";
-import { buildRoster, createSyntheticSession, runPhantomDevice, runPhantomSquad } from "@kinetics/simulator";
+import { buildRoster, createSyntheticSession, credentialKey, runPhantomDevice, runPhantomSquad } from "@kinetics/simulator";
 import { TELEMETRY_SCHEMA_ID, type TrajectoryResponse } from "@kinetics/telemetry";
 import { API_PORT } from "../playwright.config";
 
@@ -71,8 +71,11 @@ test("ending the session stops tracking and is shown live", async ({ page, reque
   await expect(page.getByTestId("socket-state")).toContainText("Session ended");
   await expect(page.getByTestId("device-state")).toContainText("Offline");
 
+  // The device's own credential, which worked while the session ran, is refused once it has ended.
+  const credential = target.deviceTokens?.get(credentialKey(session.id, deviceId));
+  expect(credential).toMatch(/^kd_/);
   const late = await request.post(`${API}/v1/telemetry`, {
-    headers,
+    headers: { authorization: `Bearer ${credential}` },
     data: { schema: TELEMETRY_SCHEMA_ID, sessionId: session.id, deviceId, samples: [{ seq: 99, t: new Date().toISOString(), synthetic: true }] },
   });
   expect(late.status()).toBe(409);

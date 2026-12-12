@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { test as base, expect } from "@playwright/test";
+import type { ApiTarget } from "@kinetics/simulator";
 
 /**
  * Sign-in for the end-to-end suite (P07-M01). The `setup` project (auth.setup.ts) creates the
@@ -24,7 +25,7 @@ export const writeToken = TOKEN_FILE;
 export const bearer = () => ({ authorization: `Bearer ${token()}` });
 
 /** An API target for the simulator package that authenticates with the coach token. */
-export function apiTarget(baseUrl: string) {
+export function apiTarget(baseUrl: string): ApiTarget {
   return {
     baseUrl,
     get token() {

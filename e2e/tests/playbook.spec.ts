@@ -13,7 +13,7 @@ const API = `http://127.0.0.1:${API_PORT}`;
 const auth = { get authorization() { return `Bearer ${token()}`; } }; // read when used, after setup
 
 async function stored(page: Page, id: string): Promise<StoredPlay> {
-  return (await page.request.get(`${API}/v1/playbook/plays/${id}`)).json();
+  return (await page.request.get(`/v1/playbook/plays/${id}`)).json();
 }
 const save = async (page: Page) => {
   await page.getByTestId("save").click();
@@ -55,8 +55,8 @@ test("collections and plays: create in the app, open in both views, reorder, del
 });
 
 async function newStoredPlay(page: Page, doc = newPlay("Test play", "gun-2x2", "d-43")) {
-  const c = await (await page.request.post(`${API}/v1/playbook/collections`, { headers: auth, data: { name: `E2E ${Date.now()}` } })).json();
-  const p: StoredPlay = await (await page.request.post(`${API}/v1/playbook/collections/${c.id}/plays`, { headers: auth, data: { document: doc } })).json();
+  const c = await (await page.request.post(`/v1/playbook/collections`, { headers: auth, data: { name: `E2E ${Date.now()}` } })).json();
+  const p: StoredPlay = await (await page.request.post(`/v1/playbook/collections/${c.id}/plays`, { headers: auth, data: { document: doc } })).json();
   return p;
 }
 
