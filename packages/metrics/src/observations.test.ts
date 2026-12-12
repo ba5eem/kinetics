@@ -173,7 +173,7 @@ describe("group.few_full", () => {
 describe("from stored samples", () => {
   it("finds a fall in peak speed across real sprints computed from 10 Hz samples", () => {
     const VEST = { position: true, speed: true, heading: true, hr: false, battery: true };
-    const s: SessionSummary = { id: "s1", name: "Practice", sport: "american_football", synthetic: true, purpose: "synthetic_demo", startedAt: new Date(T0).toISOString(), endedAt: null, field: { originLat: 0, originLon: 0, bearingDeg: 0 }, kind: "other", opponent: null, team: null };
+    const s: SessionSummary = { id: "s1", name: "Practice", sport: "american_football", synthetic: true, purpose: "synthetic_demo", startedAt: new Date(T0).toISOString(), endedAt: null, field: { originLat: 0, originLon: 0, bearingDeg: 0 }, kind: "other", opponent: null, team: null, venueField: null };
     const device: SessionDevice = { deviceId: "d1", athleteId: "a1", athleteLabel: "Synthetic 1", marker: "1", team: null, playingPosition: "WR", capabilities: VEST, expectedIntervalS: 0.1, synthetic: true, counters: { accepted: 0, duplicates: 0, late: 0 } };
     // Six 4 s sprints, one every 30 s, peaks 8.5 → 7.5 m/s; 2 m/s jogging in between.
     const peaks = [8.5, 8.4, 8.2, 7.9, 7.7, 7.5];

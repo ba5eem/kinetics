@@ -13,6 +13,7 @@ import { Card, ErrorText, Field, fieldStyle, inputCls, primaryCls, secondaryCls 
 import { SyntheticChip } from "../SyntheticChip";
 import { ConfirmButton } from "./ConfirmButton";
 import { TeamsHeader, TeamsNotice } from "./shared";
+import { FieldPicker } from "../fields/FieldPicker";
 
 const cell = "min-h-11 rounded-lg border px-2 w-full";
 
@@ -30,7 +31,7 @@ export function SeasonView({ id }: { id: string }) {
   const [editing, setEditing] = useState<{ athleteId: string; row: Row } | null>(null);
   const [add, setAdd] = useState(blank);
   const [fill, setFill] = useState("11");
-  const [start, setStart] = useState({ kind: "practice" as "practice" | "game", name: "", opponent: "" });
+  const [start, setStart] = useState({ kind: "practice" as "practice" | "game", name: "", opponent: "", fieldId: "" });
   const [pending, run] = useTransition();
 
   const load = useCallback(
@@ -235,7 +236,7 @@ export function SeasonView({ id }: { id: string }) {
               run(async () => {
                 setError(null);
                 const name = start.name.trim() || (start.kind === "game" ? "Game" : "Practice");
-                const r = await startSeasonSession(season.id, start.kind, name, start.opponent);
+                const r = await startSeasonSession(season.id, start.kind, name, start.opponent, start.fieldId);
                 if (!r.ok) return setError(r.error);
                 router.push(`/sessions/${r.data.id}`);
               });
@@ -258,12 +259,15 @@ export function SeasonView({ id }: { id: string }) {
                 <input id="start-opponent" maxLength={80} className={inputCls} style={fieldStyle} value={start.opponent} onChange={(e) => setStart({ ...start, opponent: e.target.value })} />
               </Field>
             )}
-            <button type="submit" disabled={pending} className={primaryCls} style={{ background: "var(--accent)", color: "var(--on-accent)" }} data-tip={`Start ${start.kind}: create a synthetic ${start.kind} of this season on the demo field and open its live view`}>
+            <div className="w-64">
+              <FieldPicker id="start-field" value={start.fieldId} onChange={(fieldId) => setStart({ ...start, fieldId })} />
+            </div>
+            <button type="submit" disabled={pending} className={primaryCls} style={{ background: "var(--accent)", color: "var(--on-accent)" }} data-tip={`Start ${start.kind}: create a synthetic ${start.kind} of this season on the chosen field and open its live view`}>
               Start {start.kind}
             </button>
           </form>
           <p className="text-xs" style={{ color: "var(--text-2)" }}>
-            Synthetic only: the session uses the fictional demo field. Connect the phantom squad with the command on the session
+            Synthetic only: the session uses the chosen field (the built-in demo field is fictional). Connect the phantom squad with the command on the session
             page; devices phantom-01… are bound to the athletes assigned to them above.
           </p>
         </CoachOnly>

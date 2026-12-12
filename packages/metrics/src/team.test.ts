@@ -260,7 +260,7 @@ describe("across sessions", () => {
 describe("from stored samples", () => {
   it("summarises real metric output for a small synthetic squad", () => {
     const VEST = { position: true, speed: true, heading: true, hr: false, battery: true };
-    const s: SessionSummary = { id: "s1", name: "Practice", sport: "american_football", synthetic: true, purpose: "synthetic_demo", startedAt: new Date(T0).toISOString(), endedAt: null, field: { originLat: 0, originLon: 0, bearingDeg: 0 }, kind: "other", opponent: null, team: null };
+    const s: SessionSummary = { id: "s1", name: "Practice", sport: "american_football", synthetic: true, purpose: "synthetic_demo", startedAt: new Date(T0).toISOString(), endedAt: null, field: { originLat: 0, originLon: 0, bearingDeg: 0 }, kind: "other", opponent: null, team: null, venueField: null };
     const windows = [win("session", "session", 0, 120)];
     const entries = [3, 4, 5, 6, 7, 8].flatMap((v, i) => {
       const device: SessionDevice = { deviceId: `d${i}`, athleteId: `a${i}`, athleteLabel: `Synthetic ${i}`, marker: String(i + 1), team: "Offense", playingPosition: "WR", capabilities: VEST, expectedIntervalS: 0.1, synthetic: true, counters: { accepted: 0, duplicates: 0, late: 0 } };

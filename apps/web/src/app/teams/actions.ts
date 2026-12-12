@@ -79,11 +79,11 @@ export async function removeFromRoster(seasonId: string, athleteId: string): Pro
   return send("DELETE", `/v1/seasons/${seasonId}/roster/${athleteId}`);
 }
 
-/** Starts a practice or game of the season: a synthetic session on the demo field until real student data is authorized. */
-export async function startSeasonSession(seasonId: string, kind: "practice" | "game", name: string, opponent: string | null): Promise<TeamResult<SessionSummary>> {
-  if (!ID_RE.test(seasonId)) return bad();
+/** Starts a practice or game of the season: a synthetic session (on a venue field, or the built-in demo field) until real student data is authorized. */
+export async function startSeasonSession(seasonId: string, kind: "practice" | "game", name: string, opponent: string | null, fieldId = ""): Promise<TeamResult<SessionSummary>> {
+  if (!ID_RE.test(seasonId) || (fieldId && !ID_RE.test(fieldId))) return bad();
   return send("POST", "/v1/sessions", {
-    name, synthetic: true, field: SYNTHETIC_DEMO_FIELD, kind, seasonId, opponent: kind === "game" && opponent?.trim() ? opponent.trim() : null,
+    name, synthetic: true, ...(fieldId ? { fieldId } : { field: SYNTHETIC_DEMO_FIELD }), kind, seasonId, opponent: kind === "game" && opponent?.trim() ? opponent.trim() : null,
   });
 }
 

@@ -55,6 +55,15 @@ Open http://localhost:3000/teams (synthetic rosters only, until real student dat
 
 See [`docs/teams.md`](docs/teams.md).
 
+### Venues and fields
+
+Open http://localhost:3000/venues:
+- add a venue and its fields (American football, soccer or a custom area), or **Add demo venue (synthetic)** for a ready-made fictional one;
+- calibrate a field from two to four measured corners (typed, pasted as "lat, lon", or **Measure here** with the browser's location while standing on the corner, over HTTPS), check the fit, then save; or enter corner A and the bearing by hand;
+- start a session on a calibrated American football field from the start page or a season.
+
+See [`docs/fields.md`](docs/fields.md).
+
 Stop everything with `docker compose down`. Add `-v` to also delete the database.
 
 ### Testing with your own iPhone (adult developer only)

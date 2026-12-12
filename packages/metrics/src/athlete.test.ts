@@ -42,7 +42,7 @@ function device(o: Partial<SessionDevice> = {}): SessionDevice {
 
 function session(id: string, dayOffset: number): SessionSummary {
   const start = new Date(T0 + dayOffset * 86_400_000).toISOString();
-  return { id, name: `Practice ${id}`, sport: "american_football", synthetic: true, purpose: "synthetic_demo", startedAt: start, endedAt: null, field: { originLat: 0, originLon: 0, bearingDeg: 0 }, kind: "other", opponent: null, team: null };
+  return { id, name: `Practice ${id}`, sport: "american_football", synthetic: true, purpose: "synthetic_demo", startedAt: start, endedAt: null, field: { originLat: 0, originLon: 0, bearingDeg: 0 }, kind: "other", opponent: null, team: null, venueField: null };
 }
 
 /** Shift generated samples by whole days so that several sessions share one generator. */

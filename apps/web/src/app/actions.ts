@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { SYNTHETIC_DEMO_FIELD } from "@kinetics/field";
 import { createSessionEventSchema, type SessionSummary } from "@kinetics/telemetry";
 import { callApi } from "@/lib/coach-api";
+import { fieldErrorText } from "@/lib/fields";
 
 /**
  * Session start/stop. Server Functions are reachable by direct POST, so they carry the
@@ -15,13 +16,19 @@ export type ActionResult = { error: string } | null;
 
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
-/** Starts a synthetic session on the demo field. Real (non-synthetic) team sessions wait for the owner to authorize real student data. */
+/** Starts a synthetic session on the chosen venue field, or the built-in demo field. Real (non-synthetic) team sessions wait for the owner to authorize real student data. */
 export async function startSession(_prev: ActionResult, formData: FormData): Promise<ActionResult> {
   const name = String(formData.get("name") ?? "").trim();
   if (name.length < 1 || name.length > 120) return { error: "Give the session a name (1–120 characters)." };
-  const res = await callApi("POST", "/v1/sessions", { name, synthetic: true, field: SYNTHETIC_DEMO_FIELD });
+  const fieldId = String(formData.get("fieldId") ?? "");
+  if (fieldId && !ID_RE.test(fieldId)) return { error: "Invalid field." };
+  // P07-M03: a calibrated venue field, or the built-in fictional demo field.
+  const res = await callApi("POST", "/v1/sessions", { name, synthetic: true, ...(fieldId ? { fieldId } : { field: SYNTHETIC_DEMO_FIELD }) });
   if (!(res instanceof Response)) return res;
-  if (!res.ok) return { error: `The API refused to start the session (${res.status}).` };
+  if (!res.ok) {
+    const code = ((await res.json().catch(() => null)) as { error?: string } | null)?.error;
+    return { error: code ? fieldErrorText(res.status, { error: code }) : `The API refused to start the session (${res.status}).` };
+  }
   const session = (await res.json()) as SessionSummary;
   redirect(`/sessions/${session.id}`);
 }

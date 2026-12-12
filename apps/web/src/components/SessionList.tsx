@@ -38,6 +38,11 @@ export function SessionList() {
               {s.opponent ? ` · vs ${s.opponent}` : ""}
             </span>
           )}
+          {s.venueField && (
+            <span className="text-sm" data-testid="session-field" style={{ color: "var(--text-2)" }}>
+              {s.venueField.venueName} · {s.venueField.name}
+            </span>
+          )}
           {s.synthetic ? <SyntheticChip /> : <SyntheticChip label="DEVELOPER TEST" />}
           <span className="num text-sm" style={{ color: s.endedAt ? "var(--text-2)" : "var(--up)" }}>
             {s.endedAt ? `Ended ${fmtTime(s.endedAt)}` : `● In progress since ${fmtTime(s.startedAt)}`}

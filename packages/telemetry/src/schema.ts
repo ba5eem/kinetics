@@ -112,7 +112,10 @@ export const createSessionSchema = z
   .object({
     name: z.string().trim().min(1).max(120),
     synthetic: z.boolean(),
-    field: fieldCalibrationSchema,
+    /** Where the field is. Give this or fieldId (P07-M03), not both. */
+    field: fieldCalibrationSchema.optional(),
+    /** A calibrated field of one of the organization's venues (P07-M03): its calibration is copied into the session. */
+    fieldId: id.optional(),
     purpose: z.enum(SESSION_PURPOSES).default("synthetic_demo"),
     /** Required for a developer test: the tracked person is the adult developer, on themselves, non-contact. */
     adultDeveloperConsent: z.literal(true).optional(),
@@ -123,6 +126,7 @@ export const createSessionSchema = z
     opponent: z.string().trim().min(1).max(80).nullable().default(null),
   })
   .strict()
+  .refine((s) => (s.field === undefined) !== (s.fieldId === undefined), { message: "give field or fieldId, not both", path: ["field"] })
   .refine((s) => s.opponent === null || s.kind === "game", { message: "only a game has an opponent", path: ["opponent"] })
   .refine((s) => s.seasonId === null || s.kind !== "other", { message: "a season's session is a practice or a game", path: ["kind"] })
   .refine((s) => s.synthetic === (s.purpose === "synthetic_demo"), {

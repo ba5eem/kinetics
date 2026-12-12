@@ -1,0 +1,61 @@
+import { describe, expect, it } from "vitest";
+import { averageFixes, axisText, bearingText, fieldErrorText, metresText, parseCoordinate, qualityText, scaleText, sizeText } from "./fields";
+
+describe("field screen helpers (P07-M03)", () => {
+  it("states sizes in the units a coach uses", () => {
+    expect(sizeText("american_football", 109.728, 48.768)).toBe("120 × 53⅓ yd (with end zones)");
+    expect(sizeText("soccer", 105, 68)).toBe("105 × 68 m (115 × 74 yd)");
+  });
+
+  it("states orientation as degrees and compass points", () => {
+    expect(bearingText(75)).toBe("75.0° (ENE)");
+    expect(bearingText(359.96)).toBe("360.0° (N)");
+    expect(axisText(255)).toBe("Runs ENE–WSW");
+    expect(axisText(0)).toBe("Runs N–S");
+  });
+
+  it("formats metres", () => {
+    expect(metresText(0.034)).toBe("0.03 m");
+    expect(metresText(2.34)).toBe("2.3 m");
+    expect(metresText(14.4)).toBe("14 m");
+  });
+
+  it("gives every verdict a symbol and words", () => {
+    expect(qualityText({ method: "corners", quality: "consistent", points: [] })).toMatchObject({ symbol: "✓", label: "Consistent" });
+    expect(qualityText({ method: "corners", quality: "check_points", points: [] })).toMatchObject({ symbol: "!", label: "Check the corners" });
+    expect(qualityText({ method: "corners", quality: "unchecked", points: [] }).label).toBe("Not checked");
+    expect(qualityText({ method: "manual", quality: "unchecked", points: [] }).label).toBe("Entered by hand");
+  });
+
+  it("describes the scale check", () => {
+    expect(scaleText(1.002)).toMatch(/matches/);
+    expect(scaleText(1.05)).toBe("Measured corners are 5.0 % further apart than the field's size.");
+    expect(scaleText(0.9)).toMatch(/10.0 % closer together/);
+    expect(scaleText(null)).toBeNull();
+    expect(scaleText(0.006)).toMatch(/do not match the field's shape/);
+  });
+
+  it("reads coordinates in decimal degrees, alone or as a pasted pair", () => {
+    expect(parseCoordinate(" 39.10432 ")).toEqual({ value: 39.10432 });
+    expect(parseCoordinate("-95.6°")).toEqual({ value: -95.6 });
+    expect(parseCoordinate("39.1, -95.6")).toEqual({ lat: 39.1, lon: -95.6 });
+    expect(parseCoordinate("39 6 15")).toHaveProperty("problem");
+    expect(parseCoordinate("95, 39")).toHaveProperty("problem");
+    expect(parseCoordinate("N39.1").problem).toMatch(/decimal degrees/);
+  });
+
+  it("averages fixes and keeps the median reported accuracy (not divided by √n)", () => {
+    expect(averageFixes([])).toBeNull();
+    expect(averageFixes([
+      { lat: 39.1, lon: -95.6, accuracyM: 4 },
+      { lat: 39.1002, lon: -95.6002, accuracyM: 8 },
+      { lat: 39.1001, lon: -95.6001, accuracyM: null },
+    ])).toEqual({ lat: expect.closeTo(39.1001, 9), lon: expect.closeTo(-95.6001, 9), accuracyM: 6 });
+    expect(averageFixes([{ lat: 1, lon: 2, accuracyM: null }])!.accuracyM).toBeNull();
+  });
+
+  it("explains refusals", () => {
+    expect(fieldErrorText(422, { error: "synthetic_mismatch" })).toMatch(/fictional/);
+    expect(fieldErrorText(422, { error: "calibration_failed", message: "at least two reference points are needed" })).toMatch(/two reference points/);
+  });
+});

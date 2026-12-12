@@ -154,7 +154,8 @@ Finalized in P01-M02 as `kinetics.telemetry/1`. See [telemetry-schema.md](teleme
 
 ### 6.6 Coordinate frames
 - Internal units SI. Field frame: origin at the back-left corner of the field including end zones; `x` along the length (0–109.73 m = 120 yd), `y` across (0–48.77 m = 53⅓ yd).
-- Geographic → field: local tangent-plane projection using the WGS84 meridian and prime-vertical radii of curvature at the field's mid-latitude, then rotation by the field bearing (origin + bearing calibration). **Tested (P01-M04, D-020)** against GeographicLib WGS84 geodesics: corners and centre within 5 cm from the equator to 61°. The earlier spherical version was off by up to 0.62 m. Calibration from surveyed corners (P07-M03) is still to come; today the origin is one phone fix and the bearing is entered by hand.
+- Geographic → field: local tangent-plane projection using the WGS84 meridian and prime-vertical radii of curvature at the field's mid-latitude, then rotation by the field bearing (origin + bearing calibration). **Tested (P01-M04, D-020)** against GeographicLib WGS84 geodesics: corners and centre within 5 cm from the equator to 61°. The earlier spherical version was off by up to 0.62 m. Longitude differences are wrapped to ±180°, so a field across the antimeridian works (fixed in P07-M03).
+- **Venues, fields and calibration (P07-M03, D-043, [`fields.md`](fields.md)):** a field's origin and bearing come from a least-squares rigid fit to two to four measured corners (closed-form 2-D Kabsch–Umeyama [S50], scale reported as a check only), or are entered by hand. Tested against GeographicLib at six locations: corner A within 5 cm, bearing within 0.03°. Sessions copy the calibration of the field they start on.
 - Display converts to yards for American football.
 
 ### 6.7 Real-time streaming
@@ -165,6 +166,7 @@ Finalized in P01-M02 as `kinetics.telemetry/1`. See [telemetry-schema.md](teleme
 - P01: local development only; ingestion uses a per-device development token; no real people's data except the adult developer in P01-M04.
 - P07-M01 (implemented 2026-12-12, [`security.md`](security.md), D-041): organizations, accounts with viewer/coach/admin roles, cookie sign-in, API tokens, per-device per-session credentials for telemetry, organization isolation checked on every route (declared access policy per route), Origin check against cross-site requests, access audit. The browser reaches the API through the web server's `/v1` forwarding (single origin).
 - P07-M02 (2026-12-12, [`teams.md`](teams.md), D-042): teams, seasons and rosters per organization; athletes by school-controlled identifier (no email); practices and games as sessions of a season; device assignments bound at registration; attendance, notes and substitutions; synthetic only until the owner authorizes real student data.
+- P07-M03 (2026-12-12, [`fields.md`](fields.md), D-043): venues and fields per organization, calibrations audited without coordinates; a field's location is the organization's information and goes nowhere else.
 - Always: input validation at the boundary (zod), parameterized SQL only, no secrets in the repo, HTTPS required for any non-localhost deployment.
 
 ### 6.9 Deployment
@@ -244,8 +246,14 @@ Most entries were verified via search-result listings and abstracts; full texts 
 | S45 | Bland, M. *An Introduction to Medical Statistics*, web supplement: confidence interval for a median (cites Conover 1980) — web page | https://www-users.york.ac.uk/~mb55/intro/cicent.htm |
 | S46 | Johnston, Watsford, Kelly, Pine & Spurrs (2014). Validity and interunit reliability of 10 Hz and 15 Hz GPS units for assessing athlete movement demands. *J Strength Cond Res* — abstract only | https://pubmed.ncbi.nlm.nih.gov/24276300/ |
 | S47 | Thornton, Delaney, Duthie & Dascombe (2019). Developing athlete monitoring systems in team sports: data analysis and visualization. *IJSPP* — abstract only | https://pubmed.ncbi.nlm.nih.gov/30676144/ |
+| S48 | NFHS football field 360 × 160 ft (120 × 53⅓ yd incl. end zones), via secondary sources citing the NFHS rules book (2011, 2012 editions); current rules book not read | https://coversports.com/resources/field-guides/high-school-football-field-dimensions-guide |
+| S49 | GPS.gov, GPS Accuracy: smartphones typically within 4.9 m (16 ft) under open sky (page not updated since Feb 2025) | https://www.gps.gov/systems/gps/performance/accuracy/ |
+| S50 | Umeyama (1991). Least-squares estimation of transformation parameters between two point patterns. *IEEE TPAMI* 13(4):376–380, doi:10.1109/34.88573 — citation only | https://doi.org/10.1109/34.88573 |
+| S51 | IFAB Laws of the Game, Law 1 The Field of Play, §1.3–1.4 (read; "latest") | https://www.theifab.com/laws/latest/the-field-of-play/ |
 
 S25–S41 were found and read by a research pass on 2026-12-11 (PubMed abstracts via Europe PMC). Not verified: primary texts of Edwards (1993) and Banister (1991); the standard error of Tanaka's equation; Gleason's velocity cut-offs (not in the abstract); any validated stationary-speed cut-off; any acceleration validation at ~1 Hz.
+
+S48–S51 were checked on 2026-12-12 for P07-M03: S51 read directly; S48–S50 from search summaries (S48 and S49 as described, S50 citation details only).
 
 S42–S47 were found by a research pass on 2026-12-12 (abstracts via Europe PMC; S45 read as a web page; S44 by citation only). The minimum n of 6 for a 95 % interval for a median was computed from the exact binomial rule, not taken from a table. Thornton et al. [S47] discuss analysis and visualisation of monitoring data in general; they were not found to recommend median and IQR specifically.
 

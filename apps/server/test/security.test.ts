@@ -187,6 +187,8 @@ interface Fixture {
   athleteId: string;
   noteId: string;
   subId: string;
+  venueId: string;
+  fieldId: string;
 }
 let fx: Fixture;
 
@@ -233,7 +235,12 @@ async function fixture(): Promise<Fixture> {
   expect(game.statusCode).toBe(201);
   const noteId = (await call("POST", `/v1/sessions/${game.json().id}/notes`, a.coach, { body: "A private note" })).json().id as string;
   const subId = (await call("POST", `/v1/sessions/${game.json().id}/substitutions`, a.coach, { inAthleteId: athleteId })).json().id as string;
-  fx = { a, b, sessionId, deviceCredential, collectionId, playId, teamId: team.json().id, runId, tokenId: tok.json().token.id, rosterTeamId, seasonId, athleteId, noteId, subId };
+  // P07-M03: a venue with a calibrated field.
+  const venueId = (await call("POST", "/v1/venues", a.coach, { name: "A home stadium", synthetic: true })).json().id as string;
+  const fieldId = (await call("POST", `/v1/venues/${venueId}/fields`, a.coach, { name: "A main field", kind: "american_football" })).json().id as string;
+  const calibrated = await call("PUT", `/v1/fields/${fieldId}/calibration`, a.coach, { method: "manual", ...SYNTHETIC_DEMO_FIELD, source: "synthetic" });
+  expect(calibrated.statusCode).toBe(200);
+  fx = { a, b, sessionId, deviceCredential, collectionId, playId, teamId: team.json().id, runId, tokenId: tok.json().token.id, rosterTeamId, seasonId, athleteId, noteId, subId, venueId, fieldId };
   return fx;
 }
 
@@ -252,6 +259,8 @@ function urlFor(route: string, f: Fixture): string {
     : route.startsWith("/v1/teams/") ? f.rosterTeamId
     : route.startsWith("/v1/seasons/") ? f.seasonId
     : route.startsWith("/v1/roster-athletes/") ? f.athleteId
+    : route.startsWith("/v1/venues/") ? f.venueId
+    : route.startsWith("/v1/fields/") ? f.fieldId
     : "";
   return route.replace(":id", id).replace(":sessionId", f.sessionId).replace(":deviceId", "dev-1").replace(":rep", "rep_none")
     .replace(":athleteId", f.athleteId).replace(":noteId", f.noteId).replace(":subId", f.subId);
@@ -281,7 +290,7 @@ describe("organization isolation and roles, route by route", () => {
   it("answers organization B's administrator on organization A's records exactly as if they did not exist, and changes nothing", async () => {
     const f = await fixture();
     const secrets = [f.sessionId, f.collectionId, f.playId, f.teamId, f.runId, f.tokenId, "A secret play", "A athlete", "ath-a1", f.a.accounts.coach.username,
-      f.rosterTeamId, f.seasonId, f.athleteId, "A rostered athlete", "A-0001", "A private note", "A rival"];
+      f.rosterTeamId, f.seasonId, f.athleteId, "A rostered athlete", "A-0001", "A private note", "A rival", f.venueId, f.fieldId, "A home stadium", "A main field"];
     for (const r of routePolicies(app).filter((x) => x.url.includes(":") && x.method !== "HEAD")) {
       const res = await call(r.method as "GET", urlFor(r.url, f), f.b.admin, r.method === "GET" || r.method === "DELETE" ? undefined : {});
       const where = `${r.method} ${r.url}`;
@@ -298,6 +307,8 @@ describe("organization isolation and roles, route by route", () => {
     const season = (await call("GET", `/v1/seasons/${f.seasonId}`, a)).json();
     expect(season.roster.map((e: { athleteId: string }) => e.athleteId)).toEqual([f.athleteId]);
     expect((await call("GET", `/v1/teams/${f.rosterTeamId}`, a)).json().team.name).toBe("A roster team");
+    const venue = (await call("GET", `/v1/venues/${f.venueId}`, a)).json();
+    expect(venue.fields.map((x: { id: string; calibration: { bearingDeg: number } }) => [x.id, x.calibration.bearingDeg])).toEqual([[f.fieldId, SYNTHETIC_DEMO_FIELD.bearingDeg]]);
     expect((await call("GET", "/v1/admin/tokens", f.a.admin)).json().tokens.find((t: { id: string }) => t.id === f.tokenId).revokedAt).toBeNull();
     expect((await call("GET", "/v1/admin/accounts", f.a.admin)).json().accounts.every((x: { disabled: boolean }) => !x.disabled)).toBe(true);
     // Every attempt on an owned record is in B's audit, none in A's.
@@ -308,13 +319,13 @@ describe("organization isolation and roles, route by route", () => {
 
   it("lists only the caller's organization", async () => {
     const f = await fixture();
-    const lists = ["/v1/sessions", "/v1/teams", "/v1/athletes", "/v1/team/sessions", "/v1/playbook", "/v1/lab/teams", "/v1/lab/runs", "/v1/admin/accounts", "/v1/admin/tokens", "/v1/admin/audit"];
+    const lists = ["/v1/sessions", "/v1/teams", "/v1/venues", "/v1/fields", "/v1/athletes", "/v1/team/sessions", "/v1/playbook", "/v1/lab/teams", "/v1/lab/runs", "/v1/admin/accounts", "/v1/admin/tokens", "/v1/admin/audit"];
     for (const l of lists) {
       const res = await call("GET", l, f.b.admin);
       expect(res.statusCode, l).toBe(200);
       // B's audit names the ids B itself tried (above); it must hold nothing else of A's.
-      const ids = l === "/v1/admin/audit" ? [] : [f.sessionId, f.collectionId, f.teamId, f.runId, f.tokenId, "ath-a1", f.rosterTeamId, f.seasonId, f.athleteId];
-      for (const s of [...ids, "A roster team", "A rostered athlete", "A-0001", "A varsity", "A practice", "A secret play", f.a.accounts.admin.username]) {
+      const ids = l === "/v1/admin/audit" ? [] : [f.sessionId, f.collectionId, f.teamId, f.runId, f.tokenId, "ath-a1", f.rosterTeamId, f.seasonId, f.athleteId, f.venueId, f.fieldId];
+      for (const s of [...ids, "A home stadium", "A main field", "A roster team", "A rostered athlete", "A-0001", "A varsity", "A practice", "A secret play", f.a.accounts.admin.username]) {
         expect(res.body.includes(s), `${l} leaks ${s}`).toBe(false);
       }
       expect((await call("GET", l, f.a.admin)).statusCode).toBe(200);

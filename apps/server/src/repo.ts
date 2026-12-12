@@ -34,11 +34,17 @@ interface SessionRow {
   season_name?: string | null;
   team_id?: string | null;
   team_name?: string | null;
+  field_id: string | null;
+  vf_name?: string | null;
+  vf_venue_id?: string | null;
+  vf_venue_name?: string | null;
 }
 
 /** Sessions with their team and season (P07-M02). */
-export const SESSION_SELECT = `SELECT s.*, se.name AS season_name, tm.id AS team_id, tm.name AS team_name
-  FROM session s LEFT JOIN season se ON se.id = s.season_id LEFT JOIN team tm ON tm.id = se.team_id`;
+export const SESSION_SELECT = `SELECT s.*, se.name AS season_name, tm.id AS team_id, tm.name AS team_name,
+    vf.name AS vf_name, vn.id AS vf_venue_id, vn.name AS vf_venue_name
+  FROM session s LEFT JOIN season se ON se.id = s.season_id LEFT JOIN team tm ON tm.id = se.team_id
+  LEFT JOIN field vf ON vf.id = s.field_id LEFT JOIN venue vn ON vn.id = vf.venue_id`;
 
 const toSession = (r: SessionRow): SessionSummary => ({
   id: r.id,
@@ -52,14 +58,22 @@ const toSession = (r: SessionRow): SessionSummary => ({
   kind: r.kind,
   opponent: r.opponent,
   team: r.season_id && r.team_id && r.team_name && r.season_name ? { id: r.team_id, name: r.team_name, seasonId: r.season_id, seasonName: r.season_name } : null,
+  venueField: r.field_id && r.vf_name && r.vf_venue_id && r.vf_venue_name ? { id: r.field_id, name: r.vf_name, venueId: r.vf_venue_id, venueName: r.vf_venue_name } : null,
 });
 
-export async function createSession(pool: Pool, input: CreateSession, orgId: string): Promise<SessionSummary> {
+/** `field` is the calibration to record (copied from the venue field when `fieldId` is given). */
+export async function createSession(
+  pool: Pool,
+  input: CreateSession,
+  orgId: string,
+  field: { originLat: number; originLon: number; bearingDeg: number },
+  fieldId: string | null = null,
+): Promise<SessionSummary> {
   const id = newSessionId();
   await pool.query(
-    `INSERT INTO session (id, name, synthetic, purpose, field_origin_lat, field_origin_lon, field_bearing_deg, org_id, kind, season_id, opponent)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-    [id, input.name, input.synthetic, input.purpose, input.field.originLat, input.field.originLon, input.field.bearingDeg, orgId, input.kind, input.seasonId, input.opponent],
+    `INSERT INTO session (id, name, synthetic, purpose, field_origin_lat, field_origin_lon, field_bearing_deg, org_id, kind, season_id, opponent, field_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+    [id, input.name, input.synthetic, input.purpose, field.originLat, field.originLon, field.bearingDeg, orgId, input.kind, input.seasonId, input.opponent, fieldId],
   );
   return (await getSession(pool, id))!;
 }

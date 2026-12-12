@@ -64,6 +64,8 @@ Actions: `auth.setup`, `auth.signin`, `auth.signout`, `account.create`, `account
 
 Added in P07-M02 (teams and rosters, `docs/teams.md` §4): `team.create`, `team.update`, `team.delete`, `season.create`, `season.update`, `season.delete`, `season.read`, `roster.add`, `roster.update`, `roster.remove`, `roster.synthetic_fill`, `athlete.delete`, `sheet.read`, `attendance.record`, `note.create`, `note.delete`, `substitution.create`, `substitution.delete`. They hold ids, never athletes' names, school identifiers or note text.
 
+Added in P07-M03 (venues and fields, `docs/fields.md` §6): `venue.create`, `venue.update`, `venue.delete`, `field.create`, `field.update`, `field.delete`, `field.calibrate` (method, number of points and fit quality; never coordinates).
+
 Administrators read it under **Administration → Access audit** (filter by kind, 50 at a time).
 
 ## 7. Threats considered

@@ -43,6 +43,8 @@ export interface SessionSummary {
   opponent: string | null;
   /** The team and season the session belongs to, or null. */
   team: { id: string; name: string; seasonId: string; seasonName: string } | null;
+  /** P07-M03: the venue field the session started on (its calibration is copied into `field`), or null. */
+  venueField: { id: string; name: string; venueId: string; venueName: string } | null;
 }
 
 export interface DeviceCapabilities {

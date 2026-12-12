@@ -381,7 +381,7 @@ export async function recentFailedSetups(pool: Pool, windowS: number): Promise<n
 
 // ── Ownership ───────────────────────────────────────────────────────────────
 
-export type OwnedKind = "session" | "lab_team" | "lab_run" | "collection" | "play" | "team" | "season" | "roster_athlete";
+export type OwnedKind = "session" | "lab_team" | "lab_run" | "collection" | "play" | "team" | "season" | "roster_athlete" | "venue" | "field";
 const OWNER_SQL: Record<OwnedKind, string> = {
   session: "SELECT org_id FROM session WHERE id = $1",
   lab_team: "SELECT org_id FROM lab_team WHERE id = $1",
@@ -391,6 +391,8 @@ const OWNER_SQL: Record<OwnedKind, string> = {
   team: "SELECT org_id FROM team WHERE id = $1",
   season: "SELECT t.org_id FROM season s JOIN team t ON t.id = s.team_id WHERE s.id = $1",
   roster_athlete: "SELECT org_id FROM roster_athlete WHERE id = $1",
+  venue: "SELECT org_id FROM venue WHERE id = $1",
+  field: "SELECT v.org_id FROM field f JOIN venue v ON v.id = f.venue_id WHERE f.id = $1",
 };
 
 /** The organization that owns a record, or null if it does not exist. */

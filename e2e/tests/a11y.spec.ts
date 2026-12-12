@@ -3,7 +3,7 @@ import { join } from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import { type Page } from "@playwright/test";
 import { apiTarget, expect, test, token } from "./auth";
-import { SYNTHETIC_DEMO_FIELD } from "@kinetics/field";
+import { CORNERS, DEFAULT_SIZE, SYNTHETIC_DEMO_FIELD, cornerXY, fieldToGeo } from "@kinetics/field";
 import { ROUTES, actionFromTemplate, newPlay } from "@kinetics/playbook";
 import type { PlayRep, SuggestResponse } from "@kinetics/metrics";
 import { testPlay } from "../../packages/simulator/src/football/test-play";
@@ -134,6 +134,12 @@ test("accessibility and layout at every form factor (axe, 44 px targets, no side
   const tmSeason = await (await request.post(`${API}/v1/teams/${tmTeam.id}/seasons`, { headers: auth, data: { name: "Fall 2026", startsOn: "2026-08-10", endsOn: "2026-11-20" } })).json();
   const tmFill = await (await request.post(`${API}/v1/seasons/${tmSeason.id}/roster/synthetic`, { headers: auth, data: { count: 11 } })).json();
   const tmGame = await (await request.post(`${API}/v1/sessions`, { headers: auth, data: { name: "Week 1", synthetic: true, field, kind: "game", seasonId: tmSeason.id, opponent: "Synthetic Rivals" } })).json();
+  // P07-M03: a synthetic venue with a football field calibrated from four corners (one 3 m off) and a soccer pitch.
+  const vnVenue = await (await request.post(`${API}/v1/venues`, { headers: auth, data: { name: `A11y venue ${Date.now()}`, notes: "Fictional", synthetic: true } })).json();
+  const vnField = await (await request.post(`${API}/v1/venues/${vnVenue.id}/fields`, { headers: auth, data: { name: "Main field", kind: "american_football" } })).json();
+  await request.post(`${API}/v1/venues/${vnVenue.id}/fields`, { headers: auth, data: { name: "Pitch", kind: "soccer" } });
+  const vnPoints = CORNERS.map((corner) => ({ corner, ...fieldToGeo({ ...cornerXY(corner, DEFAULT_SIZE.american_football), ...(corner === "C" ? { y: DEFAULT_SIZE.american_football.widthM + 3 } : {}) }, field), source: "synthetic", accuracyM: corner === "A" ? 2.5 : null }));
+  expect((await request.put(`${API}/v1/fields/${vnField.id}/calibration`, { headers: auth, data: { method: "corners", points: vnPoints } })).status()).toBe(200);
   const [tmA, tmB] = tmFill.roster as { athleteId: string }[];
   await request.put(`${API}/v1/sessions/${tmGame.id}/attendance/${tmA!.athleteId}`, { headers: auth, data: { status: "present" } });
   await request.put(`${API}/v1/sessions/${tmGame.id}/attendance/${tmB!.athleteId}`, { headers: auth, data: { status: "late" } });
@@ -220,6 +226,9 @@ test("accessibility and layout at every form factor (axe, 44 px targets, no side
     { id: "team", path: `/teams/${tmTeam.id}`, themed: false, ready: async (p) => { await expect(p.getByTestId("season-item")).toHaveCount(1, { timeout: 20_000 }); } },
     { id: "season", path: `/seasons/${tmSeason.id}`, themed: false, ready: async (p) => { await expect(p.getByTestId("roster-row")).toHaveCount(11, { timeout: 20_000 }); } },
     { id: "session-sheet", path: `/sessions/${tmGame.id}/sheet`, themed: false, ready: async (p) => { await expect(p.getByTestId("attendance-row")).toHaveCount(11, { timeout: 20_000 }); await expect(p.getByTestId("sub-item")).toHaveCount(1); } },
+    { id: "venues", path: "/venues", themed: false, ready: async (p) => { await expect(p.getByTestId("venue-item").first()).toBeVisible({ timeout: 20_000 }); } },
+    { id: "venue", path: `/venues/${vnVenue.id}`, themed: false, ready: async (p) => { await expect(p.getByTestId("field-row")).toHaveCount(2, { timeout: 20_000 }); } },
+    { id: "field", path: `/fields/${vnField.id}`, themed: false, ready: async (p) => { await expect(p.getByTestId("residuals")).toHaveCount(1, { timeout: 20_000 }); await expect(p.getByTestId("corner-key")).toBeVisible(); } },
     { id: "lab", path: "/lab", themed: false, ready: async (p) => { await expect(p.getByRole("heading", { name: "Simulation Lab" })).toBeVisible(); } },
     { id: "account", path: "/account", themed: false, ready: async (p) => { await expect(p.getByTestId("password-form")).toBeVisible({ timeout: 20_000 }); } },
     { id: "admin", path: "/admin", themed: false, ready: async (p) => { await expect(p.getByTestId("audit-row").first()).toBeVisible({ timeout: 20_000 }); await expect(p.getByTestId("token-row").first()).toBeVisible(); } },

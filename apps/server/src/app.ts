@@ -33,6 +33,7 @@ import { registerSpatialRoutes } from "./spatial";
 import { registerPlaybookRoutes } from "./playbook";
 import { registerExecutionRoutes } from "./execution";
 import { bindToRoster, registerTeamsRoutes, seasonContext } from "./teams";
+import { fieldForSession, registerFieldRoutes } from "./fields";
 import { LiveHub } from "./live-hub";
 import * as repo from "./repo";
 
@@ -116,8 +117,15 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       if (!sc || sc.orgId !== orgOf(req)) return reply.code(404).send({ error: "season_not_found" });
       if (sc.synthetic !== body.synthetic) return reply.code(422).send({ error: "synthetic_mismatch" });
     }
-    const session = await repo.createSession(pool, body, orgOf(req));
-    await authRepo.audit(pool, { orgId: orgOf(req), actor: req.principal, action: "session.create", outcome: "ok", targetType: "session", targetId: session.id, detail: { synthetic: session.synthetic, kind: session.kind, ...(session.team ? { season: session.team.seasonId } : {}) } });
+    // A venue's field (P07-M03): its calibration is copied, so recalibrating later never moves this session.
+    let field = body.field;
+    if (body.fieldId !== undefined) {
+      const fs = await fieldForSession(pool, body.fieldId, orgOf(req), body.synthetic);
+      if ("error" in fs) return reply.code(fs.status).send({ error: fs.error });
+      field = fs.field;
+    }
+    const session = await repo.createSession(pool, body, orgOf(req), field!, body.fieldId ?? null);
+    await authRepo.audit(pool, { orgId: orgOf(req), actor: req.principal, action: "session.create", outcome: "ok", targetType: "session", targetId: session.id, detail: { synthetic: session.synthetic, kind: session.kind, ...(session.team ? { season: session.team.seasonId } : {}), ...(session.venueField ? { field: session.venueField.id } : {}) } });
     return reply.code(201).send(session);
   });
 
@@ -400,6 +408,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   registerPlaybookRoutes(app, { pool, parse });
   registerExecutionRoutes(app, { pool, now, parse });
   registerTeamsRoutes(app, { pool, now, parse });
+  registerFieldRoutes(app, { pool, parse });
 
   if (deps.lab) registerLabRoutes(app, { pool, lab: deps.lab, parse });
 

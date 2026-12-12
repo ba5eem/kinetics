@@ -480,3 +480,19 @@ Owner approvals are recorded only when given explicitly.
 - **Substitutions are game-only records** (time, on, off). No rules checks of any kind (numbering, substitution, eligibility); jersey is 1–3 digits and may repeat. NFHS numbering facts were found only in search summaries (NFHS pages returned 403) and are recorded as unconfirmed.
 - **Permissions:** viewers read; coaches change teams, seasons, rosters and records; only administrators delete an athlete's record. Reads of rosters and session records are audited, with ids but never names, school IDs or note text.
 - **Not done:** per-team permissions, schedules, bulk import, per-athlete roster page, rules checks, deletion of an athlete's telemetry (P09-M03/P10-M04), real rosters (owner authorization; P07-M04 enrollment and consent).
+
+## D-043 — P07-M03 venues, fields and GPS-to-field calibration
+- **Date:** 2026-12-12 · **Status:** Proposed, awaiting owner approval with P07-M03. Details: `docs/fields.md`, `docs/design/fields.md`.
+- **Organization → venue → field.** A field is a rectangle of known kind and size: American football (fixed 120 × 53⅓ yd with end zones, NFHS), soccer (IFAB Law 1 ranges) or a custom area (10–300 m a side). Size cannot change after creation (it would invalidate the calibration); make a new field instead.
+  - Alternative: arbitrary polygons. Deferred: every field Kinetics draws or analyses is a rectangle, and the field frame (D-006) is rectangular.
+- **Calibration = corner A's WGS84 position + bearing of the length**, the same origin-and-bearing model sessions already used (D-006, D-020), so nothing downstream changes.
+- **From corners: least-squares rigid fit (rotation + translation), closed form.** The 2-D case of Kabsch–Umeyama, in the same tangent-plane projection as `geoToField`, run twice so the projection matches at run time. Scale is reported, not fitted: the size is known, and a free scale would hide a wrong corner or a wrong size. Residuals per corner, RMS (null with two points) and a verdict against GPS.gov's typical smartphone accuracy (4.9 m).
+  - Alternative: affine or similarity fit. Rejected for the reason above.
+  - Alternative: one phone fix plus a typed bearing (the earlier model). Kept as "by hand", labelled unchecked.
+- **Sessions copy the calibration** of the field they start on (`session.field_*`, plus `session.field_id`). Recalibrating or deleting a field never moves recorded positions; replay keeps its integrity.
+- **Only American football fields can host sessions** until the coaching field, metrics and simulator draw other geometries (all assume 120 × 53⅓ yd). Soccer and custom fields are stored and calibrated, and every screen says sessions cannot use them yet. This is a stated limitation, not a hidden one.
+- **Synthetic venues take synthetic positions only, real venues never do;** a real (developer-test) session cannot start on a synthetic venue. A synthetic session may use a real venue's field (synthetic athletes on a real place).
+- **"Measure here"** uses the browser's Geolocation API on the coach's device: up to five fixes in 15 s, averaged; the reported accuracy is their median, not divided by √n (fixes seconds apart share most of their error). Disabled on synthetic venues.
+- **Privacy:** a venue's location is the organization's information. No map tiles, geocoding or other third-party requests (a map background is deferred until it can be self-hosted). Audit records hold the calibration method, point count and verdict, never coordinates.
+- **Bug fixed on the way:** `geoToField`/`fieldToGeo` did not wrap longitude, so a field across the antimeridian was placed half a world away. Found by the new GeographicLib test; longitudes are now wrapped to ±180°.
+- **Not done:** sessions on soccer and custom fields; map background; survey-file import; per-session recalibration from athlete tracks; any rules certification of a field.

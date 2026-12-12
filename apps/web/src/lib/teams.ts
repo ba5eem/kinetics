@@ -27,6 +27,9 @@ const ERRORS: Record<string, string> = {
   time_in_future: "That time is in the future.",
   season_not_found: "The season no longer exists.",
   team_not_found: "The team no longer exists.",
+  field_not_found: "The field no longer exists.",
+  field_not_calibrated: "This field is not calibrated yet.",
+  field_kind_not_supported: "Sessions can use American football fields only, for now.",
 };
 
 /** Plain-language text for an API refusal on these screens. */

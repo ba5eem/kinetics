@@ -218,6 +218,14 @@ At most the 50 most recent sessions are read for a history, within the same samp
 - `GET /v1/sessions/:id/plays/:rep`: the rep, its athletes (labels, synthetic flag), the fitted placement for its assignments, the comparison and `params`. `PUT` changes label, snap, spot, direction or assignments with a version check (409 with `current`); `DELETE` removes the rep (never telemetry).
 - Definitions and limits: [`execution.md`](execution.md). At most 500 reps per session.
 
+## 6j. Venues, fields and calibration (`/v1/venues`, `/v1/fields`, P07-M03)
+- `GET /v1/venues` (viewer): `{venues: Venue[]}`; a venue has `id, name, notes|null, synthetic, fields[], createdAt, updatedAt`. `POST /v1/venues` (coach): `{name, notes?, synthetic}`. `GET/PUT/DELETE /v1/venues/:id`.
+- A field: `id, venueId, name, kind ("american_football" | "soccer" | "custom"), lengthM, widthM, usableForSessions, calibration|null, sessionCount`. `POST /v1/venues/:id/fields` (coach): `{name, kind, lengthM?, widthM?}` (400 with the size rule broken; American football is always 109.728 × 48.768 m). `GET/PUT/DELETE /v1/fields/:id` (PUT renames).
+- `GET /v1/fields` (viewer): calibrated American football fields for pickers, `{fields: [{id, name, venueId, venueName, synthetic}]}`.
+- `PUT /v1/fields/:id/calibration` (coach): `{method: "corners", points: [{corner: "A"|"B"|"C"|"D", lat, lon, source: "surveyed"|"walked"|"map"|"synthetic", accuracyM|null}] (2–4, each corner once), dryRun?}` or `{method: "manual", originLat, originLon, bearingDeg, source, dryRun?}`. Answer: `{saved, calibration, field?}`; a calibration has `method, originLat, originLon, bearingDeg, rmsM|null, maxResidualM|null, scale|null, quality ("consistent"|"check_points"|"unchecked"), manualSource|null, points[] (with residualM), calibratedAt`. 422 `synthetic_mismatch` (synthetic positions on a real venue or the reverse), 422 `calibration_failed`.
+- `POST /v1/sessions` takes `field` **or** `fieldId`. With `fieldId` the field's calibration is copied into the session (`session.field`) and `session.venueField` names it (`{id, name, venueId, venueName}`, null otherwise or once the field is deleted). 404 `field_not_found`, 422 `field_not_calibrated`, 422 `field_kind_not_supported` (not American football), 422 `synthetic_mismatch` (a real session on a synthetic venue).
+- Definitions, fit and limits: [`fields.md`](fields.md).
+
 ## 7. Known limitations
 - `recent` raises the live stream's volume to the received sample rate. Measured 2026-12-11 on this machine (Simulation Lab scrimmage, 28 vest-profile devices at 10 Hz, one viewer, 15 s): 271 samples/s, 98.7 KB/s of uncompressed JSON (373 bytes per sample including the update envelope). Not measured on a school network or an older iPad; compression or a compact format is a P10 item.
 - The stale (3×) and offline (10×) multipliers, the 5-minute clock tolerance and the 100 ms coalescing interval are assumptions. Tune them with real devices.

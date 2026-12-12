@@ -2,7 +2,7 @@
 
 _Last updated: 2026-12-12_
 
-## Owner approval pending: **NO** — P07-M03 (Field configuration) is authorized and in progress.
+## Owner approval pending: **YES** — P07-M03 (Field configuration) is complete and awaiting the owner's approval. Do not start P07-M04 until the owner approves.
 
 ## Milestones
 - **INIT, P00-M01, P01-M01–M04, P02-M01–M03, P03-M01–M04, P04-M01–M03, P05-M01:** approved and completed (owner, 2026-12-11).
@@ -22,11 +22,30 @@ _Last updated: 2026-12-12_
 - **P06-M04 — Planned versus executed plays:** authorized 2026-12-12 ("approve, continue", after the P06-M03 report recommended P06-M04). Approved 2026-12-12 ("Approved. Continue"; D-040 Accepted).
 - **P07-M01 — Organizations and security:** authorized 2026-12-12 ("Approved. Continue", after the P06-M04 report recommended P07-M01). Approved 2026-12-12 ("Approved. Continue"; D-041 Accepted).
 - **P07-M02 — Teams and sessions:** authorized 2026-12-12 ("Approved. Continue", after the P07-M01 report recommended P07-M02). Approved 2026-12-12 ("Approved. Continue"; D-042 Accepted).
-- **P07-M03 — Field configuration:** authorized 2026-12-12 ("Approved. Continue", after the P07-M02 report recommended P07-M03). Status: **In progress**.
+- **P07-M03 — Field configuration:** authorized 2026-12-12 ("Approved. Continue", after the P07-M02 report recommended P07-M03). Status: **Awaiting owner approval** (D-043 Proposed).
 
 ## Exact next task
-- P07-M03: research (field dimensions for American football and other sports, geographic orientation, GPS-to-field calibration methods, coordinate transformations); decision record; venues and fields per organization (standard and custom geometry, orientation, calibration from surveyed or walked corner points); sessions use a venue's field; transformations tested against known examples; screens as additions within Direction D; tests, Docker, records; then stop for the owner's approval.
+- Wait for the owner's decision on P07-M03. If approved: record the approval (ROADMAP, NEXT, D-043 Accepted) and, only if the owner authorizes it, start P07-M04 (Secure enrollment: QR-code enrollment, short session codes, expiring credentials, athlete identity confirmation, device registration, consent records, tracking disclosures). If revisions are asked for, they stay within P07-M03.
 - Real student data stays prohibited until the owner explicitly authorizes it.
+
+## Record: P07-M03 (2026-12-12, awaiting approval)
+
+### What was produced (`docs/fields.md`, `docs/design/fields.md`, D-043)
+- Research (`docs/fields.md` §5, §7, checked 2026-12-12): NFHS football field 360 × 160 ft via secondary sources (rules book itself not read); IFAB Law 1.3–1.4 read directly; GPS.gov typical smartphone accuracy 4.9 m (search summary); Umeyama (1991) least squares (citation only).
+- `packages/field`: geometry kinds and size rules, corner positions, closed-form least-squares rigid fit (residuals, RMS, scale check, verdict), compass names; `index.ts` split into `core.ts` + `calibration.ts`. Bug fixed: longitude was not wrapped, so a field across the antimeridian was misplaced.
+- Migration `010_fields.sql`: venue, field, field_reference_point; `session.field_id`.
+- API (`apps/server/src/fields.ts`): venues, fields, calibration (corners or by hand, dry run), field list for pickers; `POST /v1/sessions` takes `fieldId` and copies the calibration. Declared access and owner on every route; audit without coordinates.
+- Web: `/venues`, `/venues/:id`, `/fields/:id` (north-up plan, residual table, corner key, check-then-save, "Measure here" with averaged browser fixes); field picker on the start page and season form; venue field in the session list and live view.
+- Screenshots (Docker stack, synthetic demo organization; the simulator container joined a session on a synthetic venue field): `docs/screenshots/p07-m03-{venues,venue,field,check,live,start}.webp`.
+
+### Test results (2026-12-12, this cloud container)
+- `pnpm lint`, `pnpm -r typecheck`: pass.
+- `pnpm test`: 687 passed (server 116 incl. 11 fields tests and the extended security sweep, web 255, simulator 136, metrics 103, field 39 incl. 21 calibration tests, telemetry 20, playbook 18).
+- `pnpm test:e2e` (full suite, fresh database): 46 of 46 passed (14.8 min), including `fields.spec.ts` and the accessibility review of the three new screens at 5 form factors. An earlier full run failed once in `fields.spec.ts` (the test read the heading before the page loaded; fixed in the test). Fixes during review (sr-only text escaping a scroll area on phones, two 33 px links, select widths) were made before the final run. A \"Measure here\" step with emulated browser location was added to `fields.spec.ts` after the full run and passed on its own (fresh database).
+- Docker: images rebuilt; postgres, server, web healthy; setup, token, demo venue, a synthetic venue calibrated from four corners with metre-level errors, a soccer pitch; a session started on the venue field from the start page; the simulator container joined it with `--session` (11 athletes on the field); screenshots taken; stack stopped with `down -v`.
+
+### Limitations (P07-M03)
+- Sessions can use American football fields only; soccer and custom fields are stored and calibrated but not drawn. No map background (no third-party tiles). Calibration is only as good as the measured corners (phone ≈ metres); two corners cannot be checked; altitude ignored; size taken as given. NFHS size confirmed only through secondary sources. "Measure here" was tested with emulated browser location only; it has not been tried on a phone on a real field.
 
 ## Record: P07-M02 (2026-12-12, approved)
 

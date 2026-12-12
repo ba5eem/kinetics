@@ -350,6 +350,11 @@ export function LiveView({ sessionId }: { sessionId: string }) {
         <Link href={`/sessions/${sessionId}/observations?theme=${theme}`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }} data-tip="Observations: what fixed rules found in this session’s data, each with its measurements">Observations</Link>
         <Link href={`/sessions/${sessionId}/replay`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }} data-tip="Replay: play this session back from its stored data, with a timeline">Replay (stored data)</Link>
         <Link href={`/sessions/${sessionId}/sheet`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }} data-tip="Session record: attendance, notes, substitutions and drills for this practice or game">Session record</Link>
+        {session?.venueField && (
+          <Link href={`/fields/${session.venueField.id}`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }} data-tip={`Field: ${session.venueField.venueName} · ${session.venueField.name}; where it lies and how it was calibrated (this session keeps the position it started with)`} data-testid="session-venue-field">
+            Field: {session.venueField.venueName} · {session.venueField.name}
+          </Link>
+        )}
         <Link href={`/sessions/${sessionId}/spatial?theme=${theme}`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }} data-tip="Spatial: heatmap, field regions, spacing over time and athletes' routes for this session">Spatial</Link>
         <Link href={`/sessions/${sessionId}/plays?theme=${theme}`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }} data-tip="Plays run: compare plays drawn in the playbook with this session's recorded movement">Plays run</Link>
         <Link href={`/sessions/${sessionId}/data`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }} data-tip="Device data table: every athlete's latest values as a table, with units and sources">Device data table</Link>
