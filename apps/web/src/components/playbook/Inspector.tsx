@@ -3,11 +3,12 @@
 import { mpsToMph } from "@kinetics/field";
 import { PLAY_LIMITS, removePlayer, type PlayDoc } from "@kinetics/playbook";
 import { useState } from "react";
-import { actionText, actionsOf, deleteAction, deleteNote, depthText, splitText, updateAction, updateNote, updatePlayer } from "@/lib/playbook-edit";
+import { actionText, actionsOf, assignmentOf, deleteAction, deleteNote, depthText, motionOf, routesFor, setAssignment, setMotion, splitText, updateAction, updateNote, updatePlayer } from "@/lib/playbook-edit";
+import { selectStyle } from "../team/parts";
 import type { PlayEditor } from "./editor";
 import type { Selection } from "./PlayDiagram";
 
-/* P06-M03: details of what is selected (concepts A and C). Every value can be typed: no drawing is needed to change it. */
+/* P06-M03: details of what is selected on the field. Every value can be typed or chosen: no drawing is needed to change it. */
 
 const mphToMps = (v: number) => (v * 1609.344) / 3600;
 const inputStyle = { background: "var(--subtle)", border: "var(--border-w) solid var(--border)", color: "var(--text)" };
@@ -102,6 +103,44 @@ export function Inspector({ ed, sel, setSel }: { ed: PlayEditor; sel: Selection;
         <p className="text-xs muted pb-1">
           {depthText(pl)}, {splitText(pl.y)}
         </p>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <label className="flex flex-col gap-1 text-xs">
+          <span className="muted">Assignment</span>
+          <select
+            className="min-h-11 rounded-full px-3 text-sm font-semibold"
+            style={selectStyle}
+            value={assignmentOf(doc, pl.id) ?? ""}
+            onChange={(e) => ed.change((d) => setAssignment(d, pl.id, e.target.value || null))}
+            data-tip="Assignment: replace this player's route or block with one from the list"
+            data-testid="inspector-assign"
+          >
+            <option value="">None</option>
+            {routesFor(pl.side, "post").map((r) => (
+              <option key={r.id} value={r.id}>{r.name}</option>
+            ))}
+            {assignmentOf(doc, pl.id) === "custom" && <option value="custom" disabled>Drawn by hand</option>}
+          </select>
+        </label>
+        {pl.side === "offense" && (
+          <label className="flex flex-col gap-1 text-xs">
+            <span className="muted">Motion</span>
+            <select
+              className="min-h-11 rounded-full px-3 text-sm"
+              style={selectStyle}
+              value={motionOf(doc, pl.id) ?? ""}
+              onChange={(e) => ed.change((d) => setMotion(d, pl.id, e.target.value || null))}
+              data-tip="Motion before the snap"
+              data-testid="inspector-motion"
+            >
+              <option value="">None</option>
+              {routesFor(pl.side, "motion").map((r) => (
+                <option key={r.id} value={r.id}>{r.name}</option>
+              ))}
+              {motionOf(doc, pl.id) === "custom" && <option value="custom" disabled>Drawn by hand</option>}
+            </select>
+          </label>
+        )}
       </div>
       {acts.length === 0 ? (
         <p className="text-sm muted">No movement planned.</p>

@@ -1,18 +1,17 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { YARD_M, mpsToMph } from "@kinetics/field";
 import { FORMATIONS, PLAY_LIMITS, ROUTES, mirrorPlay, newPlay, type PlayDoc, type PlayPlayer } from "@kinetics/playbook";
 import { actionsOf, assignmentOf, motionOf, movePlayer, playerSummary, routesFor, setAssignment, setMotion, updateAction, updatePlayer } from "@/lib/playbook-edit";
-import { Segmented, useTheme } from "../concepts/shared";
+import { Segmented } from "../concepts/shared";
 import { selectStyle } from "../team/parts";
-import { EditorMessage, PlaybackBar, PlaybookConceptNav, PlaybookHeader, btn, playHref, useEditorKeys, usePlayEditor, usePlayback } from "./editor";
+import { PlaybackBar, btn, type PlayEditor, type Playback } from "./editor";
 import { NumberField } from "./Inspector";
 import { PlayDiagram, cardView, type Selection } from "./PlayDiagram";
 
 /*
- * P06-M03 concept B — Play card. The play is built from a table of assignments:
+ * P06-M03 — the playbook's Card view (concept B, chosen by the owner as the second view of the same play). The play is built from a table of assignments:
  * each player's alignment as numbers, a route from the route list, a motion, a
  * planned speed. The drawing is a printable card, offense at the bottom attacking
  * up, black on white, as on a paper play card. No drawing is needed at all: the
@@ -26,19 +25,11 @@ const HASHES = [
   { id: "right", label: "Right hash", tip: "Ball on the right hash" },
 ] as const;
 
-export function PlayCard({ playId }: { playId: string }) {
-  const [theme, setTheme] = useTheme();
-  const router = useRouter();
-  const ed = usePlayEditor(playId);
-  useEditorKeys(ed);
-  const pb = usePlayback(ed.doc);
-  const [sel, setSel] = useState<Selection>({});
+export function CardEditor({ ed, pb, sel, setSel }: { ed: PlayEditor; pb: Playback; sel: Selection; setSel: (s: Selection) => void }) {
   const [offense, setOffense] = useState("");
   const [defense, setDefense] = useState("");
 
-  if (ed.loadError) return <p className="p-6" role="alert">{ed.loadError}</p>;
-  if (!ed.doc) return <p className="p-6">Loading play…</p>;
-  const doc: PlayDoc = ed.doc;
+  const doc = ed.doc as PlayDoc;
   const sides: PlayPlayer["side"][] = ["offense", "defense"];
   const applyFormation = () => {
     const fresh = newPlay(doc.name, offense || null, defense || null);
@@ -61,10 +52,8 @@ export function PlayCard({ playId }: { playId: string }) {
   };
 
   return (
-    <div className="concept min-h-full flex flex-col flex-1" data-theme={theme} data-testid="playbook-card">
+    <div className="flex flex-col" data-testid="playbook-card">
       <div className="print-hide">
-        <PlaybookHeader ed={ed} concept="card" theme={theme} setTheme={setTheme} />
-        <EditorMessage ed={ed} onCopy={(id) => router.push(playHref(id, "card", theme))} />
         <div className="flex flex-wrap items-end gap-2 px-4 pb-3">
           <label className="flex flex-col gap-1 text-sm">
             <span className="label text-xs muted">Offense formation</span>
@@ -164,9 +153,6 @@ export function PlayCard({ playId }: { playId: string }) {
             );
           })}
         </div>
-      </div>
-      <div className="print-hide">
-        <PlaybookConceptNav playId={playId} concept="card" theme={theme} />
       </div>
     </div>
   );

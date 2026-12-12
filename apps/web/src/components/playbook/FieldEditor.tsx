@@ -1,18 +1,19 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { YARD_M } from "@kinetics/field";
 import { PLAY_LIMITS, mirrorPlay, removePlayer, type ActionKind, type PlayDoc, type PlayPoint } from "@kinetics/playbook";
 import { addAction, addNote, addPlayer, deleteAction, deleteNote, drawStart, movePlayer, snapPoint, updateNote } from "@/lib/playbook-edit";
-import { Segmented, useTheme } from "../concepts/shared";
-import { EditorMessage, PlaybackBar, PlaybookConceptNav, PlaybookHeader, btn, playHref, useEditorKeys, usePlayEditor, usePlayback } from "./editor";
+import { Segmented } from "../concepts/shared";
+import { btn, type PlayEditor, type Playback } from "./editor";
 import { Inspector } from "./Inspector";
 import { PlayDiagram, fieldView, playPointOf, type Selection } from "./PlayDiagram";
+import { PlayLanes } from "./PlayLanes";
 
 /*
- * P06-M03 concept A — Whiteboard. The coach draws on the real field, as on a
- * whiteboard: drag players, tap out routes point by point, drop notes. Every
+ * P06-M03 — the playbook's Field view (concept A, the whiteboard, chosen by the
+ * owner, with concept C's lanes as the playback panel). The coach draws on the
+ * real field: drag players, tap out routes point by point, drop notes. Every
  * drag has a tap alternative (choose, then tap where), and players move by
  * arrow keys, so nothing needs a dragging movement (WCAG 2.2 SC 2.5.7).
  */
@@ -40,14 +41,8 @@ const HASHES = [
   { id: "right", label: "Right hash", tip: "Ball on the right hash" },
 ] as const;
 
-export function Whiteboard({ playId }: { playId: string }) {
-  const [theme, setTheme] = useTheme();
-  const router = useRouter();
-  const ed = usePlayEditor(playId);
-  useEditorKeys(ed);
-  const pb = usePlayback(ed.doc);
+export function FieldEditor({ ed, pb, sel, setSel }: { ed: PlayEditor; pb: Playback; sel: Selection; setSel: (s: Selection) => void }) {
   const [tool, setTool] = useState<Tool>("move");
-  const [sel, setSel] = useState<Selection>({});
   const [draft, setDraft] = useState<{ playerId: string; kind: ActionKind; points: PlayPoint[] } | null>(null);
   const [noteAt, setNoteAt] = useState<PlayPoint | null>(null);
   const [noteText, setNoteText] = useState("");
@@ -55,9 +50,7 @@ export function Whiteboard({ playId }: { playId: string }) {
   const drag = useRef<{ kind: "player" | "note"; id: string; x0: number; y0: number; moved: boolean; pointer: number } | null>(null);
   const view = fieldView(12, 40);
 
-  if (ed.loadError) return <p className="p-6" role="alert">{ed.loadError}</p>;
-  if (!ed.doc) return <p className="p-6">Loading play…</p>;
-  const doc: PlayDoc = ed.doc;
+  const doc = ed.doc as PlayDoc;
   const at = (e: { clientX: number; clientY: number }) => playPointOf(e, svg.current, "field", doc.hash);
 
   const finishDraft = () => {
@@ -192,9 +185,8 @@ export function Whiteboard({ playId }: { playId: string }) {
   const fieldLabel = `Play ${doc.name} on the field: ${doc.players.length} players, ${doc.actions.length} movements. Offense attacks left to right. Each player is a button that describes their alignment and plan.`;
   return (
     <div
-      className="concept min-h-full flex flex-col flex-1"
-      data-theme={theme}
-      data-testid="playbook-whiteboard"
+      className="flex flex-col"
+      data-testid="playbook-field"
       onKeyDown={(e) => {
         if (draft && e.key === "Enter") {
           e.preventDefault();
@@ -203,8 +195,6 @@ export function Whiteboard({ playId }: { playId: string }) {
         if (draft && e.key === "Escape") setDraft(null);
       }}
     >
-      <PlaybookHeader ed={ed} concept="whiteboard" theme={theme} setTheme={setTheme} />
-      <EditorMessage ed={ed} onCopy={(id) => router.push(playHref(id, "whiteboard", theme))} />
       <div className="flex flex-wrap items-center gap-2 px-4 pb-2">
         <Segmented label="Tool" options={TOOLS} value={tool} onChange={changeTool} />
         <button type="button" className="min-h-11 px-3 rounded-full text-sm font-semibold" style={btn()} onClick={() => { const r = addPlayer(doc, "offense", "O"); if (r) { ed.change(() => r.doc); setSel({ playerId: r.id }); } }} data-tip="Add an offensive player near the ball (at most 11)" data-testid="add-offense">
@@ -257,13 +247,13 @@ export function Whiteboard({ playId }: { playId: string }) {
             onBackgroundDown={onBackground}
             onPointerMove={onMove}
             onPointerUp={onUp}
-            maxVh={74}
+            maxVh={68}
           />
-          <PlaybackBar pb={pb} />
           <p className="text-xs muted">
             ○ offense · △ defense · line with an arrow: route · line ending in a bar: block · wavy line: motion before the snap. The animation moves everyone at
             the planned speeds you set; it is a drawing of the plan, not a prediction.
           </p>
+          <PlayLanes ed={ed} pb={pb} sel={sel} setSel={setSel} />
         </div>
         <aside className="lg:w-80 flex flex-col gap-3 card p-3 self-start" aria-label="Details of the selection">
           {noteAt ? (
@@ -317,7 +307,6 @@ export function Whiteboard({ playId }: { playId: string }) {
           </label>
         </aside>
       </div>
-      <PlaybookConceptNav playId={playId} concept="whiteboard" theme={theme} />
     </div>
   );
 }

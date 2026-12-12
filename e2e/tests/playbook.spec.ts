@@ -4,8 +4,9 @@ import { expect, test, type Page } from "@playwright/test";
 import { API_PORT, TOKEN } from "../playwright.config";
 
 /**
- * P06-M03 digital playbook: the three design previews (A whiteboard, B play card, C timeline)
- * edit and save the same play document through the production API.
+ * P06-M03 digital playbook: the play editor (D-039) — the Field view (whiteboard with the
+ * timing lanes under it) and the Card view (assignment table, printable card) edit and save
+ * the same play document through the production API.
  */
 const API = `http://127.0.0.1:${API_PORT}`;
 const auth = { authorization: `Bearer ${TOKEN}` };
@@ -23,7 +24,7 @@ async function centre(page: Page, sel: string) {
   return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
 }
 
-test("collections and plays: create in the app, open in every preview, reorder, delete", async ({ page }) => {
+test("collections and plays: create in the app, open in both views, reorder, delete", async ({ page }) => {
   await page.goto("/playbook");
   await page.getByTestId("collection-name").fill(`E2E install ${Date.now()}`);
   await page.getByTestId("collection-create").click();
@@ -38,8 +39,8 @@ test("collections and plays: create in the app, open in every preview, reorder, 
   // Reorder: the second play moves first.
   await page.getByRole("button", { name: "Move I power earlier" }).click();
   await expect(page.getByTestId("play-tile").first()).toHaveAttribute("data-name", "I power");
-  // Every preview opens the same play.
-  for (const c of ["whiteboard", "card", "timeline"]) {
+  // Both views open the same play.
+  for (const c of ["field", "card"]) {
     await page.getByTestId("play-tile").first().getByTestId(`open-${c}`).click();
     await expect(page.locator('[data-testid="play-title"]:visible')).toHaveText("I power");
     // Pages left are kept alive (hidden): count what is visible.
@@ -58,12 +59,12 @@ async function newStoredPlay(page: Page, doc = newPlay("Test play", "gun-2x2", "
   return p;
 }
 
-test("A whiteboard: draw a route by taps, drag and key-move a player, add a note, animate, save and reload", async ({ page }) => {
+test("Field view: draw a route by taps, drag and key-move a player, add a note, animate, save and reload", async ({ page }) => {
   const play = await newStoredPlay(page);
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.setViewportSize({ width: 1366, height: 900 });
-  await page.goto(`/playbook/plays/${play.id}/whiteboard`);
+  await page.goto(`/playbook/plays/${play.id}`);
   await expect(page.getByTestId("play-player")).toHaveCount(22);
 
   // Route: tap Z, two points downfield, then the last point again to finish.
@@ -127,9 +128,9 @@ test("A whiteboard: draw a route by taps, drag and key-move a player, add a note
   expect(errors).toEqual([]);
 });
 
-test("B play card: assignments, alignment and motion from the table; the card shows them", async ({ page }) => {
+test("Card view: assignments, alignment and motion from the table; the Field view keeps the unsaved changes", async ({ page }) => {
   const play = await newStoredPlay(page, newPlay("Card play", "gun-2x2"));
-  await page.goto(`/playbook/plays/${play.id}/card`);
+  await page.goto(`/playbook/plays/${play.id}?view=card`);
   await expect(page.getByTestId("assign-row")).toHaveCount(11);
   const row = (l: string) => page.locator(`[data-testid="assign-row"][data-label="${l}"]`);
   await row("X").getByTestId("assign-select").selectOption("out");
@@ -141,32 +142,37 @@ test("B play card: assignments, alignment and motion from the table; the card sh
   await row("QB").getByTestId("depth").press("Enter");
   await expect(page.getByTestId("play-action")).toHaveCount(4);
   await expect(page.locator('[data-testid="play-action"][data-kind="motion"]')).toHaveCount(1);
+  // Switching views keeps the unsaved play: the field shows the same four movements, and a lane each.
+  await page.getByRole("radio", { name: "Field" }).click();
+  await expect(page).toHaveURL(new RegExp(`/playbook/plays/${play.id}$`));
+  await expect(page.getByTestId("play-action")).toHaveCount(4);
+  // X, Z and H move; QB (the row last edited, still chosen) has a lane too.
+  await expect(page.getByTestId("lane")).toHaveCount(4);
+  await expect(page.getByTestId("save-state")).toContainText("Unsaved");
+  await page.getByRole("radio", { name: "Card" }).click();
+  await expect(page).toHaveURL(/view=card/);
   await save(page);
   const s = await stored(page, play.id);
   const qb = s.document.players.find((p) => p.label === "QB")!;
   expect(qb.x).toBeCloseTo(-7 * YARD_M, 1);
   const h = s.document.players.find((p) => p.label === "H")!;
   expect(s.document.actions.filter((a) => a.playerId === h.id).map((a) => a.kind)).toEqual(["motion", "route"]);
-  // The same play in the whiteboard shows the same four movements.
-  await page.getByTestId("concept-link-whiteboard").click();
-  await expect(page.getByTestId("play-action")).toHaveCount(4);
   // Flip swaps the sides of the routes.
-  await page.goto(`/playbook/plays/${play.id}/card`);
   await expect(row("X").getByTestId("assign-select")).toHaveValue("out");
   await page.getByTestId("mirror").click();
   await expect(row("X").locator("select").first()).toHaveValue("right");
 });
 
-test("C timeline: a lane per moving player; keys shift a movement in time; moments; a stale save is refused", async ({ page, browser }) => {
+test("timing lanes: a lane per moving player; keys shift a movement in time; moments; a stale save is refused", async ({ page, browser }) => {
   const doc = newPlay("Timeline play", "gun-trips");
   const play = await newStoredPlay(page, doc);
-  await page.goto(`/playbook/plays/${play.id}/card`);
+  await page.goto(`/playbook/plays/${play.id}?view=card`);
   const row = (l: string) => page.locator(`[data-testid="assign-row"][data-label="${l}"]`);
   await row("Z").getByTestId("assign-select").selectOption("go");
   await row("Y").getByTestId("assign-select").selectOption("curl");
   await save(page);
 
-  await page.goto(`/playbook/plays/${play.id}/timeline`);
+  await page.getByRole("radio", { name: "Field" }).click();
   await expect(page.getByTestId("lane")).toHaveCount(2);
   await page.getByTestId("lanes-all").click();
   await expect(page.getByTestId("lane")).toHaveCount(11);
@@ -184,7 +190,7 @@ test("C timeline: a lane per moving player; keys shift a movement in time; momen
 
   // Another editor saves first: this save is refused, nothing is overwritten.
   const other = await browser.newPage();
-  await other.goto(`http://localhost:${new URL(page.url()).port}/playbook/plays/${play.id}/card`);
+  await other.goto(`http://localhost:${new URL(page.url()).port}/playbook/plays/${play.id}?view=card`);
   await other.locator('[data-testid="assign-row"][data-label="X"]').getByTestId("assign-select").selectOption("slant");
   await other.getByTestId("save").click();
   await expect(other.getByTestId("save-state")).toContainText("Saved");

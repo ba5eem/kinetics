@@ -91,7 +91,7 @@ test("accessibility and layout at every form factor (axe, 44 px targets, no side
   await request.post(`${API}/v1/sessions/${spatial.id}/events`, { headers: auth, data: { kind: "drill_end", label: "Spatial", t: new Date(spatialStart + 20_000).toISOString() } });
   expect((await request.post(`${API}/v1/sessions/${spatial.id}/end`, { headers: auth })).ok()).toBe(true);
 
-  // P06-M03: a playbook collection with one play (offense vs defense, a route, a motion, a note) for the three previews.
+  // P06-M03: a playbook collection with one play (offense vs defense, a route, a motion, a note) for the play editor.
   const pbDoc = newPlay("A11y play", "gun-trips", "d-425");
   const pbZ = pbDoc.players.find((x) => x.label === "Z")!;
   pbDoc.actions.push(actionFromTemplate(pbDoc, pbZ.id, ROUTES.find((r) => r.id === "post")!, pbZ));
@@ -160,11 +160,12 @@ test("accessibility and layout at every form factor (axe, 44 px targets, no side
     { id: "playbook", path: "/playbook", themed: true, ready: async (p) => { await expect(p.getByTestId("collection-list")).toBeVisible({ timeout: 20_000 }); } },
     { id: "playbook-collection", path: `/playbook/${pbCol.id}`, themed: true, ready: async (p) => { await expect(p.getByTestId("play-tile")).toHaveCount(1, { timeout: 20_000 }); } },
     {
-      id: "playbook-whiteboard",
-      path: `/playbook/plays/${pbPlay.id}/whiteboard`,
+      id: "playbook-field",
+      path: `/playbook/plays/${pbPlay.id}`,
       themed: true,
       ready: async (p) => {
         await pbReady(p);
+        await expect(p.getByTestId("lane")).toHaveCount(2);
         await p.locator('[data-testid="play-player"][data-label="Z"]:visible').focus();
         await p.keyboard.press("Enter");
         await expect(p.getByTestId("inspector-action")).toHaveCount(1);
@@ -172,18 +173,7 @@ test("accessibility and layout at every form factor (axe, 44 px targets, no side
         await p.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
       },
     },
-    { id: "playbook-card", path: `/playbook/plays/${pbPlay.id}/card`, themed: true, ready: pbReady },
-    {
-      id: "playbook-timeline",
-      path: `/playbook/plays/${pbPlay.id}/timeline`,
-      themed: true,
-      ready: async (p) => {
-        await pbReady(p);
-        await p.getByTestId("lane-bar").first().focus();
-        await expect(p.getByTestId("timeline-action")).toBeVisible();
-        await p.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-      },
-    },
+    { id: "playbook-card", path: `/playbook/plays/${pbPlay.id}?view=card`, themed: true, ready: async (p) => { await pbReady(p); await expect(p.getByTestId("assign-row")).toHaveCount(22); } },
     { id: "lab", path: "/lab", themed: false, ready: async (p) => { await expect(p.getByRole("heading", { name: "Simulation Lab" })).toBeVisible(); } },
   ];
 

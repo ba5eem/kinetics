@@ -8,16 +8,21 @@ import { fmtPlayTime } from "@/lib/playbook-edit";
 import { createPlay, savePlay } from "@/app/playbook/actions";
 import { Segmented, THEMES, type Theme } from "../concepts/shared";
 
-/* P06-M03: what the three playbook concepts share: loading and saving a play, undo, playback, header. */
+/* P06-M03: the play editor's parts: loading and saving a play, undo, playback, header. */
 
-export type PlaybookConceptId = "whiteboard" | "card" | "timeline";
-export const PLAYBOOK_CONCEPTS: { id: PlaybookConceptId; letter: string; name: string; question: string }[] = [
-  { id: "whiteboard", letter: "A", name: "Whiteboard", question: "Draw it the way you would on a whiteboard." },
-  { id: "card", letter: "B", name: "Play card", question: "Build it from assignments, as a card the team can read." },
-  { id: "timeline", letter: "C", name: "Timeline", question: "Plan when each player moves, not only where." },
+export type PlayView = "field" | "card";
+export const PLAY_VIEWS: { id: PlayView; label: string; tip: string }[] = [
+  { id: "field", label: "Field", tip: "Field: draw the play on the field; the lanes under it show who moves when" },
+  { id: "card", label: "Card", tip: "Card: every player's alignment and assignment as a table, and a play card to print" },
 ];
 
-export const playHref = (playId: string, concept: PlaybookConceptId, theme: Theme) => `/playbook/plays/${playId}/${concept}?theme=${theme}`;
+export const playHref = (playId: string, view: PlayView = "field", theme?: Theme) => {
+  const q = new URLSearchParams();
+  if (view !== "field") q.set("view", view);
+  if (theme) q.set("theme", theme);
+  const qs = q.toString();
+  return `/playbook/plays/${playId}${qs ? `?${qs}` : ""}`;
+};
 
 export interface PlayEditor {
   stored: StoredPlay | null;
@@ -144,7 +149,7 @@ export function usePlayEditor(playId: string): PlayEditor {
   return { stored, doc, loadError, dirty, saving, message, conflict, change, undo, redo, canUndo: past.length > 0, canRedo: future.length > 0, save, loadSaved, saveCopy };
 }
 
-/** Keyboard shortcuts every concept has: Ctrl/⌘+S save, Ctrl/⌘+Z undo, Shift+Ctrl/⌘+Z or Ctrl+Y redo. */
+/** Keyboard shortcuts of the editor: Ctrl/⌘+S save, Ctrl/⌘+Z undo, Shift+Ctrl/⌘+Z or Ctrl+Y redo. */
 export function useEditorKeys(ed: PlayEditor) {
   const ref = useRef(ed);
   useEffect(() => {
@@ -295,13 +300,7 @@ export function PlaybackBar({ pb, compact }: { pb: Playback; compact?: boolean }
   );
 }
 
-export function PlaybookHeader(p: {
-  ed: PlayEditor;
-  concept: PlaybookConceptId;
-  theme: Theme;
-  setTheme: (t: Theme) => void;
-}) {
-  const c = PLAYBOOK_CONCEPTS.find((x) => x.id === p.concept)!;
+export function PlaybookHeader(p: { ed: PlayEditor; view: PlayView; setView: (v: PlayView) => void; theme: Theme; setTheme: (t: Theme) => void }) {
   const { ed } = p;
   return (
     <header className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 pt-2.5 pb-2">
@@ -319,9 +318,7 @@ export function PlaybookHeader(p: {
       <h1 className="text-[17px] font-semibold" data-testid="play-title">
         {ed.doc?.name ?? "Loading play…"}
       </h1>
-      <span className="text-xs font-bold tracking-wider rounded-full px-2.5 py-1" style={{ border: "var(--border-w) solid var(--border)" }} data-testid="concept-label">
-        CONCEPT {c.letter} · {c.name.toUpperCase()} · PREVIEW
-      </span>
+      <Segmented label="View" options={PLAY_VIEWS} value={p.view} onChange={p.setView} />
       <span className="flex-1" />
       <SaveControls ed={ed} />
       <Segmented label="Theme" options={THEMES} value={p.theme} onChange={p.setTheme} />
@@ -402,28 +399,6 @@ export function EditorMessage({ ed, onCopy }: { ed: PlayEditor; onCopy: (id: str
         </>
       )}
     </div>
-  );
-}
-
-/** Links between the three previews of the same play (footer; not part of any design). */
-export function PlaybookConceptNav({ playId, concept, theme }: { playId: string; concept: PlaybookConceptId; theme: Theme }) {
-  return (
-    <nav aria-label="Playbook design previews" className="flex flex-wrap items-center gap-1 text-sm px-4 py-4">
-      <span className="muted text-xs mr-1">Playbook design previews (same play, same saved data):</span>
-      {PLAYBOOK_CONCEPTS.map((x) => (
-        <Link
-          key={x.id}
-          href={playHref(playId, x.id, theme)}
-          aria-current={x.id === concept ? "page" : undefined}
-          data-tip={x.id === concept ? `${x.letter} ${x.name}: the preview you are viewing` : `${x.letter} ${x.name}: open this play in the ${x.name} preview (save first: unsaved changes stay here)`}
-          className="min-h-11 inline-flex items-center px-3 rounded-full no-underline font-semibold"
-          style={x.id === concept ? { background: "var(--accent)", color: "var(--on-accent)" } : { color: "var(--text)", border: "var(--border-w) solid var(--border)" }}
-          data-testid={`concept-link-${x.id}`}
-        >
-          {x.letter} {x.name}
-        </Link>
-      ))}
-    </nav>
   );
 }
 

@@ -36,7 +36,7 @@ export function PlaybookHome() {
       <div className="px-4 pb-6 flex flex-col gap-4 max-w-3xl">
         <p className="text-sm muted">
           Plays are drawings of the movement you intend: formations, routes, blocks, motions and notes, with planned speeds for the animation. They name positions,
-          not athletes. Three design previews of the play editor are open for review (P06-M03); each saves the same play.
+          not athletes. Open a play to draw it on the field or fill in its card; both show the same play.
         </p>
         <form
           className="flex flex-wrap items-end gap-2"

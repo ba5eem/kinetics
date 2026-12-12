@@ -7,7 +7,7 @@ import { playerSummary } from "@/lib/playbook-edit";
 import { ConceptField, PAD } from "../concepts/shared";
 
 /*
- * P06-M03: one drawing of a play, used by all three playbook concepts.
+ * P06-M03: one drawing of a play, used by the editor views and the thumbnails.
  * Conventions of paper play diagrams: offense as circles, defense as triangles,
  * a route ends in an arrow, a block in a T, a motion is a wavy line. Side and
  * action are told apart by shape and line, never by colour alone.

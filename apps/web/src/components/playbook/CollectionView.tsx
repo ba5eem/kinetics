@@ -8,10 +8,10 @@ import { getJson } from "@/lib/api";
 import { createPlay, deleteCollection, deletePlay, movePlay, reorderPlays, updateCollection } from "@/app/playbook/actions";
 import { useTheme } from "../concepts/shared";
 import { TeamHeader, selectStyle } from "../team/parts";
-import { PLAYBOOK_CONCEPTS, btn, playHref } from "./editor";
+import { PLAY_VIEWS, btn, playHref } from "./editor";
 import { PlayDiagram, cardView } from "./PlayDiagram";
 
-/* P06-M03: one collection: its plays in order, new plays from a formation, links into the three previews. */
+/* P06-M03: one collection: its plays in order, new plays from a formation, links into the play editor. */
 
 export function CollectionView({ collectionId }: { collectionId: string }) {
   const [theme, setTheme] = useTheme();
@@ -203,17 +203,17 @@ function PlayTile(p: { p: StoredPlay; i: number; n: number; theme: string; other
       <p className="text-xs muted">
         {d.formation ?? "No formation"} · {d.players.length} players · {d.actions.length} movements · version {p.p.version}
       </p>
-      <span className="flex flex-wrap gap-1" role="group" aria-label={`Open ${d.name} in a design preview`}>
-        {PLAYBOOK_CONCEPTS.map((c) => (
+      <span className="flex flex-wrap gap-1" role="group" aria-label={`Open ${d.name}`}>
+        {PLAY_VIEWS.map((v) => (
           <Link
-            key={c.id}
-            href={playHref(p.p.id, c.id, p.theme as "light")}
+            key={v.id}
+            href={playHref(p.p.id, v.id, p.theme as "light")}
             className="min-h-11 inline-flex items-center px-3 rounded-full text-sm font-semibold no-underline"
-            style={btn()}
-            data-tip={`${c.letter} ${c.name}: ${c.question}`}
-            data-testid={`open-${c.id}`}
+            style={v.id === "field" ? btn(true) : btn()}
+            data-tip={v.id === "field" ? `Open ${d.name}: draw it on the field` : `Open ${d.name} as a table and a printable card`}
+            data-testid={`open-${v.id}`}
           >
-            {c.letter} {c.name}
+            {v.id === "field" ? "Open" : "Card"}
           </Link>
         ))}
       </span>
