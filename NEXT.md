@@ -2,7 +2,7 @@
 
 _Last updated: 2026-12-12_
 
-## Owner approval pending: **YES** — P06-M03 (Digital playbook): the owner chooses the design direction (A, B, C or a combination) before the production playbook screen is built.
+## Owner approval pending: **YES** — P06-M03 (Digital playbook) is complete and awaits the owner's approval.
 
 ## Milestones
 - **INIT, P00-M01, P01-M01–M04, P02-M01–M03, P03-M01–M04, P04-M01–M03, P05-M01:** approved and completed (owner, 2026-12-11).
@@ -18,12 +18,35 @@ _Last updated: 2026-12-12_
 - **P05-M04 — Explainable coaching observations:** authorized 2026-12-12 ("Approved, continue", after the P05-M03 report recommended P05-M04). Approved 2026-12-12 ("Approved, continue"; D-036 Accepted).
 - **P06-M01 — Advanced replay:** authorized 2026-12-12 ("Approved, continue", after the P05-M04 report recommended P06-M01). Approved 2026-12-12 ("Approved, continue"; D-037 Accepted, with the design additions in `docs/design/replay.md` §6).
 - **P06-M02 — Spatial analytics:** authorized 2026-12-12 ("Approved, continue", after the P06-M01 report recommended P06-M02). Approved 2026-12-12 ("Approved. Continue"; D-038 Accepted).
-- **P06-M03 — Digital playbook:** authorized 2026-12-12 ("Approved. Continue", after the P06-M02 report recommended P06-M03). Status: **Awaiting owner approval of the design direction** (`docs/design/playbook-concepts.md`, D-039 proposed).
+- **P06-M03 — Digital playbook:** authorized 2026-12-12 ("Approved. Continue", after the P06-M02 report recommended P06-M03). Direction chosen by the owner 2026-12-12 ("Go with your recommendation: whiteboard editor, card table, timeline lanes"; D-039). Status: **Awaiting owner approval**.
 
 ## Exact next task
-- Wait for the owner's choice of playbook direction. Then build the production playbook screen from it on the existing model, API and editing operations (`packages/playbook`, `/v1/playbook`, `apps/web/src/lib/playbook-edit.ts`), decide with the owner what happens to the previews, record the choice in D-039, test (unit, e2e, a11y, Docker), and report P06-M03 for approval.
+- Wait for the owner's approval of P06-M03. Do not start P06-M04 (Planned versus executed plays) until the owner approves it explicitly.
 
-## Record: P06-M03 design stage (2026-12-12, awaiting the owner's choice)
+## Record: P06-M03 production editor (2026-12-12, awaiting approval)
+
+### What was produced (`docs/design/playbook.md`, D-039)
+- The play editor at `/playbook/plays/<id>`. It has two views of the same unsaved play (`?view=card`); switching views keeps changes, the selection and undo:
+  - **Field** (from concept A): tools, field, inspector (now with the Assignment and Motion lists), coaching notes, and the **timing lanes** under the field (from C): playback, moments, a bar for each movement that you drag or move with ← → to change its timing.
+  - **Card** (from B): formation and defense with Apply, Flip, hash, the card and the assignment tables, and **Print card**. Printing is black on white in every theme.
+- Collection tiles open a play with **Open** or **Card**. The three preview routes and their "CONCEPT · PREVIEW" labels were removed.
+- Screenshots: `docs/screenshots/p06-m03-editor-*.webp`.
+
+### Test results (2026-12-12, this cloud container)
+- `pnpm lint`, `pnpm -r typecheck`: pass.
+- `pnpm test`: 558 passed (playbook 18, web 233, server 63, metrics 88, simulator 123, field 18, telemetry 15).
+- `pnpm test:e2e` (full suite, fresh database): 36 of 36 passed (11.4 min). This includes the rewritten `playbook.spec.ts`: collections; the Field view (draw, drag, key-move, note, animate, save, reload); the Card view (table, unsaved changes kept across views, flip); the timing lanes and the refused stale save. It also includes the accessibility checks of the playbook, collection, Field and Card screens at 5 form factors × 3 themes.
+- After the print-style change (CSS only, print media): lint, typecheck and `playbook.spec.ts` were rerun: 4 of 4 passed.
+- Docker: web image rebuilt; postgres, server and web up and healthy; screenshots taken from the stack, including print media emulation; stack stopped.
+
+### Limitations (P06-M03)
+- Planned speeds and timing are the coach's plan, not measurements or predictions; no acceleration, contact or ball.
+- Not tried on a real iPad, phone or printer: sizes are Playwright emulations, and print was checked with Chromium's print media emulation.
+- Linemen crowd each other on the card and the thumbnails. On a phone, taps reach the nearest player within 22 px.
+- At 1366 px the offense table's Wait column scrolls inside the table.
+- No coverage shapes, video, sharing with athletes, version history or other sports' templates.
+
+## Record: P06-M03 design stage (2026-12-12; direction chosen by the owner)
 
 ### What was produced
 - `packages/playbook` (`@kinetics/playbook`): play document `kinetics.play/1` in a play frame (metres, origin at the ball), `validatePlay`, mirror, templates (5 offensive formations, 3 defensive fronts, 15 named movements), timing and animation (`playTiming`, `positionsAt`). `docs/playbook.md`.

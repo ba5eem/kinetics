@@ -1,6 +1,6 @@
 # P06-M03 — Digital playbook: research and three functional concepts
 
-_Written 2026-12-12. Status: **awaiting the owner's choice of direction** (D-039, proposed). No production playbook screen is built before that choice._
+_Written 2026-12-12. Status: **direction chosen by the owner** on 2026-12-12: "Go with your recommendation: whiteboard editor, card table, timeline lanes" (D-039). The production editor built from it is specified in [`playbook.md`](playbook.md); the three previews described here were removed once it replaced them. This page is the record of the research and the concepts._
 
 The milestone asks for: create formations, position athletes, draw movement routes, annotate plays, animate intended movement, save play collections. A playbook is a new production screen, so the design approval process applies (CLAUDE.md): research, three substantially different functional concepts, previews, strengths and weaknesses, the owner's choice, then the production build.
 

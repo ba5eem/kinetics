@@ -145,6 +145,12 @@ textarea:hover {
 @media print {
   .concept .print-hide { display: none !important; }
   .concept .play-card { break-inside: avoid; border: 1px solid #000; }
+  /* Paper: black on white whatever the screen theme. */
+  .concept[data-theme] {
+    --page: #ffffff; --surface: #ffffff; --subtle: #ffffff; --border: #000000;
+    --text: #000000; --text-2: #333333; --sel: #000000;
+    background: #ffffff; color: #000000;
+  }
 }
 
 /* Playbook drawing (P06-M03): players are focusable; the focus ring is drawn, not outlined. */

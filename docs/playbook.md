@@ -1,6 +1,6 @@
 # Digital playbook (P06-M03): model, timing and API
 
-_Written 2026-12-12. The model and API are shared by the three design concepts in [`design/playbook-concepts.md`](design/playbook-concepts.md); the production screen is built only after the owner chooses a direction._
+_Written 2026-12-12. The model and API behind the play editor (`docs/design/playbook.md`); the research and design concepts are in [`design/playbook-concepts.md`](design/playbook-concepts.md)._
 
 A play is a coach's **intended** movement. Nothing in it comes from telemetry. Its speeds and waits are planned values typed or dragged by the coach, and the app labels them "planned, not a measurement". Comparing a plan with what was recorded is P06-M04.
 
