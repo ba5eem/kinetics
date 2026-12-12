@@ -180,12 +180,15 @@ export function buildRoster(
   return specs;
 }
 
+/** Device credentials are per device AND per session: one target can serve several sessions. */
+export const credentialKey = (sessionId: string, deviceId: string) => `${sessionId}/${deviceId}`;
+
 export interface ApiTarget {
   baseUrl: string;
   /** An API token (kt_…) with the coach role: creates sessions and registers devices (P07-M01). */
   token: string;
   /**
-   * Device credentials (kd_…) by device id, filled in as devices are registered. Telemetry is sent with
+   * Device credentials (kd_…) by `credentialKey(sessionId, deviceId)`, filled in as devices are registered. Telemetry is sent with
    * the device's own credential, which is valid for that device in that session only.
    */
   deviceTokens?: Map<string, string>;
@@ -233,7 +236,7 @@ export async function registerRoster(target: ApiTarget, sessionId: string, roste
       expectedIntervalS: Math.max(1 / sampling, s.profile.transmitIntervalS ?? 0),
       synthetic: true,
     });
-    if (registered?.credential) (target.deviceTokens ??= new Map()).set(s.deviceId, registered.credential);
+    if (registered?.credential) (target.deviceTokens ??= new Map()).set(credentialKey(sessionId, s.deviceId), registered.credential);
   }
 }
 
@@ -371,7 +374,7 @@ export async function runPhantomDevice(o: PhantomOptions): Promise<PhantomResult
   const send = (samples: TelemetrySampleInput[]) =>
     api<IngestResponse>(o.target, "POST", "/v1/telemetry", {
       schema: TELEMETRY_SCHEMA_ID, sessionId: o.sessionId, deviceId: spec.deviceId, samples,
-    } satisfies TelemetryBatchInput, o.target.deviceTokens?.get(spec.deviceId) ?? o.target.token);
+    } satisfies TelemetryBatchInput, o.target.deviceTokens?.get(credentialKey(o.sessionId, spec.deviceId)) ?? o.target.token);
 
   const enqueue = (txs: Transmission[]) => {
     for (const tx of txs) {

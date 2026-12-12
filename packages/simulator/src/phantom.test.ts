@@ -200,7 +200,7 @@ describe("device credentials (P07-M01)", () => {
     }) as typeof fetch;
     const target: ApiTarget = { baseUrl: "http://fake", token: "kt_coach", fetchImpl };
     await registerRoster(target, "ses_x", roster, 1);
-    expect([...target.deviceTokens!.entries()]).toEqual([["phantom-01", "kd_phantom-01"], ["phantom-02", "kd_phantom-02"]]);
+    expect([...target.deviceTokens!.entries()]).toEqual([["ses_x/phantom-01", "kd_phantom-01"], ["ses_x/phantom-02", "kd_phantom-02"]]);
     expect(auths.filter((a) => a.path.endsWith("/devices")).every((a) => a.auth === "Bearer kt_coach")).toBe(true);
     await runPhantomDevice({ target, sessionId: "ses_x", spec: roster[1]!, field, count: 2, startMs: Date.UTC(2026, 0, 1), now: () => 0, sleep: async () => {} });
     const sent = auths.filter((a) => a.path === "/v1/telemetry");
