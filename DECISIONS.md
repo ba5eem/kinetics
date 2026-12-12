@@ -454,7 +454,7 @@ Owner approvals are recorded only when given explicitly.
 - **Not done:** automatic play recognition, ball tracking, video, coverages/reads/option routes, comparison across many reps (averages), export of comparisons.
 
 ## D-041 — P07-M01 organizations, accounts, roles, device credentials and audit
-- **Date:** 2026-12-12 · **Status:** Proposed, awaiting owner approval with P07-M01. Details: `docs/security.md`, `docs/privacy-law.md`, `docs/design/accounts.md`.
+- **Date:** 2026-12-12 · **Status:** Accepted. Approved by the owner with P07-M01, 2026-12-12: "Approved. Continue". Details: `docs/security.md`, `docs/privacy-law.md`, `docs/design/accounts.md`.
 - **Organizations own everything; isolation is checked per route.** Sessions, Lab teams/runs and playbook collections carry `org_id` (migration 008; earlier data goes to the first organization). Every route declares its access (`public`/`device`/`viewer`/`coach`/`admin`) and, for one object, how to find its owner; the API will not start with an undeclared route, and a test sweeps every route with another organization's ids. Another organization's object answers 404, audited.
   - Alternative: PostgreSQL row-level security. Deferred: stronger, but every query and the Lab's in-process work would need a per-request database role; recorded as a limitation, to revisit before multi-school hosting.
 - **Accounts without email; three roles.** Username + password, viewer < coach < admin. No email keeps athlete- and coach-side data minimal and works on fully offline installs; recovery is by another administrator or the server CLI.

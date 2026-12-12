@@ -327,13 +327,14 @@ Dependencies default to "previous milestone approved" unless listed otherwise.
 ## PHASE 7 — Secure real-world team management
 
 ### P07-M01 — Organizations and security
-- **Status:** Awaiting owner approval (authorized by the owner 2026-12-12: "Approved. Continue", after the P06-M04 report recommended P07-M01). New screens (sign-in, setup, account, administration) are additions within Direction D, for approval with the milestone (D-041, `docs/design/accounts.md`).
+- **Status:** Approved and completed (owner, 2026-12-12: "Approved. Continue"; authorized 2026-12-12: "Approved. Continue", after the P06-M04 report recommended P07-M01). New screens (sign-in, setup, account, administration) are additions within Direction D, approved with the milestone (D-041, `docs/design/accounts.md`).
 - **Done (2026-12-12):** research (`docs/privacy-law.md`: FERPA, COPPA, NY Ed Law 2-d, GDPR, Philippines RA 10173; `docs/security.md`: NIST SP 800-63B-4, OWASP); organizations, accounts (no email), viewer/coach/admin roles, cookie sign-in with first-run setup code, API tokens, per-device per-session telemetry credentials, organization isolation on every route (declared policy per route, 404 across organizations), Origin check against cross-site requests, access audit; web sign-in, setup, account and administration screens, role-aware controls, single-origin `/v1` forwarding; simulator and Simulation Lab on the new credentials; shared development token removed.
 - **Acceptance:** every route has a declared access policy and is tested anonymous and cross-organization; device credentials refused for other devices and after the session; passwords and lockout per `docs/security.md`; no secrets in the audit; sign-in, roles and administration work in the browser; unit, API, e2e and accessibility tests pass; Docker stack verified; no legal-compliance claim; no real student data.
 - **Requirements:** Organizations, authentication, organization isolation, role-based permissions, coach and administrator access, device authorization, session-scoped credentials, access auditing. Research FERPA, COPPA, state student privacy and international requirements. No legal compliance claims without appropriate review. No real student data before authorization and security verification.
 - STOP.
 
 ### P07-M02 — Teams and sessions
+- **Status:** In progress (authorized by the owner 2026-12-12: "Approved. Continue", after the P07-M01 report recommended P07-M02)
 - **Requirements:** Schools, teams, seasons, rosters, jersey numbers, positions, device assignments, practices, games, drills, attendance, notes, substitutions. School-controlled athlete identifiers without requiring personal email addresses.
 - STOP.
 
