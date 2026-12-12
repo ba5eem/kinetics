@@ -2,7 +2,7 @@
 
 _Last updated: 2026-12-12_
 
-## Owner approval pending: **YES** — P05-M04 (Explainable coaching observations) is complete and awaiting owner approval. Do not start anything new.
+## Owner approval pending: **NO** — P06-M01 (Advanced replay) is authorized and in progress.
 
 ## Milestones
 - **INIT, P00-M01, P01-M01–M04, P02-M01–M03, P03-M01–M04, P04-M01–M03, P05-M01:** approved and completed (owner, 2026-12-11).
@@ -15,12 +15,13 @@ _Last updated: 2026-12-12_
 - **P05-M01 — Foundational metrics:** authorized 2026-12-11 ("Approve, continue", after the P04-M03 report recommended P05-M01). Approved 2026-12-11 ("Approved, continue"; D-031 Accepted).
 - **P05-M02 — Individual athlete analysis:** authorized 2026-12-11. Approved 2026-12-12 ("Approved, continue"; D-032 Accepted, with revisions D-033 and D-034).
 - **P05-M03 — Team analytics:** authorized 2026-12-12 ("Approved, continue", after the P05-M02 report recommended P05-M03). Approved 2026-12-12 ("Approved, continue"; D-035 Accepted).
-- **P05-M04 — Explainable coaching observations:** authorized 2026-12-12 ("Approved, continue", after the P05-M03 report recommended P05-M04). Status: **Awaiting owner approval** (D-036 Proposed).
+- **P05-M04 — Explainable coaching observations:** authorized 2026-12-12 ("Approved, continue", after the P05-M03 report recommended P05-M04). Approved 2026-12-12 ("Approved, continue"; D-036 Accepted).
+- **P06-M01 — Advanced replay:** authorized 2026-12-12 ("Approved, continue", after the P05-M04 report recommended P06-M01). Status: **In progress**.
 
 ## Exact next task
-- Wait for the owner's decision on P05-M04. If approved: record the approval (ROADMAP, D-036 Accepted) and start only the milestone the owner authorizes (recommended: P06-M01 Advanced replay). If revisions are requested, they stay within P05-M04.
+- Build P06-M01 Advanced replay (ROADMAP.md): synchronized charts, event markers, athlete isolation, movement trails, drill segmentation, time-range selection, from persisted telemetry.
 
-## Record: P05-M04 (awaiting owner approval, D-036)
+## Record: P05-M04 (approved 2026-12-12, D-036)
 
 ### P05-M04 — what was produced (`docs/observations.md`, D-036)
 - `packages/metrics/src/observations.ts` (version `p05-m04`): six versioned rules.

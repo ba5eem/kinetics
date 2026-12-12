@@ -390,7 +390,7 @@ Owner approvals are recorded only when given explicitly.
 - **Limitations:** synthetic data only; teams are exact-match labels; the 60 s, 75 % and 20 % limits are not validated; thresholds are the P05-M01 college-derived speeds.
 
 ## D-036 — P05-M04 explainable coaching observations
-- **Date:** 2026-12-12 · **Status:** Proposed (awaiting owner approval of P05-M04)
+- **Date:** 2026-12-12 · **Status:** Accepted (owner approved P05-M04, 2026-12-12: "Approved, continue")
 - **Observations come from six fixed, versioned rules** (`packages/metrics/src/observations.ts`, `docs/observations.md`), applied on request to the stored window values of a session (`GET /v1/sessions/:id/observations`). Four rules are about the data (no data, partial data, low sampling rate, partial heart rate), one about the group (summaries resting on fewer than 75 % of athletes), and one about efforts: peak sprint speed falling across the repetitions of one marked drill. Alternatives: statistical change detection or a learned model. Rejected: not explainable to a coach, not testable at a boundary, and the roadmap forbids invented causes and needs no AI.
 - **Every observation carries its evidence** (the measurements, in SI units, with times) and links to where it can be seen: the athlete's timeline for that session (`/athletes/<id>?session=&window=`) or the window's metrics (`/sessions/<id>/metrics?window=`). Both pages gained these URL parameters.
 - **What was not checked is reported**, rule by rule, with reasons (no drills, no data, partial data, low rate, too few sprints, no heart-rate sensor). Without this, an empty list would read as "nothing happened".
