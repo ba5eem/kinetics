@@ -2,7 +2,7 @@
 
 _Last updated: 2026-12-12_
 
-## Owner approval pending: **YES** — P06-M02 (Spatial analytics) is complete and awaiting the owner's approval. Do not start anything new.
+## Owner approval pending: **NO** — P06-M03 (Digital playbook) is authorized; design research and three concepts come first.
 
 ## Milestones
 - **INIT, P00-M01, P01-M01–M04, P02-M01–M03, P03-M01–M04, P04-M01–M03, P05-M01:** approved and completed (owner, 2026-12-11).
@@ -17,12 +17,13 @@ _Last updated: 2026-12-12_
 - **P05-M03 — Team analytics:** authorized 2026-12-12 ("Approved, continue", after the P05-M02 report recommended P05-M03). Approved 2026-12-12 ("Approved, continue"; D-035 Accepted).
 - **P05-M04 — Explainable coaching observations:** authorized 2026-12-12 ("Approved, continue", after the P05-M03 report recommended P05-M04). Approved 2026-12-12 ("Approved, continue"; D-036 Accepted).
 - **P06-M01 — Advanced replay:** authorized 2026-12-12 ("Approved, continue", after the P05-M04 report recommended P06-M01). Approved 2026-12-12 ("Approved, continue"; D-037 Accepted, with the design additions in `docs/design/replay.md` §6).
-- **P06-M02 — Spatial analytics:** authorized 2026-12-12 ("Approved, continue", after the P06-M01 report recommended P06-M02). Status: **Awaiting owner approval** (D-038 Proposed).
+- **P06-M02 — Spatial analytics:** authorized 2026-12-12 ("Approved, continue", after the P06-M01 report recommended P06-M02). Approved 2026-12-12 ("Approved. Continue"; D-038 Accepted).
+- **P06-M03 — Digital playbook:** authorized 2026-12-12 ("Approved. Continue", after the P06-M02 report recommended P06-M03). Status: **Researching** (design approval process first).
 
 ## Exact next task
-- Wait for the owner's decision on P06-M02. If approved: mark P06-M02 "Approved and completed" in ROADMAP.md, D-038 Accepted, and start only the milestone the owner authorizes (recommended: P06-M03 Digital playbook, which needs design research and concepts before production UI). If revisions are asked for: make them within P06-M02.
+- P06-M03: design research for the playbook, then three functional concepts on a shared play model, previews, and stop for the owner's choice of direction before building the production screen.
 
-## Record: P06-M02 (awaiting approval, D-038)
+## Record: P06-M02 (approved 2026-12-12, D-038)
 
 ### P06-M02 — what was produced (`docs/spatial.md`, `docs/design/spatial.md`, D-038)
 - `packages/metrics/src/spatial.ts` (version `p06-m02`): per-athlete on-field time, distance and high-speed distance per square and per region, field coverage (visited area, outline, centroid, middle-80 % range), simplified routes (Douglas–Peucker, 0.25 m), and group spacing (width, depth, outline area, nearest teammate, centre) from 1 s snapshots of stored positions (nothing interpolated).

@@ -31,8 +31,8 @@ Statuses: Not started · Authorized · Researching · In progress · Testing · 
 | P05-M03 | Team analytics | Approved and completed | Owner, 2026-12-12 |
 | P05-M04 | Explainable coaching observations | Approved and completed | Owner, 2026-12-12 |
 | P06-M01 | Advanced replay | Approved and completed | Owner, 2026-12-12 |
-| P06-M02 | Spatial analytics | Awaiting owner approval | Authorized by owner, 2026-12-12 |
-| P06-M03 | Digital playbook | Not started | — |
+| P06-M02 | Spatial analytics | Approved and completed | Owner, 2026-12-12 |
+| P06-M03 | Digital playbook | Researching | Authorized by owner, 2026-12-12 |
 | P06-M04 | Planned versus executed plays | Not started | — |
 | P07-M01 | Organizations and security | Not started | — |
 | P07-M02 | Teams and sessions | Not started | — |
@@ -304,12 +304,13 @@ Dependencies default to "previous milestone approved" unless listed otherwise.
 - STOP.
 
 ### P06-M02 — Spatial analytics
-- **Status:** Awaiting owner approval (authorized by the owner 2026-12-12: "Approved, continue", after the P06-M01 report recommended P06-M02; completed and reported 2026-12-12)
+- **Status:** Approved and completed (owner, 2026-12-12: "Approved. Continue")
 - **Requirements:** Where accuracy permits: heatmaps, field coverage, player spacing, route visualization, movement density, regional activity, team spatial distribution. Expose measurement limitations.
 - **Acceptance criteria** *(derived)*: Each view is computed from stored positions with documented definitions and tests; the finest detail shown is limited by the reported accuracy, with the rule and the reason on screen; nothing is interpolated across gaps; group values match the per-athlete values; works by mouse, touch and keyboard in all three themes; covered by unit, integration, e2e and accessibility tests; verified on the Docker stack. Delivered: `docs/spatial.md`, `docs/design/spatial.md`, D-038.
 - STOP.
 
 ### P06-M03 — Digital playbook
+- **Status:** Researching (authorized by the owner 2026-12-12: "Approved. Continue", after the P06-M02 report recommended P06-M03). A new production screen, so the design approval process applies first: research, three functional concepts, owner's choice, then the production build.
 - **Requirements:** Create formations, position athletes, draw movement routes, annotate plays, animate intended movement, save play collections.
 - STOP.
 

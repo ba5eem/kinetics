@@ -416,7 +416,7 @@ Owner approvals are recorded only when given explicitly.
 
 
 ## D-038 — P06-M02 spatial analytics
-- **Date:** 2026-12-12 · **Status:** Proposed (awaiting owner approval of P06-M02, with the design additions in `docs/design/spatial.md` §5)
+- **Date:** 2026-12-12 · **Status:** Accepted (owner approved P06-M02 with the design additions in `docs/design/spatial.md` §5, 2026-12-12: "Approved. Continue")
 - **"Where accuracy permits" is three automatic rules, each shown on screen** (`docs/spatial.md`): heatmap squares are never narrower than the worst median reported accuracy in the group (5, 10 or 20 yd; 5 yd not offered when accuracy is unreported); spacing is withheld when any athlete's median accuracy is worse than 5 m or unknown, and otherwise every distance carries its possible error (sum of the two worst median accuracies); routes are drawn with a ± accuracy band. The limits are assumptions, stated as such.
   - Alternative: one fixed 5-yard grid (as the live coverage mode) with a warning. Rejected: on phone- and watch-class devices most of what a 5-yard square shows is error.
   - Alternative: smoothing positions before drawing. Rejected: it hides the error the band shows, and it would invent a path.

@@ -1,6 +1,6 @@
 # Spatial analytics (P06-M02)
 
-_Written 2026-12-12. Status: **awaiting owner approval** with P06-M02 (D-038). The additions to the approved design are listed in §5._
+_Written 2026-12-12. Status: **approved** by the owner with P06-M02, 2026-12-12 (D-038). The additions to the approved design are listed in §5._
 
 The spatial view at `/sessions/<id>/spatial` shows where a group of athletes spent time, covered ground and ran fast; how far apart they were over time; and the paths of chosen athletes. It works on the whole session, one drill, or a time range chosen in the replay. Definitions, formulas and the accuracy rules are in [`../spatial.md`](../spatial.md).
 
