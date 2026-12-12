@@ -1,0 +1,159 @@
+@import "tailwindcss";
+
+/*
+ * Shared theme tokens (docs/design/README.md §5). The default ("Light" in the theme switch) is the
+ * Node-inspired developer-tool theme (owner, 2026-12-12): near-black green, dark green panels, muted
+ * borders, off-white text, lime only for primary actions, selected states and keyboard focus.
+ * Dark and Outdoor are unchanged and override these on themed screens (.concept[data-theme]).
+ */
+:root,
+.concept {
+  --page: #121711; --surface: #1b231a; --subtle: #222c21; --border: #384636; --border-w: 1px;
+  --text: #ecf2e9; --text-2: #9aab96;
+  --up: #7fd6c4; --down: #f2a66a; --warn-fg: #f2d27f; --warn-bg: #332d14;
+  --sel: #a8e77c; --attn: #f2a66a;
+  /* primary actions and selected controls; text on solid status colours */
+  --accent: #a8e77c; --on-accent: #121711; --on-solid: #121711;
+  --focus: #a8e77c; --focus-w: 2px; --hover: rgba(168, 231, 124, 0.35);
+  --radius-ctl: 6px; --radius-card: 8px; --radius-panel: 8px;
+  --font-sans: "Inter Variable", Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  /* headings, tabs, labels, counters and command inputs */
+  --font-label: var(--font-mono);
+  /* quiet field (instrument, lab): the field recedes so athletes lead */
+  --q-surround: #161d15; --q-turf: #1f291e; --q-endzone: #1d2730; --q-line: #3e4e3c; --q-num: #3e4e3c;
+  --q-mk-fill: #ecf2e9; --q-mk-text: #121711; --q-mk-ring: #121711;
+  color-scheme: dark;
+}
+
+body {
+  background: var(--page);
+  color: var(--text);
+  font-family: var(--font-sans);
+}
+
+.num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+:focus-visible {
+  outline: var(--focus-w) solid var(--focus);
+  outline-offset: 2px;
+}
+
+:is(h1, h2, h3, h4, th, label, legend, summary, [role="radio"], [role="tab"], .label) {
+  font-family: var(--font-label);
+}
+
+/* Controls: thin borders, modest radii, subtle hover. */
+:is(button, a, select, input, textarea, summary, span, p, div, section, label, li).rounded-full:not(.h-2) {
+  border-radius: var(--radius-ctl);
+}
+:is(button, select, summary, [role="radio"]):not(:disabled):not([aria-disabled="true"]):hover,
+a.rounded-full:hover {
+  box-shadow: inset 0 0 0 1px var(--hover);
+}
+input:not([type="checkbox"]):not([type="radio"]):hover,
+textarea:hover {
+  box-shadow: inset 0 0 0 1px var(--hover);
+}
+:is(div, p, section, li, ul, form, a, article, details).rounded-2xl { border-radius: var(--radius-panel); }
+::selection { background: #3d5a2c; color: var(--text); }
+
+/* Hover explanations (components/Hints.tsx). */
+.hint {
+  position: fixed; z-index: 60; transform: translateX(-50%); max-width: min(320px, calc(100vw - 16px));
+  padding: 0.375rem 0.625rem; border: 1px solid; border-radius: var(--radius-ctl);
+  font-family: var(--font-sans); font-size: 0.8125rem; line-height: 1.35; text-align: left;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+}
+.hint[hidden] { display: none; }
+[data-tip] { -webkit-touch-callout: none; }
+
+/* Ruled panels around the live field (D-034): one card, rows separated by thin lines, labels in a fixed column. */
+.ruled > * + * { border-top: var(--border-w) solid var(--border); }
+.tool-row { display: grid; grid-template-columns: 4rem minmax(0, 1fr); align-items: start; gap: 0.75rem; padding: 0.375rem 0.75rem; }
+.info-row { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); align-items: baseline; gap: 0.75rem; padding: 0.4375rem 0.75rem; font-size: 0.75rem; line-height: 1.35rem; }
+.tool-row > .row-label { padding-top: 1.125rem; }
+.row-label { font-size: 0.6875rem; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-2); }
+@media (max-width: 639px) {
+  .tool-row { grid-template-columns: minmax(0, 1fr); gap: 0.25rem; }
+  .tool-row > .row-label { padding-top: 0.25rem; }
+  .info-row { grid-template-columns: 5.5rem minmax(0, 1fr); gap: 0.5rem; }
+}
+/* The handle between the field and the side panel: a thin line, a wider reach. */
+.size-handle { position: relative; cursor: col-resize; touch-action: none; border-radius: var(--radius-ctl); }
+.size-handle::before { content: ""; position: absolute; inset: 0 -8px; }
+.size-handle > span { width: 2px; margin: 0.5rem 0; border-radius: 2px; background: var(--border); }
+.size-handle:hover > span, .size-handle:focus-visible > span { background: var(--accent); width: 3px; }
+
+/* A terminal command: one wide input row with a short prompt. */
+.cmd {
+  display: flex; align-items: center; gap: 0.5rem; width: 100%;
+  min-height: 2.75rem; padding: 0 0.75rem;
+  background: var(--page); border: var(--border-w) solid var(--border); border-radius: var(--radius-ctl);
+  font-family: var(--font-mono); font-size: 0.875rem;
+}
+.cmd > span { color: var(--accent); user-select: none; }
+.cmd > input { flex: 1; min-width: 0; background: transparent; color: var(--text); font: inherit; border: 0; outline: none; box-shadow: none; }
+.cmd:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+/* ---- Themed screens: the P02-M02/M03 design previews and the production live view (P04-M01). Tokens: docs/design/README.md §5. ---- */
+.concept {
+  /* rich field (tactical board, refined live): identical in every theme (docs/design/README.md §4) */
+  --r-surround: #16331f; --r-turf: #2e6b3c; --r-endzone: #1e3a5f; --r-line: #fefefe; --r-num: #fefefe;
+  --r-mk-fill: #0a0a0a; --r-mk-text: #ffffff; --r-mk-ring: #ffffff; --trail: #facc15;
+  /* refined live field (P02-M03): selection plate and attention outline on turf */
+  --r-sel: #ffffff; --r-plate-bg: #ffffff; --r-plate-fg: #0a0a0a; --r-attn: #fdba74; --r-acc: #facc15;
+  /* production live view (P04-M01): second team's markers, direction pointer */
+  --r-mk2-fill: #ffffff; --r-mk2-text: #0a0a0a; --r-mk2-ring: #0a0a0a; --r-dir: #ffffff;
+  /* field interactions (P04-M02): speed and heart-rate display bands (also told apart by line width), coverage, spacing */
+  --r-band-0: #cfd8d3; --r-band-1: #a6f0ff; --r-band-2: #fff27a; --r-band-3: #ffb54d; --r-band-4: #ff9ccf; --r-band-none: #b8c4bd;
+  --r-cover: #ffffff; --r-space: #ffffff;
+  background: var(--page); color: var(--text);
+}
+.concept[data-theme="dark"],
+.concept[data-theme="outdoor"] {
+  --accent: var(--text); --on-accent: var(--page); --focus: #2563eb; --focus-w: 3px; --hover: transparent;
+  --radius-ctl: 9999px; --radius-card: 14px; --radius-panel: 1rem; --font-label: var(--font-sans);
+}
+.concept[data-theme="dark"] {
+  --on-solid: #ffffff;
+  color-scheme: dark;
+  --page: #0b0e13; --surface: #141922; --subtle: #1e2530; --border: #2a3240;
+  --text: #f3f4f6; --text-2: #a8b0bd; --up: #34d399; --down: #fb923c; --warn-fg: #fcd34d; --warn-bg: #3a2a0a;
+  --sel: #60a5fa; --attn: #fb923c;
+  --q-surround: #0f1612; --q-turf: #16231b; --q-endzone: #172231; --q-line: #34493c; --q-num: #34493c;
+  --q-mk-fill: #f3f4f6; --q-mk-text: #0b0e13; --q-mk-ring: #0b0e13;
+}
+.concept[data-theme="outdoor"] {
+  --on-solid: #ffffff;
+  color-scheme: light;
+  --page: #ffffff; --surface: #ffffff; --subtle: #e8e8e8; --border: #000000; --border-w: 2px;
+  --text: #000000; --text-2: #1a1a1a; --up: #00602e; --down: #a12a00; --warn-fg: #6b2a00; --warn-bg: #ffe58a;
+  --sel: #0033cc; --attn: #a12a00;
+  --q-surround: #ffffff; --q-turf: #ffffff; --q-endzone: #e8e8e8; --q-line: #000000; --q-num: #000000;
+  --q-mk-fill: #000000; --q-mk-text: #ffffff; --q-mk-ring: #ffffff;
+  --r-line: #ffffff; --r-mk-ring: #ffffff; --trail: #ffe500;
+}
+.concept .card { background: var(--surface); border: var(--border-w) solid var(--border); border-radius: var(--radius-card); }
+.concept .muted { color: var(--text-2); }
+/* No marker transitions: positions step from sample to sample (D-007, research §2 Motion). */
+
+/* P06-M03 playbook: a play card prints alone, in black on white. */
+@media print {
+  .concept .print-hide { display: none !important; }
+  .concept .play-card { break-inside: avoid; border: 1px solid #000; }
+  /* Paper: black on white whatever the screen theme. */
+  .concept[data-theme] {
+    --page: #ffffff; --surface: #ffffff; --subtle: #ffffff; --border: #000000;
+    --text: #000000; --text-2: #333333; --sel: #000000;
+    background: #ffffff; color: #000000;
+  }
+}
+
+/* Playbook drawing (P06-M03): players are focusable; the focus ring is drawn, not outlined. */
+.play-player { outline: none; }
+.play-player .focus-ring { stroke: transparent; }
+.play-player:focus-visible .focus-ring { stroke: var(--focus); }

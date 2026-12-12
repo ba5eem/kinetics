@@ -1,0 +1,95 @@
+import { describe, expect, it } from "vitest";
+import { FIELD_WIDTH_M, YARD_M } from "@kinetics/field";
+import { HASH_Y_M, newPlay } from "@kinetics/playbook";
+import {
+  acrossText,
+  alongText,
+  clockText,
+  drawnAt,
+  fromSnapText,
+  offsetText,
+  parsePlaysQuery,
+  placed,
+  recordedAt,
+  spotAcrossText,
+  spotLineText,
+  timeDiffText,
+  trailOf,
+  viewBoxOf,
+  withinError,
+} from "./execution-view";
+
+const yd = (n: number) => n * YARD_M;
+
+describe("execution view wording", () => {
+  it("says offsets from the offense's point of view, in yards", () => {
+    expect(alongText(yd(1.24))).toBe("1.2 yd downfield");
+    expect(alongText(-yd(0.8))).toBe("0.8 yd upfield");
+    expect(alongText(0.01)).toBe("on the drawing");
+    expect(alongText(null)).toBe("—");
+    expect(acrossText(yd(0.5))).toBe("0.5 yd right");
+    expect(acrossText(-yd(2))).toBe("2.0 yd left");
+    expect(offsetText(yd(1), 0)).toBe("1.0 yd downfield");
+    expect(offsetText(0, 0)).toBe("on the drawing");
+    expect(offsetText(null, 1)).toBe("—");
+  });
+
+  it("says time differences and times from the snap", () => {
+    expect(timeDiffText(0.34)).toBe("0.3 s later than drawn");
+    expect(timeDiffText(-0.2)).toBe("0.2 s earlier than drawn");
+    expect(timeDiffText(0.01)).toBe("as drawn");
+    expect(fromSnapText(0)).toBe("snap");
+    expect(fromSnapText(1.42)).toBe("+1.4 s");
+    expect(fromSnapText(-0.8)).toBe("−0.8 s");
+    expect(withinError(1.5, 2)).toBe(true);
+    expect(withinError(-2.5, 2)).toBe(false);
+    expect(withinError(null, 2)).toBe(false);
+  });
+
+  it("places the ball for either direction of attack", () => {
+    // Field x: the left end line is 0; the left goal line is 10 yd.
+    expect(spotLineText({ x: yd(45), y: 20 }, 1)).toBe("own 35");
+    expect(spotLineText({ x: yd(45), y: 20 }, -1)).toBe("opponent 35");
+    expect(spotLineText({ x: yd(60), y: 20 }, 1)).toBe("50");
+    expect(spotLineText({ x: yd(5), y: 20 }, 1)).toBe("own goal line");
+    expect(spotAcrossText({ x: 0, y: FIELD_WIDTH_M / 2 }, 1)).toBe("middle");
+    expect(spotAcrossText({ x: 0, y: HASH_Y_M.left }, 1)).toBe("left hash");
+    // Attacking the other way, the same hash is on the offense's right.
+    expect(spotAcrossText({ x: 0, y: HASH_Y_M.left }, -1)).toBe("right hash");
+    expect(spotAcrossText({ x: 0, y: HASH_Y_M.left - yd(3) }, 1)).toBe("3 yd outside the left hash");
+    expect(spotAcrossText({ x: 0, y: FIELD_WIDTH_M / 2 + yd(2) }, 1)).toBe("2 yd right of the middle");
+    expect(spotAcrossText({ x: 0, y: HASH_Y_M.right - yd(2) }, 1)).toBe("2 yd inside the right hash");
+  });
+
+  it("places the drawing and finds stored positions without interpolating", () => {
+    const doc = newPlay("t", "gun-2x2");
+    const rep = { spot: { x: 50, y: 20 }, dir: -1 as const };
+    const qb = doc.players.find((p) => p.label === "QB")!;
+    expect(placed(qb, rep)).toEqual({ x: 50 - qb.x, y: 20 - qb.y });
+    expect(drawnAt(doc, rep, 0).get(qb.id)).toEqual({ x: 50 - qb.x, y: 20 - qb.y });
+    const rec = [{ t: 0, x: 1, y: 1 }, { t: 1, x: 2, y: 2 }];
+    expect(recordedAt(rec, 0.4)).toEqual({ x: 1, y: 1 });
+    expect(recordedAt(rec, 0.6)).toEqual({ x: 2, y: 2 });
+    expect(recordedAt(rec, 2)).toBeNull();
+    const vb = viewBoxOf(doc, rep, null);
+    expect(vb.w).toBeGreaterThanOrEqual(40);
+    expect(vb.h).toBeGreaterThanOrEqual(25);
+  });
+
+  it("reads the plays page query", () => {
+    expect(parsePlaysQuery("from=1000&to=2000")).toEqual({ from: 1000, to: 2000, at: null });
+    expect(parsePlaysQuery("from=2000&to=1000")).toEqual({ from: null, to: null, at: null });
+    expect(parsePlaysQuery("at=1500")).toEqual({ from: null, to: null, at: 1500 });
+    expect(parsePlaysQuery("at=x")).toEqual({ from: null, to: null, at: null });
+    expect(clockText(new Date(2026, 0, 1, 15, 2, 13, 470).toISOString())).toBe("15:02:13.4");
+  });
+});
+
+describe("trailOf (P06-M04)", () => {
+  it("draws from half a second before the first movement up to the time shown", () => {
+    const rec = [-2, -0.6, -0.4, 0, 1, 2.5].map((t) => ({ t, x: t, y: 0 }));
+    expect(trailOf(rec, 0, 1).map((p) => p.t)).toEqual([-0.4, 0, 1]);
+    expect(trailOf(rec, -1.5, -0.5).map((p) => p.t)).toEqual([-2, -0.6]);
+    expect(trailOf(rec, null, 3)).toEqual([]);
+  });
+});

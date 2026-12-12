@@ -1,0 +1,530 @@
+import type { Pool } from "pg";
+import { randomBytes } from "node:crypto";
+import type {
+  CreateSession,
+  DeviceCapabilities,
+  DeviceCounters,
+  CreateSessionEvent,
+  RegisterDevice,
+  SessionDevice,
+  SessionEvent,
+  SessionSummary,
+  StoredSample,
+} from "@kinetics/telemetry";
+
+/** Parameterised SQL only. Every function takes the pool explicitly (no globals). */
+
+export const newSessionId = () => `ses_${randomBytes(9).toString("base64url")}`;
+
+interface SessionRow {
+  id: string;
+  name: string;
+  sport: string;
+  synthetic: boolean;
+  purpose: "synthetic_demo" | "developer_test";
+  field_origin_lat: number;
+  field_origin_lon: number;
+  field_bearing_deg: number;
+  started_at: Date;
+  ended_at: Date | null;
+  kind: "practice" | "game" | "other";
+  opponent: string | null;
+  season_id: string | null;
+  /** From SESSION_SELECT's joins. */
+  season_name?: string | null;
+  team_id?: string | null;
+  team_name?: string | null;
+  field_id: string | null;
+  vf_name?: string | null;
+  vf_venue_id?: string | null;
+  vf_venue_name?: string | null;
+}
+
+/** Sessions with their team and season (P07-M02). */
+export const SESSION_SELECT = `SELECT s.*, se.name AS season_name, tm.id AS team_id, tm.name AS team_name,
+    vf.name AS vf_name, vn.id AS vf_venue_id, vn.name AS vf_venue_name
+  FROM session s LEFT JOIN season se ON se.id = s.season_id LEFT JOIN team tm ON tm.id = se.team_id
+  LEFT JOIN field vf ON vf.id = s.field_id LEFT JOIN venue vn ON vn.id = vf.venue_id`;
+
+const toSession = (r: SessionRow): SessionSummary => ({
+  id: r.id,
+  name: r.name,
+  sport: r.sport,
+  synthetic: r.synthetic,
+  purpose: r.purpose,
+  startedAt: r.started_at.toISOString(),
+  endedAt: r.ended_at ? r.ended_at.toISOString() : null,
+  field: { originLat: r.field_origin_lat, originLon: r.field_origin_lon, bearingDeg: r.field_bearing_deg },
+  kind: r.kind,
+  opponent: r.opponent,
+  team: r.season_id && r.team_id && r.team_name && r.season_name ? { id: r.team_id, name: r.team_name, seasonId: r.season_id, seasonName: r.season_name } : null,
+  venueField: r.field_id && r.vf_name && r.vf_venue_id && r.vf_venue_name ? { id: r.field_id, name: r.vf_name, venueId: r.vf_venue_id, venueName: r.vf_venue_name } : null,
+});
+
+/** `field` is the calibration to record (copied from the venue field when `fieldId` is given). */
+export async function createSession(
+  pool: Pool,
+  input: CreateSession,
+  orgId: string,
+  field: { originLat: number; originLon: number; bearingDeg: number },
+  fieldId: string | null = null,
+): Promise<SessionSummary> {
+  const id = newSessionId();
+  await pool.query(
+    `INSERT INTO session (id, name, synthetic, purpose, field_origin_lat, field_origin_lon, field_bearing_deg, org_id, kind, season_id, opponent, field_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+    [id, input.name, input.synthetic, input.purpose, field.originLat, field.originLon, field.bearingDeg, orgId, input.kind, input.seasonId, input.opponent, fieldId],
+  );
+  return (await getSession(pool, id))!;
+}
+
+export async function getSession(pool: Pool, id: string): Promise<SessionSummary | null> {
+  const { rows } = await pool.query<SessionRow>(`${SESSION_SELECT} WHERE s.id = $1`, [id]);
+  return rows[0] ? toSession(rows[0]) : null;
+}
+
+export async function listSessions(pool: Pool, orgId: string, limit = 20): Promise<SessionSummary[]> {
+  const { rows } = await pool.query<SessionRow>(`${SESSION_SELECT} WHERE s.org_id = $1 ORDER BY s.started_at DESC LIMIT $2`, [orgId, limit]);
+  return rows.map(toSession);
+}
+
+/** Ends a session (idempotent). Returns the end time, or null if the session does not exist. */
+export async function endSession(pool: Pool, id: string): Promise<string | null> {
+  const { rows } = await pool.query<{ ended_at: Date }>(
+    "UPDATE session SET ended_at = COALESCE(ended_at, now()) WHERE id = $1 RETURNING ended_at",
+    [id],
+  );
+  return rows[0] ? rows[0].ended_at.toISOString() : null;
+}
+
+interface DeviceRow {
+  device_id: string;
+  athlete_id: string;
+  athlete_label: string;
+  athlete_marker: string;
+  team: string | null;
+  playing_position: string | null;
+  capabilities: DeviceCapabilities;
+  expected_interval_s: number;
+  synthetic: boolean;
+  accepted_count: string;
+  duplicate_count: string;
+  late_count: string;
+}
+const toDevice = (r: DeviceRow): SessionDevice => ({
+  deviceId: r.device_id,
+  athleteId: r.athlete_id,
+  athleteLabel: r.athlete_label,
+  marker: r.athlete_marker,
+  team: r.team,
+  playingPosition: r.playing_position,
+  capabilities: r.capabilities,
+  expectedIntervalS: r.expected_interval_s,
+  synthetic: r.synthetic,
+  counters: { accepted: Number(r.accepted_count), duplicates: Number(r.duplicate_count), late: Number(r.late_count) },
+});
+
+export type RegisterResult = { device: SessionDevice } | { conflict: "device" | "athlete" };
+
+/** Registers a device for a session, bound to one athlete. Device and athlete must each be unregistered. */
+export async function registerDevice(pool: Pool, sessionId: string, d: RegisterDevice): Promise<RegisterResult> {
+  try {
+    const { rows } = await pool.query<DeviceRow>(
+      `INSERT INTO session_device (session_id, device_id, athlete_id, athlete_label, athlete_marker, capabilities,
+         expected_interval_s, synthetic, team, playing_position)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *`,
+      [
+        sessionId, d.deviceId, d.athleteId, d.athleteLabel, d.marker, JSON.stringify(d.capabilities), d.expectedIntervalS, d.synthetic,
+        d.team, d.playingPosition,
+      ],
+    );
+    return { device: toDevice(rows[0]!) };
+  } catch (e) {
+    const err = e as { code?: string; constraint?: string };
+    if (err.code === "23505") return { conflict: err.constraint === "session_device_athlete_unique" ? "athlete" : "device" };
+    throw e;
+  }
+}
+
+export async function getDevice(pool: Pool, sessionId: string, deviceId: string): Promise<SessionDevice | null> {
+  const { rows } = await pool.query<DeviceRow>(
+    "SELECT * FROM session_device WHERE session_id = $1 AND device_id = $2",
+    [sessionId, deviceId],
+  );
+  return rows[0] ? toDevice(rows[0]) : null;
+}
+
+export async function listDevices(pool: Pool, sessionId: string): Promise<SessionDevice[]> {
+  const { rows } = await pool.query<DeviceRow>(
+    "SELECT * FROM session_device WHERE session_id = $1 ORDER BY registered_at, device_id",
+    [sessionId],
+  );
+  return rows.map(toDevice);
+}
+
+export interface SampleRow {
+  seq: number;
+  deviceTime: Date;
+  lat: number | null;
+  lon: number | null;
+  x: number | null;
+  y: number | null;
+  positionInput: "geographic" | "field" | null;
+  hAcc: number | null;
+  speed: number | null;
+  speedAcc: number | null;
+  heading: number | null;
+  headingAcc: number | null;
+  hr: number | null;
+  battery: number | null;
+  source: { position: string | null; hr: string | null };
+  synthetic: boolean;
+}
+
+export interface InsertResult {
+  /** Sequence numbers newly stored. */
+  inserted: Set<number>;
+  /** Of those, the ones that arrived after a newer sample from this device was already stored. */
+  late: Set<number>;
+  counters: DeviceCounters;
+}
+
+/**
+ * Inserts samples in one transaction; duplicates (same session, device, seq) are ignored.
+ * The device row is locked so that late detection and counters are exact even
+ * when batches for one device arrive concurrently.
+ */
+export async function insertSamples(
+  pool: Pool,
+  sessionId: string,
+  deviceId: string,
+  receivedAt: Date,
+  samples: SampleRow[],
+): Promise<InsertResult> {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const { rows: lock } = await client.query<{ max_device_time: Date | null }>(
+      "SELECT max_device_time FROM session_device WHERE session_id = $1 AND device_id = $2 FOR UPDATE",
+      [sessionId, deviceId],
+    );
+    const before = lock[0]?.max_device_time?.getTime() ?? null;
+    // Late = older than the newest sample stored before this batch, or older than one earlier in this batch.
+    const lateFlags: boolean[] = [];
+    let running = before;
+    for (const s of samples) {
+      const t = s.deviceTime.getTime();
+      lateFlags.push(running !== null && t < running);
+      running = running === null ? t : Math.max(running, t);
+    }
+    const col = <K extends keyof SampleRow>(k: K) => samples.map((s) => s[k]);
+    const { rows } = await client.query<{ seq: string; late: boolean; device_time: Date }>(
+      `INSERT INTO telemetry_sample (session_id, device_id, received_at, seq, device_time, lat, lon, x_m, y_m,
+          position_input, h_acc_m, speed_mps, speed_acc_mps, heading_deg, heading_acc_deg, hr_bpm, battery, source,
+          synthetic, late)
+       SELECT $1, $2, $3, * FROM unnest(
+          $4::bigint[], $5::timestamptz[], $6::float8[], $7::float8[], $8::float8[], $9::float8[], $10::text[],
+          $11::float8[], $12::float8[], $13::float8[], $14::float8[], $15::float8[], $16::float8[], $17::float8[],
+          $18::jsonb[], $19::boolean[], $20::boolean[])
+       ON CONFLICT (session_id, device_id, seq) DO NOTHING
+       RETURNING seq, late, device_time`,
+      [
+        sessionId, deviceId, receivedAt,
+        col("seq"), col("deviceTime"), col("lat"), col("lon"), col("x"), col("y"), col("positionInput"),
+        col("hAcc"), col("speed"), col("speedAcc"), col("heading"), col("headingAcc"), col("hr"), col("battery"),
+        samples.map((s) => JSON.stringify(s.source)), col("synthetic"), lateFlags,
+      ],
+    );
+    const inserted = new Set(rows.map((r) => Number(r.seq)));
+    const late = new Set(rows.filter((r) => r.late).map((r) => Number(r.seq)));
+    const maxT = rows.reduce<number | null>((m, r) => Math.max(m ?? -Infinity, r.device_time.getTime()), null);
+    const { rows: c } = await client.query<{ accepted_count: string; duplicate_count: string; late_count: string }>(
+      `UPDATE session_device SET
+         accepted_count = accepted_count + $3,
+         duplicate_count = duplicate_count + $4,
+         late_count = late_count + $5,
+         max_device_time = GREATEST(max_device_time, $6::timestamptz)
+       WHERE session_id = $1 AND device_id = $2
+       RETURNING accepted_count, duplicate_count, late_count`,
+      [sessionId, deviceId, inserted.size, samples.length - inserted.size, late.size, maxT === null ? null : new Date(maxT)],
+    );
+    await client.query("COMMIT");
+    return {
+      inserted,
+      late,
+      counters: { accepted: Number(c[0]!.accepted_count), duplicates: Number(c[0]!.duplicate_count), late: Number(c[0]!.late_count) },
+    };
+  } catch (e) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw e;
+  } finally {
+    client.release();
+  }
+}
+
+interface StoredRow {
+  device_id: string;
+  seq: string;
+  device_time: Date;
+  received_at: Date;
+  lat: number | null;
+  lon: number | null;
+  x_m: number | null;
+  y_m: number | null;
+  position_input: "geographic" | "field" | null;
+  h_acc_m: number | null;
+  speed_mps: number | null;
+  heading_deg: number | null;
+  hr_bpm: number | null;
+  hr_source: string | null;
+  battery: number | null;
+  synthetic: boolean;
+}
+
+export const toStored = (r: StoredRow): StoredSample => ({
+  seq: Number(r.seq),
+  t: r.device_time.toISOString(),
+  receivedAt: r.received_at.toISOString(),
+  lat: r.lat,
+  lon: r.lon,
+  x: r.x_m,
+  positionInput: r.position_input,
+  y: r.y_m,
+  hAcc: r.h_acc_m,
+  speed: r.speed_mps,
+  heading: r.heading_deg,
+  hr: r.hr_bpm,
+  hrSource: r.hr_bpm === null ? null : r.hr_source,
+  battery: r.battery,
+  synthetic: r.synthetic,
+});
+
+const STORED_COLS = `device_id, seq, device_time, received_at, lat, lon, x_m, y_m, position_input, h_acc_m, speed_mps,
+  heading_deg, hr_bpm, source->>'hr' AS hr_source, battery, synthetic`;
+
+export const MAX_TRAJECTORY_ROWS = 200_000;
+
+/** Samples for a session in device-time order (ties broken by seq), optionally one device. */
+export async function trajectory(
+  pool: Pool,
+  sessionId: string,
+  deviceId?: string,
+  limit = MAX_TRAJECTORY_ROWS,
+  since?: string,
+  /** P04-M02: keep only the first sample of each device in every `stepMs` of device time (thinning for the live view). */
+  stepMs?: number,
+): Promise<{ byDevice: Map<string, StoredSample[]>; truncated: boolean }> {
+  const where = `session_id = $1 AND ($2::text IS NULL OR device_id = $2) AND ($4::timestamptz IS NULL OR device_time >= $4)`;
+  // Ordered by time first, so a truncated result is a complete prefix of the session for every device.
+  const { rows } = await pool.query<StoredRow>(
+    stepMs === undefined
+      ? `SELECT ${STORED_COLS} FROM telemetry_sample WHERE ${where}
+         ORDER BY device_time, seq, device_id LIMIT $3`
+      : `SELECT * FROM (
+           SELECT DISTINCT ON (device_id, floor(extract(epoch FROM device_time) * 1000 / $5)) ${STORED_COLS}
+           FROM telemetry_sample WHERE ${where}
+           ORDER BY device_id, floor(extract(epoch FROM device_time) * 1000 / $5), device_time, seq
+         ) thinned ORDER BY device_time, seq, device_id LIMIT $3`,
+    stepMs === undefined ? [sessionId, deviceId ?? null, limit + 1, since ?? null] : [sessionId, deviceId ?? null, limit + 1, since ?? null, stepMs],
+  );
+  const truncated = rows.length > limit;
+  if (truncated) rows.length = limit;
+  const out = new Map<string, StoredSample[]>();
+  for (const r of rows) {
+    const list = out.get(r.device_id) ?? [];
+    list.push(toStored(r));
+    out.set(r.device_id, list);
+  }
+  return { byDevice: out, truncated };
+}
+
+/** Most samples read for one metrics request (P05-M01): 28 athletes at 10 Hz for about 1 h 45 min. */
+export const MAX_METRICS_ROWS = 1_800_000;
+
+/** Every stored sample with device time in [from, to], per device in device-time order (P05-M01 metrics). */
+export async function samplesBetween(
+  pool: Pool,
+  sessionId: string,
+  from: Date,
+  to: Date,
+  limit = MAX_METRICS_ROWS,
+): Promise<{ byDevice: Map<string, StoredSample[]>; truncated: boolean }> {
+  const { rows } = await pool.query<StoredRow>(
+    `SELECT ${STORED_COLS} FROM telemetry_sample
+     WHERE session_id = $1 AND device_time >= $2 AND device_time <= $3
+     ORDER BY device_time, seq, device_id LIMIT $4`,
+    [sessionId, from, to, limit + 1],
+  );
+  const truncated = rows.length > limit;
+  if (truncated) rows.length = limit;
+  const out = new Map<string, StoredSample[]>();
+  for (const r of rows) {
+    const list = out.get(r.device_id) ?? [];
+    list.push(toStored(r));
+    out.set(r.device_id, list);
+  }
+  return { byDevice: out, truncated };
+}
+
+/** Most recent sample (by device time, then seq) for each device in a session. */
+export async function latestPerDevice(pool: Pool, sessionId: string): Promise<Map<string, StoredSample>> {
+  const { rows } = await pool.query<StoredRow>(
+    `SELECT DISTINCT ON (device_id) ${STORED_COLS} FROM telemetry_sample
+     WHERE session_id = $1 ORDER BY device_id, device_time DESC, seq DESC`,
+    [sessionId],
+  );
+  return new Map(rows.map((r) => [r.device_id, toStored(r)]));
+}
+
+/** Most recent receive time for each device (drives stale/offline after a restart). */
+export async function lastReceivedPerDevice(pool: Pool, sessionId: string): Promise<Map<string, Date>> {
+  const { rows } = await pool.query<{ device_id: string; last: Date }>(
+    "SELECT device_id, max(received_at) AS last FROM telemetry_sample WHERE session_id = $1 GROUP BY device_id",
+    [sessionId],
+  );
+  return new Map(rows.map((r) => [r.device_id, r.last]));
+}
+
+interface EventRow {
+  id: string;
+  session_id: string;
+  kind: SessionEvent["kind"];
+  t: Date;
+  label: string | null;
+  device_id: string | null;
+  source: SessionEvent["source"];
+  created_at: Date;
+}
+const toEvent = (r: EventRow): SessionEvent => ({
+  id: String(r.id),
+  sessionId: r.session_id,
+  kind: r.kind,
+  t: r.t.toISOString(),
+  label: r.label,
+  deviceId: r.device_id,
+  source: r.source,
+  createdAt: r.created_at.toISOString(),
+});
+
+/** Records a session event (P04-M01) at data time t. */
+export async function addEvent(pool: Pool, sessionId: string, e: CreateSessionEvent, t: Date): Promise<SessionEvent> {
+  const { rows } = await pool.query<EventRow>(
+    `INSERT INTO session_event (session_id, kind, t, label, device_id, source)
+     VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
+    [sessionId, e.kind, t, e.label, e.deviceId, e.source],
+  );
+  return toEvent(rows[0]!);
+}
+
+/** A session's events in timeline order (the most recent `limit`). */
+export async function listEvents(pool: Pool, sessionId: string, limit = 100_000): Promise<SessionEvent[]> {
+  const { rows } = await pool.query<EventRow>(
+    `SELECT * FROM (SELECT * FROM session_event WHERE session_id = $1 ORDER BY t DESC, id DESC LIMIT $2) e ORDER BY t, id`,
+    [sessionId, limit],
+  );
+  return rows.map(toEvent);
+}
+
+// ---- P05-M02: one athlete across sessions (the opaque athlete id a device is bound to) ----
+
+export interface AthleteRow {
+  athleteId: string;
+  label: string;
+  marker: string;
+  positions: string[];
+  sessions: number;
+  firstAt: string;
+  lastAt: string;
+  data: "synthetic" | "measured" | "mixed";
+}
+
+/** Every athlete id that appears in a session, with the label and marker of their latest session. */
+export async function listAthletes(pool: Pool, orgId: string, limit = 500): Promise<AthleteRow[]> {
+  const { rows } = await pool.query<{
+    athlete_id: string;
+    label: string;
+    marker: string;
+    positions: (string | null)[];
+    sessions: string;
+    first_at: Date;
+    last_at: Date;
+    any_syn: boolean;
+    all_syn: boolean;
+  }>(
+    `SELECT d.athlete_id,
+            (array_agg(d.athlete_label ORDER BY s.started_at DESC))[1] AS label,
+            (array_agg(d.athlete_marker ORDER BY s.started_at DESC))[1] AS marker,
+            array_agg(DISTINCT d.playing_position) AS positions,
+            count(DISTINCT d.session_id) AS sessions,
+            min(s.started_at) AS first_at, max(s.started_at) AS last_at,
+            bool_or(d.synthetic) AS any_syn, bool_and(d.synthetic) AS all_syn
+     FROM session_device d JOIN session s ON s.id = d.session_id
+     WHERE s.org_id = $2
+     GROUP BY d.athlete_id ORDER BY label, d.athlete_id LIMIT $1`,
+    [limit, orgId],
+  );
+  return rows.map((r) => ({
+    athleteId: r.athlete_id,
+    label: r.label,
+    marker: r.marker,
+    positions: r.positions.filter((p): p is string => p !== null).sort(),
+    sessions: Number(r.sessions),
+    firstAt: r.first_at.toISOString(),
+    lastAt: r.last_at.toISOString(),
+    data: r.all_syn ? "synthetic" : r.any_syn ? "mixed" : "measured",
+  }));
+}
+
+/** The athlete's sessions, newest first, with the device bound to them in each. */
+export async function athleteSessions(pool: Pool, orgId: string, athleteId: string, limit: number): Promise<{ session: SessionSummary; device: SessionDevice }[]> {
+  const { rows } = await pool.query<SessionRow & { device: DeviceRow }>(
+    `SELECT s.*, se.name AS season_name, tm.id AS team_id, tm.name AS team_name, row_to_json(d) AS device
+     FROM session_device d JOIN session s ON s.id = d.session_id
+     LEFT JOIN season se ON se.id = s.season_id LEFT JOIN team tm ON tm.id = se.team_id
+     WHERE d.athlete_id = $1 AND s.org_id = $3 ORDER BY s.started_at DESC, s.id LIMIT $2`,
+    [athleteId, limit, orgId],
+  );
+  return rows.map((r) => ({ session: toSession(r), device: toDevice({ ...r.device, accepted_count: String(r.device.accepted_count), duplicate_count: String(r.device.duplicate_count), late_count: String(r.device.late_count) }) }));
+}
+
+/** One device's samples with device time in [from, to], in device-time order (index: session, device, time, seq). */
+export async function deviceSamplesBetween(
+  pool: Pool,
+  sessionId: string,
+  deviceId: string,
+  from: Date,
+  to: Date,
+  limit: number,
+): Promise<{ samples: StoredSample[]; truncated: boolean }> {
+  const { rows } = await pool.query<StoredRow>(
+    `SELECT ${STORED_COLS} FROM telemetry_sample
+     WHERE session_id = $1 AND device_id = $2 AND device_time >= $3 AND device_time <= $4
+     ORDER BY device_time, seq LIMIT $5`,
+    [sessionId, deviceId, from, to, limit + 1],
+  );
+  const truncated = rows.length > limit;
+  if (truncated) rows.length = limit;
+  return { samples: rows.map(toStored), truncated };
+}
+
+/** Team labels recorded on session devices (P05-M03), with how many sessions each appears in. */
+export async function listTeamLabels(pool: Pool, orgId: string, limit = 200): Promise<{ team: string; sessions: number; athletes: number }[]> {
+  const { rows } = await pool.query<{ team: string; sessions: string; athletes: string }>(
+    `SELECT d.team, count(DISTINCT d.session_id) AS sessions, count(DISTINCT d.athlete_id) AS athletes
+     FROM session_device d JOIN session s ON s.id = d.session_id WHERE d.team IS NOT NULL AND s.org_id = $2
+     GROUP BY d.team ORDER BY d.team LIMIT $1`,
+    [limit, orgId],
+  );
+  return rows.map((r) => ({ team: r.team, sessions: Number(r.sessions), athletes: Number(r.athletes) }));
+}
+
+/** Sessions, newest first, that have at least one device (with the team label, when given). */
+export async function sessionsWithTeam(pool: Pool, orgId: string, team: string | null, limit: number): Promise<SessionSummary[]> {
+  const { rows } = await pool.query<SessionRow>(
+    `${SESSION_SELECT}
+     WHERE s.org_id = $3 AND EXISTS (SELECT 1 FROM session_device d WHERE d.session_id = s.id AND ($1::text IS NULL OR d.team = $1))
+     ORDER BY s.started_at DESC, s.id LIMIT $2`,
+    [team, limit, orgId],
+  );
+  return rows.map(toSession);
+}

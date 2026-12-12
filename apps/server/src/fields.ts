@@ -1,0 +1,336 @@
+import { randomBytes } from "node:crypto";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { Pool, PoolClient } from "pg";
+import type { z } from "zod";
+import {
+  CalibrationError,
+  DEFAULT_SIZE,
+  cornerXY,
+  fitCalibration,
+  fitQuality,
+  isDrawable,
+  sizeProblem,
+  type FieldCalibration,
+  type FieldKind,
+} from "@kinetics/field";
+import {
+  FIELD_LIMITS,
+  calibrateFieldSchema,
+  createFieldSchema,
+  createVenueSchema,
+  updateFieldSchema,
+  updateVenueSchema,
+  type FieldCalibrationRecord,
+  type FieldChoice,
+  type FieldReferencePoint,
+  type PointSource,
+  type Venue,
+  type VenueField,
+} from "@kinetics/telemetry";
+import { coach, orgOf, viewer } from "./auth/access";
+import { audit } from "./auth/repo";
+
+/**
+ * Venues, fields and GPS-to-field calibration (P07-M03, D-043, docs/fields.md).
+ *
+ * Venues belong to one organization. Viewers read; coaches change. A synthetic venue is fictional and takes only
+ * synthetic positions; a real venue never takes synthetic ones. Calibrations are audited with the method and fit
+ * quality, never the coordinates (a school's field location is the school's information).
+ */
+
+const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+const newId = (prefix: string) => `${prefix}_${randomBytes(9).toString("base64url")}`;
+
+interface Ctx {
+  pool: Pool;
+  parse: <S extends z.ZodType>(schema: S, body: unknown, reply: FastifyReply) => z.output<S> | undefined;
+}
+
+interface VenueRow { id: string; name: string; notes: string | null; synthetic: boolean; created_at: Date; updated_at: Date }
+interface FieldRow {
+  id: string; venue_id: string; name: string; kind: FieldKind; length_m: number; width_m: number;
+  calibration_method: "corners" | "manual" | null; origin_lat: number | null; origin_lon: number | null; bearing_deg: number | null;
+  rms_m: number | null; max_residual_m: number | null; fit_scale: number | null; manual_source: PointSource | null; calibrated_at: Date | null;
+  session_count: string;
+}
+interface PointRow { field_id: string; corner: FieldReferencePoint["corner"]; lat: number; lon: number; source: PointSource; accuracy_m: number | null; residual_m: number }
+
+type Db = Pool | PoolClient;
+
+const FIELD_SELECT = `SELECT f.*, (SELECT count(*) FROM session s WHERE s.field_id = f.id) AS session_count FROM field f`;
+
+function toCalibration(r: FieldRow, points: PointRow[]): FieldCalibrationRecord | null {
+  if (r.calibration_method === null || r.origin_lat === null || r.origin_lon === null || r.bearing_deg === null || !r.calibrated_at) return null;
+  return {
+    method: r.calibration_method,
+    originLat: r.origin_lat,
+    originLon: r.origin_lon,
+    bearingDeg: r.bearing_deg,
+    rmsM: r.rms_m,
+    maxResidualM: r.max_residual_m,
+    scale: r.fit_scale,
+    quality: r.calibration_method === "manual" || r.max_residual_m === null ? "unchecked" : fitQuality({ rmsM: r.rms_m, maxResidualM: r.max_residual_m }),
+    manualSource: r.manual_source,
+    points: points.map((p) => ({ corner: p.corner, lat: p.lat, lon: p.lon, source: p.source, accuracyM: p.accuracy_m, residualM: p.residual_m })),
+    calibratedAt: r.calibrated_at.toISOString(),
+  };
+}
+
+function toField(r: FieldRow, points: PointRow[]): VenueField {
+  const calibration = toCalibration(r, points);
+  return {
+    id: r.id, venueId: r.venue_id, name: r.name, kind: r.kind, lengthM: r.length_m, widthM: r.width_m,
+    usableForSessions: calibration !== null && isDrawable(r.kind), calibration, sessionCount: Number(r.session_count),
+  };
+}
+
+async function fieldsOf(db: Db, where: string, args: unknown[]): Promise<VenueField[]> {
+  const f = await db.query<FieldRow>(`${FIELD_SELECT} WHERE ${where} ORDER BY f.name, f.id`, args);
+  if (!f.rows.length) return [];
+  const p = await db.query<PointRow>("SELECT * FROM field_reference_point WHERE field_id = ANY($1) ORDER BY corner", [f.rows.map((r) => r.id)]);
+  return f.rows.map((r) => toField(r, p.rows.filter((x) => x.field_id === r.id)));
+}
+
+export async function getVenue(db: Db, id: string): Promise<Venue | null> {
+  const r = await db.query<VenueRow>("SELECT * FROM venue WHERE id = $1", [id]);
+  const v = r.rows[0];
+  if (!v) return null;
+  return {
+    id: v.id, name: v.name, notes: v.notes, synthetic: v.synthetic, fields: await fieldsOf(db, "f.venue_id = $1", [id]),
+    createdAt: v.created_at.toISOString(), updatedAt: v.updated_at.toISOString(),
+  };
+}
+
+/**
+ * The calibration a session starting on this field records, or why it cannot (P07-M03). The field must be this
+ * organization's, calibrated and drawable; a real session cannot start on a fictional (synthetic) venue.
+ */
+export async function fieldForSession(
+  db: Db, fieldId: string, orgId: string, synthetic: boolean,
+): Promise<{ field: FieldCalibration } | { status: number; error: string }> {
+  const r = await db.query<{ org_id: string; synthetic: boolean; kind: FieldKind; origin_lat: number | null; origin_lon: number | null; bearing_deg: number | null }>(
+    "SELECT v.org_id, v.synthetic, f.kind, f.origin_lat, f.origin_lon, f.bearing_deg FROM field f JOIN venue v ON v.id = f.venue_id WHERE f.id = $1",
+    [fieldId],
+  );
+  const f = r.rows[0];
+  if (!f || f.org_id !== orgId) return { status: 404, error: "field_not_found" };
+  if (!isDrawable(f.kind)) return { status: 422, error: "field_kind_not_supported" };
+  if (f.origin_lat === null || f.origin_lon === null || f.bearing_deg === null) return { status: 422, error: "field_not_calibrated" };
+  if (f.synthetic && !synthetic) return { status: 422, error: "synthetic_mismatch" };
+  return { field: { originLat: f.origin_lat, originLon: f.origin_lon, bearingDeg: f.bearing_deg } };
+}
+
+export function registerFieldRoutes(app: FastifyInstance, ctx: Ctx) {
+  const { pool, parse } = ctx;
+  const venue = (access: "viewer" | "coach") => ({ config: { access, owner: { kind: "venue" as const, param: "id", error: "venue_not_found" } } });
+  const field = (access: "viewer" | "coach") => ({ config: { access, owner: { kind: "field" as const, param: "id", error: "field_not_found" } } });
+  const param = (req: FastifyRequest, reply: FastifyReply): string | undefined => {
+    const v = (req.params as { id?: string }).id ?? "";
+    if (!ID_RE.test(v)) {
+      void reply.code(400).send({ error: "invalid_id" });
+      return undefined;
+    }
+    return v;
+  };
+  const log = (req: FastifyRequest, action: string, targetType: string, targetId: string, detail?: Record<string, unknown>) =>
+    audit(pool, { orgId: orgOf(req), actor: req.principal, action, outcome: "ok", targetType, targetId, detail });
+  const taken = (e: unknown) => (e as { code?: string }).code === "23505";
+
+  // ---- Venues ----
+
+  app.get("/v1/venues", viewer, async (req) => {
+    const r = await pool.query<{ id: string }>("SELECT id FROM venue WHERE org_id = $1 ORDER BY name, id", [orgOf(req)]);
+    const venues: Venue[] = [];
+    for (const { id } of r.rows) venues.push((await getVenue(pool, id))!);
+    return { venues };
+  });
+
+  // Calibrated fields that sessions can start on, for pickers.
+  app.get("/v1/fields", viewer, async (req) => {
+    const r = await pool.query<{ id: string; name: string; venue_id: string; venue_name: string; synthetic: boolean }>(
+      `SELECT f.id, f.name, v.id AS venue_id, v.name AS venue_name, v.synthetic FROM field f JOIN venue v ON v.id = f.venue_id
+       WHERE v.org_id = $1 AND f.calibration_method IS NOT NULL AND f.kind = 'american_football' ORDER BY v.name, f.name, f.id`,
+      [orgOf(req)],
+    );
+    const fields: FieldChoice[] = r.rows.map((x) => ({ id: x.id, name: x.name, venueId: x.venue_id, venueName: x.venue_name, synthetic: x.synthetic }));
+    return { fields };
+  });
+
+  app.post("/v1/venues", coach, async (req, reply) => {
+    const body = parse(createVenueSchema, req.body, reply);
+    if (!body) return;
+    const n = await pool.query<{ n: string }>("SELECT count(*) AS n FROM venue WHERE org_id = $1", [orgOf(req)]);
+    if (Number(n.rows[0]!.n) >= FIELD_LIMITS.venues) return reply.code(409).send({ error: "too_many_venues" });
+    const id = newId("ven");
+    try {
+      await pool.query("INSERT INTO venue (id, org_id, name, notes, synthetic) VALUES ($1, $2, $3, $4, $5)", [id, orgOf(req), body.name, body.notes, body.synthetic]);
+    } catch (e) {
+      if (taken(e)) return reply.code(409).send({ error: "venue_name_taken" });
+      throw e;
+    }
+    await log(req, "venue.create", "venue", id, { synthetic: body.synthetic });
+    return reply.code(201).send(await getVenue(pool, id));
+  });
+
+  app.get("/v1/venues/:id", venue("viewer"), async (req, reply) => {
+    const id = param(req, reply);
+    if (!id) return;
+    const v = await getVenue(pool, id);
+    if (!v) return reply.code(404).send({ error: "venue_not_found" });
+    return v;
+  });
+
+  app.put("/v1/venues/:id", venue("coach"), async (req, reply) => {
+    const id = param(req, reply);
+    if (!id) return;
+    const body = parse(updateVenueSchema, req.body, reply);
+    if (!body) return;
+    try {
+      const r = await pool.query("UPDATE venue SET name = $2, notes = $3, updated_at = now() WHERE id = $1", [id, body.name, body.notes]);
+      if (!r.rowCount) return reply.code(404).send({ error: "venue_not_found" });
+    } catch (e) {
+      if (taken(e)) return reply.code(409).send({ error: "venue_name_taken" });
+      throw e;
+    }
+    await log(req, "venue.update", "venue", id);
+    return getVenue(pool, id);
+  });
+
+  // Deletes the venue and its fields. Sessions keep the calibration they copied; they no longer name the field.
+  app.delete("/v1/venues/:id", venue("coach"), async (req, reply) => {
+    const id = param(req, reply);
+    if (!id) return;
+    const r = await pool.query("DELETE FROM venue WHERE id = $1", [id]);
+    if (!r.rowCount) return reply.code(404).send({ error: "venue_not_found" });
+    await log(req, "venue.delete", "venue", id);
+    return reply.code(204).send();
+  });
+
+  // ---- Fields ----
+
+  app.post("/v1/venues/:id/fields", venue("coach"), async (req, reply) => {
+    const id = param(req, reply);
+    if (!id) return;
+    const body = parse(createFieldSchema, req.body, reply);
+    if (!body) return;
+    const size = body.kind === "american_football"
+      ? DEFAULT_SIZE.american_football
+      : { lengthM: body.lengthM ?? DEFAULT_SIZE[body.kind].lengthM, widthM: body.widthM ?? DEFAULT_SIZE[body.kind].widthM };
+    const problem = sizeProblem(body.kind, size.lengthM, size.widthM);
+    if (problem) return reply.code(400).send({ error: "invalid_body", issues: [{ path: ["lengthM"], message: problem }] });
+    const n = await pool.query<{ n: string }>("SELECT count(*) AS n FROM field WHERE venue_id = $1", [id]);
+    if (Number(n.rows[0]!.n) >= FIELD_LIMITS.fieldsPerVenue) return reply.code(409).send({ error: "too_many_fields" });
+    const fid = newId("fld");
+    try {
+      await pool.query("INSERT INTO field (id, venue_id, name, kind, length_m, width_m) VALUES ($1, $2, $3, $4, $5, $6)", [
+        fid, id, body.name, body.kind, size.lengthM, size.widthM,
+      ]);
+    } catch (e) {
+      if (taken(e)) return reply.code(409).send({ error: "field_name_taken" });
+      throw e;
+    }
+    await log(req, "field.create", "field", fid, { venue: id, kind: body.kind });
+    return reply.code(201).send((await fieldsOf(pool, "f.id = $1", [fid]))[0]);
+  });
+
+  app.get("/v1/fields/:id", field("viewer"), async (req, reply) => {
+    const id = param(req, reply);
+    if (!id) return;
+    const f = (await fieldsOf(pool, "f.id = $1", [id]))[0];
+    if (!f) return reply.code(404).send({ error: "field_not_found" });
+    return f;
+  });
+
+  app.put("/v1/fields/:id", field("coach"), async (req, reply) => {
+    const id = param(req, reply);
+    if (!id) return;
+    const body = parse(updateFieldSchema, req.body, reply);
+    if (!body) return;
+    try {
+      const r = await pool.query("UPDATE field SET name = $2, updated_at = now() WHERE id = $1", [id, body.name]);
+      if (!r.rowCount) return reply.code(404).send({ error: "field_not_found" });
+    } catch (e) {
+      if (taken(e)) return reply.code(409).send({ error: "field_name_taken" });
+      throw e;
+    }
+    await log(req, "field.update", "field", id);
+    return (await fieldsOf(pool, "f.id = $1", [id]))[0];
+  });
+
+  app.delete("/v1/fields/:id", field("coach"), async (req, reply) => {
+    const id = param(req, reply);
+    if (!id) return;
+    const r = await pool.query("DELETE FROM field WHERE id = $1", [id]);
+    if (!r.rowCount) return reply.code(404).send({ error: "field_not_found" });
+    await log(req, "field.delete", "field", id);
+    return reply.code(204).send();
+  });
+
+  // Calibrates the field from measured corners (least-squares fit) or from an origin and bearing entered directly.
+  // dryRun returns the fit without saving it. Recalibrating never changes sessions already started on the field.
+  app.put("/v1/fields/:id/calibration", field("coach"), async (req, reply) => {
+    const id = param(req, reply);
+    if (!id) return;
+    const body = parse(calibrateFieldSchema, req.body, reply);
+    if (!body) return;
+    const row = await pool.query<{ length_m: number; width_m: number; synthetic: boolean }>(
+      "SELECT f.length_m, f.width_m, v.synthetic FROM field f JOIN venue v ON v.id = f.venue_id WHERE f.id = $1",
+      [id],
+    );
+    const f = row.rows[0];
+    if (!f) return reply.code(404).send({ error: "field_not_found" });
+    const sources = body.method === "corners" ? body.points.map((p) => p.source) : [body.source];
+    // A fictional venue takes only synthetic positions; a real venue never takes them.
+    if (sources.some((s) => (s === "synthetic") !== f.synthetic)) return reply.code(422).send({ error: "synthetic_mismatch" });
+
+    const nowIso = new Date().toISOString();
+    let record: FieldCalibrationRecord;
+    if (body.method === "corners") {
+      const geometry = { lengthM: f.length_m, widthM: f.width_m };
+      let fit;
+      try {
+        fit = fitCalibration(body.points.map((p) => ({ ...cornerXY(p.corner, geometry), lat: p.lat, lon: p.lon })));
+      } catch (e) {
+        if (e instanceof CalibrationError) return reply.code(422).send({ error: "calibration_failed", message: e.message });
+        throw e;
+      }
+      record = {
+        method: "corners", ...fit.calibration, rmsM: fit.rmsM, maxResidualM: fit.maxResidualM, scale: fit.scale,
+        quality: fitQuality(fit), manualSource: null, calibratedAt: nowIso,
+        points: body.points.map((p, i) => ({ corner: p.corner, lat: p.lat, lon: p.lon, source: p.source, accuracyM: p.accuracyM, residualM: fit.residualsM[i]! })),
+      };
+    } else {
+      record = {
+        method: "manual", originLat: body.originLat, originLon: body.originLon, bearingDeg: body.bearingDeg, rmsM: null, maxResidualM: null, scale: null,
+        quality: "unchecked", manualSource: body.source, points: [], calibratedAt: nowIso,
+      };
+    }
+    if (body.dryRun) return { saved: false, calibration: record };
+
+    const c = await pool.connect();
+    try {
+      await c.query("BEGIN");
+      await c.query(
+        `UPDATE field SET calibration_method = $2, origin_lat = $3, origin_lon = $4, bearing_deg = $5, rms_m = $6, max_residual_m = $7,
+           fit_scale = $8, manual_source = $9, calibrated_at = $10, updated_at = now() WHERE id = $1`,
+        [id, record.method, record.originLat, record.originLon, record.bearingDeg, record.rmsM, record.maxResidualM, record.scale, record.manualSource, record.calibratedAt],
+      );
+      await c.query("DELETE FROM field_reference_point WHERE field_id = $1", [id]);
+      for (const p of record.points) {
+        await c.query(
+          "INSERT INTO field_reference_point (field_id, corner, lat, lon, source, accuracy_m, residual_m) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+          [id, p.corner, p.lat, p.lon, p.source, p.accuracyM, p.residualM],
+        );
+      }
+      await c.query("COMMIT");
+    } catch (e) {
+      await c.query("ROLLBACK");
+      throw e;
+    } finally {
+      c.release();
+    }
+    // Method, point count and quality only: never the coordinates.
+    await log(req, "field.calibrate", "field", id, { method: record.method, points: record.points.length, quality: record.quality });
+    return { saved: true, calibration: record, field: (await fieldsOf(pool, "f.id = $1", [id]))[0] };
+  });
+}

@@ -1,0 +1,73 @@
+# Teams, seasons, rosters and session records (P07-M02)
+
+Written 2026-12-12. Decision record: DECISIONS.md D-042. Screens: [`design/teams.md`](design/teams.md). Security model: [`security.md`](security.md). Law notes: [`privacy-law.md`](privacy-law.md) (no compliance claim).
+
+**Synthetic only.** Until the owner authorizes real student data, every team and roster athlete is synthetic: the API accepts `synthetic: true` only, and database CHECKs refuse anything else (migration 009). This is the same approach as session purpose (D-017). Lifting it is a separate, later migration after that authorization.
+
+## 1. Research (checked 2026-12-12)
+
+What the model needs to hold, and what it should not.
+
+- **How school sport is organized (assumption, common practice, not a cited fact).** A school fields several teams per sport (varsity, junior varsity, freshman). A team has a season with a start and end date; athletes join a season's roster; practices and games happen during the season. Clubs and other sports have the same shape with other level names (U14, first team). The model therefore has organization (the school or club) → team (with an optional free-text level) → season → roster entries, and practices and games as sessions of a season. Nothing in it is specific to football except the default sport.
+- **Jersey numbers (search summaries, not read at the primary source).** Search results (state association and press pages summarizing NFHS football rule changes) say NFHS Rule 1-4-3 allowed the number 0 from the 2022 season, so the legal range is 0–99, and that numbers with a leading zero such as "00" are illegal; they also say offensive formations need at least five players numbered 50–79 on the line, with exceptions for scrimmage-kick formations (Rule 7-2-5). The NFHS pages themselves could not be fetched (HTTP 403), so these are **not confirmed from the rule book**. Consequence: Kinetics stores a jersey as 1–3 digits and **does not enforce any sport's numbering rules**, and duplicate numbers on one roster are allowed (sub-varsity teams and other sports do this). Kinetics makes no claim about rules compliance; supporting official competition needs the current NFHS and state association rules first (CLAUDE.md).
+- **Substitutions.** Football allows substitution between downs, so a game can have hundreds. Kinetics records a substitution as who came on, who went off, and when. It does not check substitution rules, and nothing in the system needs one to be recorded.
+- **Student identifiers and FERPA (search summary of 34 CFR § 99.3 at eCFR and the 2022 govinfo edition; the Department of Education's model directory-information notice).** "Directory information" may include participation in officially recognized activities and sports, and the weight and height of members of athletic teams; it does **not** include a student identification number except in narrow cases (§ 99.3, paragraph (c)). A school's own student number is therefore more sensitive than the fact that a student is on a team. Consequence: the identifier is **chosen by the school** (`schoolRef`, 1–32 letters, digits, `.`, `_`, `-`). It can be the school's student number, but the screens suggest a code of the school's own, and the docs recommend a team-specific code where the school prefers not to store student numbers in Kinetics.
+- **Minimization.** Coaching needs a name the coach recognizes, a jersey number, positions and which device the athlete wears. It does not need email, date of birth, address, phone, grade, gender, guardians or medical information, so Kinetics has no fields for them. Notes are free text: the screen tells coaches not to record health, injury or medical information.
+
+## 2. Data model (migration 009)
+
+| Table | Holds | Notes |
+|---|---|---|
+| `team` | name, level (optional), sport, synthetic | Unique name per organization. |
+| `season` | team, name, start date, end date (optional) | Dates are calendar dates (no time zone). |
+| `roster_athlete` | school identifier, display name, synthetic | One record per person per organization (`UNIQUE (org_id, school_ref)`), shared across teams and seasons. |
+| `roster_entry` | season, athlete, jersey, positions (≤ 4), device, status (active/inactive) | One device per athlete per season, and a device is worn by at most one athlete per season. |
+| `session` (+3 columns) | `season_id`, `kind` (practice/game/other), `opponent` (games only) | A season's session is a practice or a game. |
+| `attendance` | session, athlete, status (present/late/excused/absent), who recorded it | **No row = not recorded**: never assumed present or absent. |
+| `session_note` | session, athlete (optional), text ≤ 500, author | |
+| `substitution` | session (a game), time, athlete on, athlete off (at least one), author | |
+
+Deleting a team deletes its seasons, rosters and attendance; its sessions and their telemetry stay (the session simply no longer belongs to a season). Deleting an athlete's record (administrators only) deletes their roster places, attendance, notes about them and substitutions naming them. Telemetry recorded from their devices is not deleted by this; retention and deletion of recordings are later work (P09-M03, P10-M04).
+
+## 3. Device assignments
+
+A roster entry may name a device (for example `phantom-07`, or a phone's device id). When that device registers in a practice or game of the season, and the athlete is active, the server binds it to the athlete: the athlete's id, name, jersey and first position replace what the device sent, and the device's team is the season's team. A device that is not assigned registers as it was sent. This makes:
+
+- athlete history (`/athletes`) follow the roster athlete across that season's sessions;
+- team analytics (`/team`) group by the team's name;
+- the phantom simulator work unchanged: "Fill with synthetic athletes" assigns `phantom-01`, `phantom-02`, … in order, which are the simulator's own device ids.
+
+A device in a session is **not** attendance: the session record shows it separately and never fills in attendance from it.
+
+## 4. API
+
+Every route declares its access and, where it names a record, the record's owner (P07-M01). Another organization's team, season, athlete or session answers 404, audited.
+
+| Route | Access | |
+|---|---|---|
+| `GET /v1/teams` | viewer | The organization's teams. |
+| `POST /v1/teams` | coach | `{ name, level?, synthetic: true }`. |
+| `GET/PUT/DELETE /v1/teams/:id` | viewer / coach / coach | Team and its seasons. |
+| `POST /v1/teams/:id/seasons` | coach | `{ name, startsOn, endsOn? }`. |
+| `GET/PUT/DELETE /v1/seasons/:id` | viewer / coach / coach | Season, team, roster and its sessions with attendance counts. The read is audited. |
+| `POST /v1/seasons/:id/roster` | coach | `{ schoolRef, displayName, jersey?, positions?, deviceId? }`; a known school identifier adds the same athlete. |
+| `POST /v1/seasons/:id/roster/synthetic` | coach | `{ count }`: synthetic athletes on the next free phantom devices. |
+| `PUT/DELETE /v1/seasons/:id/roster/:athleteId` | coach | Change or remove a roster entry. |
+| `DELETE /v1/roster-athletes/:id` | **admin** | Delete an athlete's record (see §2). |
+| `POST /v1/sessions` | coach | Now also `kind`, `seasonId`, `opponent`. |
+| `GET /v1/sessions/:id/sheet` | viewer | Roster, attendance, devices in the session, notes, substitutions, drills. The read is audited. |
+| `PUT /v1/sessions/:id/attendance/:athleteId` | coach | `{ status }`, or `null` to clear. Also after the session ends. |
+| `POST /v1/sessions/:id/notes`, `DELETE …/notes/:noteId` | coach | |
+| `POST /v1/sessions/:id/substitutions`, `DELETE …/substitutions/:subId` | coach | Games only; time defaults to now, never more than 5 min ahead. |
+
+Audit actions added: `team.create`, `team.update`, `team.delete`, `season.create`, `season.update`, `season.delete`, `season.read`, `roster.add`, `roster.update`, `roster.remove`, `roster.synthetic_fill`, `athlete.delete`, `sheet.read`, `attendance.record`, `note.create`, `note.delete`, `substitution.create`, `substitution.delete`. Audit entries hold ids, never names, school identifiers or note text (tested).
+
+## 5. Limitations
+
+- Synthetic only (above). Real rosters wait for the owner's authorization, and in practice for enrollment and consent records (P07-M04).
+- One organization is one school or club; a district with several schools would run one organization per school (no district level).
+- No per-team permissions: every coach in the organization can change every team. Per-team or per-athlete access is not built.
+- No schedule: practices and games are created when they start, not planned ahead.
+- No rules checks (numbering, substitution, eligibility, practice limits).
+- Removing an athlete from a roster does not change sessions already recorded: their devices stay bound to them in those sessions.
+- Substitution times entered by hand use the browser's time zone on the session's start date.

@@ -1,26 +1,23 @@
 {
-  "name": "sport-dashboard-concept",
-  "version": "0.1.0",
+  "name": "kinetics",
   "private": true,
+  "description": "Kinetics by Cyclebyte \u2014 free, open-source sports intelligence for schools and amateur teams",
+  "packageManager": "pnpm@10.28.0",
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
-    "dev": "next dev",
-    "build": "next build",
-    "start": "next start",
-    "lint": "eslint"
-  },
-  "dependencies": {
-    "next": "16.5.1",
-    "react": "19.3.1",
-    "react-dom": "19.3.1"
-  },
-  "devDependencies": {
-    "@tailwindcss/turbopack": "4.3.3",
-    "@types/node": "^20",
-    "@types/react": "^19",
-    "@types/react-dom": "^19",
-    "eslint": "^10",
-    "eslint-config-next": "16.5.1",
-    "tailwindcss": "4.3.3",
-    "typescript": "^5"
+    "dev": "node scripts/ensure-env.mjs && pnpm --parallel --filter @kinetics/server --filter @kinetics/web dev",
+    "dev:server": "node scripts/ensure-env.mjs && pnpm --filter @kinetics/server dev",
+    "dev:web": "pnpm --filter @kinetics/web dev",
+    "db:migrate": "pnpm --filter @kinetics/server migrate",
+    "simulate": "node scripts/ensure-env.mjs && pnpm --filter @kinetics/simulator start",
+    "lint": "pnpm -r --if-present lint",
+    "typecheck": "pnpm -r --if-present typecheck",
+    "test": "pnpm -r --if-present test",
+    "test:e2e": "pnpm --filter @kinetics/e2e e2e",
+    "build": "pnpm -r --if-present build",
+    "setup:env": "node scripts/ensure-env.mjs",
+    "db:up": "node scripts/ensure-env.mjs && docker compose up -d postgres"
   }
 }

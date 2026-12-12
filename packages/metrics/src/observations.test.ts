@@ -1,0 +1,197 @@
+import { describe, expect, it } from "vitest";
+import type { SessionDevice, SessionSummary } from "@kinetics/telemetry";
+import { historyEntries, type HistoryEntry, type SensorClass } from "./athlete";
+import { DEFAULT_PARAMS, type Quality, type Sprint } from "./metrics";
+import { OBS, RULES, observe, sprintHalves, type RuleCheck } from "./observations";
+import type { MetricsWindow } from "./session";
+import { gen, T0 } from "./test-helpers";
+
+/* P05-M04: each observation rule fires exactly when its documented condition holds, with its evidence. */
+
+const VEST10: SensorClass = { key: "syn|field|10|spd", label: "Synthetic · Field coordinates · about 10 Hz · device speed", synthetic: true, position: "field", rateBand: 10, deviceSpeed: true };
+const win = (id: string, kind: "session" | "drill", fromS: number, toS: number, label: string | null = null): MetricsWindow => ({
+  id,
+  kind,
+  label,
+  from: new Date(T0 + fromS * 1000).toISOString(),
+  to: new Date(T0 + toS * 1000).toISOString(),
+  open: false,
+});
+const WHOLE = win("session", "session", 0, 600);
+const DRILL = win("d1", "drill", 60, 360, "Gassers");
+
+const sprints = (peaks: number[]): Sprint[] =>
+  peaks.map((p, i) => ({ start: new Date(T0 + (70 + i * 30) * 1000).toISOString(), end: new Date(T0 + (73 + i * 30) * 1000).toISOString(), durationS: 3, distanceM: 20, peakSpeed: p }));
+
+function entry(o: { marker: number; window?: MetricsWindow; q?: Partial<Quality>; peaks?: number[] }): HistoryEntry {
+  const w = o.window ?? WHOLE;
+  return {
+    key: `s1/${w.id}`,
+    sessionId: "s1",
+    sessionName: "Practice",
+    sessionStartedAt: WHOLE.from,
+    synthetic: true,
+    window: w,
+    deviceId: `dev-${o.marker}`,
+    athleteId: `ath-${o.marker}`,
+    athleteLabel: `Synthetic ${o.marker}`,
+    marker: String(o.marker),
+    team: "Offense",
+    playingPosition: "WR",
+    sensor: VEST10,
+    hrMaxBpm: null,
+    durationS: (Date.parse(w.to) - Date.parse(w.from)) / 1000,
+    truncated: false,
+    quality: {
+      coverage: 1,
+      effectiveHz: 10,
+      medianAccuracyM: 1,
+      gaps: 0,
+      longestGapS: 0,
+      lowAccuracy: 0,
+      accuracyUnknown: 0,
+      duplicates: 0,
+      outOfOrder: 0,
+      speedSource: "device",
+      maxGapS: 2,
+      hrCoverage: null,
+      hrProvenance: null,
+      ...o.q,
+    },
+    metrics: [],
+    sprints: sprints(o.peaks ?? []),
+    hrZones: { id: "hr.zones", version: "v0", seconds: null, reason: "hr_max_not_set", flags: [] },
+  };
+}
+const check = (checks: RuleCheck[], id: string) => checks.find((c) => c.rule === id)!;
+
+describe("rules", () => {
+  it("are documented with a version, a kind and a scope", () => {
+    expect(RULES.map((r) => r.id)).toEqual(["data.none", "data.partial", "data.low_rate", "hr.partial", "sprint.peak_decline", "group.few_full"]);
+    for (const r of RULES) expect(r.version).toMatch(/^v\d+$/);
+  });
+
+  it("splits sprints into earlier and later halves, leaving out the middle one of an odd number", () => {
+    expect(sprintHalves([8])).toBeNull();
+    expect(sprintHalves([8, 7])).toEqual({ earlier: 8, later: 7 });
+    expect(sprintHalves([8, 9, 100, 6, 7])).toEqual({ earlier: 8.5, later: 6.5 });
+  });
+});
+
+describe("data rules (whole session)", () => {
+  it("no data, partial data, low rate and partial heart rate fire on their thresholds only", () => {
+    const es = [
+      entry({ marker: 1 }),
+      entry({ marker: 2, q: { coverage: 0, effectiveHz: null } }),
+      entry({ marker: 3, q: { coverage: 0.89, gaps: 2, longestGapS: 41 } }),
+      entry({ marker: 4, q: { coverage: OBS.fullCoverage } }), // exactly 90 %: not partial
+      entry({ marker: 5, q: { effectiveHz: 1, speedSource: "position" } }),
+      entry({ marker: 6, q: { effectiveHz: 5 } }), // exactly 5 Hz: not low
+      entry({ marker: 7, q: { hrCoverage: 0.5, hrProvenance: "synthetic" } }),
+      entry({ marker: 8, q: { hrCoverage: 0.9, hrProvenance: "synthetic" } }),
+    ];
+    const { observations: obs, checks } = observe(es, [WHOLE]);
+    const fired = (rule: string) => obs.filter((o) => o.rule === rule).map((o) => o.subject!.marker);
+    expect(fired("data.none")).toEqual(["2"]);
+    expect(fired("data.partial")).toEqual(["3"]);
+    expect(fired("data.low_rate")).toEqual(["5"]);
+    expect(fired("hr.partial")).toEqual(["7"]);
+    const partial = obs.find((o) => o.rule === "data.partial")!;
+    expect(partial.evidence.map((e) => [e.key, e.value])).toEqual([
+      ["coverage", 0.89],
+      ["duration", 600],
+      ["gaps", 2],
+      ["longestGap", 41],
+    ]);
+    expect(partial.id).toBe("data.partial/session/dev-3");
+    // What was and was not looked at.
+    expect(check(checks, "data.none")).toMatchObject({ checked: 8, fired: 1 });
+    expect(check(checks, "data.partial")).toMatchObject({ checked: 7, fired: 1, notChecked: [{ reason: "no_movement_data", count: 1 }] });
+    expect(check(checks, "hr.partial")).toMatchObject({ checked: 2, fired: 1, notChecked: [{ reason: "no_hr_sensor", count: 6 }] });
+  });
+
+  it("are not repeated for drill windows", () => {
+    const es = [entry({ marker: 1, q: { coverage: 0.5 } }), entry({ marker: 1, window: DRILL, q: { coverage: 0.2 } })];
+    expect(observe(es, [WHOLE, DRILL]).observations.filter((o) => o.rule === "data.partial")).toHaveLength(1);
+  });
+});
+
+describe("sprint.peak_decline", () => {
+  const run = (peaks: number[], q: Partial<Quality> = {}) => observe([entry({ marker: 1 }), entry({ marker: 1, window: DRILL, peaks, q })], [WHOLE, DRILL]);
+
+  it("fires when the later sprints' median peak is at least 5 % and 0.3 m/s lower", () => {
+    const { observations, checks } = run([8.0, 8.1, 7.5, 7.4]);
+    const o = observations.find((x) => x.rule === "sprint.peak_decline")!;
+    expect(o.window.label).toBe("Gassers");
+    const ev = Object.fromEntries(o.evidence.map((e) => [e.key, e.value]));
+    expect(ev.earlier).toBeCloseTo(8.05, 6);
+    expect(ev.later).toBeCloseTo(7.45, 6);
+    expect(ev.drop).toBeCloseTo(0.6, 6);
+    expect(ev.reps).toBe(4);
+    // Every sprint is part of the evidence, with its start time.
+    expect(o.evidence.filter((e) => e.key.startsWith("sprint.")).map((e) => [e.value, e.t !== undefined])).toEqual([
+      [8.0, true],
+      [8.1, true],
+      [7.5, true],
+      [7.4, true],
+    ]);
+    expect(check(checks, "sprint.peak_decline")).toMatchObject({ checked: 1, fired: 1 });
+  });
+
+  it("does not fire for small or relative-only drops, or for a rise", () => {
+    expect(run([8.0, 8.0, 7.7, 7.7]).observations.filter((o) => o.rule === "sprint.peak_decline")).toHaveLength(0); // 0.3 m/s but 3.75 %
+    expect(run([5.0, 5.0, 4.75, 4.75]).observations.filter((o) => o.rule === "sprint.peak_decline")).toHaveLength(0); // 5 % but 0.25 m/s
+    expect(run([7.0, 7.1, 7.6, 7.8]).observations.filter((o) => o.rule === "sprint.peak_decline")).toHaveLength(0);
+  });
+
+  it("is not checked, with the reason, when repetitions could be missing or peaks are poorly resolved", () => {
+    const reason = (peaks: number[], q: Partial<Quality> = {}) => check(run(peaks, q).checks, "sprint.peak_decline").notChecked;
+    expect(reason([8, 8, 7])).toEqual([{ reason: "few_sprints", count: 1 }]);
+    expect(reason([8, 8, 7, 7], { coverage: 0.8 })).toEqual([{ reason: "partial_data", count: 1 }]);
+    expect(reason([8, 8, 7, 7], { effectiveHz: 1 })).toEqual([{ reason: "low_rate", count: 1 }]);
+    expect(reason([8, 8, 7, 7], { coverage: 0, effectiveHz: null })).toEqual([{ reason: "no_movement_data", count: 1 }]);
+    expect(check(observe([entry({ marker: 1 })], [WHOLE]).checks, "sprint.peak_decline").notChecked).toEqual([{ reason: "no_drills", count: 1 }]);
+  });
+});
+
+describe("group.few_full", () => {
+  it("fires in a window where fewer than 75 % of the athletes have full data", () => {
+    const es = [1, 2, 3, 4].map((m) => entry({ marker: m, q: { coverage: m <= 3 ? 1 : 0.5 } })); // 3 of 4: not fewer than 75 %
+    expect(observe(es, [WHOLE]).observations.filter((o) => o.rule === "group.few_full")).toHaveLength(0);
+    const drill = [1, 2, 3, 4].map((m) => entry({ marker: m, window: DRILL, q: { coverage: m <= 2 ? 1 : 0 } }));
+    const o = observe([...es, ...drill], [WHOLE, DRILL]).observations.find((x) => x.rule === "group.few_full")!;
+    expect(o.subject).toBeNull();
+    expect(o.window.id).toBe("d1");
+    expect(o.evidence.map((e) => [e.key, e.value])).toEqual([
+      ["registered", 4],
+      ["full", 2],
+      ["withData", 2],
+    ]);
+  });
+});
+
+describe("from stored samples", () => {
+  it("finds a fall in peak speed across real sprints computed from 10 Hz samples", () => {
+    const VEST = { position: true, speed: true, heading: true, hr: false, battery: true };
+    const s: SessionSummary = { id: "s1", name: "Practice", sport: "american_football", synthetic: true, purpose: "synthetic_demo", startedAt: new Date(T0).toISOString(), endedAt: null, field: { originLat: 0, originLon: 0, bearingDeg: 0 }, kind: "other", opponent: null, team: null, venueField: null };
+    const device: SessionDevice = { deviceId: "d1", athleteId: "a1", athleteLabel: "Synthetic 1", marker: "1", team: null, playingPosition: "WR", capabilities: VEST, expectedIntervalS: 0.1, synthetic: true, counters: { accepted: 0, duplicates: 0, late: 0 } };
+    // Six 4 s sprints, one every 30 s, peaks 8.5 → 7.5 m/s; 2 m/s jogging in between.
+    const peaks = [8.5, 8.4, 8.2, 7.9, 7.7, 7.5];
+    const speed = (t: number) => {
+      const i = Math.floor(t / 30);
+      return i < peaks.length && t % 30 >= 10 && t % 30 < 14 ? peaks[i]! : 2;
+    };
+    const windows = [win("session", "session", 0, 190), win("d1", "drill", 0, 190, "Gassers")];
+    const es = historyEntries({ session: s, device, samples: gen({ hz: 10, durationS: 190, speed, deviceSpeed: true, seed: 3 }), windows, params: DEFAULT_PARAMS, hrMaxBpm: null, truncated: false });
+    const { observations } = observe(es, windows);
+    const o = observations.find((x) => x.rule === "sprint.peak_decline")!;
+    expect(o).toBeDefined();
+    const ev = Object.fromEntries(o.evidence.map((e) => [e.key, e.value]));
+    expect(ev.reps).toBe(6);
+    expect(ev.earlier).toBeCloseTo(8.4, 1);
+    expect(ev.later).toBeCloseTo(7.7, 1);
+    // A steady athlete: no observation.
+    const flat = historyEntries({ session: s, device, samples: gen({ hz: 10, durationS: 190, speed: (t) => (t % 30 >= 10 && t % 30 < 14 && t < 180 ? 8 : 2), deviceSpeed: true, seed: 3 }), windows, params: DEFAULT_PARAMS, hrMaxBpm: null, truncated: false });
+    expect(observe(flat, windows).observations).toEqual([]);
+  });
+});

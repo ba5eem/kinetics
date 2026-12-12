@@ -1,0 +1,35 @@
+{
+  "name": "@kinetics/server",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch --env-file-if-exists=../../.env src/index.ts",
+    "start": "tsx --env-file-if-exists=../../.env src/index.ts",
+    "migrate": "tsx --env-file-if-exists=../../.env src/migrate-cli.ts",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "admin": "tsx --env-file-if-exists=../../.env src/admin-cli.ts"
+  },
+  "dependencies": {
+    "@fastify/cors": "11.4.3",
+    "@fastify/websocket": "11.3.8",
+    "@kinetics/field": "workspace:*",
+    "@kinetics/metrics": "workspace:*",
+    "@kinetics/playbook": "workspace:*",
+    "@kinetics/simulator": "workspace:*",
+    "@kinetics/telemetry": "workspace:*",
+    "fastify": "5.12.8",
+    "pg": "8.23.1",
+    "tsx": "4.23.15",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "@types/pg": "8.23.1",
+    "@types/ws": "8.18.2",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2",
+    "ws": "8.23.2"
+  }
+}

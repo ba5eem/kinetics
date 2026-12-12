@@ -1,0 +1,224 @@
+import { YARD_M, mpsToMph } from "@kinetics/field";
+import {
+  GRID_YARDS,
+  gridLimit,
+  type GridYards,
+  type SpacingWithheld,
+  type SpatialAthleteRow,
+  type SpatialMeasure,
+  type SpatialParams,
+  type SpatialWindow,
+} from "@kinetics/metrics";
+
+/*
+ * P06-M02: display helpers for the spatial view (docs/spatial.md, docs/design/spatial.md).
+ * Values arrive in SI units; yards, square yards and mph are made only here.
+ */
+
+export type SpatialMode = "heatmap" | "regions" | "routes";
+export const SPATIAL_MODES: SpatialMode[] = ["heatmap", "regions", "routes"];
+export const MEASURES: SpatialMeasure[] = ["time", "distance", "hsr"];
+/** Most athletes whose routes are drawn at once (each with its own line pattern and label). */
+export const MAX_ROUTES = 4;
+/** Line patterns of routes, in order (never colour alone). */
+export const ROUTE_DASHES = ["", "2.4 1.2", "0.6 0.9", "2.4 0.9 0.6 0.9"];
+export const ROUTE_PATTERN_NAMES = ["solid", "dashed", "dotted", "dash-dot"];
+
+const ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+export interface SpatialQuery {
+  window: string;
+  /** A time range (device time, epoch ms), from the replay. Overrides `window`. */
+  start: number | null;
+  end: number | null;
+  /** "all", or a team label. */
+  group: string;
+  mode: SpatialMode;
+  measure: SpatialMeasure;
+  /** Requested grid; the view uses the finest the accuracy allows when this is finer. */
+  grid: GridYards | null;
+  routes: string[];
+}
+
+export const DEFAULT_QUERY: SpatialQuery = { window: "session", start: null, end: null, group: "all", mode: "heatmap", measure: "time", grid: null, routes: [] };
+
+export function parseSpatialQuery(search: string): SpatialQuery {
+  const q = new URLSearchParams(search);
+  const num = (k: string) => (q.get(k) ? Number(q.get(k)) : NaN);
+  const start = num("start");
+  const end = num("end");
+  const range = Number.isFinite(start) && Number.isFinite(end) && end - start >= 1000;
+  const w = q.get("window") ?? "session";
+  const mode = q.get("mode") as SpatialMode;
+  const measure = q.get("measure") as SpatialMeasure;
+  const grid = Number(q.get("grid")) as GridYards;
+  const group = q.get("group");
+  return {
+    window: ID.test(w) ? w : "session",
+    start: range ? start : null,
+    end: range ? end : null,
+    group: group && group.length <= 40 ? group : "all",
+    mode: SPATIAL_MODES.includes(mode) ? mode : "heatmap",
+    measure: MEASURES.includes(measure) ? measure : "time",
+    grid: (GRID_YARDS as readonly number[]).includes(grid) ? grid : null,
+    // Replay links name the athletes to focus on ("focus"); this view draws their routes.
+    routes: [...new Set((q.get("routes") ?? q.get("focus") ?? "").split(",").filter((id) => ID.test(id)))].slice(0, MAX_ROUTES),
+  };
+}
+
+export function spatialQuery(s: SpatialQuery, theme: string): string {
+  const q = new URLSearchParams();
+  if (s.start !== null && s.end !== null) {
+    q.set("start", String(Math.round(s.start)));
+    q.set("end", String(Math.round(s.end)));
+  } else if (s.window !== "session") q.set("window", s.window);
+  if (s.group !== "all") q.set("group", s.group);
+  if (s.mode !== "heatmap") q.set("mode", s.mode);
+  if (s.measure !== "time") q.set("measure", s.measure);
+  if (s.grid !== null) q.set("grid", String(s.grid));
+  if (s.routes.length) q.set("routes", s.routes.join(","));
+  q.set("theme", theme);
+  return q.toString();
+}
+
+/** Link query from the replay: its time range (device time) and compared athletes. */
+export function spatialLinkQuery(range: { start: number; end: number } | null, athletes: string[], theme: string): string {
+  return spatialQuery({ ...DEFAULT_QUERY, start: range?.start ?? null, end: range?.end ?? null, routes: athletes.slice(0, MAX_ROUTES), mode: athletes.length ? "routes" : "heatmap" }, theme);
+}
+
+/** The replay of the same window, with the drawn routes' athletes isolated and charted. */
+export function replayLinkOf(sessionId: string, w: SpatialWindow, routes: string[], theme: string): string {
+  const q = new URLSearchParams();
+  if (w.kind === "drill") q.set("drill", w.id);
+  if (w.kind === "range") {
+    q.set("start", String(Date.parse(w.from)));
+    q.set("end", String(Date.parse(w.to)));
+  }
+  // The replay charts at most three athletes.
+  if (routes.length) q.set("focus", routes.slice(0, 3).join(","));
+  q.set("theme", theme);
+  return `/sessions/${sessionId}/replay?${q.toString()}`;
+}
+
+export const windowText = (w: SpatialWindow) => (w.kind === "session" ? "Whole session" : w.kind === "drill" ? `Drill: ${w.label ?? "unnamed"}` : "Time range from the replay");
+
+// ---------------------------------------------------------------------------------------------
+// Units and text
+
+export const yd = (m: number) => m / YARD_M;
+export const fmtYd = (m: number | null, digits = 0) => (m === null ? "—" : `${yd(m).toFixed(digits)} yd`);
+export const fmtSqYd = (m2: number) => `${Math.round(m2 / (YARD_M * YARD_M)).toLocaleString("en-US")} sq yd`;
+export const fmtAcc = (m: number | null) => (m === null ? "not reported" : `${m < 10 ? m.toFixed(1) : Math.round(m)} m`);
+
+export function fmtSeconds(s: number): string {
+  if (s < 60) return `${Math.round(s)} s`;
+  const m = Math.floor(s / 60);
+  return `${m}:${String(Math.round(s - m * 60)).padStart(2, "0")}`;
+}
+
+export const MEASURE_TEXT: Record<SpatialMeasure, { label: string; short: string; unit: string; tip: string }> = {
+  time: { label: "Time", short: "time", unit: "min:s", tip: "Time: where the athletes spent their time" },
+  distance: { label: "Distance", short: "distance", unit: "yd", tip: "Distance: where the athletes covered ground (from device speed, so standing still adds none)" },
+  hsr: { label: "High-speed distance", short: "high-speed distance", unit: "yd", tip: "High-speed distance: where the athletes covered ground at or above the high-speed threshold" },
+};
+
+/** A measure's value for display: time as min:s, distances in yards. */
+export const fmtMeasure = (measure: SpatialMeasure, v: number) => (measure === "time" ? fmtSeconds(v) : `${Math.round(yd(v)).toLocaleString("en-US")} yd`);
+
+export const fmtShare = (v: number, total: number) => (total <= 0 ? "—" : v > 0 && (v / total) * 100 < 0.5 ? "<1%" : `${Math.round((v / total) * 100)}%`);
+
+/** A position along the field as a coach reads it: "left 25", "50", "right 30", "left end zone". From the left goal line. */
+export function yardLineText(x: number): string {
+  const y = yd(x) - 10;
+  if (y < 0) return "left end zone";
+  if (y > 100) return "right end zone";
+  const r = Math.round(y);
+  if (r === 0) return "left goal line";
+  if (r === 100) return "right goal line";
+  return r === 50 ? "50" : r < 50 ? `left ${r}` : `right ${100 - r}`;
+}
+
+/** A position across the field: yards from the far sideline (y = 0 at the top of the drawn field). */
+export const acrossText = (y: number) => `${Math.round(yd(y))} yd from far sideline`;
+
+export function rangeAlongText(r: [number, number] | null): string {
+  if (!r) return "—";
+  const a = yardLineText(r[0]);
+  const b = yardLineText(r[1]);
+  return a === b ? a : `${a} to ${b}`;
+}
+
+export const WITHHELD_TEXT: Record<SpacingWithheld, string> = {
+  too_few_athletes: "Spacing needs at least 3 athletes with positions in this window.",
+  accuracy_too_low:
+    "Spacing is not shown: at least one athlete's typical reported accuracy is worse than {limit}, so distances between athletes could be off by more than {double}. Choose a group measured with more accurate devices.",
+  accuracy_unknown: "Spacing is not shown: at least one athlete's device did not report its accuracy, so the possible error of distances between athletes is unknown.",
+};
+
+export const withheldText = (w: SpacingWithheld, p: SpatialParams) =>
+  WITHHELD_TEXT[w].replace("{limit}", `${p.spacingMaxAccuracyM} m`).replace("{double}", `${2 * p.spacingMaxAccuracyM} m (${Math.round(yd(2 * p.spacingMaxAccuracyM))} yd)`);
+
+/** Options for the grid control: finer grids than the accuracy allows say why. */
+export function gridOptions(athletes: readonly SpatialAthleteRow[]): { id: `${GridYards}`; label: string; unavailable: string | null; tip: string }[] {
+  const lim = gridLimit(athletes);
+  return GRID_YARDS.map((g) => ({
+    id: `${g}`,
+    label: `${g} yd`,
+    unavailable:
+      g >= lim.finest
+        ? null
+        : lim.unknown > 0 && g === 5
+          ? `${lim.unknown} athlete${lim.unknown === 1 ? "" : "s"} without reported accuracy`
+          : `accuracy ${fmtAcc(lim.worstHAccM)} is wider than ${g}-yard squares`,
+    tip: `${g}-yard squares`,
+  }));
+}
+
+/** The grid used: the one asked for, or the finest the accuracy allows when that is finer. */
+export function gridUsed(asked: GridYards | null, athletes: readonly SpatialAthleteRow[]): GridYards {
+  const finest = gridLimit(athletes).finest;
+  return asked !== null && asked >= finest ? asked : finest;
+}
+
+export function gridExplanation(athletes: readonly SpatialAthleteRow[]): string {
+  const lim = gridLimit(athletes);
+  const worst = lim.worstHAccM === null ? "not reported" : `${fmtAcc(lim.worstHAccM)} (${yd(lim.worstHAccM).toFixed(1)} yd)`;
+  const unknown = lim.unknown ? ` ${lim.unknown} athlete${lim.unknown === 1 ? "'s device" : "s' devices"} did not report accuracy, so 5-yard squares are not offered.` : "";
+  return `Squares are never narrower than the worst typical reported accuracy among these athletes: ${worst}. Finest grid allowed: ${lim.finest} yd.${unknown}`;
+}
+
+export const hsrText = (p: SpatialParams) => `${mpsToMph(p.vHsr).toFixed(1)} mph`;
+
+export const groupsOf = (athletes: readonly SpatialAthleteRow[]) => [...new Set(athletes.map((a) => a.team).filter((t): t is string => t !== null))].sort();
+export const inGroup = (a: SpatialAthleteRow, group: string) => group === "all" || a.team === group;
+
+// ---------------------------------------------------------------------------------------------
+// Time series thinning for the spacing chart
+
+/** Per pixel column, the lowest and highest value (peaks are never lost); null steps break the line. */
+export function thinSeries(values: readonly (number | null)[], columns: number): { i: number; v: number }[][] {
+  const runs: { i: number; v: number }[][] = [];
+  let run: { i: number; v: number }[] = [];
+  const per = Math.max(1, Math.ceil(values.length / Math.max(1, columns)));
+  let lo = -1;
+  let hi = -1;
+  const flushBucket = () => {
+    if (lo >= 0) for (const i of lo === hi ? [lo] : [Math.min(lo, hi), Math.max(lo, hi)]) run.push({ i, v: values[i]! });
+    lo = hi = -1;
+  };
+  for (let i = 0; i < values.length; i++) {
+    if (i % per === 0) flushBucket();
+    const v = values[i];
+    if (v === null || v === undefined) {
+      flushBucket();
+      if (run.length) runs.push(run);
+      run = [];
+      continue;
+    }
+    if (lo < 0 || v < values[lo]!) lo = i;
+    if (hi < 0 || v > values[hi]!) hi = i;
+  }
+  flushBucket();
+  if (run.length) runs.push(run);
+  return runs;
+}

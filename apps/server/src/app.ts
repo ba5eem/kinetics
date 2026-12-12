@@ -1,0 +1,421 @@
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
+import cors from "@fastify/cors";
+import websocket from "@fastify/websocket";
+import type { Pool } from "pg";
+import { z } from "zod";
+import { geoToField } from "@kinetics/field";
+import { DEFAULT_PARAMS, sessionMetrics, windowsOf, type MetricParams, type MetricsResponse } from "@kinetics/metrics";
+import {
+  createSessionEventSchema,
+  createSessionSchema,
+  registerDeviceSchema,
+  telemetryBatchSchema,
+  type IngestResponse,
+  type LiveDeviceState,
+  type LiveMessage,
+  type StoredSample,
+  type TrajectoryResponse,
+} from "@kinetics/telemetry";
+import type { Config } from "./config";
+import { installAccess, memberOf, open, orgOf, ownedSession, viewer, coach } from "./auth/access";
+import { OWASP_SCRYPT } from "./auth/crypto";
+import * as authRepo from "./auth/repo";
+import { DEFAULT_AUTH, registerAuthRoutes, type AuthConfig } from "./auth/routes";
+import { exportFilename, exportStream } from "./export";
+import type { LabManager } from "./lab/manager";
+import { getRunBySession } from "./lab/repo";
+import { registerLabRoutes } from "./lab/routes";
+import { registerAthleteRoutes, sessionOnDataTimeline } from "./athletes";
+import { registerTeamRoutes } from "./team";
+import { registerObservationRoutes } from "./observations";
+import { registerReplayRoutes } from "./replay";
+import { registerSpatialRoutes } from "./spatial";
+import { registerPlaybookRoutes } from "./playbook";
+import { registerExecutionRoutes } from "./execution";
+import { bindToRoster, registerTeamsRoutes, seasonContext } from "./teams";
+import { fieldForSession, registerFieldRoutes } from "./fields";
+import { LiveHub } from "./live-hub";
+import * as repo from "./repo";
+
+export interface AppDeps {
+  pool: Pool;
+  config: Pick<Config, "WEB_ORIGIN" | "LOG_LEVEL">;
+  /** Sign-in settings (P07-M01); defaults in DEFAULT_AUTH. Without a setup code, first-run setup is only possible with the CLI. */
+  auth?: Partial<AuthConfig>;
+  hub?: LiveHub;
+  now?: () => Date;
+  /** Simulation Lab (P03-M04). Without it the /v1/lab endpoints do not exist. */
+  lab?: LabManager;
+}
+
+const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+/** Samples timestamped more than this ahead of server time are rejected (device clock fault). */
+export const MAX_CLOCK_AHEAD_MS = 5 * 60 * 1000;
+/** Most recent session events sent in a live snapshot. */
+export const LIVE_EVENTS = 200;
+
+export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
+  const { pool, config } = deps;
+  const hub = deps.hub ?? new LiveHub();
+  const now = deps.now ?? (() => new Date());
+  const app = Fastify({ logger: { level: config.LOG_LEVEL }, bodyLimit: 1024 * 1024 });
+
+  const webOrigins = config.WEB_ORIGIN.split(",").map((o) => o.trim()).filter(Boolean);
+  // Browsers reach the API through the web server (same origin). CORS only serves token-authenticated tools on other origins.
+  await app.register(cors, { origin: webOrigins, methods: ["GET", "POST", "PUT", "DELETE"], credentials: false });
+  await app.register(websocket);
+
+  const authConfig: AuthConfig = { ...DEFAULT_AUTH, scrypt: OWASP_SCRYPT, setupCode: null, ...deps.auth };
+  installAccess(app, { pool, idleS: authConfig.idleS, webOrigins });
+
+  const parse = <S extends z.ZodType>(schema: S, body: unknown, reply: FastifyReply): z.output<S> | undefined => {
+    const r = schema.safeParse(body);
+    if (!r.success) {
+      void reply.code(400).send({
+        error: "invalid_request",
+        issues: r.error.issues.map((i) => ({ path: i.path.join("."), message: i.message })),
+      });
+      return undefined;
+    }
+    return r.data;
+  };
+
+  const sessionIdParam = (req: FastifyRequest, reply: FastifyReply): string | undefined => {
+    const id = (req.params as { id?: string }).id ?? "";
+    if (!ID_RE.test(id)) {
+      void reply.code(400).send({ error: "invalid_session_id" });
+      return undefined;
+    }
+    return id;
+  };
+
+  const authorizeDevice = async (req: FastifyRequest, sessionId: string, deviceId: string) => {
+    const p = memberOf(req);
+    const credential = await authRepo.issueDeviceCredential(pool, { orgId: p.orgId, sessionId, deviceId, issuedBy: authRepo.actorLabel(p) });
+    await authRepo.audit(pool, { orgId: p.orgId, actor: p, action: "device.authorize", outcome: "ok", targetType: "device", targetId: `${sessionId}/${deviceId}` });
+    return credential;
+  };
+
+  app.setErrorHandler((err: { statusCode?: number; message?: string }, req, reply) => {
+    const status = err.statusCode;
+    if (status && status >= 400 && status < 500) return reply.code(status).send({ error: err.message ?? "bad_request" });
+    req.log.error(err);
+    return reply.code(500).send({ error: "internal_error" });
+  });
+
+  app.get("/health", open, async () => {
+    await pool.query("SELECT 1");
+    return { ok: true };
+  });
+
+  app.post("/v1/sessions", coach, async (req, reply) => {
+    const body = parse(createSessionSchema, req.body, reply);
+    if (!body) return;
+    if (body.seasonId !== null) {
+      // A practice or game of a season: the season must be this organization's, and synthetic teams have synthetic sessions.
+      const sc = await seasonContext(pool, body.seasonId);
+      if (!sc || sc.orgId !== orgOf(req)) return reply.code(404).send({ error: "season_not_found" });
+      if (sc.synthetic !== body.synthetic) return reply.code(422).send({ error: "synthetic_mismatch" });
+    }
+    // A venue's field (P07-M03): its calibration is copied, so recalibrating later never moves this session.
+    let field = body.field;
+    if (body.fieldId !== undefined) {
+      const fs = await fieldForSession(pool, body.fieldId, orgOf(req), body.synthetic);
+      if ("error" in fs) return reply.code(fs.status).send({ error: fs.error });
+      field = fs.field;
+    }
+    const session = await repo.createSession(pool, body, orgOf(req), field!, body.fieldId ?? null);
+    await authRepo.audit(pool, { orgId: orgOf(req), actor: req.principal, action: "session.create", outcome: "ok", targetType: "session", targetId: session.id, detail: { synthetic: session.synthetic, kind: session.kind, ...(session.team ? { season: session.team.seasonId } : {}), ...(session.venueField ? { field: session.venueField.id } : {}) } });
+    return reply.code(201).send(session);
+  });
+
+  app.get("/v1/sessions", viewer, async (req) => ({ sessions: await repo.listSessions(pool, orgOf(req)) }));
+
+  app.get("/v1/sessions/:id", ownedSession("viewer"), async (req, reply) => {
+    const id = sessionIdParam(req, reply);
+    if (!id) return;
+    const session = await repo.getSession(pool, id);
+    if (!session) return reply.code(404).send({ error: "session_not_found" });
+    return { session, devices: await repo.listDevices(pool, id) };
+  });
+
+  app.post("/v1/sessions/:id/end", ownedSession("coach"), async (req, reply) => {
+    const id = sessionIdParam(req, reply);
+    if (!id) return;
+    const before = await repo.getSession(pool, id);
+    const endedAt = await repo.endSession(pool, id);
+    if (!endedAt) return reply.code(404).send({ error: "session_not_found" });
+    hub.endSession(id, endedAt);
+    if (!before?.endedAt) await authRepo.audit(pool, { orgId: orgOf(req), actor: req.principal, action: "session.end", outcome: "ok", targetType: "session", targetId: id });
+    return { endedAt };
+  });
+
+  // Registering a device authorizes it: the answer carries the device's credential for this session, shown once.
+  app.post("/v1/sessions/:id/devices", ownedSession("coach"), async (req, reply) => {
+    const id = sessionIdParam(req, reply);
+    if (!id) return;
+    const body = parse(registerDeviceSchema, req.body, reply);
+    if (!body) return;
+    const session = await repo.getSession(pool, id);
+    if (!session) return reply.code(404).send({ error: "session_not_found" });
+    if (session.endedAt) return reply.code(409).send({ error: "session_ended" });
+    if (body.synthetic !== session.synthetic) return reply.code(422).send({ error: "synthetic_mismatch" });
+    // A device assigned on the season's roster is bound to that athlete (P07-M02).
+    const device = session.team ? (await bindToRoster(pool, session.team.seasonId, body)).device : body;
+    const r = await repo.registerDevice(pool, id, device);
+    if ("conflict" in r) {
+      return reply.code(409).send({ error: r.conflict === "athlete" ? "athlete_already_registered" : "device_already_registered" });
+    }
+    hub.announce({ type: "device_registered", sessionId: id, device: r.device });
+    const credential = await authorizeDevice(req, id, r.device.deviceId);
+    return reply.code(201).send({ ...r.device, credential });
+  });
+
+  // A new credential for a device already in the session (e.g. a phone that lost its page); earlier ones stop working.
+  app.post("/v1/sessions/:id/devices/:deviceId/credential", ownedSession("coach"), async (req, reply) => {
+    const id = sessionIdParam(req, reply);
+    if (!id) return;
+    const deviceId = (req.params as { deviceId: string }).deviceId;
+    if (!ID_RE.test(deviceId)) return reply.code(400).send({ error: "invalid_device_id" });
+    const session = await repo.getSession(pool, id);
+    if (!session) return reply.code(404).send({ error: "session_not_found" });
+    if (session.endedAt) return reply.code(409).send({ error: "session_ended" });
+    if (!(await repo.getDevice(pool, id, deviceId))) return reply.code(404).send({ error: "device_not_registered" });
+    return reply.code(201).send({ deviceId, credential: await authorizeDevice(req, id, deviceId) });
+  });
+
+  // Session events (P04-M01): marks and drills, on the session's data timeline.
+  app.get("/v1/sessions/:id/events", ownedSession("viewer"), async (req, reply) => {
+    const id = sessionIdParam(req, reply);
+    if (!id) return;
+    if (!(await repo.getSession(pool, id))) return reply.code(404).send({ error: "session_not_found" });
+    return { events: await repo.listEvents(pool, id) };
+  });
+
+  app.post("/v1/sessions/:id/events", ownedSession("coach"), async (req, reply) => {
+    const id = sessionIdParam(req, reply);
+    if (!id) return;
+    const body = parse(createSessionEventSchema, req.body, reply);
+    if (!body) return;
+    const session = await repo.getSession(pool, id);
+    if (!session) return reply.code(404).send({ error: "session_not_found" });
+    // Events are recorded during the session, like the telemetry they annotate.
+    if (session.endedAt) return reply.code(409).send({ error: "session_ended" });
+    if (body.deviceId !== null && !(await repo.getDevice(pool, id, body.deviceId))) {
+      return reply.code(404).send({ error: "device_not_registered" });
+    }
+    const received = now();
+    const t = body.t === undefined ? received : new Date(body.t);
+    if (t.getTime() - received.getTime() > MAX_CLOCK_AHEAD_MS) return reply.code(422).send({ error: "event_time_in_future" });
+    const event = await repo.addEvent(pool, id, body, t);
+    hub.announce({ type: "event", sessionId: id, event });
+    return reply.code(201).send(event);
+  });
+
+  // Devices send telemetry with their own credential, which is valid for one device in one session only.
+  app.post("/v1/telemetry", { config: { access: "device" } }, async (req, reply) => {
+    const batch = parse(telemetryBatchSchema, req.body, reply);
+    if (!batch) return;
+    const p = req.principal;
+    if (p?.kind !== "device" || p.sessionId !== batch.sessionId || p.deviceId !== batch.deviceId) {
+      return reply.code(403).send({ error: "credential_not_for_this_device" });
+    }
+    const session = await repo.getSession(pool, batch.sessionId);
+    if (!session) return reply.code(404).send({ error: "session_not_found" });
+    // Tracking happens only during an authorised session; it ends when the session ends.
+    if (session.endedAt) return reply.code(409).send({ error: "session_ended" });
+    const device = await repo.getDevice(pool, batch.sessionId, batch.deviceId);
+    if (!device) return reply.code(404).send({ error: "device_not_registered" });
+    // Synthetic and real data never mix within a session.
+    if (batch.samples.some((s) => s.synthetic !== session.synthetic)) {
+      return reply.code(422).send({ error: "synthetic_mismatch" });
+    }
+
+    const receivedAt = now();
+    // Device clocks may drift, but a sample far in the future would pin "newest" forever.
+    const futureSeqs = batch.samples
+      .filter((s) => Date.parse(s.t) - receivedAt.getTime() > MAX_CLOCK_AHEAD_MS)
+      .map((s) => s.seq);
+    if (futureSeqs.length > 0) {
+      return reply.code(422).send({ error: "sample_time_in_future", seqs: futureSeqs.slice(0, 20) });
+    }
+
+    const rows: repo.SampleRow[] = batch.samples.map((s) => {
+      let xy: { x: number; y: number } | null = null;
+      let positionInput: repo.SampleRow["positionInput"] = null;
+      if (s.lat !== null && s.lon !== null) {
+        xy = geoToField({ lat: s.lat, lon: s.lon }, session.field);
+        positionInput = "geographic";
+      } else if (s.x !== null && s.y !== null) {
+        xy = { x: s.x, y: s.y };
+        positionInput = "field";
+      }
+      return {
+        seq: s.seq,
+        deviceTime: new Date(s.t),
+        lat: s.lat,
+        lon: s.lon,
+        x: xy ? xy.x : null,
+        y: xy ? xy.y : null,
+        positionInput,
+        hAcc: s.hAcc,
+        speed: s.speed,
+        speedAcc: s.speedAcc,
+        heading: s.heading,
+        headingAcc: s.headingAcc,
+        hr: s.hr,
+        battery: s.battery,
+        source: s.source,
+        synthetic: s.synthetic,
+      };
+    });
+    const { inserted, counters } = await repo.insertSamples(pool, batch.sessionId, batch.deviceId, receivedAt, rows);
+
+    const stored: StoredSample[] = rows
+      .filter((r) => inserted.has(r.seq))
+      .map((r) => ({
+        seq: r.seq, t: r.deviceTime.toISOString(), receivedAt: receivedAt.toISOString(),
+        lat: r.lat, lon: r.lon, positionInput: r.positionInput, x: r.x, y: r.y, hAcc: r.hAcc, speed: r.speed,
+        heading: r.heading, hr: r.hr, hrSource: r.hr === null ? null : r.source.hr, battery: r.battery, synthetic: r.synthetic,
+      }));
+    hub.publish(batch.sessionId, batch.deviceId, device.expectedIntervalS, stored, counters);
+
+    const res: IngestResponse = { accepted: inserted.size, duplicates: rows.length - inserted.size };
+    return reply.code(202).send(res);
+  });
+
+  app.get("/v1/sessions/:id/trajectory", ownedSession("viewer"), async (req, reply) => {
+    const id = sessionIdParam(req, reply);
+    if (!id) return;
+    const { deviceId, since, stepMs: step } = req.query as { deviceId?: string; since?: string; stepMs?: string };
+    if (deviceId !== undefined && !ID_RE.test(deviceId)) return reply.code(400).send({ error: "invalid_device_id" });
+    // P04-M02, for the live view's recent history: `since` keeps samples at or after this device time;
+    // `stepMs` keeps one sample per device per step of device time (thinning, never averaging).
+    if (since !== undefined && !z.iso.datetime().safeParse(since).success) return reply.code(400).send({ error: "invalid_since" });
+    const stepMs = step === undefined ? undefined : Number(step);
+    if (stepMs !== undefined && (!Number.isInteger(stepMs) || stepMs < 50 || stepMs > 60_000)) return reply.code(400).send({ error: "invalid_step" });
+    const session = await repo.getSession(pool, id);
+    if (!session) return reply.code(404).send({ error: "session_not_found" });
+    const [devices, { byDevice, truncated }] = await Promise.all([repo.listDevices(pool, id), repo.trajectory(pool, id, deviceId, undefined, since, stepMs)]);
+    const res: TrajectoryResponse = {
+      sessionId: id,
+      devices: devices
+        .filter((d) => deviceId === undefined || d.deviceId === deviceId)
+        .map((d) => ({
+          deviceId: d.deviceId, athleteId: d.athleteId, athleteLabel: d.athleteLabel,
+          samples: byDevice.get(d.deviceId) ?? [],
+        })),
+      truncated,
+    };
+    return res;
+  });
+
+  // Foundational metrics (P05-M01, docs/metrics.md), computed from stored telemetry on request.
+  //   window: "session" (default) or a drill_start event id
+  //   hrMax:  "<deviceId>:<bpm>,…" maximum heart rate per athlete for zones and load (100–240 bpm)
+  //   vHsr, vSprint: speed thresholds, m/s (2–12)
+  app.get("/v1/sessions/:id/metrics", ownedSession("viewer"), async (req, reply) => {
+    const id = sessionIdParam(req, reply);
+    if (!id) return;
+    const q = req.query as { window?: string; hrMax?: string; vHsr?: string; vSprint?: string };
+    const windowId = q.window ?? "session";
+    if (!ID_RE.test(windowId)) return reply.code(400).send({ error: "invalid_window" });
+    const hrMax = new Map<string, number>();
+    for (const part of (q.hrMax ?? "").split(",").filter(Boolean)) {
+      const [dev, bpm] = part.split(":");
+      const n = Number(bpm);
+      if (!dev || !ID_RE.test(dev) || !Number.isInteger(n) || n < 100 || n > 240) return reply.code(400).send({ error: "invalid_hr_max" });
+      hrMax.set(dev, n);
+    }
+    const params: MetricParams = { ...DEFAULT_PARAMS };
+    for (const k of ["vHsr", "vSprint"] as const) {
+      if (q[k] === undefined) continue;
+      const n = Number(q[k]);
+      if (!Number.isFinite(n) || n < 2 || n > 12) return reply.code(400).send({ error: `invalid_${k}` });
+      params[k] = n;
+    }
+    if (params.vSprint < params.vHsr) return reply.code(400).send({ error: "sprint_below_hsr" });
+    const stored = await repo.getSession(pool, id);
+    if (!stored) return reply.code(404).send({ error: "session_not_found" });
+    const session = await sessionOnDataTimeline(pool, stored);
+    const t = now().getTime();
+    const [devices, events] = await Promise.all([repo.listDevices(pool, id), repo.listEvents(pool, id)]);
+    const windows = windowsOf(session, events, t);
+    const window = windows.find((w) => w.id === windowId);
+    if (!window) return reply.code(404).send({ error: "window_not_found" });
+    // Read a little either side: speeds at the edges, and heart-rate recovery after the window.
+    const from = new Date(Date.parse(window.from) - 5_000);
+    const to = new Date(Date.parse(window.to) + (params.hrrSpanS + 10) * 1000);
+    const { byDevice, truncated } = await repo.samplesBetween(pool, id, from, to);
+    const res: MetricsResponse = sessionMetrics({ session, devices, samples: byDevice, window, windows, params, hrMax, truncated, now: t });
+    return res;
+  });
+
+  app.get("/v1/sessions/:id/live", { websocket: true, ...ownedSession("viewer") }, async (socket, req) => {
+    const id = (req.params as { id?: string }).id ?? "";
+    const session = ID_RE.test(id) ? await repo.getSession(pool, id) : null;
+    if (!session) {
+      socket.close(4404, "session_not_found");
+      return;
+    }
+    const [devices, latest, received, events] = await Promise.all([
+      repo.listDevices(pool, id),
+      repo.latestPerDevice(pool, id),
+      repo.lastReceivedPerDevice(pool, id),
+      repo.listEvents(pool, id, LIVE_EVENTS),
+    ]);
+    const states: LiveDeviceState[] = devices.map((d) => {
+      const lastReceivedAt = received.get(d.deviceId) ?? null;
+      const l = latest.get(d.deviceId) ?? null;
+      hub.ensureDevice(id, d.deviceId, d.expectedIntervalS, { latest: l, lastReceivedAt: lastReceivedAt?.getTime() ?? null });
+      return {
+        ...d,
+        state: session.endedAt ? "offline" : (hub.deviceState(id, d.deviceId) ?? "offline"),
+        lastReceivedAt: lastReceivedAt ? lastReceivedAt.toISOString() : null,
+        latest: l,
+      };
+    });
+    const snapshot: LiveMessage = { type: "snapshot", sessionId: id, endedAt: session.endedAt, devices: states, events };
+    const unsubscribe = hub.subscribe(id, socket, snapshot);
+    socket.on("close", unsubscribe);
+    socket.on("error", unsubscribe);
+  });
+
+  // Export (P03-M04): every sample of a session, with provenance and the synthetic flag on every row.
+  // Coaches only, and audited: an export is a copy of the data leaving the system.
+  app.get("/v1/sessions/:id/export", ownedSession("coach"), async (req, reply) => {
+    const id = sessionIdParam(req, reply);
+    if (!id) return;
+    const format = (req.query as { format?: string }).format ?? "csv";
+    if (format !== "csv" && format !== "json") return reply.code(400).send({ error: "invalid_format" });
+    const session = await repo.getSession(pool, id);
+    if (!session) return reply.code(404).send({ error: "session_not_found" });
+    const [devices, run, events] = await Promise.all([repo.listDevices(pool, id), getRunBySession(pool, id), repo.listEvents(pool, id)]);
+    await authRepo.audit(pool, { orgId: orgOf(req), actor: req.principal, action: "session.export", outcome: "ok", targetType: "session", targetId: id, detail: { format, synthetic: session.synthetic } });
+    return reply
+      .header("content-type", format === "csv" ? "text/csv; charset=utf-8" : "application/json; charset=utf-8")
+      .header("content-disposition", `attachment; filename="${exportFilename(session, format)}"`)
+      .header("x-kinetics-synthetic", String(session.synthetic))
+      .send(exportStream(pool, format, session, devices, run, events));
+  });
+
+  registerAuthRoutes(app, { pool, config: authConfig, parse });
+  registerAthleteRoutes(app, { pool, now });
+  registerTeamRoutes(app, { pool, now });
+  registerObservationRoutes(app, { pool, now });
+  registerReplayRoutes(app, { pool });
+  registerSpatialRoutes(app, { pool, now });
+  registerPlaybookRoutes(app, { pool, parse });
+  registerExecutionRoutes(app, { pool, now, parse });
+  registerTeamsRoutes(app, { pool, now, parse });
+  registerFieldRoutes(app, { pool, parse });
+
+  if (deps.lab) registerLabRoutes(app, { pool, lab: deps.lab, parse });
+
+  app.addHook("onReady", async () => hub.start());
+  app.addHook("onClose", async () => {
+    await deps.lab?.close();
+    hub.stop();
+  });
+  return app;
+}

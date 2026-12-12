@@ -1,0 +1,296 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useState, useTransition } from "react";
+import type { RosterEntry, SeasonDetail } from "@kinetics/telemetry";
+import { addToRoster, deleteSeason, fillSynthetic, removeFromRoster, startSeasonSession, updateRoster } from "@/app/teams/actions";
+import { CoachOnly, useCanEdit } from "@/components/account/CoachOnly";
+import { getJson } from "@/lib/api";
+import { fmtTime } from "@/lib/format";
+import { ATTENDANCE, KIND_LABEL, parsePositions, schoolRefProblem, seasonDates } from "@/lib/teams";
+import { Card, ErrorText, Field, fieldStyle, inputCls, primaryCls, secondaryCls } from "../lab/ui";
+import { SyntheticChip } from "../SyntheticChip";
+import { ConfirmButton } from "./ConfirmButton";
+import { TeamsHeader, TeamsNotice } from "./shared";
+import { FieldPicker } from "../fields/FieldPicker";
+
+const cell = "min-h-11 rounded-lg border px-2 w-full";
+
+interface Row { displayName: string; jersey: string; positions: string; deviceId: string; status: "active" | "inactive" }
+const rowOf = (e: RosterEntry): Row => ({ displayName: e.displayName, jersey: e.jersey ?? "", positions: e.positions.join(", "), deviceId: e.deviceId ?? "", status: e.status });
+const blank = { schoolRef: "", displayName: "", jersey: "", positions: "", deviceId: "" };
+
+/** P07-M02: a season's roster, device assignments, practices and games. */
+export function SeasonView({ id }: { id: string }) {
+  const router = useRouter();
+  const canEdit = useCanEdit();
+  const [detail, setDetail] = useState<SeasonDetail | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [status, setStatus] = useState<string | null>(null);
+  const [editing, setEditing] = useState<{ athleteId: string; row: Row } | null>(null);
+  const [add, setAdd] = useState(blank);
+  const [fill, setFill] = useState("11");
+  const [start, setStart] = useState({ kind: "practice" as "practice" | "game", name: "", opponent: "", fieldId: "" });
+  const [pending, run] = useTransition();
+
+  const load = useCallback(
+    (signal?: AbortSignal) =>
+      getJson<SeasonDetail>(`/v1/seasons/${encodeURIComponent(id)}`, signal).then(setDetail, (e: Error) => {
+        if (!signal?.aborted) setError(e.message.startsWith("404") ? "This season does not exist, or belongs to another organization." : `Cannot load the season (${e.message}).`);
+      }),
+    [id],
+  );
+  useEffect(() => {
+    const ac = new AbortController();
+    void load(ac.signal);
+    return () => ac.abort();
+  }, [load]);
+
+  if (!detail) return <main className="p-6">{error ? <ErrorText>{error}</ErrorText> : <p>Loading season…</p>}</main>;
+  const { team, season, roster, sessions } = detail;
+  const act = (fn: () => Promise<{ ok: true } | { ok: false; error: string }>, done?: string) =>
+    run(async () => {
+      setError(null);
+      setStatus(null);
+      const r = await fn();
+      if (!r.ok) return setError(r.error);
+      await load();
+      if (done) setStatus(done);
+    });
+  const devices = roster.filter((e) => e.deviceId && e.status === "active").length;
+
+  return (
+    <main className="flex-1 w-full max-w-6xl mx-auto p-6 flex flex-col gap-5">
+      <TeamsHeader
+        trail={[{ href: `/teams/${team.id}`, label: team.name, tip: `${team.name}: this team's seasons and settings` }]}
+        title={`${season.name}`}
+        chips={<><span className="num text-sm" style={{ color: "var(--text-2)" }}>{seasonDates(season)}</span>{team.synthetic && <SyntheticChip />}</>}
+      />
+      <TeamsNotice />
+
+      <Card title={`Roster (${roster.length})`} id="season-roster">
+        <p className="text-xs" style={{ color: "var(--text-2)" }}>
+          A device assigned here is bound to its athlete in this season’s practices and games: the athlete’s name, jersey and
+          first position replace what the device sends. {devices} of {roster.length} athletes have an active device assignment.
+        </p>
+        {roster.length === 0 ? (
+          <p className="text-sm">No athletes on this roster yet.</p>
+        ) : (
+          <div className="relative overflow-x-auto" tabIndex={0} role="region" aria-label="Roster table">
+            <table className="w-full text-sm min-w-[820px]">
+              <thead>
+                <tr className="text-left" style={{ color: "var(--text-2)" }}>
+                  <th className="p-1 w-16">No.</th>
+                  <th className="p-1">Name</th>
+                  <th className="p-1 w-32">School ID</th>
+                  <th className="p-1 w-32">Positions</th>
+                  <th className="p-1 w-36">Device</th>
+                  <th className="p-1 w-28">Status</th>
+                  {canEdit && <th className="p-1 w-56"><span className="sr-only">Actions</span></th>}
+                </tr>
+              </thead>
+              <tbody>
+                {roster.map((e) =>
+                  editing?.athleteId === e.athleteId ? (
+                    <tr key={e.athleteId} data-testid="roster-row" className="align-top">
+                      <td className="p-1"><input aria-label="Jersey number" inputMode="numeric" maxLength={3} className={cell + " num"} style={fieldStyle} value={editing.row.jersey} onChange={(x) => setEditing({ ...editing, row: { ...editing.row, jersey: x.target.value } })} /></td>
+                      <td className="p-1"><input aria-label="Name" maxLength={60} className={cell} style={fieldStyle} value={editing.row.displayName} onChange={(x) => setEditing({ ...editing, row: { ...editing.row, displayName: x.target.value } })} /></td>
+                      <td className="p-1 num">{e.schoolRef}</td>
+                      <td className="p-1"><input aria-label="Positions" className={cell} style={fieldStyle} value={editing.row.positions} onChange={(x) => setEditing({ ...editing, row: { ...editing.row, positions: x.target.value } })} /></td>
+                      <td className="p-1"><input aria-label="Device ID" maxLength={64} className={cell + " num"} style={fieldStyle} value={editing.row.deviceId} onChange={(x) => setEditing({ ...editing, row: { ...editing.row, deviceId: x.target.value } })} /></td>
+                      <td className="p-1">
+                        <select aria-label="Status" className={cell} style={fieldStyle} value={editing.row.status} onChange={(x) => setEditing({ ...editing, row: { ...editing.row, status: x.target.value as Row["status"] } })} data-tip="Status: an inactive athlete stays on the roster, but their device is not bound to them">
+                          <option value="active">Active</option>
+                          <option value="inactive">Inactive</option>
+                        </select>
+                      </td>
+                      <td className="p-1 flex flex-wrap gap-1">
+                        <button
+                          type="button"
+                          className={secondaryCls}
+                          style={{ borderColor: "var(--border)" }}
+                          disabled={pending}
+                          data-tip="Save: store this athlete's name, number, positions, device and status"
+                          onClick={() => {
+                            const r = editing.row;
+                            act(async () => {
+                              const out = await updateRoster(season.id, e.athleteId, {
+                                displayName: r.displayName.trim(), jersey: r.jersey.trim() || null, positions: parsePositions(r.positions), deviceId: r.deviceId.trim() || null, status: r.status,
+                              });
+                              if (out.ok) setEditing(null);
+                              return out;
+                            }, "Saved.");
+                          }}
+                        >
+                          Save
+                        </button>
+                        <button type="button" className={secondaryCls} style={{ borderColor: "var(--border)" }} onClick={() => setEditing(null)} data-tip="Cancel: leave this athlete unchanged">Cancel</button>
+                      </td>
+                    </tr>
+                  ) : (
+                    <tr key={e.athleteId} data-testid="roster-row" style={e.status === "inactive" ? { color: "var(--text-2)" } : undefined}>
+                      <td className="p-1 num font-semibold">{e.jersey ?? "—"}</td>
+                      <td className="p-1">{e.displayName}</td>
+                      <td className="p-1 num">{e.schoolRef}</td>
+                      <td className="p-1">{e.positions.join(", ") || "—"}</td>
+                      <td className="p-1 num">{e.deviceId ?? "none"}</td>
+                      <td className="p-1">{e.status === "active" ? "Active" : "Inactive"}</td>
+                      {canEdit && (
+                        <td className="p-1 flex flex-wrap gap-1">
+                          <button type="button" className={secondaryCls} style={{ borderColor: "var(--border)" }} onClick={() => setEditing({ athleteId: e.athleteId, row: rowOf(e) })} data-tip={`Edit: change ${e.displayName}'s name, number, positions, device or status`}>Edit</button>
+                          <ConfirmButton
+                            label="Remove"
+                            confirmLabel="Press again"
+                            tip={`Remove: take ${e.displayName} off this season's roster; their other seasons and session records stay`}
+                            disabled={pending}
+                            onConfirm={() => act(() => removeFromRoster(season.id, e.athleteId), "Removed from the roster.")}
+                          />
+                        </td>
+                      )}
+                    </tr>
+                  ),
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <CoachOnly note="Changing the roster needs the coach role.">
+          <form
+            className="flex flex-wrap items-end gap-2 pt-2"
+            aria-label="Add an athlete"
+            onSubmit={(ev) => {
+              ev.preventDefault();
+              const problem = schoolRefProblem(add.schoolRef);
+              if (problem) return setError(problem);
+              act(async () => {
+                const r = await addToRoster(season.id, {
+                  schoolRef: add.schoolRef.trim(), displayName: add.displayName.trim(), jersey: add.jersey.trim() || null, positions: parsePositions(add.positions), deviceId: add.deviceId.trim() || null,
+                });
+                if (r.ok) setAdd(blank);
+                return r;
+              }, "Added to the roster.");
+            }}
+          >
+            <Field label="School ID" htmlFor="add-ref" className="w-36" hint="the school's own ID">
+              <input id="add-ref" required maxLength={32} className={inputCls} style={fieldStyle} value={add.schoolRef} onChange={(e) => setAdd({ ...add, schoolRef: e.target.value })} />
+            </Field>
+            <Field label="Name" htmlFor="add-name" className="flex-1 min-w-[160px]" hint="as the coach knows them">
+              <input id="add-name" required maxLength={60} className={inputCls} style={fieldStyle} value={add.displayName} onChange={(e) => setAdd({ ...add, displayName: e.target.value })} />
+            </Field>
+            <Field label="No." htmlFor="add-jersey" className="w-20" hint="optional">
+              <input id="add-jersey" inputMode="numeric" maxLength={3} className={inputCls + " num"} style={fieldStyle} value={add.jersey} onChange={(e) => setAdd({ ...add, jersey: e.target.value })} />
+            </Field>
+            <Field label="Positions" htmlFor="add-pos" className="w-32" hint="e.g. WR, KR">
+              <input id="add-pos" className={inputCls} style={fieldStyle} value={add.positions} onChange={(e) => setAdd({ ...add, positions: e.target.value })} />
+            </Field>
+            <Field label="Device" htmlFor="add-device" className="w-36" hint="optional">
+              <input id="add-device" maxLength={64} className={inputCls + " num"} style={fieldStyle} value={add.deviceId} onChange={(e) => setAdd({ ...add, deviceId: e.target.value })} placeholder="phantom-12" />
+            </Field>
+            <button type="submit" disabled={pending || !add.schoolRef.trim() || !add.displayName.trim()} className={primaryCls + " mb-5"} style={{ background: "var(--accent)", color: "var(--on-accent)" }} data-tip="Add athlete: put this athlete on the roster; a school ID the organization already knows adds that same athlete">
+              Add athlete
+            </button>
+          </form>
+          <div className="flex flex-wrap items-end gap-2">
+            <Field label="Synthetic athletes" htmlFor="fill-count" className="w-40">
+              <input id="fill-count" type="number" min={1} max={60} className={inputCls + " num"} style={fieldStyle} value={fill} onChange={(e) => setFill(e.target.value)} />
+            </Field>
+            <button
+              type="button"
+              className={secondaryCls}
+              style={{ borderColor: "var(--border)" }}
+              disabled={pending || !(Number(fill) >= 1 && Number(fill) <= 60)}
+              data-tip="Fill with synthetic athletes: add this many synthetic athletes, each assigned the next free phantom device (phantom-01…) so the phantom simulator plays them"
+              onClick={() => act(() => fillSynthetic(season.id, Math.round(Number(fill))), "Synthetic athletes added.")}
+            >
+              Fill with synthetic athletes
+            </button>
+          </div>
+        </CoachOnly>
+      </Card>
+
+      <Card title={`Practices and games (${sessions.length})`} id="season-sessions">
+        {sessions.length === 0 && <p className="text-sm">None yet.</p>}
+        <ul className="flex flex-col divide-y">
+          {sessions.map((s) => (
+            <li key={s.id} data-testid="season-session" className="flex flex-wrap items-center gap-3 py-2">
+              <span className="text-[11px] font-bold tracking-wider rounded-full border px-2.5 py-1" style={{ borderColor: "var(--border)" }}>{KIND_LABEL[s.kind].toUpperCase()}</span>
+              <b>{s.name}</b>
+              {s.opponent && <span>vs {s.opponent}</span>}
+              <span className="num text-sm" style={{ color: s.endedAt ? "var(--text-2)" : "var(--up)" }}>{s.endedAt ? `Ended ${fmtTime(s.endedAt)}` : `● In progress since ${fmtTime(s.startedAt)}`}</span>
+              <span className="flex-1" />
+              <span className="num text-sm" aria-label={`Attendance recorded: ${ATTENDANCE.map((a) => `${s.attendance[a.status]} ${a.label.toLowerCase()}`).join(", ")}`}>
+                {ATTENDANCE.map((a) => `${a.code} ${s.attendance[a.status]}`).join(" · ")}
+              </span>
+              <Link href={`/sessions/${s.id}/sheet`} className={secondaryCls} style={{ borderColor: "var(--border)", color: "var(--text)" }} data-tip={`Session record: attendance, notes${s.kind === "game" ? ", substitutions" : ""} and drills for ${s.name}`}>Record</Link>
+              <Link href={`/sessions/${s.id}`} className={secondaryCls} style={{ borderColor: "var(--border)", color: "var(--text)" }} data-tip={s.endedAt ? `Open: ${s.name}'s final field, metrics and log` : `Live: watch ${s.name} live on the field`}>{s.endedAt ? "Open" : "Live"}</Link>
+            </li>
+          ))}
+        </ul>
+        <CoachOnly note="Starting a practice or game needs the coach role.">
+          <form
+            className="flex flex-wrap items-end gap-3 pt-2"
+            aria-label="Start a practice or game"
+            onSubmit={(e) => {
+              e.preventDefault();
+              run(async () => {
+                setError(null);
+                const name = start.name.trim() || (start.kind === "game" ? "Game" : "Practice");
+                const r = await startSeasonSession(season.id, start.kind, name, start.opponent, start.fieldId);
+                if (!r.ok) return setError(r.error);
+                router.push(`/sessions/${r.data.id}`);
+              });
+            }}
+          >
+            <fieldset className="flex gap-1">
+              <legend className="text-sm font-semibold mb-1">Kind</legend>
+              {(["practice", "game"] as const).map((k) => (
+                <label key={k} className="min-h-11 inline-flex items-center gap-2 rounded-full border px-4 cursor-pointer" style={{ borderColor: start.kind === k ? "var(--accent)" : "var(--border)", fontWeight: start.kind === k ? 700 : 400 }} data-tip={k === "game" ? "Game: a game against an opponent; substitutions can be recorded" : "Practice: a training session; attendance, notes and drills can be recorded"}>
+                  <input type="radio" name="kind" value={k} checked={start.kind === k} onChange={() => setStart({ ...start, kind: k })} />
+                  {KIND_LABEL[k]}
+                </label>
+              ))}
+            </fieldset>
+            <Field label="Name (optional)" htmlFor="start-name" className="flex-1 min-w-[160px]">
+              <input id="start-name" maxLength={120} className={inputCls} style={fieldStyle} value={start.name} onChange={(e) => setStart({ ...start, name: e.target.value })} placeholder={start.kind === "game" ? "Week 1" : "Tuesday practice"} />
+            </Field>
+            {start.kind === "game" && (
+              <Field label="Opponent (optional)" htmlFor="start-opponent" className="w-56">
+                <input id="start-opponent" maxLength={80} className={inputCls} style={fieldStyle} value={start.opponent} onChange={(e) => setStart({ ...start, opponent: e.target.value })} />
+              </Field>
+            )}
+            <div className="w-64">
+              <FieldPicker id="start-field" value={start.fieldId} onChange={(fieldId) => setStart({ ...start, fieldId })} />
+            </div>
+            <button type="submit" disabled={pending} className={primaryCls} style={{ background: "var(--accent)", color: "var(--on-accent)" }} data-tip={`Start ${start.kind}: create a synthetic ${start.kind} of this season on the chosen field and open its live view`}>
+              Start {start.kind}
+            </button>
+          </form>
+          <p className="text-xs" style={{ color: "var(--text-2)" }}>
+            Synthetic only: the session uses the chosen field (the built-in demo field is fictional). Connect the phantom squad with the command on the session
+            page; devices phantom-01… are bound to the athletes assigned to them above.
+          </p>
+        </CoachOnly>
+      </Card>
+
+      <CoachOnly>
+        <div className="flex flex-wrap gap-2">
+          <span className="flex-1" />
+          <ConfirmButton
+            label="Delete season"
+            confirmLabel="Press again to delete"
+            tip="Delete season: delete this season's roster and attendance; its sessions and recordings stay"
+            disabled={pending}
+            onConfirm={() => run(async () => {
+              const r = await deleteSeason(season.id);
+              if (!r.ok) return setError(r.error);
+              router.push(`/teams/${team.id}`);
+            })}
+          />
+        </div>
+      </CoachOnly>
+      {error && <ErrorText>{error}</ErrorText>}
+      {status && <p role="status" className="text-sm">{status}</p>}
+    </main>
+  );
+}

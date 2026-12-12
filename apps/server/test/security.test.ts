@@ -1,0 +1,480 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import pg from "pg";
+import WebSocket from "ws";
+import type { FastifyInstance } from "fastify";
+import { SYNTHETIC_DEMO_FIELD, fieldToGeo } from "@kinetics/field";
+import { ROUTES, actionFromTemplate, newPlay } from "@kinetics/playbook";
+import { TELEMETRY_SCHEMA_ID } from "@kinetics/telemetry";
+import { buildApp } from "../src/app";
+import { routePolicies } from "../src/auth/access";
+import { hashPassword, passwordProblem, verifyPassword } from "../src/auth/crypto";
+import { LabManager } from "../src/lab/manager";
+import { makeOrg, resetDb, TEST_AUTH, TEST_PASSWORD, TEST_SCRYPT, TEST_SETUP_CODE, type Headers, type TestOrg } from "./helpers";
+
+/**
+ * P07-M01 security tests: first-run setup, sign-in, cookies, CSRF, roles, organization isolation
+ * across every route, device credentials, API tokens and the access audit (docs/security.md).
+ */
+const url = process.env.TEST_DATABASE_URL ?? "postgres://kinetics:kinetics@localhost:5432/kinetics_test";
+const WEB = "http://localhost:3000";
+
+let pool: pg.Pool;
+let app: FastifyInstance;
+let baseWs: string;
+
+beforeAll(async () => {
+  pool = new pg.Pool({ connectionString: url });
+  await resetDb(pool);
+  // Lab routes exist with a manager; no run is started here.
+  app = await buildApp({ pool, lab: new LabManager({ pool }), config: { WEB_ORIGIN: WEB, LOG_LEVEL: "silent" }, auth: { ...TEST_AUTH, lockout: { max: 5, windowS: 900 } } });
+  baseWs = (await app.listen({ port: 0, host: "127.0.0.1" })).replace(/^http/, "ws");
+});
+
+afterAll(async () => {
+  await app?.close();
+  await pool?.end();
+});
+
+const call = (method: "GET" | "POST" | "PUT" | "DELETE", u: string, headers: Headers = {}, payload?: unknown) =>
+  app.inject({ method, url: u, headers, ...(payload === undefined ? {} : { payload: payload as object }) });
+const cookieOf = (res: { headers: Record<string, unknown> }) => {
+  const raw = String(res.headers["set-cookie"] ?? "");
+  return { raw, value: /kinetics_session=([^;]*)/.exec(raw)?.[1] ?? "" };
+};
+const audit = async (orgId: string | null, action: string) =>
+  (await pool.query<{ outcome: string; actor_label: string; target_id: string | null; detail: Record<string, unknown> }>(
+    "SELECT outcome, actor_label, target_id, detail FROM audit_event WHERE org_id IS NOT DISTINCT FROM $1 AND action = $2 ORDER BY id", [orgId, action],
+  )).rows;
+
+describe("first-run setup and sign-in", () => {
+  let cookie = "";
+
+  it("needs setup until the first administrator exists, and needs the setup code", async () => {
+    expect((await call("GET", "/v1/auth/status")).json()).toEqual({ setupRequired: true, account: null });
+    const body = { code: "WRONG-CODE-0000", organizationName: "Riverside High", username: "ad.min", displayName: "A. Admin", password: TEST_PASSWORD };
+    const wrong = await call("POST", "/v1/auth/setup", {}, body);
+    expect(wrong.statusCode).toBe(403);
+    expect(wrong.json().error).toBe("invalid_setup_code");
+    expect((await audit(null, "auth.setup"))[0]).toMatchObject({ outcome: "failed" });
+    const weak = await call("POST", "/v1/auth/setup", {}, { ...body, code: TEST_SETUP_CODE, password: "short" });
+    expect(weak.json().error).toBe("weak_password");
+    const ok = await call("POST", "/v1/auth/setup", {}, { ...body, code: TEST_SETUP_CODE.toLowerCase() });
+    expect(ok.statusCode).toBe(201);
+    expect(ok.json().account).toMatchObject({ username: "ad.min", role: "admin", organization: { name: "Riverside High" }, via: "session" });
+    cookie = cookieOf(ok).value;
+    expect(cookie).toMatch(/^ks_/);
+    // Only once.
+    expect((await call("POST", "/v1/auth/setup", {}, { ...body, code: TEST_SETUP_CODE, username: "second" })).json().error).toBe("already_set_up");
+    expect((await call("GET", "/v1/auth/status")).json().setupRequired).toBe(false);
+  });
+
+  it("stores only a scrypt hash of the password and a digest of the sign-in token", async () => {
+    const { rows } = await pool.query<{ password_hash: string }>("SELECT password_hash FROM account WHERE username = 'ad.min'");
+    expect(rows[0]!.password_hash).toMatch(/^scrypt\$10\$8\$1\$/);
+    expect(rows[0]!.password_hash).not.toContain(TEST_PASSWORD);
+    const sessions = await pool.query<{ token_hash: Buffer }>("SELECT token_hash FROM auth_session");
+    expect(sessions.rows.every((r) => r.token_hash.length === 32 && !r.token_hash.toString("utf8").includes(cookie))).toBe(true);
+  });
+
+  it("sets an HttpOnly, SameSite=Lax cookie, Secure behind HTTPS, and answers who is signed in", async () => {
+    const plain = await call("POST", "/v1/auth/signin", {}, { username: "ad.min", password: TEST_PASSWORD });
+    expect(plain.statusCode).toBe(200);
+    const c = cookieOf(plain).raw;
+    expect(c).toContain("HttpOnly");
+    expect(c).toContain("SameSite=Lax");
+    expect(c).toContain("Path=/");
+    expect(c).not.toContain("Secure");
+    const tls = await call("POST", "/v1/auth/signin", { "x-forwarded-proto": "https" }, { username: "AD.MIN", password: TEST_PASSWORD });
+    expect(cookieOf(tls).raw).toContain("; Secure");
+    const status = await call("GET", "/v1/auth/status", { cookie: `kinetics_session=${cookieOf(tls).value}` });
+    expect(status.json().account).toMatchObject({ username: "ad.min", role: "admin" });
+  });
+
+  it("gives the same answer for an unknown username and a wrong password, audits both, and locks a username after repeated failures", async () => {
+    const unknown = await call("POST", "/v1/auth/signin", {}, { username: "nobody", password: TEST_PASSWORD });
+    const wrong = await call("POST", "/v1/auth/signin", {}, { username: "ad.min", password: "not the password at all" });
+    expect([unknown.statusCode, wrong.statusCode]).toEqual([401, 401]);
+    expect(unknown.json()).toEqual(wrong.json());
+    for (let i = 0; i < 4; i++) await call("POST", "/v1/auth/signin", {}, { username: "ad.min", password: "still not the password" });
+    const locked = await call("POST", "/v1/auth/signin", {}, { username: "ad.min", password: TEST_PASSWORD });
+    expect(locked.statusCode).toBe(429);
+    const rows = await pool.query<{ outcome: string; detail: { reason: string } }>("SELECT outcome, detail FROM audit_event WHERE action = 'auth.signin' AND target_id = 'ad.min' ORDER BY id");
+    expect(rows.rows.filter((r) => r.outcome === "failed")).toHaveLength(5);
+    expect(rows.rows.at(-1)).toMatchObject({ outcome: "denied", detail: { reason: "too_many_attempts" } });
+    // Other usernames are not affected.
+    expect((await call("POST", "/v1/auth/signin", {}, { username: "nobody", password: TEST_PASSWORD })).statusCode).toBe(401);
+    await pool.query("DELETE FROM audit_event WHERE action = 'auth.signin' AND target_id = 'ad.min'");
+  });
+
+  it("refuses cookie-authenticated changes from another site's page (CSRF), and allows our own", async () => {
+    const h = { cookie: `kinetics_session=${cookie}` };
+    const body = { name: "CSRF test", synthetic: true, field: SYNTHETIC_DEMO_FIELD };
+    const evil = await call("POST", "/v1/sessions", { ...h, origin: "https://evil.example" }, body);
+    expect(evil.statusCode).toBe(403);
+    expect(evil.json().error).toBe("origin_not_allowed");
+    expect((await call("POST", "/v1/sessions", { ...h, origin: "null" }, body)).statusCode).toBe(403);
+    expect((await call("POST", "/v1/sessions", { ...h, origin: WEB }, body)).statusCode).toBe(201);
+    // Through the web server: the Origin is the host the browser addressed.
+    expect((await call("POST", "/v1/sessions", { ...h, origin: "https://192.168.1.20:8443", "x-forwarded-host": "192.168.1.20:8443" }, body)).statusCode).toBe(201);
+    // Server-side calls from the web server send no Origin.
+    expect((await call("POST", "/v1/sessions", h, body)).statusCode).toBe(201);
+    expect((await audit((await call("GET", "/v1/auth/status", h)).json().account.organization.id, "access.denied")).filter((r) => r.detail.reason === "origin")).toHaveLength(2);
+  });
+
+  it("ends the sign-in on sign-out, and every other sign-in on a password change", async () => {
+    const a = cookieOf(await call("POST", "/v1/auth/signin", {}, { username: "ad.min", password: TEST_PASSWORD })).value;
+    const b = cookieOf(await call("POST", "/v1/auth/signin", {}, { username: "ad.min", password: TEST_PASSWORD })).value;
+    const out = await call("POST", "/v1/auth/signout", { cookie: `kinetics_session=${a}` });
+    expect(out.statusCode).toBe(204);
+    expect(cookieOf(out).raw).toContain("Max-Age=0");
+    expect((await call("GET", "/v1/sessions", { cookie: `kinetics_session=${a}` })).statusCode).toBe(401);
+    expect((await call("GET", "/v1/sessions", { cookie: `kinetics_session=${b}` })).statusCode).toBe(200);
+    const next = "a different long passphrase here";
+    expect((await call("POST", "/v1/account/password", { cookie: `kinetics_session=${cookie}` }, { current: "wrong wrong wrong wrong", next })).statusCode).toBe(403);
+    expect((await call("POST", "/v1/account/password", { cookie: `kinetics_session=${cookie}` }, { current: TEST_PASSWORD, next: "tooshort" })).json().error).toBe("weak_password");
+    expect((await call("POST", "/v1/account/password", { cookie: `kinetics_session=${cookie}` }, { current: TEST_PASSWORD, next })).statusCode).toBe(204);
+    expect((await call("GET", "/v1/sessions", { cookie: `kinetics_session=${b}` })).statusCode).toBe(401);
+    expect((await call("GET", "/v1/sessions", { cookie: `kinetics_session=${cookie}` })).statusCode).toBe(200);
+    expect((await call("POST", "/v1/auth/signin", {}, { username: "ad.min", password: next })).statusCode).toBe(200);
+  });
+
+  it("ends a sign-in that has been idle too long, or is past its lifetime", async () => {
+    const pw = "a different long passphrase here";
+    const fresh = async () => cookieOf(await call("POST", "/v1/auth/signin", {}, { username: "ad.min", password: pw })).value;
+    const hashOf = async (c: string) => (await import("../src/auth/crypto")).digest(c);
+    const idle = await fresh();
+    await pool.query("UPDATE auth_session SET last_seen_at = now() - interval '25 hours' WHERE token_hash = $1", [await hashOf(idle)]);
+    expect((await call("GET", "/v1/sessions", { cookie: `kinetics_session=${idle}` })).statusCode).toBe(401);
+    const old = await fresh();
+    expect((await call("GET", "/v1/sessions", { cookie: `kinetics_session=${old}` })).statusCode).toBe(200);
+    await pool.query("UPDATE auth_session SET expires_at = now() - interval '1 second' WHERE token_hash = $1", [await hashOf(old)]);
+    expect((await call("GET", "/v1/sessions", { cookie: `kinetics_session=${old}` })).statusCode).toBe(401);
+  });
+});
+
+describe("passwords", () => {
+  it("follows NIST SP 800-63B-4: at least 15 characters, no composition rules, common and derived values refused", () => {
+    expect(passwordProblem("fourteen chars")).toMatch(/15/);
+    expect(passwordProblem("correct horse battery staple")).toBeNull();
+    expect(passwordProblem("alllowercasenodigits")).toBeNull();
+    expect(passwordProblem("aaaaaaaaaaaaaaaaaaaa")).toMatch(/repeats/);
+    expect(passwordProblem("1234567890123456")).toMatch(/sequence/);
+    expect(passwordProblem("password12345678")).toMatch(/common/);
+    expect(passwordProblem("riversidehigh2026!", ["Riverside High"])).toMatch(/organization/);
+    expect(passwordProblem("x".repeat(129))).toMatch(/128/);
+  });
+  it("verifies scrypt hashes with the parameters stored in them", async () => {
+    const h = await hashPassword("correct horse battery staple", TEST_SCRYPT);
+    expect(await verifyPassword("correct horse battery staple", h)).toBe(true);
+    expect(await verifyPassword("correct horse battery stapl", h)).toBe(false);
+    expect(await verifyPassword("anything", "plain-text")).toBe(false);
+  });
+});
+
+/** Organization A's records, which organization B must never reach. */
+interface Fixture {
+  a: TestOrg;
+  b: TestOrg;
+  sessionId: string;
+  deviceCredential: string;
+  collectionId: string;
+  playId: string;
+  teamId: string;
+  runId: string;
+  tokenId: string;
+  rosterTeamId: string;
+  seasonId: string;
+  athleteId: string;
+  noteId: string;
+  subId: string;
+  venueId: string;
+  fieldId: string;
+}
+let fx: Fixture;
+
+async function fixture(): Promise<Fixture> {
+  if (fx) return fx;
+  const a = await makeOrg(pool, "Org A");
+  const b = await makeOrg(pool, "Org B");
+  const s = await call("POST", "/v1/sessions", a.coach, { name: "A practice", synthetic: true, field: SYNTHETIC_DEMO_FIELD });
+  const sessionId = s.json().id as string;
+  const d = await call("POST", `/v1/sessions/${sessionId}/devices`, a.coach, {
+    deviceId: "dev-1", athleteId: "ath-a1", athleteLabel: "A athlete", marker: "1", team: "A varsity", expectedIntervalS: 1, synthetic: true,
+    capabilities: { position: true, speed: true, heading: false, hr: false, battery: false },
+  });
+  expect(d.statusCode).toBe(201);
+  const deviceCredential = d.json().credential as string;
+  expect(deviceCredential).toMatch(/^kd_/);
+  const t = await call("POST", "/v1/telemetry", { authorization: `Bearer ${deviceCredential}` }, {
+    schema: TELEMETRY_SCHEMA_ID, sessionId, deviceId: "dev-1",
+    samples: [0, 1, 2].map((i) => ({ seq: i, t: new Date(Date.UTC(2026, 0, 11, 15, 0, i)).toISOString(), ...fieldToGeo({ x: 40 + i, y: 20 }, SYNTHETIC_DEMO_FIELD), hAcc: 3, synthetic: true })),
+  });
+  expect(t.statusCode).toBe(202);
+  const collectionId = (await call("POST", "/v1/playbook/collections", a.coach, { name: "A plays" })).json().id as string;
+  const doc = newPlay("A secret play", "gun-2x2");
+  const z = doc.players.find((p) => p.label === "Z")!;
+  doc.actions.push(actionFromTemplate(doc, z.id, ROUTES.find((r) => r.id === "go")!, z));
+  const playId = (await call("POST", `/v1/playbook/collections/${collectionId}/plays`, a.coach, { document: doc })).json().id as string;
+  const team = await call("POST", "/v1/lab/teams", a.coach, { name: "A lab team", generate: { seed: 3 } });
+  expect(team.statusCode).toBe(201);
+  // A recorded Lab run of organization A (written directly: no run is started in these tests).
+  const runSession = (await call("POST", "/v1/sessions", a.coach, { name: "A run", synthetic: true, field: SYNTHETIC_DEMO_FIELD })).json().id as string;
+  const runId = "run_security_a";
+  await pool.query(
+    `INSERT INTO lab_run (id, name, session_id, spec, team, sim_start, duration_s, devices, rate, status) VALUES ($1, 'A run', $2, $3, NULL, now(), 60, '[]', 1, 'completed')`,
+    [runId, runSession, JSON.stringify({ scenario: "routes", minutes: 1, athletes: 2, seed: 1, team: null, device: { profile: "ideal" }, failures: [] })],
+  );
+  const tok = await call("POST", "/v1/admin/tokens", a.admin, { name: "A script", role: "coach" });
+  // P07-M02: a team, season and roster athlete, and a game with a note and a substitution.
+  const rosterTeamId = (await call("POST", "/v1/teams", a.coach, { name: "A roster team", synthetic: true })).json().id as string;
+  const seasonId = (await call("POST", `/v1/teams/${rosterTeamId}/seasons`, a.coach, { name: "A fall", startsOn: "2026-08-01" })).json().id as string;
+  const entry = await call("POST", `/v1/seasons/${seasonId}/roster`, a.coach, { schoolRef: "A-0001", displayName: "A rostered athlete", jersey: "12" });
+  expect(entry.statusCode).toBe(201);
+  const athleteId = entry.json().athleteId as string;
+  const game = await call("POST", "/v1/sessions", a.coach, { name: "A game", synthetic: true, field: SYNTHETIC_DEMO_FIELD, kind: "game", seasonId, opponent: "A rival" });
+  expect(game.statusCode).toBe(201);
+  const noteId = (await call("POST", `/v1/sessions/${game.json().id}/notes`, a.coach, { body: "A private note" })).json().id as string;
+  const subId = (await call("POST", `/v1/sessions/${game.json().id}/substitutions`, a.coach, { inAthleteId: athleteId })).json().id as string;
+  // P07-M03: a venue with a calibrated field.
+  const venueId = (await call("POST", "/v1/venues", a.coach, { name: "A home stadium", synthetic: true })).json().id as string;
+  const fieldId = (await call("POST", `/v1/venues/${venueId}/fields`, a.coach, { name: "A main field", kind: "american_football" })).json().id as string;
+  const calibrated = await call("PUT", `/v1/fields/${fieldId}/calibration`, a.coach, { method: "manual", ...SYNTHETIC_DEMO_FIELD, source: "synthetic" });
+  expect(calibrated.statusCode).toBe(200);
+  fx = { a, b, sessionId, deviceCredential, collectionId, playId, teamId: team.json().id, runId, tokenId: tok.json().token.id, rosterTeamId, seasonId, athleteId, noteId, subId, venueId, fieldId };
+  return fx;
+}
+
+/** Routes whose parameter names a record that the handler itself filters by organization (no `owner`). */
+const FILTERED_IN_HANDLER = new Set(["/v1/athletes/:id/history", "/v1/admin/accounts/:id", "/v1/admin/accounts/:id/password", "/v1/admin/tokens/:id"]);
+
+function urlFor(route: string, f: Fixture): string {
+  const id = route.startsWith("/v1/sessions/") ? f.sessionId
+    : route.startsWith("/v1/lab/teams/") ? f.teamId
+    : route.startsWith("/v1/lab/runs/") ? f.runId
+    : route.startsWith("/v1/playbook/collections/") ? f.collectionId
+    : route.startsWith("/v1/playbook/plays/") ? f.playId
+    : route.startsWith("/v1/athletes/") ? "ath-a1"
+    : route.startsWith("/v1/admin/accounts/") ? f.a.accounts.coach.id
+    : route.startsWith("/v1/admin/tokens/") ? f.tokenId
+    : route.startsWith("/v1/teams/") ? f.rosterTeamId
+    : route.startsWith("/v1/seasons/") ? f.seasonId
+    : route.startsWith("/v1/roster-athletes/") ? f.athleteId
+    : route.startsWith("/v1/venues/") ? f.venueId
+    : route.startsWith("/v1/fields/") ? f.fieldId
+    : "";
+  return route.replace(":id", id).replace(":sessionId", f.sessionId).replace(":deviceId", "dev-1").replace(":rep", "rep_none")
+    .replace(":athleteId", f.athleteId).replace(":noteId", f.noteId).replace(":subId", f.subId);
+}
+
+describe("organization isolation and roles, route by route", () => {
+  it("has an access policy on every route; routes naming a record check its organization", () => {
+    const routes = routePolicies(app);
+    expect(routes.length).toBeGreaterThan(60);
+    for (const r of routes) {
+      if (!r.url.includes(":")) continue;
+      expect(r.owner !== null || FILTERED_IN_HANDLER.has(r.url), `${r.method} ${r.url}`).toBe(true);
+    }
+    const open = routes.filter((r) => r.access === "public").map((r) => `${r.method} ${r.url}`);
+    expect(open.sort()).toEqual(["GET /health", "GET /v1/auth/status", "HEAD /health", "HEAD /v1/auth/status", "POST /v1/auth/setup", "POST /v1/auth/signin", "POST /v1/auth/signout"]);
+    expect(routes.filter((r) => r.access === "device").map((r) => r.url)).toEqual(["/v1/telemetry"]);
+  });
+
+  it("refuses every non-public route without credentials", async () => {
+    const f = await fixture();
+    for (const r of routePolicies(app).filter((x) => x.access !== "public" && x.method !== "HEAD")) {
+      const res = await call(r.method as "GET", urlFor(r.url, f), {}, r.method === "GET" ? undefined : {});
+      expect(res.statusCode, `${r.method} ${r.url}`).toBe(401);
+    }
+  });
+
+  it("answers organization B's administrator on organization A's records exactly as if they did not exist, and changes nothing", async () => {
+    const f = await fixture();
+    const secrets = [f.sessionId, f.collectionId, f.playId, f.teamId, f.runId, f.tokenId, "A secret play", "A athlete", "ath-a1", f.a.accounts.coach.username,
+      f.rosterTeamId, f.seasonId, f.athleteId, "A rostered athlete", "A-0001", "A private note", "A rival", f.venueId, f.fieldId, "A home stadium", "A main field"];
+    for (const r of routePolicies(app).filter((x) => x.url.includes(":") && x.method !== "HEAD")) {
+      const res = await call(r.method as "GET", urlFor(r.url, f), f.b.admin, r.method === "GET" || r.method === "DELETE" ? undefined : {});
+      const where = `${r.method} ${r.url}`;
+      expect(res.statusCode, where).toBeGreaterThanOrEqual(400);
+      if (r.owner) expect(res.statusCode, where).toBe(404);
+      else expect([400, 404], where).toContain(res.statusCode);
+      for (const s of secrets) expect(res.body.includes(s), `${where} leaks ${s}`).toBe(false);
+    }
+    // Organization A's records are untouched.
+    const a = f.a.coach;
+    expect((await call("GET", `/v1/sessions/${f.sessionId}`, a)).json().session.endedAt).toBeNull();
+    expect((await call("GET", `/v1/playbook/plays/${f.playId}`, a)).statusCode).toBe(200);
+    expect((await call("GET", `/v1/lab/teams/${f.teamId}`, a)).statusCode).toBe(200);
+    const season = (await call("GET", `/v1/seasons/${f.seasonId}`, a)).json();
+    expect(season.roster.map((e: { athleteId: string }) => e.athleteId)).toEqual([f.athleteId]);
+    expect((await call("GET", `/v1/teams/${f.rosterTeamId}`, a)).json().team.name).toBe("A roster team");
+    const venue = (await call("GET", `/v1/venues/${f.venueId}`, a)).json();
+    expect(venue.fields.map((x: { id: string; calibration: { bearingDeg: number } }) => [x.id, x.calibration.bearingDeg])).toEqual([[f.fieldId, SYNTHETIC_DEMO_FIELD.bearingDeg]]);
+    expect((await call("GET", "/v1/admin/tokens", f.a.admin)).json().tokens.find((t: { id: string }) => t.id === f.tokenId).revokedAt).toBeNull();
+    expect((await call("GET", "/v1/admin/accounts", f.a.admin)).json().accounts.every((x: { disabled: boolean }) => !x.disabled)).toBe(true);
+    // Every attempt on an owned record is in B's audit, none in A's.
+    const crossB = await audit(f.b.orgId, "access.other_organization");
+    expect(crossB.length).toBe(routePolicies(app).filter((x) => x.owner && x.method !== "HEAD").length);
+    expect(await audit(f.a.orgId, "access.other_organization")).toHaveLength(0);
+  });
+
+  it("lists only the caller's organization", async () => {
+    const f = await fixture();
+    const lists = ["/v1/sessions", "/v1/teams", "/v1/venues", "/v1/fields", "/v1/athletes", "/v1/team/sessions", "/v1/playbook", "/v1/lab/teams", "/v1/lab/runs", "/v1/admin/accounts", "/v1/admin/tokens", "/v1/admin/audit"];
+    for (const l of lists) {
+      const res = await call("GET", l, f.b.admin);
+      expect(res.statusCode, l).toBe(200);
+      // B's audit names the ids B itself tried (above); it must hold nothing else of A's.
+      const ids = l === "/v1/admin/audit" ? [] : [f.sessionId, f.collectionId, f.teamId, f.runId, f.tokenId, "ath-a1", f.rosterTeamId, f.seasonId, f.athleteId, f.venueId, f.fieldId];
+      for (const s of [...ids, "A home stadium", "A main field", "A roster team", "A rostered athlete", "A-0001", "A varsity", "A practice", "A secret play", f.a.accounts.admin.username]) {
+        expect(res.body.includes(s), `${l} leaks ${s}`).toBe(false);
+      }
+      expect((await call("GET", l, f.a.admin)).statusCode).toBe(200);
+    }
+    expect((await call("GET", "/v1/sessions", f.a.viewer)).json().sessions.map((s: { id: string }) => s.id)).toContain(f.sessionId);
+  });
+
+  it("refuses the live connection without credentials or from another organization", async () => {
+    const f = await fixture();
+    const open = (headers: Headers) =>
+      new Promise<number>((resolve) => {
+        const ws = new WebSocket(`${baseWs}/v1/sessions/${f.sessionId}/live`, { headers });
+        ws.on("open", () => {
+          ws.close();
+          resolve(101);
+        });
+        ws.on("unexpected-response", (_req, res) => resolve(res.statusCode ?? 0));
+        ws.on("error", () => resolve(-1));
+      });
+    expect(await open({})).toBe(401);
+    expect(await open(f.b.viewer)).toBe(404);
+    expect(await open({ ...f.a.viewer })).toBe(101);
+  });
+
+  it("gives each role what it needs and no more", async () => {
+    const f = await fixture();
+    const s = { name: "Role test", synthetic: true, field: SYNTHETIC_DEMO_FIELD };
+    expect((await call("POST", "/v1/sessions", f.a.viewer, s)).statusCode).toBe(403);
+    expect((await call("GET", `/v1/sessions/${f.sessionId}/export`, f.a.viewer)).statusCode).toBe(403);
+    expect((await call("GET", `/v1/sessions/${f.sessionId}/metrics`, f.a.viewer)).statusCode).toBe(200);
+    expect((await call("GET", "/v1/admin/accounts", f.a.coach)).statusCode).toBe(403);
+    expect((await call("GET", "/v1/admin/audit", f.a.viewer)).statusCode).toBe(403);
+    expect((await call("POST", "/v1/sessions", f.a.coach, s)).statusCode).toBe(201);
+    expect((await call("GET", "/v1/admin/audit", f.a.admin)).statusCode).toBe(200);
+    const denied = await audit(f.a.orgId, "access.denied");
+    expect(denied.some((d) => d.detail.needs === "admin" && d.detail.role === "coach")).toBe(true);
+  });
+});
+
+describe("device credentials", () => {
+  it("are valid for one device in one session only, can only send telemetry, and stop when the session ends", async () => {
+    const f = await fixture();
+    const cred = { authorization: `Bearer ${f.deviceCredential}` };
+    const batch = (sessionId: string, deviceId = "dev-1", seq = 10) => ({
+      schema: TELEMETRY_SCHEMA_ID, sessionId, deviceId, samples: [{ seq, t: new Date(Date.UTC(2026, 0, 11, 15, 0, 10)).toISOString(), x: 10, y: 10, synthetic: true }],
+    });
+    expect((await call("POST", "/v1/telemetry", cred, batch(f.sessionId))).statusCode).toBe(202);
+    expect((await call("POST", "/v1/telemetry", cred, batch(f.sessionId, "dev-2"))).statusCode).toBe(403);
+    const other = (await call("POST", "/v1/sessions", f.a.coach, { name: "Other", synthetic: true, field: SYNTHETIC_DEMO_FIELD })).json().id as string;
+    expect((await call("POST", "/v1/telemetry", cred, batch(other))).statusCode).toBe(403);
+    // Coaches and administrators cannot send telemetry; devices cannot read.
+    expect((await call("POST", "/v1/telemetry", f.a.admin, batch(f.sessionId))).statusCode).toBe(403);
+    expect((await call("GET", `/v1/sessions/${f.sessionId}`, cred)).statusCode).toBe(403);
+    expect((await call("GET", "/v1/sessions", { authorization: "Bearer kd_not-a-credential" })).statusCode).toBe(401);
+    // A new credential replaces the old one.
+    const re = await call("POST", `/v1/sessions/${f.sessionId}/devices/dev-1/credential`, f.a.coach);
+    expect(re.statusCode).toBe(201);
+    expect((await call("POST", "/v1/telemetry", cred, batch(f.sessionId, "dev-1", 11))).statusCode).toBe(401);
+    const fresh = { authorization: `Bearer ${re.json().credential}` };
+    expect((await call("POST", "/v1/telemetry", fresh, batch(f.sessionId, "dev-1", 12))).statusCode).toBe(202);
+    // Tracking ends with the session.
+    expect((await call("POST", `/v1/sessions/${other}/end`, f.a.coach)).statusCode).toBe(200);
+    const d = await call("POST", `/v1/sessions/${other}/devices`, f.a.coach, {
+      deviceId: "dev-9", athleteId: "ath-9", athleteLabel: "Nine", marker: "9", expectedIntervalS: 1, synthetic: true,
+      capabilities: { position: true, speed: false, heading: false, hr: false, battery: false },
+    });
+    expect(d.statusCode).toBe(409);
+    expect((await call("POST", `/v1/sessions/${f.sessionId}/end`, f.a.coach)).statusCode).toBe(200);
+    expect((await call("POST", "/v1/telemetry", fresh, batch(f.sessionId, "dev-1", 13))).statusCode).toBe(409);
+    expect((await call("POST", `/v1/sessions/${f.sessionId}/devices/dev-1/credential`, f.a.coach)).statusCode).toBe(409);
+    const authorized = await audit(f.a.orgId, "device.authorize");
+    expect(authorized.length).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe("API tokens and accounts", () => {
+  it("shows a token's secret once, never stores it, and stops it when revoked", async () => {
+    const f = await fixture();
+    const r = await call("POST", "/v1/admin/tokens", f.a.admin, { name: "Simulator", role: "coach", expiresInDays: 30 });
+    expect(r.statusCode).toBe(201);
+    const { token, secret } = r.json() as { token: { id: string; hint: string }; secret: string };
+    expect(secret).toMatch(/^kt_/);
+    expect(secret.endsWith(token.hint)).toBe(true);
+    const list = await call("GET", "/v1/admin/tokens", f.a.admin);
+    expect(list.body.includes(secret)).toBe(false);
+    const h = { authorization: `Bearer ${secret}` };
+    expect((await call("GET", "/v1/sessions", h)).statusCode).toBe(200);
+    expect((await call("POST", "/v1/admin/tokens", f.a.coach, { name: "x", role: "admin" })).statusCode).toBe(403);
+    expect((await call("DELETE", `/v1/admin/tokens/${token.id}`, f.a.admin)).statusCode).toBe(204);
+    expect((await call("GET", "/v1/sessions", h)).statusCode).toBe(401);
+  });
+
+  it("caps a token at its account's current role, and disabling an account stops its tokens and sign-ins", async () => {
+    const f = await fixture();
+    const acc = await call("POST", "/v1/admin/accounts", f.a.admin, { username: "asst.coach", displayName: "Assistant", role: "coach", password: TEST_PASSWORD });
+    expect(acc.statusCode).toBe(201);
+    expect((await call("POST", "/v1/admin/accounts", f.a.admin, { username: "asst.coach", displayName: "Again", role: "coach", password: TEST_PASSWORD })).statusCode).toBe(409);
+    const id = acc.json().id as string;
+    const signin = await call("POST", "/v1/auth/signin", {}, { username: "asst.coach", password: TEST_PASSWORD });
+    const cookie = { cookie: `kinetics_session=${cookieOf(signin).value}` };
+    const tok = (await pool.query<{ id: string }>("SELECT id FROM account WHERE username = 'asst.coach'")).rows[0]!.id;
+    expect(tok).toBe(id);
+    const { secret } = await (await import("../src/auth/repo")).createApiToken(pool, { orgId: f.a.orgId, accountId: id, name: "asst", role: "coach", expiresAt: null });
+    const h = { authorization: `Bearer ${secret}` };
+    const s = { name: "x", synthetic: true, field: SYNTHETIC_DEMO_FIELD };
+    expect((await call("POST", "/v1/sessions", h, s)).statusCode).toBe(201);
+    expect((await call("PUT", `/v1/admin/accounts/${id}`, f.a.admin, { role: "viewer" })).statusCode).toBe(200);
+    expect((await call("POST", "/v1/sessions", h, s)).statusCode).toBe(403);
+    expect((await call("POST", "/v1/sessions", cookie, s)).statusCode).toBe(403);
+    expect((await call("PUT", `/v1/admin/accounts/${id}`, f.a.admin, { disabled: true })).statusCode).toBe(200);
+    expect((await call("GET", "/v1/sessions", h)).statusCode).toBe(401);
+    expect((await call("GET", "/v1/sessions", cookie)).statusCode).toBe(401);
+    expect((await call("POST", "/v1/auth/signin", {}, { username: "asst.coach", password: TEST_PASSWORD })).statusCode).toBe(401);
+    const updates = await audit(f.a.orgId, "account.update");
+    expect(updates.map((u) => u.detail)).toEqual(expect.arrayContaining([expect.objectContaining({ role: { from: "coach", to: "viewer" } }), expect.objectContaining({ disabled: true })]));
+  });
+
+  it("never leaves an organization without an active administrator, and lets an administrator reset a password", async () => {
+    const f = await fixture();
+    const admins = (await call("GET", "/v1/admin/accounts", f.b.admin)).json().accounts.filter((a: { role: string }) => a.role === "admin");
+    expect(admins).toHaveLength(1);
+    expect((await call("PUT", `/v1/admin/accounts/${admins[0].id}`, f.b.admin, { role: "coach" })).json().error).toBe("last_admin");
+    expect((await call("PUT", `/v1/admin/accounts/${admins[0].id}`, f.b.admin, { disabled: true })).json().error).toBe("last_admin");
+    const target = f.b.accounts.viewer;
+    const before = cookieOf(await call("POST", "/v1/auth/signin", {}, { username: target.username, password: TEST_PASSWORD })).value;
+    expect((await call("POST", `/v1/admin/accounts/${target.id}/password`, f.b.admin, { password: "a brand new temporary passphrase" })).statusCode).toBe(204);
+    expect((await call("GET", "/v1/sessions", { cookie: `kinetics_session=${before}` })).statusCode).toBe(401);
+    expect((await call("POST", "/v1/auth/signin", {}, { username: target.username, password: "a brand new temporary passphrase" })).statusCode).toBe(200);
+  });
+});
+
+describe("access audit", () => {
+  it("records exports, reads of athlete history and administrative changes, and never a secret", async () => {
+    const f = await fixture();
+    expect((await call("GET", `/v1/sessions/${f.sessionId}/export?format=json`, f.a.coach)).statusCode).toBe(200);
+    expect((await call("GET", "/v1/athletes/ath-a1/history", f.a.viewer)).statusCode).toBe(200);
+    const page = await call("GET", "/v1/admin/audit?limit=500", f.a.admin);
+    const events = page.json().events as { action: string; actor: string; targetId: string | null }[];
+    const actions = new Set(events.map((e) => e.action));
+    for (const a of ["session.create", "device.authorize", "session.export", "athlete.history_read", "token.create", "account.create", "account.update", "access.denied"]) {
+      expect(actions.has(a), a).toBe(true);
+    }
+    expect(events.find((e) => e.action === "athlete.history_read")).toMatchObject({ actor: "token:test viewer", targetId: "ath-a1" });
+    const all = (await pool.query<{ row: string }>("SELECT row_to_json(a)::text AS row FROM audit_event a")).rows.map((r) => r.row).join("\n");
+    expect(all).not.toMatch(/k[tds]_[A-Za-z0-9_-]{20,}/);
+    expect(all).not.toContain(TEST_PASSWORD);
+    // Filtered and paged.
+    const signins = (await call("GET", "/v1/admin/audit?action=auth.&limit=2", f.a.admin)).json();
+    expect(signins.events.every((e: { action: string }) => e.action.startsWith("auth."))).toBe(true);
+    expect((await call("GET", "/v1/admin/audit?limit=9999", f.a.admin)).statusCode).toBe(400);
+  });
+});

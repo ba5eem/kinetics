@@ -1,0 +1,106 @@
+import { apiTarget, expect, test } from "./auth";
+import { SYNTHETIC_DEMO_FIELD } from "@kinetics/field";
+import { buildRoster, registerRoster, runPhantomSquad } from "@kinetics/simulator";
+import { API_PORT } from "../playwright.config";
+
+/**
+ * P07-M02 in the browser: a team, a season, a roster of synthetic athletes with school IDs, jersey numbers,
+ * positions and device assignments; a practice whose phantom devices are bound to the rostered athletes;
+ * attendance and notes; a game with a substitution. Organization isolation and roles: apps/server/test.
+ */
+const API = `http://127.0.0.1:${API_PORT}`;
+const target = apiTarget(API);
+const field = SYNTHETIC_DEMO_FIELD;
+
+test("teams, seasons, rosters, device assignments, practices, attendance, notes and substitutions", async ({ page }) => {
+  test.setTimeout(120_000);
+  const stamp = Date.now().toString(36);
+  const teamName = `E2E Varsity ${stamp}`;
+
+  // Team and season.
+  await page.goto("/teams");
+  await expect(page.getByTestId("teams-notice")).toContainText("SYNTHETIC ROSTERS ONLY");
+  await page.getByLabel("Team name").fill(teamName);
+  await page.getByLabel("Level (optional)").fill("Varsity");
+  await page.getByRole("button", { name: "Add team" }).click();
+  await expect(page.getByRole("heading", { name: teamName })).toBeVisible();
+  await page.getByLabel("Season name").fill("Fall 2026");
+  await page.getByLabel("Starts").fill("2026-08-10");
+  await page.getByRole("button", { name: "Add season" }).click();
+  await expect(page.getByRole("heading", { name: "Fall 2026" })).toBeVisible();
+
+  // Roster: four synthetic athletes on phantom-01…04, then one by hand; an email address is refused as a school ID.
+  await page.getByLabel("Synthetic athletes").fill("4");
+  await page.getByRole("button", { name: "Fill with synthetic athletes" }).click();
+  await expect(page.getByTestId("roster-row")).toHaveCount(4);
+  await page.getByLabel("School ID").fill("someone@school.edu");
+  await page.getByLabel("Name", { exact: true }).fill("Synthetic Kicker");
+  await page.getByRole("button", { name: "Add athlete" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: /not an email address/ })).toBeVisible();
+  await page.getByLabel("School ID").fill(`SYN-K-${stamp}`);
+  await page.getByLabel("No.").fill("99");
+  await page.getByLabel("Positions").fill("k, p");
+  await page.getByRole("button", { name: "Add athlete" }).click();
+  await expect(page.getByTestId("roster-row")).toHaveCount(5);
+  const kicker = page.getByTestId("roster-row").filter({ hasText: "Synthetic Kicker" });
+  await expect(kicker).toContainText("K, P");
+  await expect(kicker).toContainText("none");
+  // Edit: give the kicker a device.
+  await kicker.getByRole("button", { name: "Edit" }).click();
+  await page.getByLabel("Device ID").fill("phantom-05");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByTestId("roster-row").filter({ hasText: "Synthetic Kicker" })).toContainText("phantom-05");
+
+  // A practice: phantom devices are bound to the athletes assigned to them.
+  await page.getByRole("button", { name: "Start practice" }).click();
+  await expect(page).toHaveURL(/\/sessions\/ses_/);
+  const sessionId = page.url().split("/sessions/")[1]!.split(/[/?#]/)[0]!;
+  const roster = buildRoster(5, field, 2, "none", { scenario: "conditioning", seed: 3, profile: "watch-gnss-hr" }).slice(0, 5);
+  expect(roster.map((r) => r.deviceId)).toEqual(["phantom-01", "phantom-02", "phantom-03", "phantom-04", "phantom-05"]);
+  await registerRoster(target, sessionId, roster, 2);
+  await runPhantomSquad({ target, sessionId, roster, field, hz: 2, count: 6 });
+  await expect(page.getByTestId("athlete-dot")).toHaveCount(5, { timeout: 20_000 });
+  const devices = (await (await page.request.get(`/v1/sessions/${sessionId}`)).json()).devices as { deviceId: string; athleteLabel: string; marker: string; team: string }[];
+  const k = devices.find((d) => d.deviceId === "phantom-05")!;
+  expect(k).toMatchObject({ athleteLabel: "Synthetic Kicker", marker: "99", team: teamName });
+
+  // Session record: attendance and a note.
+  await page.goto(`/sessions/${sessionId}/sheet`);
+  await expect(page.getByTestId("attendance-row")).toHaveCount(5);
+  await expect(page.getByTestId("attendance-summary")).toContainText("Not recorded 5");
+  const kRow = page.getByTestId("attendance-row").filter({ hasText: "Synthetic Kicker" });
+  await expect(kRow).toContainText("phantom-05");
+  await kRow.getByText("Present", { exact: true }).click();
+  await page.getByTestId("attendance-row").first().getByText("Excused", { exact: true }).click();
+  await expect(page.getByTestId("attendance-summary")).toContainText("Present 1 · Late 0 · Excused 1 · Absent 0 · Not recorded 3");
+  await page.getByLabel("About").selectOption({ label: "#99 Synthetic Kicker" });
+  await page.getByLabel("Note", { exact: true }).fill("Good hang time on the last three kicks.");
+  await page.getByRole("button", { name: "Add note" }).click();
+  await expect(page.getByTestId("note-item")).toContainText("Good hang time");
+  await page.reload();
+  await expect(page.getByTestId("attendance-summary")).toContainText("Present 1 · Late 0 · Excused 1 · Absent 0 · Not recorded 3");
+  // No substitutions in a practice.
+  await expect(page.getByRole("heading", { name: /Substitutions/ })).toHaveCount(0);
+
+  // A game with a substitution.
+  await page.getByRole("link", { name: "Fall 2026" }).click();
+  await expect(page.getByTestId("season-session")).toHaveCount(1);
+  await expect(page.getByTestId("season-session")).toContainText("P 1 · L 0 · E 1 · A 0");
+  await page.getByText("Game", { exact: true }).click();
+  await page.getByLabel("Opponent (optional)").fill("Synthetic Rivals");
+  await page.getByRole("button", { name: "Start game" }).click();
+  await expect(page).toHaveURL(/\/sessions\/ses_/);
+  const gameId = page.url().split("/sessions/")[1]!.split(/[/?#]/)[0]!;
+  await page.goto(`/sessions/${gameId}/sheet`);
+  await expect(page.getByRole("heading", { name: /Game record/ })).toBeVisible();
+  await expect(page.getByText("vs Synthetic Rivals", { exact: true })).toBeVisible();
+  await page.getByLabel("On", { exact: true }).selectOption({ label: "#99 Synthetic Kicker" });
+  await page.getByLabel("Off", { exact: true }).selectOption({ index: 1 });
+  await page.getByRole("button", { name: "Record substitution" }).click();
+  await expect(page.getByTestId("sub-item")).toHaveCount(1);
+  await expect(page.getByTestId("sub-item")).toContainText("On: #99 Synthetic Kicker");
+
+  // The start page names the team and season of each session.
+  await page.goto("/");
+  await expect(page.getByTestId("session-team").filter({ hasText: "vs Synthetic Rivals" })).toContainText(`Game · ${teamName} · Fall 2026`);
+});

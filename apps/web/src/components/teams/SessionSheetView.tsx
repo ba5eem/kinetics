@@ -1,0 +1,273 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useState, useTransition } from "react";
+import type { AttendanceStatus, SessionSheet } from "@kinetics/telemetry";
+import { addNote, addSubstitution, deleteNote, deleteSubstitution, recordAttendance } from "@/app/teams/actions";
+import { CoachOnly, useCanEdit } from "@/components/account/CoachOnly";
+import { getJson } from "@/lib/api";
+import { fmtTime } from "@/lib/format";
+import { ATTENDANCE, KIND_LABEL, athleteName, attendanceSummary } from "@/lib/teams";
+import { Card, ErrorText, Field, fieldStyle, inputCls, primaryCls, secondaryCls } from "../lab/ui";
+import { SyntheticChip } from "../SyntheticChip";
+import { TeamsHeader } from "./shared";
+
+/** "19:30:05" on the session's start date (browser time zone) → ISO UTC; null if blank or not a time. */
+function timeOnSessionDay(startedAt: string, hms: string): string | null {
+  const m = /^(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(hms.trim());
+  if (!m) return null;
+  const d = new Date(startedAt);
+  d.setHours(Number(m[1]), Number(m[2]), Number(m[3] ?? 0), 0);
+  return d.toISOString();
+}
+
+/** P07-M02: the record a coach keeps for one practice or game: attendance, notes, substitutions and drills. */
+export function SessionSheetView({ sessionId }: { sessionId: string }) {
+  const canEdit = useCanEdit();
+  const [sheet, setSheet] = useState<SessionSheet | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [status, setStatus] = useState<string | null>(null);
+  const [note, setNote] = useState({ athleteId: "", body: "" });
+  const [sub, setSub] = useState({ inId: "", outId: "", time: "" });
+  const [pending, run] = useTransition();
+
+  const load = useCallback(
+    (signal?: AbortSignal) =>
+      getJson<SessionSheet>(`/v1/sessions/${encodeURIComponent(sessionId)}/sheet`, signal).then(setSheet, (e: Error) => {
+        if (!signal?.aborted) setError(e.message.startsWith("404") ? "This session does not exist, or belongs to another organization." : `Cannot load the session record (${e.message}).`);
+      }),
+    [sessionId],
+  );
+  useEffect(() => {
+    const ac = new AbortController();
+    void load(ac.signal);
+    return () => ac.abort();
+  }, [load]);
+
+  if (!sheet) return <main className="p-6">{error ? <ErrorText>{error}</ErrorText> : <p>Loading session record…</p>}</main>;
+  const { session, team, season, roster } = sheet;
+  const nameOf = (id: string | null) => {
+    const e = id ? roster.find((r) => r.athleteId === id) : undefined;
+    return e ? athleteName(e) : id ? "Removed athlete" : "—";
+  };
+  const act = (fn: () => Promise<{ ok: true } | { ok: false; error: string }>, done?: string) =>
+    run(async () => {
+      setError(null);
+      setStatus(null);
+      const r = await fn();
+      if (!r.ok) return setError(r.error);
+      await load();
+      if (done) setStatus(done);
+    });
+  const setAttendance = (athleteId: string, s: AttendanceStatus | null) => {
+    setSheet((cur) => {
+      if (!cur) return cur;
+      const attendance = { ...cur.attendance };
+      if (s) attendance[athleteId] = s;
+      else delete attendance[athleteId];
+      return { ...cur, attendance };
+    });
+    act(() => recordAttendance(session.id, athleteId, s));
+  };
+  const counts = attendanceSummary(sheet);
+  const active = roster.filter((e) => e.status === "active");
+
+  return (
+    <main className="flex-1 w-full max-w-5xl mx-auto p-6 flex flex-col gap-5">
+      <TeamsHeader
+        trail={team && season ? [{ href: `/teams/${team.id}`, label: team.name, tip: `${team.name}: this team's seasons` }, { href: `/seasons/${season.id}`, label: season.name, tip: `${season.name}: roster, practices and games` }] : []}
+        title={`${KIND_LABEL[session.kind]} record: ${session.name}`}
+        chips={<>{session.opponent && <span>vs {session.opponent}</span>}{session.synthetic && <SyntheticChip />}</>}
+      />
+      <p className="text-sm flex flex-wrap gap-x-4 gap-y-1" style={{ color: "var(--text-2)" }}>
+        <span className="num">{session.endedAt ? `${fmtTime(session.startedAt)} – ${fmtTime(session.endedAt)}` : `● In progress since ${fmtTime(session.startedAt)}`}</span>
+        <Link href={`/sessions/${session.id}`} className="underline min-h-11 inline-flex items-center" data-tip="Field: open this session's live or final field, metrics and log">Field and metrics</Link>
+        <Link href={`/sessions/${session.id}/replay`} className="underline min-h-11 inline-flex items-center" data-tip="Replay: play this session back from its stored data">Replay</Link>
+      </p>
+
+      <Card title="Attendance" id="sheet-attendance">
+        {!season ? (
+          <p className="text-sm">This session does not belong to a season, so it has no roster. Start practices and games from a season to record attendance.</p>
+        ) : (
+          <>
+            <p className="text-sm num" data-testid="attendance-summary">
+              {ATTENDANCE.map((a) => `${a.label} ${counts[a.status]}`).join(" · ")} · Not recorded {counts.unrecorded}
+            </p>
+            <p className="text-xs" style={{ color: "var(--text-2)" }}>
+              Recorded by a coach; nothing is assumed. “Device in session” only says a device assigned to the athlete was
+              registered in this session, not that the athlete attended.
+            </p>
+            <div className="relative overflow-x-auto" tabIndex={0} role="region" aria-label="Attendance table">
+              <table className="w-full text-sm min-w-[640px]">
+                <thead>
+                  <tr className="text-left" style={{ color: "var(--text-2)" }}>
+                    <th className="p-1">Athlete</th>
+                    <th className="p-1 w-32">Device in session</th>
+                    <th className="p-1">Attendance</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {roster.map((e) => {
+                    const current = sheet.attendance[e.athleteId] ?? null;
+                    return (
+                      <tr key={e.athleteId} data-testid="attendance-row">
+                        <td className="p-1">
+                          {athleteName(e)}
+                          {e.status === "inactive" && <span className="text-xs" style={{ color: "var(--text-2)" }}> (inactive)</span>}
+                        </td>
+                        <td className="p-1 num">{sheet.devices[e.athleteId]?.join(", ") ?? "—"}</td>
+                        <td className="p-1">
+                          {canEdit ? (
+                            <fieldset className="flex flex-wrap gap-1">
+                              <legend className="sr-only">Attendance for {athleteName(e)}</legend>
+                              {[...ATTENDANCE, { status: null, label: "Not recorded", code: "–" } as const].map((a) => {
+                                const on = current === a.status;
+                                return (
+                                  <label
+                                    key={a.label}
+                                    className="min-h-11 min-w-11 inline-flex items-center gap-1 rounded-full border px-3 cursor-pointer"
+                                    style={{ borderColor: on ? "var(--accent)" : "var(--border)", background: on ? "var(--accent)" : "transparent", color: on ? "var(--on-accent)" : "var(--text)", fontWeight: on ? 700 : 400 }}
+                                    data-tip={`${a.label}: ${a.status ? `record ${e.displayName} as ${a.label.toLowerCase()}` : `clear ${e.displayName}'s attendance record`}`}
+                                  >
+                                    <input type="radio" className="sr-only" name={`att-${e.athleteId}`} checked={on} onChange={() => setAttendance(e.athleteId, a.status)} disabled={pending} />
+                                    <span aria-hidden="true" className="num">{a.code}</span>
+                                    <span className="text-xs">{a.label}</span>
+                                  </label>
+                                );
+                              })}
+                            </fieldset>
+                          ) : (
+                            <span>{current ? ATTENDANCE.find((a) => a.status === current)!.label : "Not recorded"}</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+      </Card>
+
+      {session.kind === "game" && (
+        <Card title={`Substitutions (${sheet.substitutions.length})`} id="sheet-subs">
+          {sheet.substitutions.length === 0 && <p className="text-sm">None recorded.</p>}
+          <ul className="flex flex-col divide-y">
+            {sheet.substitutions.map((s) => (
+              <li key={s.id} data-testid="sub-item" className="flex flex-wrap items-center gap-3 py-2">
+                <span className="num">{fmtTime(s.t)}</span>
+                <span><span aria-hidden="true">▲</span> On: {nameOf(s.inAthleteId)}</span>
+                <span><span aria-hidden="true">▼</span> Off: {nameOf(s.outAthleteId)}</span>
+                <span className="text-xs" style={{ color: "var(--text-2)" }}>by {s.author}</span>
+                <span className="flex-1" />
+                <CoachOnly>
+                  <button type="button" className={secondaryCls} style={{ borderColor: "var(--border)" }} disabled={pending} onClick={() => act(() => deleteSubstitution(session.id, s.id), "Substitution deleted.")} data-tip="Delete: remove this substitution from the record">Delete</button>
+                </CoachOnly>
+              </li>
+            ))}
+          </ul>
+          <CoachOnly note="Recording substitutions needs the coach role.">
+            <form
+              className="flex flex-wrap items-end gap-3"
+              aria-label="Record a substitution"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const t = sub.time.trim() ? timeOnSessionDay(session.startedAt, sub.time) : undefined;
+                if (t === null) return setError("Time: use hours and minutes, e.g. 19:30.");
+                act(async () => {
+                  const r = await addSubstitution(session.id, { inAthleteId: sub.inId || null, outAthleteId: sub.outId || null, ...(t ? { t } : {}) });
+                  if (r.ok) setSub({ inId: "", outId: "", time: "" });
+                  return r;
+                }, "Substitution recorded.");
+              }}
+            >
+              <Field label="On" htmlFor="sub-in" className="w-56">
+                <select id="sub-in" className={inputCls} style={fieldStyle} value={sub.inId} onChange={(e) => setSub({ ...sub, inId: e.target.value })} data-tip="On: the athlete who came onto the field">
+                  <option value="">—</option>
+                  {active.map((e) => <option key={e.athleteId} value={e.athleteId}>{athleteName(e)}</option>)}
+                </select>
+              </Field>
+              <Field label="Off" htmlFor="sub-out" className="w-56">
+                <select id="sub-out" className={inputCls} style={fieldStyle} value={sub.outId} onChange={(e) => setSub({ ...sub, outId: e.target.value })} data-tip="Off: the athlete who left the field">
+                  <option value="">—</option>
+                  {active.map((e) => <option key={e.athleteId} value={e.athleteId}>{athleteName(e)}</option>)}
+                </select>
+              </Field>
+              <Field label="Time (optional)" htmlFor="sub-time" className="w-36" hint="blank = now">
+                <input id="sub-time" type="time" step={1} className={inputCls} style={fieldStyle} value={sub.time} onChange={(e) => setSub({ ...sub, time: e.target.value })} />
+              </Field>
+              <button type="submit" disabled={pending || (!sub.inId && !sub.outId) || sub.inId === sub.outId} className={primaryCls + " mb-5"} style={{ background: "var(--accent)", color: "var(--on-accent)" }} data-tip="Record substitution: store who came on and who went off, at the time given (or now)">
+                Record substitution
+              </button>
+            </form>
+          </CoachOnly>
+        </Card>
+      )}
+
+      <Card title={`Notes (${sheet.notes.length})`} id="sheet-notes">
+        <p className="text-xs rounded-xl px-3 py-2" style={{ color: "var(--warn-fg)", background: "var(--warn-bg)" }}>
+          Coaching notes only. Do not record health, injury or medical information: Kinetics is not a medical record.
+        </p>
+        {sheet.notes.length === 0 && <p className="text-sm">No notes.</p>}
+        <ul className="flex flex-col divide-y">
+          {sheet.notes.map((n) => (
+            <li key={n.id} data-testid="note-item" className="flex flex-wrap items-start gap-3 py-2">
+              <span className="font-semibold w-48">{n.athleteId ? nameOf(n.athleteId) : "Whole session"}</span>
+              <span className="flex-1 min-w-[200px] whitespace-pre-wrap">{n.body}</span>
+              <span className="text-xs" style={{ color: "var(--text-2)" }}>{n.author} · {fmtTime(n.createdAt)}</span>
+              <CoachOnly>
+                <button type="button" className={secondaryCls} style={{ borderColor: "var(--border)" }} disabled={pending} onClick={() => act(() => deleteNote(session.id, n.id), "Note deleted.")} data-tip="Delete: remove this note">Delete</button>
+              </CoachOnly>
+            </li>
+          ))}
+        </ul>
+        <CoachOnly note="Adding notes needs the coach role.">
+          <form
+            className="flex flex-wrap items-end gap-3"
+            aria-label="Add a note"
+            onSubmit={(e) => {
+              e.preventDefault();
+              act(async () => {
+                const r = await addNote(session.id, note.athleteId || null, note.body.trim());
+                if (r.ok) setNote({ athleteId: note.athleteId, body: "" });
+                return r;
+              }, "Note added.");
+            }}
+          >
+            <Field label="About" htmlFor="note-athlete" className="w-56">
+              <select id="note-athlete" className={inputCls} style={fieldStyle} value={note.athleteId} onChange={(e) => setNote({ ...note, athleteId: e.target.value })} data-tip="About: the whole session, or one athlete on the roster">
+                <option value="">Whole session</option>
+                {roster.map((e) => <option key={e.athleteId} value={e.athleteId}>{athleteName(e)}</option>)}
+              </select>
+            </Field>
+            <Field label="Note" htmlFor="note-body" className="flex-1 min-w-[240px]" hint={`${note.body.length}/500`}>
+              <textarea id="note-body" required maxLength={500} rows={2} className="min-h-11 rounded-xl border px-3 py-2 w-full" style={fieldStyle} value={note.body} onChange={(e) => setNote({ ...note, body: e.target.value })} />
+            </Field>
+            <button type="submit" disabled={pending || !note.body.trim()} className={primaryCls + " mb-5"} style={{ background: "var(--accent)", color: "var(--on-accent)" }} data-tip="Add note: store this coaching note with the session">
+              Add note
+            </button>
+          </form>
+        </CoachOnly>
+      </Card>
+
+      <Card title={`Drills (${sheet.drills.length})`} id="sheet-drills">
+        <p className="text-xs" style={{ color: "var(--text-2)" }}>From the drills started and ended on the live session page.</p>
+        {sheet.drills.length === 0 ? (
+          <p className="text-sm">No drills recorded.</p>
+        ) : (
+          <ul className="flex flex-col gap-1">
+            {sheet.drills.map((d, i) => (
+              <li key={i} data-testid="drill-item" className="flex gap-3">
+                <span className="num w-44">{fmtTime(d.start)} – {d.end ? fmtTime(d.end) : "not ended"}</span>
+                <span>{d.label}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+      {error && <ErrorText>{error}</ErrorText>}
+      {status && <p role="status" className="text-sm">{status}</p>}
+    </main>
+  );
+}

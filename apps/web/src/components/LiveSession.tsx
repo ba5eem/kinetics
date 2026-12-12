@@ -1,0 +1,224 @@
+"use client";
+
+import { useCallback, useState } from "react";
+import type { ConnectionState, TrajectoryResponse } from "@kinetics/telemetry";
+import Link from "next/link";
+import { CommandLine } from "./CommandLine";
+import { AthleteMarker } from "./AthleteMarker";
+import { EndSessionButton } from "./EndSessionButton";
+import { Field } from "./Field";
+import { HrDisclaimer, HrTag, showsSimulatedHr } from "./HrProvenance";
+import { SyntheticChip } from "./SyntheticChip";
+import { getJson } from "@/lib/api";
+import { DASH, fmtAccuracy, fmtAge, fmtSpeedMph, fmtTime } from "@/lib/format";
+import type { DeviceView } from "@/lib/live-state";
+import { useLiveSession } from "@/lib/use-live-session";
+
+const STATE_TEXT: Record<ConnectionState, { glyph: string; text: string; color: string }> = {
+  live: { glyph: "●", text: "Live", color: "var(--up)" },
+  stale: { glyph: "◌", text: "Stale", color: "var(--down)" },
+  offline: { glyph: "✕", text: "Offline", color: "var(--down)" },
+};
+
+export function LiveSession({ sessionId }: { sessionId: string }) {
+  const { session, error, socket, now, list, counts, endedAt, updates } = useLiveSession(sessionId);
+  const [path, setPath] = useState<TrajectoryResponse | null>(null);
+  const [pathError, setPathError] = useState<string | null>(null);
+
+  const loadPath = useCallback(async () => {
+    setPathError(null);
+    try {
+      setPath(await getJson<TrajectoryResponse>(`/v1/sessions/${encodeURIComponent(sessionId)}/trajectory`));
+    } catch (e) {
+      setPathError(`Could not load the recorded path (${(e as Error).message}).`);
+    }
+  }, [sessionId]);
+
+  const recorded = path?.devices.reduce((n, d) => n + d.samples.length, 0) ?? 0;
+  const fieldLabel =
+    list.length === 0
+      ? "Field. No athletes registered yet."
+      : `Field with ${list.length} athletes: ${counts.live} live, ${counts.stale} stale, ${counts.offline} offline` +
+        (counts.noFix ? `, ${counts.noFix} without a position fix` : "") +
+        ". The athlete table below lists the same data.";
+
+  if (error) {
+    return <p role="alert" className="p-6">{error}</p>;
+  }
+
+  return (
+    <div className="flex flex-col gap-4 p-4 md:p-6">
+      <header className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <Link href="/" className="min-h-11 inline-flex items-center font-bold text-[17px] no-underline" style={{ color: "var(--text)" }} data-tip="Kinetics: go to the start page (sessions and teams)">Kinetics</Link>
+        <h1 className="text-lg font-semibold">{session?.name ?? "Loading session…"}</h1>
+        {session?.synthetic && <SyntheticChip label="SYNTHETIC DATA" />}
+        {session && !session.synthetic && <SyntheticChip label="DEVELOPER TEST · REAL LOCATION" />}
+        <span className="flex-1" />
+        <span className="num text-sm" style={{ color: "var(--text-2)" }} data-testid="status-counts">
+          <span style={{ color: STATE_TEXT.live.color }}>● {counts.live} live</span>
+          {" · "}
+          <span style={{ color: STATE_TEXT.stale.color }}>◌ {counts.stale} stale</span>
+          {" · "}
+          <span style={{ color: STATE_TEXT.offline.color }}>✕ {counts.offline} offline</span>
+        </span>
+        <span className="num text-sm" style={{ color: "var(--text-2)" }} data-testid="socket-state" aria-live="polite">
+          {endedAt ? `Session ended ${fmtTime(endedAt)}` : socket === "open" ? "Connected" : socket === "connecting" ? "Connecting…" : "Disconnected — retrying"}
+        </span>
+        <Link href={`/sessions/${sessionId}`} className="min-h-11 inline-flex items-center rounded-full px-4 font-semibold no-underline" style={{ border: "1px solid var(--border)", color: "var(--text)" }} data-tip="Live view: go back to the field view of this session">
+          Live view
+        </Link>
+        <Link
+          href={`/sessions/${sessionId}/replay`}
+          className="min-h-11 inline-flex items-center rounded-full px-4 font-semibold no-underline"
+          style={endedAt ? { background: "var(--accent)", color: "var(--on-accent)" } : { border: "1px solid var(--border)", color: "var(--text)" }}
+          data-tip="Replay: play this session back from its stored data, with a timeline"
+        >
+          Replay
+        </Link>
+        {session && !endedAt && <EndSessionButton sessionId={sessionId} />}
+      </header>
+      {showsSimulatedHr(session?.synthetic, list) && <HrDisclaimer />}
+
+      <section aria-label="Field">
+        <Field label={fieldLabel}>
+          {path?.devices.map((d) => {
+            const pts = d.samples.filter((s) => s.x !== null && s.y !== null).map((s) => `${s.x},${s.y}`).join(" ");
+            return <polyline key={d.deviceId} points={pts} fill="none" stroke="#FACC15" strokeOpacity={0.8} strokeWidth={0.3} strokeLinejoin="round" data-testid="recorded-path" />;
+          })}
+          {list.map((d) => <LiveMarker key={d.deviceId} device={d} now={now} />)}
+        </Field>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mt-2">
+          <p className="text-xs flex-1 min-w-[240px]" style={{ color: "var(--text-2)" }}>
+            Walking-skeleton field (not the final design). Positions move only when samples arrive; no smoothing or
+            interpolation. A dashed, hollow marker is a <b>last-known</b> position, not a live one.
+          </p>
+          <span className="text-sm num" style={{ color: "var(--text-2)" }}>
+            Samples shown live: <b data-testid="update-count" style={{ color: "var(--text)" }}>{updates}</b>
+          </span>
+          <button
+            type="button"
+            onClick={loadPath}
+            className="min-h-11 rounded-full px-4 font-semibold"
+            style={{ background: "var(--accent)", color: "var(--on-accent)" }}
+            data-tip={path ? "Reload recorded paths: fetch every athlete's stored path again, including samples since the last load" : "Show recorded paths: draw every athlete's stored path on the field as a yellow line"}
+          >
+            {path ? "Reload recorded paths" : "Show recorded paths"}
+          </button>
+          {path && (
+            <span className="text-sm num" data-testid="recorded-count">
+              {recorded} sample{recorded === 1 ? "" : "s"} recorded (from the database)
+            </span>
+          )}
+          {pathError && <span role="alert" className="text-sm" style={{ color: "var(--down)" }}>{pathError}</span>}
+        </div>
+      </section>
+
+      <AthleteTable devices={list} now={now} sessionId={sessionId} />
+    </div>
+  );
+}
+
+function LiveMarker({ device, now }: { device: DeviceView; now: number }) {
+  const fix = device.lastFix;
+  if (!fix) return null;
+  const s = device.latest;
+  const currentFix = device.state === "live" && s !== null && s.x !== null && s.y !== null;
+  const ageS = device.lastReceivedAt ? Math.max(0, (now - Date.parse(device.lastReceivedAt)) / 1000) : null;
+  const tag =
+    device.state === "offline" ? "✕ offline" : device.state === "stale" ? `stale ${ageS === null ? "" : Math.round(ageS) + " s"}` : !currentFix ? "no fix" : null;
+  return (
+    <AthleteMarker
+      deviceId={device.deviceId}
+      marker={device.marker}
+      x={fix.x}
+      y={fix.y}
+      seq={s?.seq ?? null}
+      state={currentFix ? "live" : device.state === "live" ? "no-fix" : device.state}
+      tag={tag}
+    />
+  );
+}
+
+function hrText(d: DeviceView) {
+  if (!d.capabilities.hr) return `${DASH} no sensor`;
+  const hr = d.latest?.hr ?? null;
+  return hr === null ? `${DASH} no reading` : <>{Math.round(hr)} bpm<HrTag sample={d.latest} /></>;
+}
+
+function batteryText(d: DeviceView): string {
+  if (!d.capabilities.battery) return `${DASH} not reported`;
+  const b = d.latest?.battery ?? null;
+  return b === null ? DASH : `${Math.round(b * 100)}%`;
+}
+
+function AthleteTable({ devices, now, sessionId }: { devices: DeviceView[]; now: number; sessionId: string }) {
+  if (devices.length === 0) {
+    return (
+      <div className="rounded-2xl p-4 border flex flex-col gap-3" style={{ background: "var(--surface)", borderColor: "var(--border)" }}>
+        <p>Waiting for devices. Connect the phantom squad to this session with this command:</p>
+        <CommandLine command={`docker compose run --rm simulator --session ${sessionId}`} label="Command that connects the phantom squad to this session" />
+      </div>
+    );
+  }
+  const th = "text-left font-semibold px-3 py-2 whitespace-nowrap";
+  const td = "px-3 py-1.5 whitespace-nowrap";
+  return (
+    <section aria-label="Athletes" tabIndex={0} className="relative rounded-2xl border overflow-x-auto" style={{ background: "var(--surface)", borderColor: "var(--border)" }}>
+      <table className="w-full text-sm">
+        <caption className="text-left px-3 pt-3 pb-1 text-xs" style={{ color: "var(--text-2)" }}>
+          Roster order. “—” means unknown, never zero. Heart rate marked “sim” is simulated, not measured. Duplicates and late arrivals are stored once and counted, never double-counted.
+        </caption>
+        <thead style={{ color: "var(--text-2)" }}>
+          <tr className="border-b" style={{ borderColor: "var(--border)" }}>
+            <th scope="col" className={th}>#</th>
+            <th scope="col" className={th}>Athlete</th>
+            <th scope="col" className={th}>Status</th>
+            <th scope="col" className={`${th} text-right`}>Speed</th>
+            <th scope="col" className={`${th} text-right`}>Heart rate</th>
+            <th scope="col" className={`${th} text-right`}>Position</th>
+            <th scope="col" className={`${th} text-right`}>Battery</th>
+            <th scope="col" className={`${th} text-right`}>Last seen</th>
+            <th scope="col" className={`${th} text-right`}>Samples · dup · late</th>
+          </tr>
+        </thead>
+        <tbody>
+          {devices.map((d) => {
+            const st = STATE_TEXT[d.state];
+            const s = d.latest;
+            const ageS = d.lastReceivedAt ? Math.max(0, (now - Date.parse(d.lastReceivedAt)) / 1000) : null;
+            const noFix = s !== null && s.x === null;
+            // Values of a stale/offline device are last-known, not current: shown faded and labelled.
+            const lastKnown = d.state !== "live" && s !== null;
+            const val = lastKnown ? { opacity: 0.55 } : undefined;
+            return (
+              <tr key={d.deviceId} data-testid="athlete-row" data-device={d.deviceId} className="border-b last:border-0" style={{ borderColor: "var(--border)" }}>
+                <td className={`${td} num font-bold`}>{d.marker}</td>
+                <td className={td}>
+                  {d.athleteLabel}
+                  <span className="block text-xs num" style={{ color: "var(--text-2)" }}>{d.deviceId}</span>
+                </td>
+                <td className={`${td} font-semibold`} style={{ color: st.color }} data-testid="device-state">
+                  <span aria-hidden="true">{st.glyph}</span> {st.text}
+                  {d.state === "stale" && ageS !== null && <span className="num"> {Math.round(ageS)} s</span>}
+                  {lastKnown && <span className="block text-xs font-normal" style={{ color: "var(--text-2)" }}>values are last known</span>}
+                </td>
+                <td className={`${td} num text-right`} style={val} title={lastKnown ? "Last known value" : undefined}>
+                  {fmtSpeedMph(s?.speed ?? null)}<span style={{ color: "var(--text-2)" }}> mph</span>
+                </td>
+                <td className={`${td} num text-right`} style={val} data-testid="hr">{hrText(d)}</td>
+                <td className={`${td} num text-right`} style={val} data-testid="position">
+                  {s === null ? DASH : noFix ? <span style={{ color: "var(--down)" }}>! no fix</span> : fmtAccuracy(s.hAcc)}
+                </td>
+                <td className={`${td} num text-right`} style={val}>{batteryText(d)}</td>
+                <td className={`${td} num text-right`}>{ageS === null ? `${DASH} never` : fmtAge(ageS)}</td>
+                <td className={`${td} num text-right`} data-testid="counters">
+                  {d.counters.accepted} · {d.counters.duplicates} · {d.counters.late}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </section>
+  );
+}

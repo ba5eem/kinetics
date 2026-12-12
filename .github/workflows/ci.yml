@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: kinetics
+          POSTGRES_PASSWORD: kinetics
+          POSTGRES_DB: kinetics_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U kinetics"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+    env:
+      TEST_DATABASE_URL: postgres://kinetics:kinetics@localhost:5432/kinetics_test
+      E2E_DATABASE_URL: postgres://kinetics:kinetics@localhost:5432/kinetics_e2e
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Create e2e database
+        run: PGPASSWORD=kinetics psql -h localhost -U kinetics -d kinetics_test -c "CREATE DATABASE kinetics_e2e"
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - name: Unit and integration tests
+        run: pnpm test
+      - name: Install Playwright Chromium
+        run: pnpm --filter @kinetics/e2e exec playwright install --with-deps chromium
+      - name: End-to-end tests
+        run: pnpm test:e2e
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build images
+        run: docker compose --profile tools build
+      - name: Start the stack
+        run: docker compose up -d --wait
+      - name: Phantom device through the stack
+        run: docker compose run --rm simulator --count 3 | tee sim.log && grep -q "66 accepted" sim.log
+      - name: Web app responds
+        run: curl -fsS -o /dev/null http://localhost:3000
+      - name: Logs on failure
+        if: failure()
+        run: docker compose logs
+      - name: Stop
+        if: always()
+        run: docker compose down -v
