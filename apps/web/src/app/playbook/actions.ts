@@ -6,7 +6,7 @@ import { apiErrorText } from "@/lib/lab";
 
 /**
  * Playbook changes (P06-M03). Like the other coach actions they run on the web server
- * with the development token, only for requests addressed to loopback. The API checks
+ * with the caller's sign-in cookie. The API checks role, organization and
  * every play document.
  */
 

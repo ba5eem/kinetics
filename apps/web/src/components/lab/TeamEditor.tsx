@@ -1,5 +1,6 @@
 "use client";
 
+import { CoachOnly } from "@/components/account/CoachOnly";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition } from "react";
@@ -152,45 +153,49 @@ export function TeamEditor({ id }: { id: string }) {
               </tbody>
             </table>
           </div>
-          <div>
-            <button
-              type="button"
-              className={secondaryCls}
-              style={{ borderColor: "var(--border)" }}
-              disabled={rows.length >= 60}
-              data-tip={rows.length >= 60 ? "Add an athlete: not available, a team has at most 60 athletes" : "Add an athlete: add a row for a new synthetic athlete with the next free number (takes effect when you save)"}
-              onClick={() => {
-                const used = new Set(rows.map((r) => Number(r.number)));
-                const free = Array.from({ length: 100 }, (_, n) => n).find((n) => !used.has(n)) ?? 0;
-                setRows((rs) => [...rs, { number: String(free), name: `Synthetic athlete ${rs.length + 1}`, position: "WR", topSpeedMps: "", accelMps2: "", hrMaxBpm: "", hrRestBpm: "", vo2max: "" }]);
-              }}
-            >
-              Add an athlete
-            </button>
-          </div>
+          <CoachOnly>
+            <div>
+              <button
+                type="button"
+                className={secondaryCls}
+                style={{ borderColor: "var(--border)" }}
+                disabled={rows.length >= 60}
+                data-tip={rows.length >= 60 ? "Add an athlete: not available, a team has at most 60 athletes" : "Add an athlete: add a row for a new synthetic athlete with the next free number (takes effect when you save)"}
+                onClick={() => {
+                  const used = new Set(rows.map((r) => Number(r.number)));
+                  const free = Array.from({ length: 100 }, (_, n) => n).find((n) => !used.has(n)) ?? 0;
+                  setRows((rs) => [...rs, { number: String(free), name: `Synthetic athlete ${rs.length + 1}`, position: "WR", topSpeedMps: "", accelMps2: "", hrMaxBpm: "", hrRestBpm: "", vo2max: "" }]);
+                }}
+              >
+                Add an athlete
+              </button>
+            </div>
+          </CoachOnly>
         </Card>
         {error && <ErrorText>{error}</ErrorText>}
         {saved && <p role="status" className="text-sm">{saved}</p>}
-        <div className="flex flex-wrap gap-2">
-          <button type="submit" className={primaryCls} style={{ background: "var(--accent)", color: "var(--on-accent)" }} disabled={pending} data-tip="Save team: store the name and athletes; new simulations use them, earlier runs keep their own copy">{pending ? "Saving…" : "Save team"}</button>
-          <span className="flex-1" />
-          <button
-            type="button"
-            className={secondaryCls}
-            style={{ borderColor: "var(--down)", color: "var(--down)" }}
-            disabled={pending}
-            data-tip="Delete team: permanently delete this team and its athletes right away, without asking; recorded simulations keep their own copy"
-            onClick={() =>
-              start(async () => {
-                const r = await deleteTeam(team.id);
-                if (!r.ok) return setError(r.error);
-                router.push("/lab");
-              })
-            }
-          >
-            Delete team
-          </button>
-        </div>
+        <CoachOnly note="Changing this team needs the coach role.">
+          <div className="flex flex-wrap gap-2">
+            <button type="submit" className={primaryCls} style={{ background: "var(--accent)", color: "var(--on-accent)" }} disabled={pending} data-tip="Save team: store the name and athletes; new simulations use them, earlier runs keep their own copy">{pending ? "Saving…" : "Save team"}</button>
+            <span className="flex-1" />
+            <button
+              type="button"
+              className={secondaryCls}
+              style={{ borderColor: "var(--down)", color: "var(--down)" }}
+              disabled={pending}
+              data-tip="Delete team: permanently delete this team and its athletes right away, without asking; recorded simulations keep their own copy"
+              onClick={() =>
+                start(async () => {
+                  const r = await deleteTeam(team.id);
+                  if (!r.ok) return setError(r.error);
+                  router.push("/lab");
+                })
+              }
+            >
+              Delete team
+            </button>
+          </div>
+        </CoachOnly>
       </form>
     </main>
   );

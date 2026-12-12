@@ -1,0 +1,112 @@
+/** The signed-in person as the API describes them (GET /v1/auth/status, P07-M01). */
+export type Role = "admin" | "coach" | "viewer";
+export interface Me {
+  id: string;
+  username: string;
+  displayName: string;
+  role: Role;
+  organization: { id: string; name: string };
+  via: "session" | "token";
+}
+
+const RANK: Record<Role, number> = { viewer: 0, coach: 1, admin: 2 };
+/** True when the role may do what `needs` requires. */
+export const roleAllows = (role: Role | null | undefined, needs: Role) => role != null && RANK[role] >= RANK[needs];
+
+export const ROLE_TEXT: Record<Role, { name: string; can: string }> = {
+  viewer: { name: "Viewer", can: "sees sessions, athletes, team reports, the playbook and the Lab; changes nothing" },
+  coach: { name: "Coach", can: "everything a viewer can, and runs sessions, devices, the playbook, plays run, the Lab and exports" },
+  admin: { name: "Administrator", can: "everything a coach can, and manages accounts, API tokens and reads the access audit" },
+};
+
+/** Where to go after signing in: only a path on this site, never another origin. */
+export function safeNext(next: string | null | undefined): string {
+  if (!next || !next.startsWith("/") || next.startsWith("//") || next.startsWith("/\\")) return "/";
+  if (next.startsWith("/signin") || next.startsWith("/setup")) return "/";
+  return next;
+}
+
+/** Messages for the API's sign-in and account errors. */
+export function authErrorText(status: number, data: { error?: string; message?: string; retryAfterS?: number } | null): string {
+  switch (data?.error) {
+    case "invalid_credentials":
+      return "The username or password is not right.";
+    case "too_many_attempts":
+      return `Too many failed attempts for this username. Wait ${Math.round((data.retryAfterS ?? 900) / 60)} minutes and try again, or ask an administrator.`;
+    case "weak_password":
+      return data.message ?? "Choose a longer password.";
+    case "invalid_setup_code":
+      return "That setup code is not right. It is printed in the server's log when it starts.";
+    case "already_set_up":
+      return "Kinetics is already set up. Sign in instead.";
+    case "username_taken":
+      return "That username is taken.";
+    case "wrong_password":
+      return "The current password is not right.";
+    case "last_admin":
+      return "The organization needs at least one active administrator. Make someone else an administrator first.";
+    case "role_above_own":
+      return "A token cannot have a higher role than yours.";
+    case "origin_not_allowed":
+      return "The request came from a page the server does not recognise. Reload Kinetics from its own address.";
+    case "invalid_request":
+      return "Check the form: a field is missing or not valid.";
+  }
+  if (status === 401) return "You are signed out. Sign in again.";
+  if (status === 403) return "Your role cannot do this.";
+  return `The server refused the request (${status}${data?.error ? `: ${data.error}` : ""}).`;
+}
+
+/** Plain words for the access audit's actions (GET /v1/admin/audit). */
+export const AUDIT_ACTIONS: Record<string, string> = {
+  "auth.setup": "First-run setup",
+  "auth.signin": "Sign-in",
+  "auth.signout": "Sign-out",
+  "account.create": "Account created",
+  "account.update": "Account changed",
+  "account.password_change": "Password changed",
+  "account.password_reset": "Password reset by an administrator",
+  "token.create": "API token created",
+  "token.revoke": "API token revoked",
+  "device.authorize": "Device authorized for a session",
+  "session.create": "Session started",
+  "session.end": "Session ended",
+  "session.export": "Session exported",
+  "athlete.history_read": "Athlete history viewed",
+  "playbook.collection_delete": "Playbook collection deleted",
+  "playbook.play_delete": "Play deleted",
+  "play_rep.delete": "Rep deleted",
+  "access.denied": "Refused: role or origin",
+  "access.other_organization": "Refused: another organization's record",
+};
+
+export const AUDIT_FILTERS: { value: string; label: string }[] = [
+  { value: "", label: "Everything" },
+  { value: "auth.", label: "Sign-ins and setup" },
+  { value: "account.", label: "Accounts and passwords" },
+  { value: "token.", label: "API tokens" },
+  { value: "device.", label: "Device authorizations" },
+  { value: "session.", label: "Sessions and exports" },
+  { value: "athlete.", label: "Athlete history views" },
+  { value: "access.", label: "Refused requests" },
+];
+
+/** A detail object from the audit as short text (never holds a secret; see the API). */
+export function auditDetail(detail: Record<string, unknown>): string {
+  const parts: string[] = [];
+  for (const [k, v] of Object.entries(detail)) {
+    if (v === null || v === undefined) continue;
+    if (typeof v === "object" && v && "from" in v && "to" in v) parts.push(`${k}: ${String((v as { from: unknown }).from)} → ${String((v as { to: unknown }).to)}`);
+    else parts.push(`${k}: ${typeof v === "object" ? JSON.stringify(v) : String(v)}`);
+  }
+  return parts.join(" · ");
+}
+
+/** A random temporary password from the browser's cryptographic generator: 24 characters in groups of four. */
+export function temporaryPassword(random: (n: number) => Uint8Array = (n) => crypto.getRandomValues(new Uint8Array(n))): string {
+  const alphabet = "23456789abcdefghjkmnpqrstuvwxyz";
+  const b = random(24);
+  let s = "";
+  for (let i = 0; i < 24; i++) s += alphabet[b[i]! % alphabet.length];
+  return s.match(/.{4}/g)!.join("-");
+}

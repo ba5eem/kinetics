@@ -29,7 +29,7 @@ export function StartSessionForm() {
         </button>
       </div>
       <p className="text-xs" style={{ color: "var(--text-2)" }}>
-        Team sessions are <b>synthetic only</b> until security work (P07) is approved: they use a fictional demo field and
+        Team sessions are <b>synthetic only</b> until the owner authorizes real student data: they use a fictional demo field and
         accept phantom devices. After starting, connect the phantom squad with the command shown on the session page. An
         adult developer can test a real phone on themselves from <a className="underline" href="/publish" data-tip="/publish: open the page that sends this device's own location to a developer test session">/publish</a>{" "}
         (see docs/iphone-testing.md).

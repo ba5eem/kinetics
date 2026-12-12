@@ -2,13 +2,16 @@
 
 import { useState, useTransition } from "react";
 import { endSession } from "@/app/actions";
+import { useCanEdit } from "@/components/account/CoachOnly";
 
 /** Two-step stop: ending a session is irreversible (tracking stops for every device). */
 export function EndSessionButton({ sessionId }: { sessionId: string }) {
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
+  const canEdit = useCanEdit();
   const pill = "min-h-11 rounded-full px-4 font-semibold";
+  if (!canEdit) return null; // a viewer cannot end a session
   if (!confirming) {
     return (
       <button type="button" className={`${pill} border`} style={{ borderColor: "var(--border)", color: "var(--text)" }} onClick={() => setConfirming(true)} data-tip="End session: stop tracking every device. You will be asked to confirm">

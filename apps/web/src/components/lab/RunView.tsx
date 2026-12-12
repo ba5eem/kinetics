@@ -1,5 +1,6 @@
 "use client";
 
+import { CoachOnly } from "@/components/account/CoachOnly";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState, useTransition } from "react";
@@ -103,51 +104,55 @@ export function RunView({ id }: { id: string }) {
           dated in the past so that no device clock is ever ahead of the server, at any speed.
         </p>
 
-        {active && (
-          <div className="flex flex-wrap items-center gap-2">
-            {run.status === "running" ? (
-              <button type="button" className={primaryCls} style={{ background: "var(--accent)", color: "var(--on-accent)" }} disabled={pending} onClick={() => act(() => controlRun(run.id, { action: "pause" }))} data-tip="Pause: freeze the simulated clock; the phantom devices stop sending until you resume">
-                Pause
-              </button>
-            ) : (
-              <button type="button" className={primaryCls} style={{ background: "var(--accent)", color: "var(--on-accent)" }} disabled={pending} onClick={() => act(() => controlRun(run.id, { action: "resume" }))} data-tip="Resume: start the simulated clock again from where it was paused">
-                Resume
-              </button>
-            )}
-            <div role="group" aria-label="Simulation speed" className="flex flex-wrap gap-1">
-              {(catalog?.rates ?? [0.5, 1, 2, 4, 10]).map((r) => (
-                <button
-                  key={r}
-                  type="button"
-                  aria-pressed={run.rate === r}
-                  disabled={pending || r > run.maxRate}
-                  className={secondaryCls + " num"}
-                  style={{ borderColor: run.rate === r ? "var(--text)" : "var(--border)", borderWidth: run.rate === r ? 2 : 1 }}
-                  onClick={() => act(() => controlRun(run.id, { action: "speed", rate: r }))}
-                  data-tip={r > run.maxRate ? `${r}×: not available, this run allows at most ${run.maxRate}× for its number of devices and sampling` : `${r}×: run the simulated clock at ${r} times real time`}
-                >
-                  {r}×
+        <CoachOnly>
+          {active && (
+            <div className="flex flex-wrap items-center gap-2">
+              {run.status === "running" ? (
+                <button type="button" className={primaryCls} style={{ background: "var(--accent)", color: "var(--on-accent)" }} disabled={pending} onClick={() => act(() => controlRun(run.id, { action: "pause" }))} data-tip="Pause: freeze the simulated clock; the phantom devices stop sending until you resume">
+                  Pause
                 </button>
-              ))}
+              ) : (
+                <button type="button" className={primaryCls} style={{ background: "var(--accent)", color: "var(--on-accent)" }} disabled={pending} onClick={() => act(() => controlRun(run.id, { action: "resume" }))} data-tip="Resume: start the simulated clock again from where it was paused">
+                  Resume
+                </button>
+              )}
+              <div role="group" aria-label="Simulation speed" className="flex flex-wrap gap-1">
+                {(catalog?.rates ?? [0.5, 1, 2, 4, 10]).map((r) => (
+                  <button
+                    key={r}
+                    type="button"
+                    aria-pressed={run.rate === r}
+                    disabled={pending || r > run.maxRate}
+                    className={secondaryCls + " num"}
+                    style={{ borderColor: run.rate === r ? "var(--text)" : "var(--border)", borderWidth: run.rate === r ? 2 : 1 }}
+                    onClick={() => act(() => controlRun(run.id, { action: "speed", rate: r }))}
+                    data-tip={r > run.maxRate ? `${r}×: not available, this run allows at most ${run.maxRate}× for its number of devices and sampling` : `${r}×: run the simulated clock at ${r} times real time`}
+                  >
+                    {r}×
+                  </button>
+                ))}
+              </div>
+              <span className="flex-1" />
+              <button type="button" className={secondaryCls} style={{ borderColor: "var(--down)", color: "var(--down)" }} disabled={pending} onClick={() => act(() => controlRun(run.id, { action: "stop" }))} data-tip="Stop simulation: end this run now, without asking; the rest of the scenario is never simulated, and the telemetry recorded so far is kept">
+                Stop simulation
+              </button>
             </div>
-            <span className="flex-1" />
-            <button type="button" className={secondaryCls} style={{ borderColor: "var(--down)", color: "var(--down)" }} disabled={pending} onClick={() => act(() => controlRun(run.id, { action: "stop" }))} data-tip="Stop simulation: end this run now, without asking; the rest of the scenario is never simulated, and the telemetry recorded so far is kept">
-              Stop simulation
-            </button>
-          </div>
-        )}
+          )}
+        </CoachOnly>
         {!active && (
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              className={primaryCls}
-              style={{ background: "var(--accent)", color: "var(--on-accent)" }}
-              disabled={pending}
-              onClick={() => act(() => reproduceRun(run.id), (d) => router.push(`/lab/runs/${(d as LabRun).id}`))}
-              data-tip="Reproduce this run: start a new simulation with the same seed, settings, team copy and failures, and open it"
-            >
-              Reproduce this run
-            </button>
+            <CoachOnly>
+              <button
+                type="button"
+                className={primaryCls}
+                style={{ background: "var(--accent)", color: "var(--on-accent)" }}
+                disabled={pending}
+                onClick={() => act(() => reproduceRun(run.id), (d) => router.push(`/lab/runs/${(d as LabRun).id}`))}
+                data-tip="Reproduce this run: start a new simulation with the same seed, settings, team copy and failures, and open it"
+              >
+                Reproduce this run
+              </button>
+            </CoachOnly>
             <span className="text-xs" style={{ color: "var(--text-2)" }}>
               Same seed, settings, team copy, simulated start and injected failures: the stored telemetry is identical.
             </span>
@@ -174,31 +179,33 @@ export function RunView({ id }: { id: string }) {
 
       <Card title={`Devices (${run.devices.length})`} id="run-devices">
         {active && (
-          <form
-            className="flex flex-wrap items-end gap-2"
-            onSubmit={(e) => {
-              e.preventDefault();
-              const i = Number(dev);
-              const s = DISCONNECT[Number(dur)]!.s;
-              act(() => disconnectDevice(run.id, i, s), (x) => setNote(`${deviceName(i)} disconnected at ${fmtSimTime((x as { atS: number }).atS)} simulated, ${DISCONNECT[Number(dur)]!.label}.`));
-            }}
-          >
-            <Field label="Disconnect a device now" htmlFor="dc-device" className="min-w-[220px] flex-1">
-              <select id="dc-device" className={inputCls} style={fieldStyle} value={dev} onChange={(e) => setDev(e.target.value)} data-tip="Device: choose which simulated device to disconnect">
-                {run.devices.map((x) => (
-                  <option key={x.index} value={x.index}>{deviceName(x.index)}</option>
-                ))}
-              </select>
-            </Field>
-            <Field label="Duration" htmlFor="dc-duration">
-              <select id="dc-duration" className={inputCls} style={fieldStyle} value={dur} onChange={(e) => setDur(e.target.value)} data-tip="Duration: choose how long the device stays disconnected">
-                {DISCONNECT.map((x, i) => (
-                  <option key={x.label} value={i}>{x.label}</option>
-                ))}
-              </select>
-            </Field>
-            <button type="submit" className={secondaryCls} style={{ borderColor: "var(--border)" }} disabled={pending} data-tip="Disconnect: stop the chosen device sending from its next sample, for the chosen duration (recorded, so a reproduction does the same)">Disconnect</button>
-          </form>
+          <CoachOnly>
+            <form
+              className="flex flex-wrap items-end gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const i = Number(dev);
+                const s = DISCONNECT[Number(dur)]!.s;
+                act(() => disconnectDevice(run.id, i, s), (x) => setNote(`${deviceName(i)} disconnected at ${fmtSimTime((x as { atS: number }).atS)} simulated, ${DISCONNECT[Number(dur)]!.label}.`));
+              }}
+            >
+              <Field label="Disconnect a device now" htmlFor="dc-device" className="min-w-[220px] flex-1">
+                <select id="dc-device" className={inputCls} style={fieldStyle} value={dev} onChange={(e) => setDev(e.target.value)} data-tip="Device: choose which simulated device to disconnect">
+                  {run.devices.map((x) => (
+                    <option key={x.index} value={x.index}>{deviceName(x.index)}</option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Duration" htmlFor="dc-duration">
+                <select id="dc-duration" className={inputCls} style={fieldStyle} value={dur} onChange={(e) => setDur(e.target.value)} data-tip="Duration: choose how long the device stays disconnected">
+                  {DISCONNECT.map((x, i) => (
+                    <option key={x.label} value={i}>{x.label}</option>
+                  ))}
+                </select>
+              </Field>
+              <button type="submit" className={secondaryCls} style={{ borderColor: "var(--border)" }} disabled={pending} data-tip="Disconnect: stop the chosen device sending from its next sample, for the chosen duration (recorded, so a reproduction does the same)">Disconnect</button>
+            </form>
+          </CoachOnly>
         )}
         <div className="relative overflow-x-auto" tabIndex={0}>
           <table className="w-full text-sm">

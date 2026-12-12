@@ -6,7 +6,7 @@ import { apiErrorText } from "@/lib/lab";
 
 /**
  * Planned versus executed plays (P06-M04). Like the other coach actions these run on the web
- * server with the development token, only for requests addressed to loopback. The API checks
+ * server with the caller's sign-in cookie. The API checks role, organization and
  * every placement against the play and the session.
  */
 

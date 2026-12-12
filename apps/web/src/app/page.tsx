@@ -1,15 +1,18 @@
 import Link from "next/link";
 import { SessionList } from "@/components/SessionList";
 import { StartSessionForm } from "@/components/StartSessionForm";
+import { CoachOnly } from "@/components/account/CoachOnly";
 
 export default function Home() {
   return (
     <main className="flex-1 w-full max-w-3xl mx-auto p-6 flex flex-col gap-6">
       <header className="flex flex-col gap-1">
         <h1 className="text-3xl font-bold tracking-tight">Kinetics</h1>
-        <p style={{ color: "var(--text-2)" }}>by Cyclebyte · free, open-source sports intelligence · walking skeleton (P01-M03)</p>
+        <p style={{ color: "var(--text-2)" }}>by Cyclebyte · free, open-source sports intelligence · your organization’s sessions, plays and athletes</p>
       </header>
-      <StartSessionForm />
+      <CoachOnly note="Starting a session needs the coach role.">
+        <StartSessionForm />
+      </CoachOnly>
       <p className="text-sm">
         <Link href="/lab" className="underline font-semibold" data-tip="Simulation Lab: open the lab to build synthetic teams and run simulated sessions">Simulation Lab</Link>: virtual teams, scenarios, simulated
         devices and failures, speed control, export and reproducible runs (synthetic data only).

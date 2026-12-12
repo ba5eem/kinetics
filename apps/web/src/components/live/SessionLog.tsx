@@ -1,5 +1,6 @@
 "use client";
 
+import { CoachOnly } from "@/components/account/CoachOnly";
 import { useEffect, useRef, useState, useTransition, type ReactNode } from "react";
 import type { SessionEvent } from "@kinetics/telemetry";
 import { addSessionEvent } from "@/app/actions";
@@ -64,57 +65,63 @@ export function SessionLog(p: {
               <b>{drill.label}</b>
               {drill.source === "simulator" && <span className="muted"> · from the simulator</span>}
             </span>
-            <button type="button" className={btn} style={outline} disabled={disabled} data-tip="End drill: record that this drill ended now, in the session log" onClick={() => send({ kind: "drill_end", label: drill.label, t: t() })}>
-              End drill
-            </button>
+            <CoachOnly>
+              <button type="button" className={btn} style={outline} disabled={disabled} data-tip="End drill: record that this drill ended now, in the session log" onClick={() => send({ kind: "drill_end", label: drill.label, t: t() })}>
+                End drill
+              </button>
+            </CoachOnly>
           </>
         ) : (
-          <form
-            className="flex flex-wrap items-center gap-2"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (drillName.trim()) send({ kind: "drill_start", label: drillName, t: t() }, () => setDrillName(""));
-            }}
-          >
-            <label className="sr-only" htmlFor="drill-name">Drill name</label>
-            <input id="drill-name" className={input} style={inputStyle} placeholder="Drill name, e.g. 7-on-7" maxLength={80} value={drillName} onChange={(e) => setDrillName(e.target.value)} disabled={p.ended} />
-            <button type="submit" className={btn} style={outline} disabled={disabled || !drillName.trim()} data-tip="Start drill: record that the named drill started now; the Metrics page can then show this drill on its own">Start drill</button>
-          </form>
+          <CoachOnly>
+            <form
+              className="flex flex-wrap items-center gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (drillName.trim()) send({ kind: "drill_start", label: drillName, t: t() }, () => setDrillName(""));
+              }}
+            >
+              <label className="sr-only" htmlFor="drill-name">Drill name</label>
+              <input id="drill-name" className={input} style={inputStyle} placeholder="Drill name, e.g. 7-on-7" maxLength={80} value={drillName} onChange={(e) => setDrillName(e.target.value)} disabled={p.ended} />
+              <button type="submit" className={btn} style={outline} disabled={disabled || !drillName.trim()} data-tip="Start drill: record that the named drill started now; the Metrics page can then show this drill on its own">Start drill</button>
+            </form>
+          </CoachOnly>
         )}
         <span className="flex-1" />
         {p.endControl}
       </div>
 
-      <form
-        className="flex flex-wrap items-center gap-2"
-        onSubmit={(e) => {
-          e.preventDefault();
-          send({ kind: "mark", label: note, deviceId: about && p.selected ? p.selected.deviceId : null, t: t() }, () => setNote(""));
-        }}
-      >
-        <h2 className="text-sm font-semibold mr-1">Mark</h2>
-        <label className="sr-only" htmlFor="mark-note">Note for the mark (optional)</label>
-        <input
-          id="mark-note"
-          ref={noteRef}
-          className={`${input} flex-1 basis-48`}
-          style={inputStyle}
-          placeholder="Note (optional), e.g. good break on the ball"
-          maxLength={80}
-          value={note}
-          onChange={(e) => setNote(e.target.value)}
-          disabled={p.ended}
-        />
-        {p.selected && (
-          <label className="min-h-11 inline-flex items-center gap-2 text-sm" data-tip={`About #${p.selected.marker}: link the mark to this athlete`}>
-            <input type="checkbox" className="w-5 h-5" checked={about} onChange={(e) => setAbout(e.target.checked)} disabled={p.ended} />
-            About #{p.selected.marker}
-          </label>
-        )}
-        <button type="submit" className={btn} style={{ background: "var(--accent)", color: "var(--on-accent)" }} disabled={disabled} data-tip="Mark moment: record this moment, with the note, in the session log below">
-          Mark moment
-        </button>
-      </form>
+      <CoachOnly note="Marking moments and drills needs the coach role.">
+        <form
+          className="flex flex-wrap items-center gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            send({ kind: "mark", label: note, deviceId: about && p.selected ? p.selected.deviceId : null, t: t() }, () => setNote(""));
+          }}
+        >
+          <h2 className="text-sm font-semibold mr-1">Mark</h2>
+          <label className="sr-only" htmlFor="mark-note">Note for the mark (optional)</label>
+          <input
+            id="mark-note"
+            ref={noteRef}
+            className={`${input} flex-1 basis-48`}
+            style={inputStyle}
+            placeholder="Note (optional), e.g. good break on the ball"
+            maxLength={80}
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            disabled={p.ended}
+          />
+          {p.selected && (
+            <label className="min-h-11 inline-flex items-center gap-2 text-sm" data-tip={`About #${p.selected.marker}: link the mark to this athlete`}>
+              <input type="checkbox" className="w-5 h-5" checked={about} onChange={(e) => setAbout(e.target.checked)} disabled={p.ended} />
+              About #{p.selected.marker}
+            </label>
+          )}
+          <button type="submit" className={btn} style={{ background: "var(--accent)", color: "var(--on-accent)" }} disabled={disabled} data-tip="Mark moment: record this moment, with the note, in the session log below">
+            Mark moment
+          </button>
+        </form>
+      </CoachOnly>
 
       {p.ended && <p className="text-xs muted">The session has ended: nothing more can be recorded.</p>}
       {error && <p role="alert" className="text-sm" style={{ color: "var(--attn)" }}>{error}</p>}

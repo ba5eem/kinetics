@@ -1,5 +1,6 @@
 "use client";
 
+import { CoachOnly } from "@/components/account/CoachOnly";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -165,20 +166,22 @@ export function RepView({ sessionId, repId }: { sessionId: string; repId: string
 
             <ResultsTable doc={rep.document} c={c} athletes={athletes} params={data.params} />
 
-            <AdjustPanel
-              doc={rep.document}
-              rep={rep}
-              draft={draft}
-              setDraft={setDraft}
-              athletes={data.athletes}
-              changed={changed}
-              busy={busy}
-              apply={apply}
-              discard={() => setDraft(draftOf(rep))}
-              status={status}
-              remove={remove}
-              confirmDelete={confirmDelete}
-            />
+            <CoachOnly note="Adjusting or deleting this comparison needs the coach role.">
+              <AdjustPanel
+                doc={rep.document}
+                rep={rep}
+                draft={draft}
+                setDraft={setDraft}
+                athletes={data.athletes}
+                changed={changed}
+                busy={busy}
+                apply={apply}
+                discard={() => setDraft(draftOf(rep))}
+                status={status}
+                remove={remove}
+                confirmDelete={confirmDelete}
+              />
+            </CoachOnly>
 
             <Limits params={data.params} />
           </>

@@ -61,7 +61,8 @@ describe("Simulation Lab helpers (P03-M04)", () => {
   it("explains API errors", () => {
     expect(apiErrorText(400, { error: "invalid_request", issues: [{ path: "minutes", message: "Too big" }] })).toMatch(/minutes — Too big/);
     expect(apiErrorText(400, { error: "too_fast", message: "28 devices at 20 Hz allow at most 3.5×" })).toMatch(/3.5×/);
-    expect(apiErrorText(401, { error: "unauthorized" })).toMatch(/token/);
+    expect(apiErrorText(401, { error: "unauthorized" })).toMatch(/Sign in again/);
+    expect(apiErrorText(403, { error: "forbidden" })).toMatch(/coach role/);
     expect(apiErrorText(500, null)).toMatch(/500/);
   });
 });

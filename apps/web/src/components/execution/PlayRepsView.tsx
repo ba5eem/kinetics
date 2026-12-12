@@ -1,5 +1,6 @@
 "use client";
 
+import { CoachOnly } from "@/components/account/CoachOnly";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
@@ -130,111 +131,113 @@ export function PlayRepsView({ sessionId }: { sessionId: string }) {
         </p>
         {error && <p role="alert">{error}</p>}
 
-        <section className="card p-3 flex flex-col gap-3" aria-labelledby="rf-h" data-testid="rep-finder">
-          <h2 id="rf-h" className="font-semibold">Find a play in this session</h2>
-          <div className="flex flex-wrap items-end gap-3">
-            <label className="flex flex-col gap-1 text-sm min-w-0 max-w-full">
-              <span className="label text-xs muted">Play</span>
-              <select
-                className="min-h-11 rounded-full px-3 text-sm font-semibold max-w-full"
-                style={selectStyle}
-                value={playId}
-                onChange={(e) => {
-                  setPlayId(e.target.value);
-                  setFound(null);
-                  setStatus("");
-                }}
-                data-testid="rep-play"
-                data-tip="Play: the drawn play to look for, from the playbook"
+        <CoachOnly note="Finding and comparing plays needs the coach role.">
+          <section className="card p-3 flex flex-col gap-3" aria-labelledby="rf-h" data-testid="rep-finder">
+            <h2 id="rf-h" className="font-semibold">Find a play in this session</h2>
+            <div className="flex flex-wrap items-end gap-3">
+              <label className="flex flex-col gap-1 text-sm min-w-0 max-w-full">
+                <span className="label text-xs muted">Play</span>
+                <select
+                  className="min-h-11 rounded-full px-3 text-sm font-semibold max-w-full"
+                  style={selectStyle}
+                  value={playId}
+                  onChange={(e) => {
+                    setPlayId(e.target.value);
+                    setFound(null);
+                    setStatus("");
+                  }}
+                  data-testid="rep-play"
+                  data-tip="Play: the drawn play to look for, from the playbook"
+                >
+                  <option value="">{plays ? (allPlays.length ? "Choose a play…" : "The playbook has no plays yet") : "Loading the playbook…"}</option>
+                  {plays?.map((c) =>
+                    c.plays.length ? (
+                      <optgroup key={c.collection.id} label={c.collection.name}>
+                        {c.plays.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.document.name}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ) : null,
+                  )}
+                </select>
+              </label>
+              <label className="flex flex-col gap-1 text-sm min-w-0 max-w-full">
+                <span className="label text-xs muted">When</span>
+                <select
+                  className="min-h-11 rounded-full px-3 text-sm font-semibold max-w-full"
+                  style={selectStyle}
+                  value={windowId}
+                  onChange={(e) => {
+                    setWindowId(e.target.value);
+                    setFound(null);
+                    setStatus("");
+                  }}
+                  data-testid="rep-window"
+                  data-tip="When: where to look for snaps: a drill, the whole session, or the moment or range chosen in the replay"
+                >
+                  {fromReplay.at !== null && <option value="at">The moment from the replay ({clockText(new Date(fromReplay.at).toISOString())}) as the snap</option>}
+                  {fromReplay.from !== null && fromReplay.to !== null && (
+                    <option value="range">
+                      The range from the replay ({clockText(new Date(fromReplay.from).toISOString())}–{clockText(new Date(fromReplay.to).toISOString())})
+                    </option>
+                  )}
+                  {data?.windows.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.kind === "session" ? "Whole session" : `Drill: ${w.label}`} ({clockText(w.from)}–{w.open ? "now" : clockText(w.to)})
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                type="button"
+                className={btn}
+                style={solid}
+                onClick={find}
+                disabled={!play || busy}
+                aria-disabled={!play || busy || undefined}
+                data-testid="find-snaps"
+                data-tip={play ? (windowId === "at" ? "Suggest who wore which device and where the ball was, with this moment as the snap" : "Find snaps: moments in this window when the athletes started moving together after standing") : "Choose a play first"}
               >
-                <option value="">{plays ? (allPlays.length ? "Choose a play…" : "The playbook has no plays yet") : "Loading the playbook…"}</option>
-                {plays?.map((c) =>
-                  c.plays.length ? (
-                    <optgroup key={c.collection.id} label={c.collection.name}>
-                      {c.plays.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.document.name}
-                        </option>
-                      ))}
-                    </optgroup>
-                  ) : null,
-                )}
-              </select>
-            </label>
-            <label className="flex flex-col gap-1 text-sm min-w-0 max-w-full">
-              <span className="label text-xs muted">When</span>
-              <select
-                className="min-h-11 rounded-full px-3 text-sm font-semibold max-w-full"
-                style={selectStyle}
-                value={windowId}
-                onChange={(e) => {
-                  setWindowId(e.target.value);
-                  setFound(null);
-                  setStatus("");
-                }}
-                data-testid="rep-window"
-                data-tip="When: where to look for snaps: a drill, the whole session, or the moment or range chosen in the replay"
-              >
-                {fromReplay.at !== null && <option value="at">The moment from the replay ({clockText(new Date(fromReplay.at).toISOString())}) as the snap</option>}
-                {fromReplay.from !== null && fromReplay.to !== null && (
-                  <option value="range">
-                    The range from the replay ({clockText(new Date(fromReplay.from).toISOString())}–{clockText(new Date(fromReplay.to).toISOString())})
-                  </option>
-                )}
-                {data?.windows.map((w) => (
-                  <option key={w.id} value={w.id}>
-                    {w.kind === "session" ? "Whole session" : `Drill: ${w.label}`} ({clockText(w.from)}–{w.open ? "now" : clockText(w.to)})
-                  </option>
+                {windowId === "at" ? "Use as the snap" : "Find snaps"}
+              </button>
+            </div>
+            <p className="text-sm" aria-live="polite" data-testid="rep-finder-status">
+              {status}
+            </p>
+            {found && found.snaps.length > 0 && play && (
+              <ol className="flex flex-col gap-2" data-testid="snap-list">
+                {found.snaps.map((s, k) => (
+                  <li key={s.snapAt} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm" data-testid="snap-candidate">
+                    <span className="num font-semibold">{clockText(s.snapAt)}</span>
+                    <span className="muted">
+                      {s.started !== null ? `${s.started} of ${s.of} athletes started moving together` : "your snap time"}
+                      {s.suggestion
+                        ? ` · ${s.suggestion.assignments.length} of ${play.document.players.length} drawn players matched to a device, on average ${fmtYd1(s.suggestion.meanDistanceM)} from the drawing · ball ${spotLineText(s.suggestion.spot, s.suggestion.dir)}, ${spotAcrossText(s.suggestion.spot, s.suggestion.dir)}, ${dirText(s.suggestion.dir)}`
+                        : " · no positions to match"}
+                    </span>
+                    <button
+                      type="button"
+                      className={btn}
+                      style={outline}
+                      onClick={() => compare(s, k)}
+                      disabled={busy}
+                      data-testid="compare-snap"
+                      data-tip="Compare: save this alignment as a rep and open the comparison, where the snap, the ball and the athletes can be changed"
+                    >
+                      Compare
+                    </button>
+                  </li>
                 ))}
-              </select>
-            </label>
-            <button
-              type="button"
-              className={btn}
-              style={solid}
-              onClick={find}
-              disabled={!play || busy}
-              aria-disabled={!play || busy || undefined}
-              data-testid="find-snaps"
-              data-tip={play ? (windowId === "at" ? "Suggest who wore which device and where the ball was, with this moment as the snap" : "Find snaps: moments in this window when the athletes started moving together after standing") : "Choose a play first"}
-            >
-              {windowId === "at" ? "Use as the snap" : "Find snaps"}
-            </button>
-          </div>
-          <p className="text-sm" aria-live="polite" data-testid="rep-finder-status">
-            {status}
-          </p>
-          {found && found.snaps.length > 0 && play && (
-            <ol className="flex flex-col gap-2" data-testid="snap-list">
-              {found.snaps.map((s, k) => (
-                <li key={s.snapAt} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm" data-testid="snap-candidate">
-                  <span className="num font-semibold">{clockText(s.snapAt)}</span>
-                  <span className="muted">
-                    {s.started !== null ? `${s.started} of ${s.of} athletes started moving together` : "your snap time"}
-                    {s.suggestion
-                      ? ` · ${s.suggestion.assignments.length} of ${play.document.players.length} drawn players matched to a device, on average ${fmtYd1(s.suggestion.meanDistanceM)} from the drawing · ball ${spotLineText(s.suggestion.spot, s.suggestion.dir)}, ${spotAcrossText(s.suggestion.spot, s.suggestion.dir)}, ${dirText(s.suggestion.dir)}`
-                      : " · no positions to match"}
-                  </span>
-                  <button
-                    type="button"
-                    className={btn}
-                    style={outline}
-                    onClick={() => compare(s, k)}
-                    disabled={busy}
-                    data-testid="compare-snap"
-                    data-tip="Compare: save this alignment as a rep and open the comparison, where the snap, the ball and the athletes can be changed"
-                  >
-                    Compare
-                  </button>
-                </li>
-              ))}
-            </ol>
-          )}
-          <p className="text-xs muted">
-            A suggested snap is when the athletes the play has moving at the snap (at least {found?.minStarted ?? "a few"}) started from standing within one
-            second of each other. It follows the real snap by their reaction, and it can be a false start, a huddle breaking or another drill: a real rep usually lines up closer to the drawing. Check it in the comparison.
-          </p>
-        </section>
+              </ol>
+            )}
+            <p className="text-xs muted">
+              A suggested snap is when the athletes the play has moving at the snap (at least {found?.minStarted ?? "a few"}) started from standing within one
+              second of each other. It follows the real snap by their reaction, and it can be a false start, a huddle breaking or another drill: a real rep usually lines up closer to the drawing. Check it in the comparison.
+            </p>
+          </section>
+        </CoachOnly>
 
         <section className="card p-3 flex flex-col gap-2" aria-labelledby="rl-h">
           <h2 id="rl-h" className="font-semibold">Reps compared ({data?.reps.length ?? 0})</h2>

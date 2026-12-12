@@ -1,5 +1,6 @@
 "use client";
 
+import { CoachOnly } from "@/components/account/CoachOnly";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
@@ -68,12 +69,14 @@ export function CollectionView({ collectionId }: { collectionId: string }) {
           <Link href={`/playbook?theme=${theme}`} className="underline min-h-11 inline-flex items-center" data-tip="All collections">
             ← All collections
           </Link>
-          <button type="button" className="min-h-11 px-3 rounded-full text-sm" style={btn()} onClick={() => setEdit({ name: data.collection.name, description: data.collection.description })} data-tip="Rename this collection or change its description" data-testid="collection-edit">
-            Rename
-          </button>
-          <button type="button" className="min-h-11 px-3 rounded-full text-sm" style={btn()} onClick={() => setConfirm("collection")} data-tip="Delete this collection and all its plays (asks first)" data-testid="collection-delete">
-            Delete collection
-          </button>
+          <CoachOnly>
+            <button type="button" className="min-h-11 px-3 rounded-full text-sm" style={btn()} onClick={() => setEdit({ name: data.collection.name, description: data.collection.description })} data-tip="Rename this collection or change its description" data-testid="collection-edit">
+              Rename
+            </button>
+            <button type="button" className="min-h-11 px-3 rounded-full text-sm" style={btn()} onClick={() => setConfirm("collection")} data-tip="Delete this collection and all its plays (asks first)" data-testid="collection-delete">
+              Delete collection
+            </button>
+          </CoachOnly>
         </nav>
         {data.collection.description && <p className="text-sm">{data.collection.description}</p>}
         {edit && (
@@ -124,43 +127,45 @@ export function CollectionView({ collectionId }: { collectionId: string }) {
             </button>
           </div>
         )}
-        <form
-          className="flex flex-wrap items-end gap-2"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            if (!name.trim()) return;
-            const r = await createPlay(collectionId, newPlay(name.trim(), offense || null, defense || null));
-            if (!r.ok) return setError(r.error);
-            setName("");
-            await load();
-          }}
-        >
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="label text-xs muted">New play</span>
-            <input className="min-h-11 rounded-full px-3 text-sm w-60" style={selectStyle} maxLength={PLAY_LIMITS.nameChars} placeholder="e.g. Doubles slant-flat" value={name} onChange={(e) => setName(e.target.value)} data-tip="Name of the new play (the call)" data-testid="play-name" />
-          </label>
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="label text-xs muted">Offense</span>
-            <select className="min-h-11 rounded-full px-3 text-sm font-semibold" style={selectStyle} value={offense} onChange={(e) => setOffense(e.target.value)} data-tip="Formation the offense starts in" data-testid="play-offense">
-              <option value="">None</option>
-              {FORMATIONS.filter((f) => f.side === "offense").map((f) => (
-                <option key={f.id} value={f.id}>{f.name}</option>
-              ))}
-            </select>
-          </label>
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="label text-xs muted">Against</span>
-            <select className="min-h-11 rounded-full px-3 text-sm font-semibold" style={selectStyle} value={defense} onChange={(e) => setDefense(e.target.value)} data-tip="Defensive front to draw the play against (optional)" data-testid="play-defense">
-              <option value="">No defense</option>
-              {FORMATIONS.filter((f) => f.side === "defense").map((f) => (
-                <option key={f.id} value={f.id}>{f.name}</option>
-              ))}
-            </select>
-          </label>
-          <button type="submit" className="min-h-11 px-4 rounded-full text-sm font-semibold" style={btn(!!name.trim())} aria-disabled={!name.trim() || undefined} data-tip="Add the play to this collection" data-testid="play-create">
-            Add play
-          </button>
-        </form>
+        <CoachOnly>
+          <form
+            className="flex flex-wrap items-end gap-2"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!name.trim()) return;
+              const r = await createPlay(collectionId, newPlay(name.trim(), offense || null, defense || null));
+              if (!r.ok) return setError(r.error);
+              setName("");
+              await load();
+            }}
+          >
+            <label className="flex flex-col gap-1 text-sm">
+              <span className="label text-xs muted">New play</span>
+              <input className="min-h-11 rounded-full px-3 text-sm w-60" style={selectStyle} maxLength={PLAY_LIMITS.nameChars} placeholder="e.g. Doubles slant-flat" value={name} onChange={(e) => setName(e.target.value)} data-tip="Name of the new play (the call)" data-testid="play-name" />
+            </label>
+            <label className="flex flex-col gap-1 text-sm">
+              <span className="label text-xs muted">Offense</span>
+              <select className="min-h-11 rounded-full px-3 text-sm font-semibold" style={selectStyle} value={offense} onChange={(e) => setOffense(e.target.value)} data-tip="Formation the offense starts in" data-testid="play-offense">
+                <option value="">None</option>
+                {FORMATIONS.filter((f) => f.side === "offense").map((f) => (
+                  <option key={f.id} value={f.id}>{f.name}</option>
+                ))}
+              </select>
+            </label>
+            <label className="flex flex-col gap-1 text-sm">
+              <span className="label text-xs muted">Against</span>
+              <select className="min-h-11 rounded-full px-3 text-sm font-semibold" style={selectStyle} value={defense} onChange={(e) => setDefense(e.target.value)} data-tip="Defensive front to draw the play against (optional)" data-testid="play-defense">
+                <option value="">No defense</option>
+                {FORMATIONS.filter((f) => f.side === "defense").map((f) => (
+                  <option key={f.id} value={f.id}>{f.name}</option>
+                ))}
+              </select>
+            </label>
+            <button type="submit" className="min-h-11 px-4 rounded-full text-sm font-semibold" style={btn(!!name.trim())} aria-disabled={!name.trim() || undefined} data-tip="Add the play to this collection" data-testid="play-create">
+              Add play
+            </button>
+          </form>
+        </CoachOnly>
         {error && (
           <p role="alert" className="text-sm" style={{ color: "var(--warn-fg)" }}>
             ⚠ {error}
@@ -217,43 +222,45 @@ function PlayTile(p: { p: StoredPlay; i: number; n: number; theme: string; other
           </Link>
         ))}
       </span>
-      <span className="flex flex-wrap gap-1 items-center">
-        <button type="button" className="min-h-11 min-w-11 px-2 rounded-full text-sm" style={btn()} onClick={() => p.onMove(p.i, -1)} aria-disabled={p.i === 0 || undefined} aria-label={`Move ${d.name} earlier`} data-tip="Earlier in the collection">
-          ↑
-        </button>
-        <button type="button" className="min-h-11 min-w-11 px-2 rounded-full text-sm" style={btn()} onClick={() => p.onMove(p.i, 1)} aria-disabled={p.i === p.n - 1 || undefined} aria-label={`Move ${d.name} later`} data-tip="Later in the collection">
-          ↓
-        </button>
-        {p.others.length > 0 && (
-          <select
-            className="min-h-11 rounded-full px-2 text-sm"
-            style={selectStyle}
-            value=""
-            onChange={(e) => e.target.value && p.onMoveTo(e.target.value)}
-            aria-label={`Move ${d.name} to another collection`}
-            data-tip="Move the play to another collection"
-          >
-            <option value="">Move to…</option>
-            {p.others.map((c) => (
-              <option key={c.id} value={c.id}>{c.name}</option>
-            ))}
-          </select>
-        )}
-        {ask ? (
-          <>
-            <button type="button" className="min-h-11 px-3 rounded-full text-sm font-semibold" style={btn(true)} onClick={p.onDelete} data-tip="Delete the play; this cannot be undone" data-testid="play-delete-confirm">
-              Delete for good
-            </button>
-            <button type="button" className="min-h-11 px-3 rounded-full text-sm" style={btn()} onClick={() => setAsk(false)} data-tip="Keep the play">
-              Keep
-            </button>
-          </>
-        ) : (
-          <button type="button" className="min-h-11 px-3 rounded-full text-sm" style={btn()} onClick={() => setAsk(true)} data-tip="Delete the play (asks first)" data-testid="play-delete">
-            Delete
+      <CoachOnly>
+        <span className="flex flex-wrap gap-1 items-center">
+          <button type="button" className="min-h-11 min-w-11 px-2 rounded-full text-sm" style={btn()} onClick={() => p.onMove(p.i, -1)} aria-disabled={p.i === 0 || undefined} aria-label={`Move ${d.name} earlier`} data-tip="Earlier in the collection">
+            ↑
           </button>
-        )}
-      </span>
+          <button type="button" className="min-h-11 min-w-11 px-2 rounded-full text-sm" style={btn()} onClick={() => p.onMove(p.i, 1)} aria-disabled={p.i === p.n - 1 || undefined} aria-label={`Move ${d.name} later`} data-tip="Later in the collection">
+            ↓
+          </button>
+          {p.others.length > 0 && (
+            <select
+              className="min-h-11 rounded-full px-2 text-sm"
+              style={selectStyle}
+              value=""
+              onChange={(e) => e.target.value && p.onMoveTo(e.target.value)}
+              aria-label={`Move ${d.name} to another collection`}
+              data-tip="Move the play to another collection"
+            >
+              <option value="">Move to…</option>
+              {p.others.map((c) => (
+                <option key={c.id} value={c.id}>{c.name}</option>
+              ))}
+            </select>
+          )}
+          {ask ? (
+            <>
+              <button type="button" className="min-h-11 px-3 rounded-full text-sm font-semibold" style={btn(true)} onClick={p.onDelete} data-tip="Delete the play; this cannot be undone" data-testid="play-delete-confirm">
+                Delete for good
+              </button>
+              <button type="button" className="min-h-11 px-3 rounded-full text-sm" style={btn()} onClick={() => setAsk(false)} data-tip="Keep the play">
+                Keep
+              </button>
+            </>
+          ) : (
+            <button type="button" className="min-h-11 px-3 rounded-full text-sm" style={btn()} onClick={() => setAsk(true)} data-tip="Delete the play (asks first)" data-testid="play-delete">
+              Delete
+            </button>
+          )}
+        </span>
+      </CoachOnly>
     </li>
   );
 }

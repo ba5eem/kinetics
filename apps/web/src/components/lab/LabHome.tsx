@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition } from "react";
 import type { LabCatalog, LabRun, LabTeam } from "@kinetics/telemetry";
 import { createTeam } from "@/app/lab/actions";
+import { CoachOnly } from "@/components/account/CoachOnly";
 import { API_URL, getJson } from "@/lib/api";
 import { fmtTime } from "@/lib/format";
 import { STATUS_TEXT, fmtSimTime, newSeed } from "@/lib/lab";
@@ -42,7 +43,9 @@ export function LabHome() {
       {!data && !error && <p>Loading the lab…</p>}
       {data && (
         <>
-          <NewRunForm catalog={data.catalog} teams={data.teams} />
+          <CoachOnly note="Starting a simulation needs the coach role.">
+            <NewRunForm catalog={data.catalog} teams={data.teams} />
+          </CoachOnly>
           <Runs runs={data.runs} />
           <Teams teams={data.teams} />
         </>
@@ -94,28 +97,30 @@ function Teams({ teams }: { teams: LabTeam[] }) {
           </li>
         ))}
       </ul>
-      <form
-        className="flex flex-wrap items-end gap-2"
-        onSubmit={(e) => {
-          e.preventDefault();
-          setError(null);
-          start(async () => {
-            const r = await createTeam(name.trim(), newSeed());
-            if (!r.ok) return setError(r.error);
-            router.push(`/lab/teams/${r.data.id}`);
-          });
-        }}
-      >
-        <Field label="New team name" htmlFor="team-name" className="flex-1 min-w-[220px]">
-          <input id="team-name" className={inputCls} style={fieldStyle} maxLength={80} required value={name} onChange={(e) => setName(e.target.value)} />
-        </Field>
-        <button type="submit" disabled={pending} className={secondaryCls} style={{ borderColor: "var(--border)" }} data-tip="Create a synthetic team: make a team with this name and 28 generated synthetic athletes, then open it for editing">
-          {pending ? "Creating…" : "Create a synthetic team"}
-        </button>
-      </form>
+      <CoachOnly>
+        <form
+          className="flex flex-wrap items-end gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            setError(null);
+            start(async () => {
+              const r = await createTeam(name.trim(), newSeed());
+              if (!r.ok) return setError(r.error);
+              router.push(`/lab/teams/${r.data.id}`);
+            });
+          }}
+        >
+          <Field label="New team name" htmlFor="team-name" className="flex-1 min-w-[220px]">
+            <input id="team-name" className={inputCls} style={fieldStyle} maxLength={80} required value={name} onChange={(e) => setName(e.target.value)} />
+          </Field>
+          <button type="submit" disabled={pending} className={secondaryCls} style={{ borderColor: "var(--border)" }} data-tip="Create a synthetic team: make a team with this name and 28 generated synthetic athletes, then open it for editing">
+            {pending ? "Creating…" : "Create a synthetic team"}
+          </button>
+        </form>
+      </CoachOnly>
       <p className="text-xs" style={{ color: "var(--text-2)" }}>
         A new team has 28 synthetic athletes (an 11-on-11 squad with substitutes) with generated names and numbers. Use
-        made-up names only: no real student data before the security work in P07.
+        made-up names only: no real student data until the owner authorizes it.
       </p>
       {error && <ErrorText>{error}</ErrorText>}
     </Card>

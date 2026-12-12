@@ -6,16 +6,16 @@ import { createSessionEventSchema, type SessionSummary } from "@kinetics/telemet
 import { callApi } from "@/lib/coach-api";
 
 /**
- * Session start/stop for the walking skeleton. Server Functions are reachable
- * by direct POST, so they run with the development token only and the web app
- * is published on loopback (D-019). Real coach authentication arrives in P07.
+ * Session start/stop. Server Functions are reachable by direct POST, so they carry the
+ * caller's own sign-in cookie to the API, which checks their role and organization
+ * (P07-M01, D-041).
  */
 
 export type ActionResult = { error: string } | null;
 
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
-/** Starts a synthetic session on the demo field. Real (non-synthetic) sessions wait for P07. */
+/** Starts a synthetic session on the demo field. Real (non-synthetic) team sessions wait for the owner to authorize real student data. */
 export async function startSession(_prev: ActionResult, formData: FormData): Promise<ActionResult> {
   const name = String(formData.get("name") ?? "").trim();
   if (name.length < 1 || name.length > 120) return { error: "Give the session a name (1–120 characters)." };

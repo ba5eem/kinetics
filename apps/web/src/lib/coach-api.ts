@@ -1,32 +1,31 @@
-import { headers } from "next/headers";
-import { isLoopbackHost } from "@/lib/net-guard";
+import { cookies } from "next/headers";
 import { serverApiConfig } from "@/lib/server-config";
 
 /**
- * The web server's own calls to the API with the development token, for coach
- * actions (sessions, Simulation Lab). Server-only: imported by Server Functions
- * and route handlers, never by client components, and not itself a Server
- * Function (so it cannot be called directly from a browser).
+ * The web server's calls to the API for a coach's changes (Server Functions). They carry the signed-in
+ * person's own sign-in cookie, so the API applies that person's role and organization (P07-M01);
+ * the web server has no credential of its own. Server-only: imported by Server Functions, never by
+ * client components, and not itself a Server Function.
  */
 export async function callApi(method: "POST" | "PUT" | "DELETE" | "GET", path: string, body?: unknown): Promise<Response | { error: string }> {
-  // Coach actions are for the machine the stack runs on, never for the LAN/HTTPS publisher endpoint (D-020).
-  const h = await headers();
-  if (!isLoopbackHost(h.get("x-forwarded-host") ?? h.get("host"))) {
-    return { error: "This can only be done from the computer running Kinetics (http://localhost)." };
-  }
-  const { baseUrl, token } = serverApiConfig();
-  if (!token) {
-    return { error: "The web server has no DEV_INGEST_TOKEN, so it cannot make changes. Set it (see README) and restart." };
-  }
+  const session = (await cookies()).get("kinetics_session")?.value;
+  if (!session) return { error: "You are signed out. Sign in again to make changes." };
+  const { baseUrl } = serverApiConfig();
+  let res: Response;
   try {
-    return await fetch(`${baseUrl}${path}`, {
+    res = await fetch(`${baseUrl}${path}`, {
       method,
-      headers: { authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
+      headers: { cookie: `kinetics_session=${encodeURIComponent(session)}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
       body: body === undefined ? undefined : JSON.stringify(body),
       cache: "no-store",
     });
   } catch (e) {
     return { error: `Cannot reach the API at ${baseUrl} (${(e as Error).message}).` };
   }
+  if (res.status === 401) return { error: "You are signed out. Sign in again to make changes." };
+  if (res.status === 403) {
+    const j = (await res.clone().json().catch(() => ({}))) as { needs?: string };
+    if (j.needs) return { error: `Your role cannot do this (it needs ${j.needs === "admin" ? "an administrator" : `a ${j.needs}`}). Ask an administrator.` };
+  }
+  return res;
 }
-

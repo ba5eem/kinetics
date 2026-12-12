@@ -249,8 +249,8 @@ export function TeamTrends() {
 
         <section aria-label="Notes" className="text-xs muted max-w-4xl flex flex-col gap-1">
           <p>
-            <b>Teams</b> are the team names recorded on each session&apos;s devices; two sessions are the same team when the names match exactly. Real
-            team records come with sign-in (P07).
+            <b>Teams</b> are the team names recorded on each session&apos;s devices; two sessions are the same team when the names match exactly. Team
+            records with rosters come with P07-M02.
           </p>
           <p>
             <b>Per-minute rates</b> depend on how long the window is: shorter windows show higher rates at the same effort, so compare sessions or

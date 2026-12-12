@@ -50,7 +50,7 @@ export type SendOutcome = "retry" | "drop" | "stop-unauthorized" | "stop-session
 
 export function classifySendFailure(status: number | null): SendOutcome {
   if (status === 400 || status === 422 || status === 413) return "drop"; // can never succeed if resent
-  if (status === 401) return "stop-unauthorized";
+  if (status === 401 || status === 403) return "stop-unauthorized"; // credential revoked, replaced or for another device
   if (status === 404 || status === 409) return "stop-session"; // ended or unknown session
   return "retry"; // network error, 5xx, proxy trouble
 }

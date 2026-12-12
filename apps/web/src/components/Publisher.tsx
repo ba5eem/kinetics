@@ -5,15 +5,18 @@ import type { SessionSummary } from "@kinetics/telemetry";
 import { mpsToMph } from "@kinetics/field";
 import { DASH } from "@/lib/format";
 import { batch, classifySendFailure, Outbox, positionToSample, randomId } from "@/lib/publisher";
+import { useAccount } from "@/components/account/AccountProvider";
 
 /**
  * Phone location publisher (P01-M04): a minimal foreground web page that sends
  * this device's browser location through the production ingestion API.
  * Adult developer testing only; it never runs in the background.
+ *
+ * P07-M01: the coach's sign-in creates or joins the session and registers this phone; the phone then
+ * sends telemetry with the device credential the server issued for this device in this session only.
+ * The credential is kept in memory, never stored.
  */
 
-const GATEWAY = "/api/publish";
-const TOKEN_KEY = "kinetics.publisher.token";
 const IDENTITY_KEY = "kinetics.publisher.identity";
 const seqKey = (sessionId: string) => `kinetics.publisher.seq.${sessionId}`;
 
@@ -34,10 +37,12 @@ function identity(): Identity {
   return v;
 }
 
-async function gateway<T>(token: string, method: "GET" | "POST", path: string, body?: unknown): Promise<{ status: number; data: T | null }> {
-  const res = await fetch(`${GATEWAY}/${path}`, {
+/** A request to the API at the same origin: with the sign-in cookie, or with the device credential when given. */
+async function api<T>(method: "GET" | "POST", path: string, body?: unknown, credential?: string): Promise<{ status: number; data: T | null }> {
+  const res = await fetch(`/v1/${path}`, {
     method,
-    headers: { authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
+    credentials: credential ? "omit" : "same-origin",
+    headers: { ...(credential ? { authorization: `Bearer ${credential}` } : {}), ...(body === undefined ? {} : { "content-type": "application/json" }) },
     body: body === undefined ? undefined : JSON.stringify(body),
     cache: "no-store",
   });
@@ -55,6 +60,8 @@ function geoErrorText(e: GeolocationPositionError): string {
   return "Timed out waiting for a location fix. Go outdoors and try again.";
 }
 
+const SIGNED_OUT = "Your sign-in has ended. Sign in again, then come back to this page.";
+
 const card = "rounded-2xl border p-4 flex flex-col gap-3";
 const cardStyle = { background: "var(--surface)", borderColor: "var(--border)" };
 const input = "min-h-11 rounded-xl border px-3 w-full";
@@ -64,8 +71,8 @@ const primary = "min-h-12 rounded-full px-5 font-semibold w-full disabled:opacit
 export function Publisher() {
   const [phase, setPhase] = useState<Phase>("setup");
   const [secure, setSecure] = useState<boolean | null>(null);
-  const [token, setToken] = useState("");
-  const [remember, setRemember] = useState(true);
+  const { can, account } = useAccount();
+  const [credential, setCredential] = useState("");
   const [mode, setMode] = useState<"create" | "join">("create");
   const [name, setName] = useState("Developer test (adult, non-contact)");
   const [bearing, setBearing] = useState("0");
@@ -92,11 +99,10 @@ export function Publisher() {
   const hiddenAt = useRef<number | null>(null);
   const sending = useRef(false);
 
-  // Client-only facts (secure context, stored token) are read after mount.
+  // Client-only facts (secure context) are read after mount.
   useEffect(() => {
     const t = setTimeout(() => {
       setSecure(window.isSecureContext && "geolocation" in navigator);
-      setToken(localStorage.getItem(TOKEN_KEY) ?? "");
       setNow(Date.now());
     }, 0);
     const tick = setInterval(() => setNow(Date.now()), 1000);
@@ -118,36 +124,35 @@ export function Publisher() {
 
   const connect = async () => {
     setError(null);
-    if (!token.trim()) return setError("Enter the development ingestion token (DEV_INGEST_TOKEN from the server’s .env).");
+    if (!can("coach")) return setError("Only a coach or an administrator can create or join a session.");
     setBusy(true);
     try {
-      const tk = token.trim();
       let s: SessionSummary;
       if (mode === "create") {
         const b = Number(bearing);
         if (!origin) throw new Error("Set the field origin from your current location first.");
         if (!(b >= 0 && b < 360)) throw new Error("Bearing must be a number of degrees in [0, 360).");
         if (!consent) throw new Error("Confirm that you are an adult developer testing on yourself.");
-        const r = await gateway<SessionSummary>(tk, "POST", "v1/sessions", {
+        const r = await api<SessionSummary>("POST", "sessions", {
           name: name.trim() || "Developer test",
           synthetic: false,
           purpose: "developer_test",
           adultDeveloperConsent: true,
           field: { originLat: origin.lat, originLon: origin.lon, bearingDeg: b },
         });
-        if (r.status === 401) throw new Error("The token was rejected.");
+        if (r.status === 401) throw new Error(SIGNED_OUT);
         if (r.status !== 201 || !r.data) throw new Error(`Could not create the session (${r.status}).`);
         s = r.data;
       } else {
-        const r = await gateway<{ session: SessionSummary }>(tk, "GET", `v1/sessions/${encodeURIComponent(joinId.trim())}`);
-        if (r.status === 401) throw new Error("The token was rejected.");
+        const r = await api<{ session: SessionSummary }>("GET", `sessions/${encodeURIComponent(joinId.trim())}`);
+        if (r.status === 401) throw new Error(SIGNED_OUT);
         if (r.status !== 200 || !r.data) throw new Error(r.status === 404 ? "No session with that id." : `Could not load the session (${r.status}).`);
         s = r.data.session;
         if (s.synthetic) throw new Error("That is a synthetic session; real devices join developer test sessions only.");
         if (s.endedAt) throw new Error("That session has ended.");
       }
       const id = identity();
-      const reg = await gateway<{ error?: string }>(tk, "POST", `v1/sessions/${s.id}/devices`, {
+      const reg = await api<{ error?: string; credential?: string }>("POST", `sessions/${s.id}/devices`, {
         deviceId: id.deviceId,
         athleteId: id.athleteId,
         athleteLabel: "Developer test device",
@@ -156,11 +161,18 @@ export function Publisher() {
         expectedIntervalS: 1,
         synthetic: false,
       });
-      // 409 for this same browser rejoining is fine: its sequence counter is kept per session.
+      if (reg.status === 401) throw new Error(SIGNED_OUT);
+      // 409 for this same browser rejoining is fine: its sequence counter is kept per session. It needs a
+      // new credential, which also revokes the one the page had before.
       const rejoin = reg.status === 409 && reg.data?.error === "device_already_registered";
       if (reg.status !== 201 && !rejoin) throw new Error(`Could not register this device (${reg.data?.error ?? reg.status}).`);
-      if (remember) localStorage.setItem(TOKEN_KEY, tk);
-      else localStorage.removeItem(TOKEN_KEY);
+      let cred = reg.data?.credential;
+      if (rejoin) {
+        const again = await api<{ credential?: string }>("POST", `sessions/${s.id}/devices/${encodeURIComponent(id.deviceId)}/credential`);
+        cred = again.data?.credential;
+      }
+      if (!cred) throw new Error("The server did not issue a credential for this device.");
+      setCredential(cred);
       seq.current = Number(localStorage.getItem(seqKey(s.id)) ?? "0") || 0;
       setMe(id);
       setSession(s);
@@ -179,7 +191,7 @@ export function Publisher() {
     sending.current = true;
     let status: number | null = null;
     try {
-      const r = await gateway<{ accepted: number }>(token.trim(), "POST", "v1/telemetry", batch(session.id, me.deviceId, items));
+      const r = await api<{ accepted: number }>("POST", "telemetry", batch(session.id, me.deviceId, items), credential);
       status = r.status;
     } catch {
       status = null;
@@ -197,12 +209,12 @@ export function Publisher() {
     } else if (outcome === "retry") {
       setStats((st) => ({ ...st, queued: outbox.current.size, failing: true }));
     } else {
-      setStopReason(outcome === "stop-unauthorized" ? "The server rejected the token." : "The session has ended or no longer exists.");
+      setStopReason(outcome === "stop-unauthorized" ? "The server no longer accepts this device’s credential (it was replaced or revoked)." : "The session has ended or no longer exists.");
       stopWatching();
       setPhase("stopped");
     }
     // stopWatching is stable (refs only).
-  }, [session, me, token]);
+  }, [session, me, credential]);
 
   // Transmission rate (1 s) is independent of the sensor rate (whatever the device delivers).
   useEffect(() => {
@@ -277,8 +289,13 @@ export function Publisher() {
 
   const endSession = async () => {
     if (!session) return;
-    const r = await gateway(token.trim(), "POST", `v1/sessions/${session.id}/end`);
-    setStopReason(r.status === 200 ? "Session ended. The server now rejects any telemetry for it." : `Could not end the session (${r.status}).`);
+    const r = await api("POST", `sessions/${session.id}/end`);
+    setStopReason(
+      r.status === 200 ? "Session ended. The server now rejects any telemetry for it."
+        : r.status === 401 ? SIGNED_OUT
+        : r.status === 403 ? "Only a coach or an administrator can end the session."
+        : `Could not end the session (${r.status}).`,
+    );
   };
 
   useEffect(() => () => stopWatching(), []); // stop tracking if the page is left
@@ -300,14 +317,11 @@ export function Publisher() {
 
       {phase === "setup" && (
         <section className={card} style={cardStyle} aria-label="Connect">
-          <label className="flex flex-col gap-1 text-sm font-semibold">
-            Ingestion token
-            <input type="password" autoComplete="off" className={input} style={inputStyle} value={token} onChange={(e) => setToken(e.target.value)} />
-          </label>
-          <label className="flex items-center gap-2 text-sm min-h-11" data-tip="Remember the token: keep the token in this browser's storage after connecting; untick to remove it when you connect">
-            <input type="checkbox" className="size-5" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
-            Remember the token on this device
-          </label>
+          {account && !can("coach") && (
+            <p role="alert" className="text-sm" style={{ color: "var(--down)" }}>
+              ! Your account can view sessions but not create them. Ask an administrator for the coach role.
+            </p>
+          )}
 
           <div role="tablist" aria-label="Session" className="flex gap-2">
             {(["create", "join"] as const).map((m) => (

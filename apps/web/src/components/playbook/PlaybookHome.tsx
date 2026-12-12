@@ -1,5 +1,6 @@
 "use client";
 
+import { CoachOnly } from "@/components/account/CoachOnly";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -38,35 +39,37 @@ export function PlaybookHome() {
           Plays are drawings of the movement you intend: formations, routes, blocks, motions and notes, with planned speeds for the animation. They name positions,
           not athletes. Open a play to draw it on the field or fill in its card; both show the same play.
         </p>
-        <form
-          className="flex flex-wrap items-end gap-2"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            if (!name.trim() || busy) return;
-            setBusy(true);
-            const r = await createCollection(name.trim());
-            setBusy(false);
-            if (!r.ok) return setError(r.error);
-            router.push(`/playbook/${r.data.id}?theme=${theme}`);
-          }}
-        >
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="label text-xs muted">New collection</span>
-            <input
-              className="min-h-11 rounded-full px-3 text-sm w-72"
-              style={selectStyle}
-              maxLength={PLAYBOOK_LIMITS.collectionNameChars}
-              placeholder="e.g. Week 1 install"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              data-tip="Name of the new collection, for example a week's install or a situation"
-              data-testid="collection-name"
-            />
-          </label>
-          <button type="submit" className="min-h-11 px-4 rounded-full text-sm font-semibold" style={btn(!!name.trim())} aria-disabled={!name.trim() || undefined} data-tip="Create the collection and open it" data-testid="collection-create">
-            Create
-          </button>
-        </form>
+        <CoachOnly>
+          <form
+            className="flex flex-wrap items-end gap-2"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!name.trim() || busy) return;
+              setBusy(true);
+              const r = await createCollection(name.trim());
+              setBusy(false);
+              if (!r.ok) return setError(r.error);
+              router.push(`/playbook/${r.data.id}?theme=${theme}`);
+            }}
+          >
+            <label className="flex flex-col gap-1 text-sm">
+              <span className="label text-xs muted">New collection</span>
+              <input
+                className="min-h-11 rounded-full px-3 text-sm w-72"
+                style={selectStyle}
+                maxLength={PLAYBOOK_LIMITS.collectionNameChars}
+                placeholder="e.g. Week 1 install"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                data-tip="Name of the new collection, for example a week's install or a situation"
+                data-testid="collection-name"
+              />
+            </label>
+            <button type="submit" className="min-h-11 px-4 rounded-full text-sm font-semibold" style={btn(!!name.trim())} aria-disabled={!name.trim() || undefined} data-tip="Create the collection and open it" data-testid="collection-create">
+              Create
+            </button>
+          </form>
+        </CoachOnly>
         {error && (
           <p role="alert" className="text-sm" style={{ color: "var(--warn-fg)" }}>
             ⚠ {error}

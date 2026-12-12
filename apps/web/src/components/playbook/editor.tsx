@@ -6,6 +6,7 @@ import { playTiming, positionsAt, type PlayDoc, type PlayTiming, type StoredPlay
 import { getJson } from "@/lib/api";
 import { fmtPlayTime } from "@/lib/playbook-edit";
 import { createPlay, savePlay } from "@/app/playbook/actions";
+import { useCanEdit } from "@/components/account/CoachOnly";
 import { Segmented, THEMES, type Theme } from "../concepts/shared";
 
 /* P06-M03: the play editor's parts: loading and saving a play, undo, playback, header. */
@@ -327,6 +328,14 @@ export function PlaybookHeader(p: { ed: PlayEditor; view: PlayView; setView: (v:
 }
 
 export function SaveControls({ ed }: { ed: PlayEditor }) {
+  const canEdit = useCanEdit();
+  if (!canEdit) {
+    return (
+      <span className="text-sm muted" data-testid="save-state">
+        ⓘ View only: your role cannot save plays. Changes you try here are not kept.
+      </span>
+    );
+  }
   return (
     <span className="flex flex-wrap items-center gap-2">
       <button

@@ -6,8 +6,8 @@ import { apiErrorText } from "@/lib/lab";
 
 /**
  * Simulation Lab changes (P03-M04). Like session start/stop, they run on the web
- * server with the development token and only for requests addressed to
- * loopback. The API validates every payload (strict schemas).
+ * server with the caller's sign-in cookie; the API checks role and organization and
+ * validates every payload (strict schemas).
  */
 
 export type LabResult<T> = { ok: true; data: T } | { ok: false; error: string };

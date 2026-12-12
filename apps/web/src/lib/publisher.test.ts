@@ -46,6 +46,7 @@ describe("classifySendFailure", () => {
     expect(classifySendFailure(400)).toBe("drop");
     expect(classifySendFailure(422)).toBe("drop");
     expect(classifySendFailure(401)).toBe("stop-unauthorized");
+    expect(classifySendFailure(403)).toBe("stop-unauthorized");
     expect(classifySendFailure(409)).toBe("stop-session");
   });
 });

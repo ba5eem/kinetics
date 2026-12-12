@@ -31,7 +31,8 @@ export function apiErrorText(status: number, json: unknown): string {
   const j = (json ?? {}) as { error?: string; message?: string; issues?: { path: string; message: string }[] };
   if (j.issues?.length) return `Check the settings: ${j.issues.map((i) => `${i.path || "request"} — ${i.message}`).join("; ")}.`;
   if (j.message && j.message !== j.error) return j.message;
-  if (status === 401) return "The API refused the development token.";
+  if (status === 401) return "Your sign-in has ended. Sign in again.";
+  if (status === 403) return "Your role does not allow this. Ask an administrator for the coach role.";
   return `The API refused the request (${status}${j.error ? `: ${j.error}` : ""}).`;
 }
 
