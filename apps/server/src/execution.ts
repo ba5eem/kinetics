@@ -28,6 +28,11 @@ import type { SessionDevice } from "@kinetics/telemetry";
 import { sessionOnDataTimeline } from "./athletes";
 import { sendJson } from "./replay";
 import * as repo from "./repo";
+import { orgOf, ownedSession } from "./auth/access";
+import { audit } from "./auth/repo";
+
+/** A playbook play, only if it belongs to the caller's organization. */
+const PLAY_IN_ORG = "SELECT p.id, p.version, p.document FROM play p JOIN play_collection c ON c.id = p.collection_id WHERE p.id = $1 AND c.org_id = $2";
 
 /*
  * P06-M04: planned versus executed plays (docs/execution.md, telemetry schema §6i).
@@ -45,7 +50,6 @@ export const newRepId = () => `rep_${randomBytes(9).toString("base64url")}`;
 interface Ctx {
   pool: Pool;
   now: () => Date;
-  requireToken: (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
   parse: <S extends z.ZodType>(schema: S, body: unknown, reply: FastifyReply) => z.output<S> | undefined;
 }
 
@@ -132,7 +136,7 @@ async function tracksAround(pool: Pool, sessionId: string, doc: PlayDoc, snapMs:
 }
 
 export function registerExecutionRoutes(app: FastifyInstance, ctx: Ctx) {
-  const { pool, requireToken, parse } = ctx;
+  const { pool, parse } = ctx;
 
   const sessionOf = async (req: FastifyRequest, reply: FastifyReply) => {
     const sid = (req.params as { id?: string }).id ?? "";
@@ -193,7 +197,7 @@ export function registerExecutionRoutes(app: FastifyInstance, ctx: Ctx) {
     return { snapMs, spot: fit.spot, dir: fit.dir, spotSource: "fitted" as const };
   };
 
-  app.get("/v1/sessions/:id/plays", async (req, reply) => {
+  app.get("/v1/sessions/:id/plays", ownedSession("viewer"), async (req, reply) => {
     const session = await sessionOf(req, reply);
     if (!session) return;
     const r = await pool.query<RepRow>(`${REP_SELECT} WHERE r.session_id = $1 ORDER BY r.snap_at, r.id`, [session.id]);
@@ -202,7 +206,7 @@ export function registerExecutionRoutes(app: FastifyInstance, ctx: Ctx) {
     return sendJson(req, reply, res);
   });
 
-  app.post("/v1/sessions/:id/plays/suggest", { preHandler: requireToken }, async (req, reply) => {
+  app.post("/v1/sessions/:id/plays/suggest", ownedSession("coach"), async (req, reply) => {
     const session = await sessionOf(req, reply);
     if (!session) return;
     const body = parse(suggestSchema, req.body, reply);
@@ -213,7 +217,7 @@ export function registerExecutionRoutes(app: FastifyInstance, ctx: Ctx) {
     if (at === null && (!(to > from) || to - from > PLAY_REP_LIMITS.suggestRangeS * 1000)) {
       return reply.code(400).send({ error: "invalid_range", problems: [`The range must be longer than 0 and at most ${PLAY_REP_LIMITS.suggestRangeS / 60} minutes.`] });
     }
-    const play = await pool.query<{ id: string; version: number; document: PlayDoc }>("SELECT id, version, document FROM play WHERE id = $1", [body.playId]);
+    const play = await pool.query<{ id: string; version: number; document: PlayDoc }>(PLAY_IN_ORG, [body.playId, orgOf(req)]);
     const row = play.rows[0];
     if (!row) return reply.code(404).send({ error: "play_not_found" });
     const doc = row.document;
@@ -238,12 +242,12 @@ export function registerExecutionRoutes(app: FastifyInstance, ctx: Ctx) {
     return sendJson(req, reply, res);
   });
 
-  app.post("/v1/sessions/:id/plays", { preHandler: requireToken }, async (req, reply) => {
+  app.post("/v1/sessions/:id/plays", ownedSession("coach"), async (req, reply) => {
     const session = await sessionOf(req, reply);
     if (!session) return;
     const body = parse(createSchema, req.body, reply);
     if (!body) return;
-    const play = await pool.query<{ id: string; version: number; document: PlayDoc }>("SELECT id, version, document FROM play WHERE id = $1", [body.playId]);
+    const play = await pool.query<{ id: string; version: number; document: PlayDoc }>(PLAY_IN_ORG, [body.playId, orgOf(req)]);
     const row = play.rows[0];
     if (!row) return reply.code(404).send({ error: "play_not_found" });
     const count = await pool.query<{ n: string }>("SELECT count(*) AS n FROM play_rep WHERE session_id = $1", [session.id]);
@@ -260,7 +264,7 @@ export function registerExecutionRoutes(app: FastifyInstance, ctx: Ctx) {
     return reply.code(201).send(await getRep(session.id, repId));
   });
 
-  app.get("/v1/sessions/:id/plays/:rep", async (req, reply) => {
+  app.get("/v1/sessions/:id/plays/:rep", ownedSession("viewer"), async (req, reply) => {
     const session = await sessionOf(req, reply);
     if (!session) return;
     const repId = repIdOf(req, reply);
@@ -286,7 +290,7 @@ export function registerExecutionRoutes(app: FastifyInstance, ctx: Ctx) {
     return sendJson(req, reply, res);
   });
 
-  app.put("/v1/sessions/:id/plays/:rep", { preHandler: requireToken }, async (req, reply) => {
+  app.put("/v1/sessions/:id/plays/:rep", ownedSession("coach"), async (req, reply) => {
     const session = await sessionOf(req, reply);
     if (!session) return;
     const repId = repIdOf(req, reply);
@@ -308,13 +312,14 @@ export function registerExecutionRoutes(app: FastifyInstance, ctx: Ctx) {
     return getRep(session.id, repId);
   });
 
-  app.delete("/v1/sessions/:id/plays/:rep", { preHandler: requireToken }, async (req, reply) => {
+  app.delete("/v1/sessions/:id/plays/:rep", ownedSession("coach"), async (req, reply) => {
     const session = await sessionOf(req, reply);
     if (!session) return;
     const repId = repIdOf(req, reply);
     if (!repId) return;
     const r = await pool.query("DELETE FROM play_rep WHERE id = $1 AND session_id = $2", [repId, session.id]);
     if (r.rowCount === 0) return reply.code(404).send({ error: "rep_not_found" });
+    await audit(pool, { orgId: orgOf(req), actor: req.principal, action: "play_rep.delete", outcome: "ok", targetType: "play_rep", targetId: repId, detail: { sessionId: session.id } });
     return reply.code(204).send();
   });
 }

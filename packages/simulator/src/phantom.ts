@@ -182,7 +182,13 @@ export function buildRoster(
 
 export interface ApiTarget {
   baseUrl: string;
+  /** An API token (kt_…) with the coach role: creates sessions and registers devices (P07-M01). */
   token: string;
+  /**
+   * Device credentials (kd_…) by device id, filled in as devices are registered. Telemetry is sent with
+   * the device's own credential, which is valid for that device in that session only.
+   */
+  deviceTokens?: Map<string, string>;
   fetchImpl?: typeof fetch;
 }
 
@@ -195,10 +201,10 @@ export class ApiError extends Error {
   }
 }
 
-async function api<T>(target: ApiTarget, method: string, path: string, body?: unknown): Promise<T> {
+async function api<T>(target: ApiTarget, method: string, path: string, body?: unknown, bearer = target.token): Promise<T> {
   const res = await (target.fetchImpl ?? fetch)(new URL(path, target.baseUrl), {
     method,
-    headers: { "content-type": "application/json", authorization: `Bearer ${target.token}` },
+    headers: { "content-type": "application/json", authorization: `Bearer ${bearer}` },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await res.text();
@@ -215,7 +221,7 @@ export function postSessionEvent(target: ApiTarget, sessionId: string, event: Cr
 export async function registerRoster(target: ApiTarget, sessionId: string, roster: PhantomSpec[], hz?: number): Promise<void> {
   for (const s of roster) {
     const sampling = hz ?? s.profile.samplingHz;
-    await api(target, "POST", `/v1/sessions/${sessionId}/devices`, {
+    const registered = await api<{ credential?: string }>(target, "POST", `/v1/sessions/${sessionId}/devices`, {
       deviceId: s.deviceId,
       athleteId: s.athleteId,
       athleteLabel: s.athleteLabel,
@@ -227,6 +233,7 @@ export async function registerRoster(target: ApiTarget, sessionId: string, roste
       expectedIntervalS: Math.max(1 / sampling, s.profile.transmitIntervalS ?? 0),
       synthetic: true,
     });
+    if (registered?.credential) (target.deviceTokens ??= new Map()).set(s.deviceId, registered.credential);
   }
 }
 
@@ -364,7 +371,7 @@ export async function runPhantomDevice(o: PhantomOptions): Promise<PhantomResult
   const send = (samples: TelemetrySampleInput[]) =>
     api<IngestResponse>(o.target, "POST", "/v1/telemetry", {
       schema: TELEMETRY_SCHEMA_ID, sessionId: o.sessionId, deviceId: spec.deviceId, samples,
-    } satisfies TelemetryBatchInput);
+    } satisfies TelemetryBatchInput, o.target.deviceTokens?.get(spec.deviceId) ?? o.target.token);
 
   const enqueue = (txs: Transmission[]) => {
     for (const tx of txs) {

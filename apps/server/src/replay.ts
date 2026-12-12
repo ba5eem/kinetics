@@ -1,3 +1,4 @@
+import { ownedSession } from "./auth/access";
 import { promisify } from "node:util";
 import { gzip as gzipCb } from "node:zlib";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -93,7 +94,7 @@ export async function sendJson(req: FastifyRequest, reply: FastifyReply, res: un
 
 export function registerReplayRoutes(app: FastifyInstance, deps: { pool: Pool }) {
   const { pool } = deps;
-  app.get("/v1/sessions/:id/replay", async (req, reply) => {
+  app.get("/v1/sessions/:id/replay", ownedSession("viewer"), async (req, reply) => {
     const id = (req.params as { id?: string }).id ?? "";
     if (!ID_RE.test(id)) return reply.code(400).send({ error: "invalid_session_id" });
     const session = await repo.getSession(pool, id);

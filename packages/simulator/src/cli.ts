@@ -10,7 +10,7 @@ const { values } = parseArgs({
   options: {
     api: { type: "string", default: process.env.KINETICS_API_URL ?? "http://localhost:4000" },
     web: { type: "string", default: process.env.KINETICS_WEB_URL ?? "http://localhost:3000" },
-    token: { type: "string", default: process.env.DEV_INGEST_TOKEN },
+    token: { type: "string", default: process.env.KINETICS_API_TOKEN },
     hz: { type: "string" },
     profile: { type: "string", default: "ideal" },
     seed: { type: "string", default: "1" },
@@ -74,7 +74,9 @@ Football scenarios (docs/football-movement.md). SYNTHETIC movement from research
                         "play" (a drawn play) runs from the Simulation Lab only
                         default faults with a scenario: none
   --minutes N           scenario length (default: the scenario's own)
-  --token     defaults to $DEV_INGEST_TOKEN (required)
+  --token     an API token with the coach role (kt_…), defaults to $KINETICS_API_TOKEN (required).
+              An administrator creates one in Kinetics: Administration → API tokens.
+              Each phantom then sends with its own device credential, issued when it is registered.
 
 Device model (docs/simulator.md). Same --seed and settings ⇒ the same telemetry.
   --profile NAME        ideal (default), phone-gnss, watch-gnss-hr, vest-gnss-10hz, lps-20hz

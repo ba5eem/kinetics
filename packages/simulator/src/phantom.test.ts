@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { isOnField, SYNTHETIC_DEMO_FIELD } from "@kinetics/field";
 import { telemetryBatchSchema, type TelemetryBatch } from "@kinetics/telemetry";
-import { buildRoster, joinSyntheticSession, runPhantomDevice, runPhantomSquad, type PhantomSpec } from "./phantom";
+import { buildRoster, joinSyntheticSession, registerRoster, runPhantomDevice, runPhantomSquad, type ApiTarget, type PhantomSpec } from "./phantom";
 
 /** A minimal in-memory stand-in for POST /v1/telemetry: validates with the real schema and dedupes by seq. */
 function fakeServer(opts: { failStatus?: (call: number) => number | null } = {}) {
@@ -181,5 +181,30 @@ describe("joinSyntheticSession", () => {
     await expect(joinSyntheticSession(fake({ ...base, synthetic: false, endedAt: null }).target, { sessionId: "ses_web", hz: 1, roster })).rejects.toThrow(/not synthetic/);
     await expect(joinSyntheticSession(fake({ ...base, synthetic: true, endedAt: "2026-01-01T01:00:00Z" }).target, { sessionId: "ses_web", hz: 1, roster })).rejects.toThrow(/has ended/);
     await expect(joinSyntheticSession(fake({ ...base, synthetic: true, endedAt: null }, 409).target, { sessionId: "ses_web", hz: 1, roster })).rejects.toThrow(/already registered/);
+  });
+});
+
+describe("device credentials (P07-M01)", () => {
+  it("keeps the credential each registration returns and sends each device's telemetry with its own", async () => {
+    const roster = buildRoster(2, field, 1);
+    const auths: { path: string; auth: string | null }[] = [];
+    const fetchImpl = (async (url: URL, init?: RequestInit) => {
+      const path = new URL(url).pathname;
+      auths.push({ path, auth: new Headers(init?.headers).get("authorization") });
+      if (path.endsWith("/devices")) {
+        const deviceId = JSON.parse(String(init!.body)).deviceId as string;
+        return new Response(JSON.stringify({ deviceId, credential: `kd_${deviceId}` }), { status: 201 });
+      }
+      if (path === "/v1/telemetry") return new Response(JSON.stringify({ accepted: 1, duplicates: 0 }), { status: 202 });
+      return new Response("{}", { status: 200 });
+    }) as typeof fetch;
+    const target: ApiTarget = { baseUrl: "http://fake", token: "kt_coach", fetchImpl };
+    await registerRoster(target, "ses_x", roster, 1);
+    expect([...target.deviceTokens!.entries()]).toEqual([["phantom-01", "kd_phantom-01"], ["phantom-02", "kd_phantom-02"]]);
+    expect(auths.filter((a) => a.path.endsWith("/devices")).every((a) => a.auth === "Bearer kt_coach")).toBe(true);
+    await runPhantomDevice({ target, sessionId: "ses_x", spec: roster[1]!, field, count: 2, startMs: Date.UTC(2026, 0, 1), now: () => 0, sleep: async () => {} });
+    const sent = auths.filter((a) => a.path === "/v1/telemetry");
+    expect(sent.length).toBeGreaterThan(0);
+    expect(sent.every((a) => a.auth === "Bearer kd_phantom-02")).toBe(true);
   });
 });

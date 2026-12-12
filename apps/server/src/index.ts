@@ -3,6 +3,8 @@ import { buildApp } from "./app";
 import { loadConfig } from "./config";
 import { LabManager } from "./lab/manager";
 import { migrate } from "./migrate";
+import { newSetupCode, OWASP_SCRYPT } from "./auth/crypto";
+import { countAccounts } from "./auth/repo";
 
 const config = loadConfig();
 const pool = new pg.Pool({ connectionString: config.DATABASE_URL });
@@ -18,10 +20,28 @@ try {
   );
   process.exit(1);
 }
-const lab = new LabManager({ pool, token: config.DEV_INGEST_TOKEN, log: { warn: (m) => console.warn(m), error: (m) => console.error(m) } });
+const lab = new LabManager({ pool, log: { warn: (m) => console.warn(m), error: (m) => console.error(m) } });
 const orphans = await lab.recover();
 if (orphans.length) console.warn(`Simulation Lab: ${orphans.length} run(s) from a previous start marked interrupted.`);
-const app = await buildApp({ pool, config, lab });
+// First run (P07-M01): with no account yet, the first administrator is created with a one-time setup code.
+const setupCode = config.KINETICS_SETUP_CODE ?? newSetupCode();
+if ((await countAccounts(pool)) === 0) {
+  console.log(
+    "\n┌───────────────────────────────────────────────────────────────┐" +
+      "\n│ Kinetics first-run setup                                      │" +
+      "\n│ Open the web app and go to /setup. Setup code:                │" +
+      `\n│   ${(config.KINETICS_SETUP_CODE ? "(the value of KINETICS_SETUP_CODE)" : setupCode).padEnd(60)}│` +
+      "\n│ The code works until the first administrator exists.          │" +
+      "\n└───────────────────────────────────────────────────────────────┘\n",
+  );
+}
+if (config.KINETICS_SCRYPT_LOG_N < OWASP_SCRYPT.logN) console.warn(`KINETICS_SCRYPT_LOG_N=${config.KINETICS_SCRYPT_LOG_N} is below the OWASP minimum (17). Use it only for tests.`);
+const app = await buildApp({
+  pool,
+  config,
+  lab,
+  auth: { setupCode, scrypt: { ...OWASP_SCRYPT, logN: config.KINETICS_SCRYPT_LOG_N } },
+});
 
 const shutdown = async () => {
   await app.close();

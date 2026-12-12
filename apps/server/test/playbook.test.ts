@@ -3,25 +3,26 @@ import pg from "pg";
 import type { FastifyInstance } from "fastify";
 import { ROUTES, actionFromTemplate, newPlay, type CollectionResponse, type PlayCollection, type StoredPlay } from "@kinetics/playbook";
 import { buildApp } from "../src/app";
-import { migrate } from "../src/migrate";
+import { actAs, makeOrg, resetDb, TEST_AUTH, type Headers, type TestOrg } from "./helpers";
 
 /**
  * P06-M03 digital playbook API against a real PostgreSQL database.
  * TEST_DATABASE_URL must point at a disposable database: its tables are dropped.
  */
 const url = process.env.TEST_DATABASE_URL ?? "postgres://kinetics:kinetics@localhost:5432/kinetics_test";
-const TOKEN = "test-token-0123456789";
-const auth = { authorization: `Bearer ${TOKEN}` };
+let auth: Headers;
+let org: TestOrg;
 
 let pool: pg.Pool;
 let app: FastifyInstance;
 
 beforeAll(async () => {
   pool = new pg.Pool({ connectionString: url });
-  await pool.query("DROP TABLE IF EXISTS play_rep, play, play_collection, session_event, lab_run, lab_team, telemetry_sample, session_device, session, schema_migration CASCADE");
-  await pool.query("DROP FUNCTION IF EXISTS lab_run_synthetic_only CASCADE");
-  await migrate(pool);
-  app = await buildApp({ pool, config: { DEV_INGEST_TOKEN: TOKEN, WEB_ORIGIN: "http://localhost:3000", LOG_LEVEL: "silent" } });
+  await resetDb(pool);
+  org = await makeOrg(pool, "Riverside");
+  auth = org.coach;
+  app = await buildApp({ pool, config: { WEB_ORIGIN: "http://localhost:3000", LOG_LEVEL: "silent" }, auth: TEST_AUTH });
+  actAs(app, auth);
 });
 
 afterAll(async () => {
@@ -50,9 +51,11 @@ function play(name = "Doubles go") {
 }
 
 describe("playbook API (P06-M03)", () => {
-  it("changes need the token; reads do not", async () => {
-    expect((await app.inject({ method: "POST", url: "/v1/playbook/collections", payload: { name: "x" } })).statusCode).toBe(401);
-    expect((await app.inject({ method: "GET", url: "/v1/playbook" })).statusCode).toBe(200);
+  it("changes need a coach; a viewer reads; nobody else", async () => {
+    expect((await app.inject({ method: "POST", url: "/v1/playbook/collections", headers: {}, payload: { name: "x" } })).statusCode).toBe(401);
+    expect((await app.inject({ method: "POST", url: "/v1/playbook/collections", headers: org.viewer, payload: { name: "x" } })).statusCode).toBe(403);
+    expect((await app.inject({ method: "GET", url: "/v1/playbook", headers: {} })).statusCode).toBe(401);
+    expect((await app.inject({ method: "GET", url: "/v1/playbook", headers: org.viewer })).statusCode).toBe(200);
   });
 
   it("creates a collection, adds plays in order, reads them back rounded", async () => {

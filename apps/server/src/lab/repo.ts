@@ -18,10 +18,10 @@ const toTeam = (r: TeamRow): LabTeam => ({
   id: r.id, name: r.name, members: r.members, createdAt: r.created_at.toISOString(), updatedAt: r.updated_at.toISOString(),
 });
 
-export async function createTeam(pool: Pool, name: string, members: LabTeamMember[]): Promise<LabTeam> {
+export async function createTeam(pool: Pool, orgId: string, name: string, members: LabTeamMember[]): Promise<LabTeam> {
   const { rows } = await pool.query<TeamRow>(
-    "INSERT INTO lab_team (id, name, members) VALUES ($1, $2, $3) RETURNING *",
-    [newTeamId(), name, JSON.stringify(members)],
+    "INSERT INTO lab_team (id, name, members, org_id) VALUES ($1, $2, $3, $4) RETURNING *",
+    [newTeamId(), name, JSON.stringify(members), orgId],
   );
   return toTeam(rows[0]!);
 }
@@ -39,13 +39,14 @@ export async function deleteTeam(pool: Pool, id: string): Promise<boolean> {
   return (rowCount ?? 0) > 0;
 }
 
-export async function getTeam(pool: Pool, id: string): Promise<LabTeam | null> {
-  const { rows } = await pool.query<TeamRow>("SELECT * FROM lab_team WHERE id = $1", [id]);
+/** A team; with orgId, only if it belongs to that organization. */
+export async function getTeam(pool: Pool, id: string, orgId: string | null = null): Promise<LabTeam | null> {
+  const { rows } = await pool.query<TeamRow>("SELECT * FROM lab_team WHERE id = $1 AND ($2::text IS NULL OR org_id = $2)", [id, orgId]);
   return rows[0] ? toTeam(rows[0]) : null;
 }
 
-export async function listTeams(pool: Pool): Promise<LabTeam[]> {
-  const { rows } = await pool.query<TeamRow>("SELECT * FROM lab_team ORDER BY updated_at DESC LIMIT 100");
+export async function listTeams(pool: Pool, orgId: string): Promise<LabTeam[]> {
+  const { rows } = await pool.query<TeamRow>("SELECT * FROM lab_team WHERE org_id = $1 ORDER BY updated_at DESC LIMIT 100", [orgId]);
   return rows.map(toTeam);
 }
 
@@ -91,8 +92,11 @@ export async function getRunBySession(pool: Pool, sessionId: string): Promise<Ru
   return rows[0] ?? null;
 }
 
-export async function listRuns(pool: Pool, limit = 50): Promise<RunRow[]> {
-  const { rows } = await pool.query<RunRow>("SELECT * FROM lab_run ORDER BY created_at DESC LIMIT $1", [limit]);
+export async function listRuns(pool: Pool, orgId: string, limit = 50): Promise<RunRow[]> {
+  const { rows } = await pool.query<RunRow>(
+    "SELECT r.* FROM lab_run r JOIN session s ON s.id = r.session_id WHERE s.org_id = $1 ORDER BY r.created_at DESC LIMIT $2",
+    [orgId, limit],
+  );
   return rows;
 }
 

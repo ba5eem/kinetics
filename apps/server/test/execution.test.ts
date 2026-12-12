@@ -6,7 +6,7 @@ import { TELEMETRY_SCHEMA_ID } from "@kinetics/telemetry";
 import { ROUTES, actionFromTemplate, newPlay, playTiming, positionsAt, type PlayDoc, type StoredPlay } from "@kinetics/playbook";
 import type { PlayRep, PlayRepListResponse, PlayRepResponse, SuggestResponse } from "@kinetics/metrics";
 import { buildApp } from "../src/app";
-import { migrate } from "../src/migrate";
+import { actAs, makeOrg, resetDb, TEST_AUTH, type Headers, type TestOrg } from "./helpers";
 
 /**
  * P06-M04 planned versus executed plays: the API against a real PostgreSQL database, with
@@ -14,18 +14,19 @@ import { migrate } from "../src/migrate";
  * TEST_DATABASE_URL must point at a disposable database: its tables are dropped.
  */
 const url = process.env.TEST_DATABASE_URL ?? "postgres://kinetics:kinetics@localhost:5432/kinetics_test";
-const TOKEN = "test-token-0123456789";
-const auth = { authorization: `Bearer ${TOKEN}` };
+let auth: Headers;
+let org: TestOrg;
 
 let pool: pg.Pool;
 let app: FastifyInstance;
 
 beforeAll(async () => {
   pool = new pg.Pool({ connectionString: url });
-  await pool.query("DROP TABLE IF EXISTS play_rep, play, play_collection, session_event, lab_run, lab_team, telemetry_sample, session_device, session, schema_migration CASCADE");
-  await pool.query("DROP FUNCTION IF EXISTS lab_run_synthetic_only CASCADE");
-  await migrate(pool);
-  app = await buildApp({ pool, config: { DEV_INGEST_TOKEN: TOKEN, WEB_ORIGIN: "http://localhost:3000", LOG_LEVEL: "silent" } });
+  await resetDb(pool);
+  org = await makeOrg(pool, "Riverside");
+  auth = org.coach;
+  app = await buildApp({ pool, config: { WEB_ORIGIN: "http://localhost:3000", LOG_LEVEL: "silent" }, auth: TEST_AUTH });
+  actAs(app, auth);
 });
 
 afterAll(async () => {
@@ -83,19 +84,19 @@ async function setup(o: { lateZ?: number } = {}) {
         speed: Math.hypot(b.x - a.x, b.y - a.y) / 0.1, synthetic: true,
       };
     });
-    const ing = await post("/v1/telemetry", { schema: TELEMETRY_SCHEMA_ID, sessionId, deviceId: `dev-${p.label}`, samples });
+    const ing = await app.inject({ method: "POST", url: "/v1/telemetry", payload: { schema: TELEMETRY_SCHEMA_ID, sessionId, deviceId: `dev-${p.label}`, samples } });
     expect(ing.statusCode).toBe(202);
   }
   return { sessionId, play, doc };
 }
 
 describe("planned versus executed plays API (P06-M04)", () => {
-  it("needs the token for changes and suggestions", async () => {
+  it("needs a coach for changes and suggestions; a viewer reads", async () => {
     const { sessionId, play } = await setup();
     const body = { playId: play.id, from: new Date(T0).toISOString(), to: new Date(T0 + 20_000).toISOString() };
-    expect((await app.inject({ method: "POST", url: `/v1/sessions/${sessionId}/plays/suggest`, payload: body })).statusCode).toBe(401);
-    expect((await app.inject({ method: "POST", url: `/v1/sessions/${sessionId}/plays`, payload: {} })).statusCode).toBe(401);
-    expect((await get(`/v1/sessions/${sessionId}/plays`)).statusCode).toBe(200);
+    expect((await app.inject({ method: "POST", url: `/v1/sessions/${sessionId}/plays/suggest`, headers: {}, payload: body })).statusCode).toBe(401);
+    expect((await app.inject({ method: "POST", url: `/v1/sessions/${sessionId}/plays`, headers: org.viewer, payload: {} })).statusCode).toBe(403);
+    expect((await app.inject({ method: "GET", url: `/v1/sessions/${sessionId}/plays`, headers: org.viewer })).statusCode).toBe(200);
     expect((await get(`/v1/sessions/nope/plays`)).statusCode).toBe(404);
   });
 

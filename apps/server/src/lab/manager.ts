@@ -18,14 +18,18 @@ import {
 } from "@kinetics/simulator";
 import type { LabInjection, LabPreview, LabRun, LabRunResult, LabRunSpec, LabRunStatus } from "@kinetics/telemetry";
 import * as repo from "./repo";
+import * as auth from "../auth/repo";
 
 /**
  * P03-M04 — runs Simulation Lab simulations inside the API process.
  *
  * A run is a squad of phantom devices (P03-M01…M03) driven by a SimClock. The
  * devices send their telemetry to this server's own production ingestion API
- * over HTTP with the ingestion token, exactly like the CLI simulator; nothing is
- * written to the telemetry tables directly. Every run gets a NEW synthetic session.
+ * over HTTP, exactly like the CLI simulator; nothing is written to the telemetry
+ * tables directly. Every run gets a NEW synthetic session in the organization of
+ * the person who started it (P07-M01): the run acts through an internal API token
+ * of that person's account (coach role, revoked when the run ends), and each
+ * phantom sends with the device credential it received when it was registered.
  */
 
 export class LabError extends Error {
@@ -52,9 +56,14 @@ interface Active {
   done: Promise<void>;
 }
 
+/** Who starts a run: the run acts as this account, in this organization. */
+export interface LabActor {
+  orgId: string;
+  accountId: string;
+}
+
 export interface LabManagerOptions {
   pool: Pool;
-  token: string;
   /** This server's own base URL (set once it listens). */
   baseUrl?: string;
   log?: { warn: (msg: string) => void; error: (msg: string) => void };
@@ -66,23 +75,27 @@ export class LabManager {
   /** Runs being set up (counted against the limit before they are active). */
   private starting = 0;
   private readonly pool: Pool;
-  private readonly token: string;
   private readonly log: NonNullable<LabManagerOptions["log"]>;
 
   constructor(o: LabManagerOptions) {
     this.pool = o.pool;
-    this.token = o.token;
     this.baseUrl = o.baseUrl ?? null;
     this.log = o.log ?? { warn: () => {}, error: () => {} };
   }
 
-  private target() {
+  /** The run's way into the API: an internal token of the actor's account, coach role at most. */
+  private async target(actor: LabActor, name: string): Promise<{ baseUrl: string; token: string; tokenId: string }> {
     if (!this.baseUrl) throw new LabError(503, "lab_not_ready", "the server is not listening yet");
-    return { baseUrl: this.baseUrl, token: this.token };
+    const { token, secret } = await auth.createApiToken(this.pool, {
+      orgId: actor.orgId, accountId: actor.accountId, name: `Simulation Lab: ${name}`.slice(0, 80), role: "coach",
+      expiresAt: new Date(Date.now() + 7 * 86_400_000), internal: true,
+    });
+    return { baseUrl: this.baseUrl, token: secret, tokenId: token.id };
   }
 
-  /** On startup: runs a previous process left active cannot continue. */
-  recover() {
+  /** On startup: runs a previous process left active cannot continue, and their tokens are revoked. */
+  async recover() {
+    await auth.revokeInternalTokens(this.pool);
     return repo.interruptOrphans(this.pool);
   }
 
@@ -93,6 +106,7 @@ export class LabManager {
     rate: number;
     reproducedFrom?: string;
     simStartMs?: number;
+    actor: LabActor;
   }): Promise<LabRun> {
     if (this.active.size + this.starting >= LAB_MAX_ACTIVE_RUNS) {
       throw new LabError(409, "too_many_runs", `at most ${LAB_MAX_ACTIVE_RUNS} simulations can run at once; stop one first`);
@@ -120,9 +134,16 @@ export class LabManager {
     if (input.rate > maxRate) {
       throw new LabError(400, "too_fast", `${roster.length} devices at ${spec.device.samplingHz} Hz allow at most ${fmtRate(maxRate)}× (the lab's work budget)`);
     }
-    const target = this.target();
+    const target = await this.target(input.actor, input.name);
+    const revoke = () => auth.revokeApiToken(this.pool, input.actor.orgId, target.tokenId).catch((e: Error) => this.log.error(e.message));
     // Through the production API: a new SYNTHETIC session (purpose synthetic_demo) with every phantom registered.
-    const session = await createSyntheticSession(target, { name: `${input.name} · Simulation Lab`, field: SYNTHETIC_DEMO_FIELD, roster });
+    let session: Awaited<ReturnType<typeof createSyntheticSession>>;
+    try {
+      session = await createSyntheticSession(target, { name: `${input.name} · Simulation Lab`, field: SYNTHETIC_DEMO_FIELD, roster });
+    } catch (e) {
+      await revoke();
+      throw e;
+    }
     const simStartMs = input.simStartMs ?? labSimStartMs(Date.now(), durationS);
     const row = await repo.insertRun(this.pool, {
       id: repo.newRunId(),
@@ -182,6 +203,7 @@ export class LabManager {
         this.log.warn(`lab ${row.id}: could not end session ${session.id}: ${(e as Error).message}`);
       }
       await repo.finishRun(this.pool, row.id, status, summarise(results, simElapsedS), error).catch((e: Error) => this.log.error(e.message));
+      await revoke();
     })();
     return this.view(row);
   }
@@ -244,7 +266,7 @@ export class LabManager {
   }
 
   /** A new run with the same specification, simulated start and injected failures. */
-  async reproduce(id: string, rate?: number): Promise<LabRun> {
+  async reproduce(id: string, actor: LabActor, rate?: number): Promise<LabRun> {
     const row = await repo.getRun(this.pool, id);
     if (!row) throw new LabError(404, "run_not_found");
     if (this.active.has(id)) throw new LabError(409, "run_active", "wait until the run ends (or stop it) before reproducing it");
@@ -259,6 +281,7 @@ export class LabManager {
       rate: Math.min(rate ?? row.rate, runMaxRate(row)),
       reproducedFrom: row.id,
       simStartMs: row.sim_start.getTime(),
+      actor,
     });
   }
 
@@ -267,8 +290,8 @@ export class LabManager {
     return row ? this.view(row) : null;
   }
 
-  async list(): Promise<LabRun[]> {
-    return (await repo.listRuns(this.pool)).map((r) => this.view(r));
+  async list(orgId: string): Promise<LabRun[]> {
+    return (await repo.listRuns(this.pool, orgId)).map((r) => this.view(r));
   }
 
   /** Server shutdown: active runs end as interrupted. */

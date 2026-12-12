@@ -7,7 +7,7 @@ import { gunzipSync } from "node:zlib";
 import { TELEMETRY_SCHEMA_ID, type LiveMessage, type ReplayResponse, type TrajectoryResponse } from "@kinetics/telemetry";
 import type { SpatialResponse } from "@kinetics/metrics";
 import { buildApp } from "../src/app";
-import { migrate } from "../src/migrate";
+import { actAs, makeOrg, resetDb, TEST_AUTH, type Headers, type TestOrg } from "./helpers";
 import { trajectory as trajectoryRepo } from "../src/repo";
 
 /**
@@ -15,8 +15,9 @@ import { trajectory as trajectoryRepo } from "../src/repo";
  * TEST_DATABASE_URL must point at a disposable database: its tables are dropped.
  */
 const url = process.env.TEST_DATABASE_URL ?? "postgres://kinetics:kinetics@localhost:5432/kinetics_test";
-const TOKEN = "test-token-0123456789";
-const auth = { authorization: `Bearer ${TOKEN}` };
+let auth: Headers;
+let org: TestOrg;
+let creds: Map<string, string>;
 
 let pool: pg.Pool;
 let app: FastifyInstance;
@@ -24,10 +25,11 @@ let baseWs: string;
 
 beforeAll(async () => {
   pool = new pg.Pool({ connectionString: url });
-  await pool.query("DROP TABLE IF EXISTS play_rep, play, play_collection, session_event, lab_run, lab_team, telemetry_sample, session_device, session, schema_migration CASCADE");
-  await pool.query("DROP FUNCTION IF EXISTS lab_run_synthetic_only CASCADE");
-  await migrate(pool);
-  app = await buildApp({ pool, config: { DEV_INGEST_TOKEN: TOKEN, WEB_ORIGIN: "http://localhost:3000", LOG_LEVEL: "silent" } });
+  await resetDb(pool);
+  org = await makeOrg(pool, "Riverside");
+  auth = org.coach;
+  app = await buildApp({ pool, config: { WEB_ORIGIN: "http://localhost:3000", LOG_LEVEL: "silent" }, auth: TEST_AUTH });
+  creds = actAs(app, auth);
   const address = await app.listen({ port: 0, host: "127.0.0.1" });
   baseWs = address.replace(/^http/, "ws");
 });
@@ -75,15 +77,15 @@ const at = (x: number, y: number) => fieldToGeo({ x, y }, SYNTHETIC_DEMO_FIELD);
 const sample = (seq: number, x = 50, y = 20, extra: Record<string, unknown> = {}) => ({
   seq, t: new Date(Date.UTC(2026, 0, 11, 15, 0, seq)).toISOString(), ...at(x, y), hAcc: 3, speed: 3.2, synthetic: true, ...extra,
 });
-const ingest = (sessionId: string, samples: unknown[], headers: Record<string, string> = auth, deviceId = "dev-1") =>
+const ingest = (sessionId: string, samples: unknown[], headers?: Record<string, string>, deviceId = "dev-1") =>
   app.inject({ method: "POST", url: "/v1/telemetry", headers, payload: { schema: TELEMETRY_SCHEMA_ID, sessionId, deviceId, samples } });
 
 describe("ingestion → persistence → retrieval", () => {
-  it("requires the ingestion token", async () => {
+  it("requires the device credential", async () => {
     const id = await newSession();
     expect((await ingest(id, [sample(0)], {})).statusCode).toBe(401);
     expect((await ingest(id, [sample(0)], { authorization: "Bearer wrong-token-0123456" })).statusCode).toBe(401);
-    expect((await app.inject({ method: "POST", url: "/v1/sessions", payload: {} })).statusCode).toBe(401);
+    expect((await app.inject({ method: "POST", url: "/v1/sessions", headers: {}, payload: {} })).statusCode).toBe(401);
   });
 
   it("validates input at the boundary", async () => {
@@ -158,12 +160,15 @@ describe("ingestion → persistence → retrieval", () => {
 
   it("rejects telemetry for unknown sessions, unregistered devices and mixed synthetic/real data", async () => {
     const id = await newSession();
-    expect((await ingest("ses_nope", [sample(0)])).statusCode).toBe(404);
+    // No credential can exist for an unknown session or an unregistered device.
+    expect((await ingest("ses_nope", [sample(0)])).statusCode).toBe(401);
+    const cred = creds.get(`${id}/dev-1`)!;
     const other = await app.inject({
-      method: "POST", url: "/v1/telemetry", headers: auth,
+      method: "POST", url: "/v1/telemetry", headers: { authorization: `Bearer ${cred}` },
       payload: { schema: TELEMETRY_SCHEMA_ID, sessionId: id, deviceId: "dev-unknown", samples: [sample(0)] },
     });
-    expect(other.statusCode).toBe(404);
+    expect(other.statusCode).toBe(403);
+    expect(other.json().error).toBe("credential_not_for_this_device");
     expect((await ingest(id, [sample(0, 1, 1, { synthetic: false })])).statusCode).toBe(422);
   });
 
@@ -228,7 +233,7 @@ describe("ingestion → persistence → retrieval", () => {
     expect(future.statusCode).toBe(422);
     expect(future.json()).toMatchObject({ error: "sample_time_in_future", seqs: [0] });
     const oldSchema = await app.inject({
-      method: "POST", url: "/v1/telemetry", headers: auth,
+      method: "POST", url: "/v1/telemetry",
       payload: { schema: "kinetics.telemetry/0", sessionId: id, deviceId: "dev-1", samples: [sample(0)] },
     });
     expect(oldSchema.statusCode).toBe(400);
@@ -261,7 +266,7 @@ describe("ingestion → persistence → retrieval", () => {
     const id = await newSession();
     expect((await register(id, "dev-2")).statusCode).toBe(201);
     await ingest(id, [sample(0), sample(1), sample(2)]);
-    await ingest(id, [sample(0), sample(1), sample(2)], auth, "dev-2");
+    await ingest(id, [sample(0), sample(1), sample(2)], undefined, "dev-2");
     const { byDevice, truncated } = await trajectoryRepo(pool, id, undefined, 4);
     expect(truncated).toBe(true);
     expect(byDevice.get("dev-1")!.map((s) => s.seq)).toEqual([0, 1]);
@@ -350,7 +355,7 @@ describe("advanced replay (P06-M01)", () => {
     await register(id, "dev-2", { marker: "7", athleteId: "ath-2", capabilities: { ...CAPS, hr: true } });
     await ingest(id, [sample(5, 50, 20, { speed: 3.14159, heading: 90.04 }), sample(2, 51.234, 20)]);
     await ingest(id, [sample(3), { seq: 4, t: new Date(Date.UTC(2026, 0, 11, 15, 0, 4)).toISOString(), speed: 1, synthetic: true }]);
-    await ingest(id, [sample(1, 60, 25, { hr: 151.26, source: { position: null, hr: "synthetic.hr-model/1" } })], auth, "dev-2");
+    await ingest(id, [sample(1, 60, 25, { hr: 151.26, source: { position: null, hr: "synthetic.hr-model/1" } })], undefined, "dev-2");
     const r = await app.inject({ method: "GET", url: `/v1/sessions/${id}/replay` });
     expect(r.statusCode).toBe(200);
     expect(r.headers["content-encoding"]).toBeUndefined();
@@ -371,11 +376,11 @@ describe("advanced replay (P06-M01)", () => {
     expect(d2).toMatchObject({ dt: [0], hr: [151.3], hrSrc: [0] });
 
     // Small bodies are sent as they are; larger ones gzipped when the client accepts it.
-    const small = await app.inject({ method: "GET", url: `/v1/sessions/${id}/replay`, headers: { "accept-encoding": "gzip, deflate" } });
+    const small = await app.inject({ method: "GET", url: `/v1/sessions/${id}/replay`, headers: { ...auth, "accept-encoding": "gzip, deflate" } });
     expect(small.headers["content-encoding"]).toBeUndefined();
     await ingest(id, Array.from({ length: 50 }, (_, i) => sample(10 + i, 40 + i / 3, 20)));
     const full = (await app.inject({ method: "GET", url: `/v1/sessions/${id}/replay` })).json() as ReplayResponse;
-    const gz = await app.inject({ method: "GET", url: `/v1/sessions/${id}/replay`, headers: { "accept-encoding": "gzip, deflate" } });
+    const gz = await app.inject({ method: "GET", url: `/v1/sessions/${id}/replay`, headers: { ...auth, "accept-encoding": "gzip, deflate" } });
     expect(gz.headers["content-encoding"]).toBe("gzip");
     expect(gz.headers.vary).toBe("accept-encoding");
     expect(JSON.parse(gunzipSync(gz.rawPayload).toString("utf8"))).toEqual(full);
@@ -395,7 +400,7 @@ describe("advanced replay (P06-M01)", () => {
 describe("spatial analytics (P06-M02)", () => {
   const post = (id: string, payload: unknown) =>
     app.inject({ method: "POST", url: `/v1/sessions/${id}/events`, headers: auth, payload: payload as Record<string, unknown> });
-  const get = (id: string, q = "", headers: Record<string, string> = {}) => app.inject({ method: "GET", url: `/v1/sessions/${id}/spatial${q}`, headers });
+  const get = (id: string, q = "", headers: Record<string, string> = auth) => app.inject({ method: "GET", url: `/v1/sessions/${id}/spatial${q}`, headers });
 
   it("places a drill's time and distance on the field from stored positions, with accuracy and snapshots", async () => {
     const id = await newSession();
@@ -436,7 +441,7 @@ describe("spatial analytics (P06-M02)", () => {
     expect(range.steps).toBe(11);
     expect(range.athletes[0]!.onFieldS).toBeCloseTo(10, 3);
     // gzip when accepted
-    const gz = await get(id, `?window=${drill.id}`, { "accept-encoding": "gzip" });
+    const gz = await get(id, `?window=${drill.id}`, { ...auth, "accept-encoding": "gzip" });
     expect(gz.headers["content-encoding"]).toBe("gzip");
     expect(JSON.parse(gunzipSync(gz.rawPayload).toString("utf8")).athletes[0].distanceM).toBe(a.distanceM);
   });
@@ -460,7 +465,7 @@ describe("spatial analytics (P06-M02)", () => {
 
 describe("WebSocket live stream", () => {
   function connect(id: string) {
-    const ws = new WebSocket(`${baseWs}/v1/sessions/${id}/live`);
+    const ws = new WebSocket(`${baseWs}/v1/sessions/${id}/live`, { headers: auth });
     const messages: LiveMessage[] = [];
     const waiters: Array<() => void> = [];
     ws.on("message", (d) => { messages.push(JSON.parse(String(d))); waiters.splice(0).forEach((w) => w()); });
@@ -536,7 +541,7 @@ describe("WebSocket live stream", () => {
     expect((await register(id, "fast", { expectedIntervalS: 0.1 })).statusCode).toBe(201);
     const c = connect(id);
     await c.waitFor((m) => m.type === "snapshot");
-    await ingest(id, [sample(0)], auth, "fast");
+    await ingest(id, [sample(0)], undefined, "fast");
     await c.waitFor((m) => m.type === "connection" && m.deviceId === "fast" && m.state === "live");
     await c.waitFor((m) => m.type === "connection" && m.deviceId === "fast" && m.state === "stale", 2000);
     await c.waitFor((m) => m.type === "connection" && m.deviceId === "fast" && m.state === "offline", 3000);
@@ -569,7 +574,7 @@ describe("WebSocket live stream", () => {
   });
 
   it("closes the socket for unknown sessions", async () => {
-    const ws = new WebSocket(`${baseWs}/v1/sessions/ses_nope/live`);
+    const ws = new WebSocket(`${baseWs}/v1/sessions/ses_nope/live`, { headers: auth });
     const code = await new Promise<number>((r) => ws.on("close", (c) => r(c)));
     expect(code).toBe(4404);
   });
@@ -712,7 +717,7 @@ describe("team analytics (P05-M03)", () => {
     for (const [dev, v] of [["dev-1", 3], ["dev-2", 5]] as const) {
       const samples = [];
       for (let s = 0; s <= 40; s++) samples.push({ ...sample(s, 10 + v * s, 20, { speed: v }), t: new Date(t0 + s * 1000).toISOString() });
-      expect((await ingest(id, samples, auth, dev)).statusCode).toBe(202);
+      expect((await ingest(id, samples, undefined, dev)).statusCode).toBe(202);
     }
     await pool.query("UPDATE session SET started_at = $2 WHERE id = $1", [id, new Date(t0)]);
     expect((await post(id, { kind: "drill_start", label: "Gassers", t: new Date(t0).toISOString() })).statusCode).toBe(201);

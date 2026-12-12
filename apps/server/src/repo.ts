@@ -40,11 +40,11 @@ const toSession = (r: SessionRow): SessionSummary => ({
   field: { originLat: r.field_origin_lat, originLon: r.field_origin_lon, bearingDeg: r.field_bearing_deg },
 });
 
-export async function createSession(pool: Pool, input: CreateSession): Promise<SessionSummary> {
+export async function createSession(pool: Pool, input: CreateSession, orgId: string): Promise<SessionSummary> {
   const { rows } = await pool.query<SessionRow>(
-    `INSERT INTO session (id, name, synthetic, purpose, field_origin_lat, field_origin_lon, field_bearing_deg)
-     VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
-    [newSessionId(), input.name, input.synthetic, input.purpose, input.field.originLat, input.field.originLon, input.field.bearingDeg],
+    `INSERT INTO session (id, name, synthetic, purpose, field_origin_lat, field_origin_lon, field_bearing_deg, org_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
+    [newSessionId(), input.name, input.synthetic, input.purpose, input.field.originLat, input.field.originLon, input.field.bearingDeg, orgId],
   );
   return toSession(rows[0]!);
 }
@@ -54,8 +54,8 @@ export async function getSession(pool: Pool, id: string): Promise<SessionSummary
   return rows[0] ? toSession(rows[0]) : null;
 }
 
-export async function listSessions(pool: Pool, limit = 20): Promise<SessionSummary[]> {
-  const { rows } = await pool.query<SessionRow>("SELECT * FROM session ORDER BY started_at DESC LIMIT $1", [limit]);
+export async function listSessions(pool: Pool, orgId: string, limit = 20): Promise<SessionSummary[]> {
+  const { rows } = await pool.query<SessionRow>("SELECT * FROM session WHERE org_id = $1 ORDER BY started_at DESC LIMIT $2", [orgId, limit]);
   return rows.map(toSession);
 }
 
@@ -410,7 +410,7 @@ export interface AthleteRow {
 }
 
 /** Every athlete id that appears in a session, with the label and marker of their latest session. */
-export async function listAthletes(pool: Pool, limit = 500): Promise<AthleteRow[]> {
+export async function listAthletes(pool: Pool, orgId: string, limit = 500): Promise<AthleteRow[]> {
   const { rows } = await pool.query<{
     athlete_id: string;
     label: string;
@@ -430,8 +430,9 @@ export async function listAthletes(pool: Pool, limit = 500): Promise<AthleteRow[
             min(s.started_at) AS first_at, max(s.started_at) AS last_at,
             bool_or(d.synthetic) AS any_syn, bool_and(d.synthetic) AS all_syn
      FROM session_device d JOIN session s ON s.id = d.session_id
+     WHERE s.org_id = $2
      GROUP BY d.athlete_id ORDER BY label, d.athlete_id LIMIT $1`,
-    [limit],
+    [limit, orgId],
   );
   return rows.map((r) => ({
     athleteId: r.athlete_id,
@@ -446,12 +447,12 @@ export async function listAthletes(pool: Pool, limit = 500): Promise<AthleteRow[
 }
 
 /** The athlete's sessions, newest first, with the device bound to them in each. */
-export async function athleteSessions(pool: Pool, athleteId: string, limit: number): Promise<{ session: SessionSummary; device: SessionDevice }[]> {
+export async function athleteSessions(pool: Pool, orgId: string, athleteId: string, limit: number): Promise<{ session: SessionSummary; device: SessionDevice }[]> {
   const { rows } = await pool.query<SessionRow & { device: DeviceRow }>(
     `SELECT s.*, row_to_json(d) AS device
      FROM session_device d JOIN session s ON s.id = d.session_id
-     WHERE d.athlete_id = $1 ORDER BY s.started_at DESC, s.id LIMIT $2`,
-    [athleteId, limit],
+     WHERE d.athlete_id = $1 AND s.org_id = $3 ORDER BY s.started_at DESC, s.id LIMIT $2`,
+    [athleteId, limit, orgId],
   );
   return rows.map((r) => ({ session: toSession(r), device: toDevice({ ...r.device, accepted_count: String(r.device.accepted_count), duplicate_count: String(r.device.duplicate_count), late_count: String(r.device.late_count) }) }));
 }
@@ -477,23 +478,23 @@ export async function deviceSamplesBetween(
 }
 
 /** Team labels recorded on session devices (P05-M03), with how many sessions each appears in. */
-export async function listTeamLabels(pool: Pool, limit = 200): Promise<{ team: string; sessions: number; athletes: number }[]> {
+export async function listTeamLabels(pool: Pool, orgId: string, limit = 200): Promise<{ team: string; sessions: number; athletes: number }[]> {
   const { rows } = await pool.query<{ team: string; sessions: string; athletes: string }>(
     `SELECT d.team, count(DISTINCT d.session_id) AS sessions, count(DISTINCT d.athlete_id) AS athletes
-     FROM session_device d WHERE d.team IS NOT NULL
+     FROM session_device d JOIN session s ON s.id = d.session_id WHERE d.team IS NOT NULL AND s.org_id = $2
      GROUP BY d.team ORDER BY d.team LIMIT $1`,
-    [limit],
+    [limit, orgId],
   );
   return rows.map((r) => ({ team: r.team, sessions: Number(r.sessions), athletes: Number(r.athletes) }));
 }
 
 /** Sessions, newest first, that have at least one device (with the team label, when given). */
-export async function sessionsWithTeam(pool: Pool, team: string | null, limit: number): Promise<SessionSummary[]> {
+export async function sessionsWithTeam(pool: Pool, orgId: string, team: string | null, limit: number): Promise<SessionSummary[]> {
   const { rows } = await pool.query<SessionRow>(
     `SELECT s.* FROM session s
-     WHERE EXISTS (SELECT 1 FROM session_device d WHERE d.session_id = s.id AND ($1::text IS NULL OR d.team = $1))
+     WHERE s.org_id = $3 AND EXISTS (SELECT 1 FROM session_device d WHERE d.session_id = s.id AND ($1::text IS NULL OR d.team = $1))
      ORDER BY s.started_at DESC, s.id LIMIT $2`,
-    [team, limit],
+    [team, limit, orgId],
   );
   return rows.map(toSession);
 }

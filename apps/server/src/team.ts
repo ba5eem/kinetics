@@ -1,3 +1,4 @@
+import { orgOf, ownedSession, viewer } from "./auth/access";
 import type { FastifyInstance } from "fastify";
 import type { Pool } from "pg";
 import {
@@ -102,7 +103,7 @@ export function registerTeamRoutes(app: FastifyInstance, deps: { pool: Pool; now
   const { pool, now } = deps;
 
   //   One session: every athlete in every window, for the team report.
-  app.get("/v1/sessions/:id/team", async (req, reply) => {
+  app.get("/v1/sessions/:id/team", ownedSession("viewer"), async (req, reply) => {
     const r = await sessionEntries(pool, req.params as { id: string }, req.query as { vHsr?: string; vSprint?: string }, now().getTime());
     if ("error" in r) return reply.code(r.status).send({ error: r.error });
     const { session, windows, params, entries, truncated, t } = r;
@@ -111,7 +112,7 @@ export function registerTeamRoutes(app: FastifyInstance, deps: { pool: Pool; now
   });
 
   //   Across sessions: team = a team label (omit for everyone); activity = "session" or "drill:<label>".
-  app.get("/v1/team/sessions", async (req, reply) => {
+  app.get("/v1/team/sessions", viewer, async (req, reply) => {
     const q = req.query as { team?: string; activity?: string; vHsr?: string; vSprint?: string };
     const team = q.team === undefined || q.team === "" ? null : q.team;
     if (team !== null && (team.length > 40 || /[\u0000-\u001f]/.test(team))) return reply.code(400).send({ error: "invalid_team" });
@@ -120,7 +121,7 @@ export function registerTeamRoutes(app: FastifyInstance, deps: { pool: Pool; now
     const params = thresholds(q);
     if ("error" in params) return reply.code(400).send(params);
     const t = now().getTime();
-    const [teams, candidates] = await Promise.all([repo.listTeamLabels(pool), repo.sessionsWithTeam(pool, team, MAX_TEAM_SESSIONS + 1)]);
+    const [teams, candidates] = await Promise.all([repo.listTeamLabels(pool, orgOf(req)), repo.sessionsWithTeam(pool, orgOf(req), team, MAX_TEAM_SESSIONS + 1)]);
     let omitted = Math.max(0, candidates.length - MAX_TEAM_SESSIONS);
     let budget = MAX_TEAM_ROWS;
     const sessions: TeamSessionsResponse["sessions"] = [];

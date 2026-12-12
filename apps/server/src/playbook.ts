@@ -2,6 +2,8 @@ import { randomBytes } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
+import { coach, orgOf, viewer } from "./auth/access";
+import { audit } from "./auth/repo";
 import {
   PLAYBOOK_LIMITS,
   normalizePlay,
@@ -13,8 +15,8 @@ import {
 } from "@kinetics/playbook";
 
 /**
- * Digital playbook (P06-M03): collections of plays. Changes need the token, like every
- * other change before P07; reads are open like the rest of the API. Every play document
+ * Digital playbook (P06-M03): collections of plays, owned by an organization (P07-M01).
+ * Coaches change them; viewers read them. Every play document
  * is checked by `validatePlay` and stored rounded to the centimetre. A change to a play
  * names the version it replaces; a stale version is refused with 409, so two editors
  * never overwrite each other without knowing.
@@ -35,7 +37,6 @@ const moveSchema = z.object({ collectionId: z.string().regex(ID_RE) }).strict();
 
 interface Ctx {
   pool: Pool;
-  requireToken: (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
   parse: <S extends z.ZodType>(schema: S, body: unknown, reply: FastifyReply) => z.output<S> | undefined;
 }
 
@@ -98,7 +99,9 @@ async function tx<T>(pool: Pool, fn: (c: PoolClient) => Promise<T>): Promise<T> 
 }
 
 export function registerPlaybookRoutes(app: FastifyInstance, ctx: Ctx) {
-  const { pool, requireToken, parse } = ctx;
+  const { pool, parse } = ctx;
+  const collection = (access: "viewer" | "coach") => ({ config: { access, owner: { kind: "collection" as const, param: "id", error: "collection_not_found" } } });
+  const play = (access: "viewer" | "coach") => ({ config: { access, owner: { kind: "play" as const, param: "id", error: "play_not_found" } } });
   const idParam = (req: FastifyRequest, reply: FastifyReply): string | undefined => {
     const id = (req.params as { id?: string }).id ?? "";
     if (!ID_RE.test(id)) {
@@ -117,22 +120,22 @@ export function registerPlaybookRoutes(app: FastifyInstance, ctx: Ctx) {
     return normalizePlay(doc as PlayDoc);
   };
 
-  app.get("/v1/playbook", async () => {
-    const r = await pool.query<CollectionRow>(`${COLLECTION_SELECT} ORDER BY c.updated_at DESC, c.id`);
+  app.get("/v1/playbook", viewer, async (req) => {
+    const r = await pool.query<CollectionRow>(`${COLLECTION_SELECT} WHERE c.org_id = $1 ORDER BY c.updated_at DESC, c.id`, [orgOf(req)]);
     return { collections: r.rows.map(toCollection) };
   });
 
-  app.post("/v1/playbook/collections", { preHandler: requireToken }, async (req, reply) => {
+  app.post("/v1/playbook/collections", coach, async (req, reply) => {
     const body = parse(collectionSchema, req.body, reply);
     if (!body) return;
-    const n = await pool.query<{ n: string }>("SELECT count(*) AS n FROM play_collection");
+    const n = await pool.query<{ n: string }>("SELECT count(*) AS n FROM play_collection WHERE org_id = $1", [orgOf(req)]);
     if (Number(n.rows[0]!.n) >= L.collections) return reply.code(409).send({ error: "too_many_collections" });
     const id = newCollectionId();
-    await pool.query("INSERT INTO play_collection (id, name, description) VALUES ($1, $2, $3)", [id, body.name, body.description]);
+    await pool.query("INSERT INTO play_collection (id, name, description, org_id) VALUES ($1, $2, $3, $4)", [id, body.name, body.description, orgOf(req)]);
     return reply.code(201).send(await getCollection(pool, id));
   });
 
-  app.get("/v1/playbook/collections/:id", async (req, reply) => {
+  app.get("/v1/playbook/collections/:id", collection("viewer"), async (req, reply) => {
     const id = idParam(req, reply);
     if (!id) return;
     const collection = await getCollection(pool, id);
@@ -142,7 +145,7 @@ export function registerPlaybookRoutes(app: FastifyInstance, ctx: Ctx) {
     return res;
   });
 
-  app.put("/v1/playbook/collections/:id", { preHandler: requireToken }, async (req, reply) => {
+  app.put("/v1/playbook/collections/:id", collection("coach"), async (req, reply) => {
     const id = idParam(req, reply);
     if (!id) return;
     const body = parse(collectionSchema, req.body, reply);
@@ -152,15 +155,16 @@ export function registerPlaybookRoutes(app: FastifyInstance, ctx: Ctx) {
     return getCollection(pool, id);
   });
 
-  app.delete("/v1/playbook/collections/:id", { preHandler: requireToken }, async (req, reply) => {
+  app.delete("/v1/playbook/collections/:id", collection("coach"), async (req, reply) => {
     const id = idParam(req, reply);
     if (!id) return;
-    const r = await pool.query("DELETE FROM play_collection WHERE id = $1", [id]);
+    const r = await pool.query<{ name: string }>("DELETE FROM play_collection WHERE id = $1 RETURNING name", [id]);
     if (!r.rowCount) return reply.code(404).send({ error: "collection_not_found" });
+    await audit(pool, { orgId: orgOf(req), actor: req.principal, action: "playbook.collection_delete", outcome: "ok", targetType: "collection", targetId: id, detail: { name: r.rows[0]!.name } });
     return reply.code(204).send();
   });
 
-  app.put("/v1/playbook/collections/:id/order", { preHandler: requireToken }, async (req, reply) => {
+  app.put("/v1/playbook/collections/:id/order", collection("coach"), async (req, reply) => {
     const id = idParam(req, reply);
     if (!id) return;
     const body = parse(orderSchema, req.body, reply);
@@ -178,7 +182,7 @@ export function registerPlaybookRoutes(app: FastifyInstance, ctx: Ctx) {
     return { plays: plays.rows.map(toPlay) };
   });
 
-  app.post("/v1/playbook/collections/:id/plays", { preHandler: requireToken }, async (req, reply) => {
+  app.post("/v1/playbook/collections/:id/plays", collection("coach"), async (req, reply) => {
     const id = idParam(req, reply);
     if (!id) return;
     const body = parse(createPlaySchema, req.body, reply);
@@ -204,7 +208,7 @@ export function registerPlaybookRoutes(app: FastifyInstance, ctx: Ctx) {
     return reply.code(201).send(out);
   });
 
-  app.get("/v1/playbook/plays/:id", async (req, reply) => {
+  app.get("/v1/playbook/plays/:id", play("viewer"), async (req, reply) => {
     const id = idParam(req, reply);
     if (!id) return;
     const r = await pool.query<PlayRow>("SELECT * FROM play WHERE id = $1", [id]);
@@ -212,7 +216,7 @@ export function registerPlaybookRoutes(app: FastifyInstance, ctx: Ctx) {
     return toPlay(r.rows[0]);
   });
 
-  app.put("/v1/playbook/plays/:id", { preHandler: requireToken }, async (req, reply) => {
+  app.put("/v1/playbook/plays/:id", play("coach"), async (req, reply) => {
     const id = idParam(req, reply);
     if (!id) return;
     const body = parse(updatePlaySchema, req.body, reply);
@@ -232,13 +236,14 @@ export function registerPlaybookRoutes(app: FastifyInstance, ctx: Ctx) {
     return reply.code(409).send({ error: "version_conflict", current: toPlay(cur.rows[0]) });
   });
 
-  app.post("/v1/playbook/plays/:id/move", { preHandler: requireToken }, async (req, reply) => {
+  app.post("/v1/playbook/plays/:id/move", play("coach"), async (req, reply) => {
     const id = idParam(req, reply);
     if (!id) return;
     const body = parse(moveSchema, req.body, reply);
     if (!body) return;
     const out = await tx(pool, async (c) => {
-      const col = await c.query("SELECT id FROM play_collection WHERE id = $1 FOR UPDATE", [body.collectionId]);
+      // Only into a collection of the same organization.
+      const col = await c.query("SELECT id FROM play_collection WHERE id = $1 AND org_id = $2 FOR UPDATE", [body.collectionId, orgOf(req)]);
       if (!col.rowCount) return "collection_not_found" as const;
       const n = await c.query<{ next: number | null }>("SELECT max(position) + 1 AS next FROM play WHERE collection_id = $1", [body.collectionId]);
       const r = await c.query<PlayRow>("UPDATE play SET collection_id = $2, position = $3, updated_at = now() WHERE id = $1 RETURNING *", [
@@ -253,11 +258,12 @@ export function registerPlaybookRoutes(app: FastifyInstance, ctx: Ctx) {
     return out;
   });
 
-  app.delete("/v1/playbook/plays/:id", { preHandler: requireToken }, async (req, reply) => {
+  app.delete("/v1/playbook/plays/:id", play("coach"), async (req, reply) => {
     const id = idParam(req, reply);
     if (!id) return;
-    const r = await pool.query("DELETE FROM play WHERE id = $1", [id]);
+    const r = await pool.query<{ document: PlayDoc }>("DELETE FROM play WHERE id = $1 RETURNING document", [id]);
     if (!r.rowCount) return reply.code(404).send({ error: "play_not_found" });
+    await audit(pool, { orgId: orgOf(req), actor: req.principal, action: "playbook.play_delete", outcome: "ok", targetType: "play", targetId: id, detail: { name: r.rows[0]!.document.name } });
     return reply.code(204).send();
   });
 }

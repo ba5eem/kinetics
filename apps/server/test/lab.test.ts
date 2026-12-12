@@ -5,9 +5,9 @@ import { SYNTHETIC_DEMO_FIELD } from "@kinetics/field";
 import type { LabRun, LabTeam } from "@kinetics/telemetry";
 import { newPlay } from "@kinetics/playbook";
 import { buildApp } from "../src/app";
+import { actAs, makeOrg, resetDb, TEST_AUTH, type Headers, type TestOrg } from "./helpers";
 import { CSV_COLUMNS } from "../src/export";
 import { LabManager } from "../src/lab/manager";
-import { migrate } from "../src/migrate";
 
 /**
  * P03-M04 Simulation Lab, end to end against a real PostgreSQL database: lab
@@ -15,8 +15,8 @@ import { migrate } from "../src/migrate";
  * TEST_DATABASE_URL must point at a disposable database: its tables are dropped.
  */
 const url = process.env.TEST_DATABASE_URL ?? "postgres://kinetics:kinetics@localhost:5432/kinetics_test";
-const TOKEN = "test-token-0123456789";
-const auth = { authorization: `Bearer ${TOKEN}` };
+let auth: Headers;
+let org: TestOrg;
 
 let pool: pg.Pool;
 let app: FastifyInstance;
@@ -24,11 +24,12 @@ let lab: LabManager;
 
 beforeAll(async () => {
   pool = new pg.Pool({ connectionString: url });
-  await pool.query("DROP TABLE IF EXISTS play_rep, play, play_collection, session_event, lab_run, lab_team, telemetry_sample, session_device, session, schema_migration CASCADE");
-  await pool.query("DROP FUNCTION IF EXISTS lab_run_synthetic_only CASCADE");
-  await migrate(pool);
-  lab = new LabManager({ pool, token: TOKEN });
-  app = await buildApp({ pool, lab, config: { DEV_INGEST_TOKEN: TOKEN, WEB_ORIGIN: "http://localhost:3000", LOG_LEVEL: "silent" } });
+  await resetDb(pool);
+  org = await makeOrg(pool, "Riverside");
+  auth = org.coach;
+  lab = new LabManager({ pool });
+  app = await buildApp({ pool, lab, config: { WEB_ORIGIN: "http://localhost:3000", LOG_LEVEL: "silent" }, auth: TEST_AUTH });
+  actAs(app, auth);
   lab.baseUrl = await app.listen({ port: 0, host: "127.0.0.1" });
 });
 
@@ -223,7 +224,8 @@ describe("Simulation Lab: runs", () => {
     expect(rows.filter((r) => r.hr_bpm !== null).every((r) => r.source.hr === "synthetic.hr-model/1")).toBe(true);
 
     // Export: needs the token; CSV and JSON mark every row synthetic.
-    expect((await app.inject({ method: "GET", url: `/v1/sessions/${run.sessionId}/export` })).statusCode).toBe(401);
+    expect((await app.inject({ method: "GET", url: `/v1/sessions/${run.sessionId}/export`, headers: {} })).statusCode).toBe(401);
+    expect((await app.inject({ method: "GET", url: `/v1/sessions/${run.sessionId}/export`, headers: org.viewer })).statusCode).toBe(403);
     const csv = await app.inject({ method: "GET", url: `/v1/sessions/${run.sessionId}/export?format=csv`, headers: auth });
     expect(csv.statusCode).toBe(200);
     expect(csv.headers["x-kinetics-synthetic"]).toBe("true");

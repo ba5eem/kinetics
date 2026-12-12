@@ -1,3 +1,4 @@
+import { ownedSession } from "./auth/access";
 import type { FastifyInstance } from "fastify";
 import type { Pool } from "pg";
 import {
@@ -38,7 +39,7 @@ export function registerSpatialRoutes(app: FastifyInstance, deps: { pool: Pool; 
   //   vHsr: high-speed threshold, m/s (2–12)
   //   routes: device ids (at most 4, comma-separated) whose routes to include; the others' routes are empty
   //           (a route keeps every stored position to within 25 cm, so it is most of the response's size)
-  app.get("/v1/sessions/:id/spatial", async (req, reply) => {
+  app.get("/v1/sessions/:id/spatial", ownedSession("viewer"), async (req, reply) => {
     const id = (req.params as { id?: string }).id ?? "";
     if (!ID_RE.test(id)) return reply.code(400).send({ error: "invalid_session_id" });
     const q = req.query as { window?: string; from?: string; to?: string; vHsr?: string; routes?: string };

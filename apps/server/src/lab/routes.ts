@@ -20,6 +20,7 @@ import {
 } from "@kinetics/simulator";
 import type { LabCatalog, LabFailureKind, LabRunSpec, LabTeamMember } from "@kinetics/telemetry";
 import { LabError, type LabManager } from "./manager";
+import { coach, memberOf, orgOf, viewer } from "../auth/access";
 import * as repo from "./repo";
 import { controlSchema, createRunSchema, createTeamSchema, disconnectSchema, previewSchema, reproduceSchema, teamSchema } from "./schema";
 
@@ -28,7 +29,6 @@ const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 interface Ctx {
   pool: Pool;
   lab: LabManager;
-  requireToken: (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
   parse: <S extends z.ZodType>(schema: S, body: unknown, reply: FastifyReply) => z.output<S> | undefined;
 }
 
@@ -55,9 +55,15 @@ export const labCatalog = (): LabCatalog => ({
   maxRequestsPerWallS: LAB_MAX_REQUESTS_PER_WALL_S,
 });
 
-/** Simulation Lab endpoints (P03-M04). Changes need the ingestion token; reads are open like the rest of the API until P07. */
+/** Simulation Lab endpoints (P03-M04). Coaches run simulations; viewers see them. Teams and runs belong to an organization (P07-M01). */
 export function registerLabRoutes(app: FastifyInstance, ctx: Ctx) {
-  const { pool, lab, requireToken, parse } = ctx;
+  const { pool, lab, parse } = ctx;
+  const team = (access: "viewer" | "coach") => ({ config: { access, owner: { kind: "lab_team" as const, param: "id", error: "team_not_found" } } });
+  const run = (access: "viewer" | "coach") => ({ config: { access, owner: { kind: "lab_run" as const, param: "id", error: "run_not_found" } } });
+  const actor = (req: FastifyRequest) => {
+    const p = memberOf(req);
+    return { orgId: p.orgId, accountId: p.accountId };
+  };
   const idParam = (req: FastifyRequest, reply: FastifyReply): string | undefined => {
     const id = (req.params as { id?: string }).id ?? "";
     if (!ID_RE.test(id)) {
@@ -72,27 +78,27 @@ export function registerLabRoutes(app: FastifyInstance, ctx: Ctx) {
   };
   const teamProblems = (members: LabTeamMember[]) => validateTeam(members as TeamMember[]);
 
-  app.get("/v1/lab/catalog", async () => labCatalog());
+  app.get("/v1/lab/catalog", viewer, async () => labCatalog());
 
-  app.get("/v1/lab/teams", async () => ({ teams: await repo.listTeams(pool) }));
+  app.get("/v1/lab/teams", viewer, async (req) => ({ teams: await repo.listTeams(pool, orgOf(req)) }));
 
-  app.get("/v1/lab/teams/:id", async (req, reply) => {
+  app.get("/v1/lab/teams/:id", team("viewer"), async (req, reply) => {
     const id = idParam(req, reply);
     if (!id) return;
     const team = await repo.getTeam(pool, id);
     return team ?? reply.code(404).send({ error: "team_not_found" });
   });
 
-  app.post("/v1/lab/teams", { preHandler: requireToken }, async (req, reply) => {
+  app.post("/v1/lab/teams", coach, async (req, reply) => {
     const body = parse(createTeamSchema, req.body, reply);
     if (!body) return;
     const members: LabTeamMember[] = "generate" in body ? generateTeam(body.generate.seed) : body.members;
     const problems = teamProblems(members);
     if (problems.length) return reply.code(400).send({ error: "invalid_team", message: problems.join("; ") });
-    return reply.code(201).send(await repo.createTeam(pool, body.name, members));
+    return reply.code(201).send(await repo.createTeam(pool, orgOf(req), body.name, members));
   });
 
-  app.put("/v1/lab/teams/:id", { preHandler: requireToken }, async (req, reply) => {
+  app.put("/v1/lab/teams/:id", team("coach"), async (req, reply) => {
     const id = idParam(req, reply);
     if (!id) return;
     const body = parse(teamSchema, req.body, reply);
@@ -103,16 +109,16 @@ export function registerLabRoutes(app: FastifyInstance, ctx: Ctx) {
     return team ?? reply.code(404).send({ error: "team_not_found" });
   });
 
-  app.delete("/v1/lab/teams/:id", { preHandler: requireToken }, async (req, reply) => {
+  app.delete("/v1/lab/teams/:id", team("coach"), async (req, reply) => {
     const id = idParam(req, reply);
     if (!id) return;
     // Runs keep their own copy of the team, so deleting it changes no recorded run.
     return (await repo.deleteTeam(pool, id)) ? reply.code(204).send() : reply.code(404).send({ error: "team_not_found" });
   });
 
-  app.get("/v1/lab/runs", async () => ({ runs: await lab.list() }));
+  app.get("/v1/lab/runs", viewer, async (req) => ({ runs: await lab.list(orgOf(req)) }));
 
-  app.get("/v1/lab/runs/:id", async (req, reply) => {
+  app.get("/v1/lab/runs/:id", run("viewer"), async (req, reply) => {
     const id = idParam(req, reply);
     if (!id) return;
     const run = await lab.get(id);
@@ -120,11 +126,11 @@ export function registerLabRoutes(app: FastifyInstance, ctx: Ctx) {
   });
 
   /** The run's specification, with the team's members copied in (a run never follows later team edits). */
-  const specFor = async (body: z.output<typeof previewSchema>, reply: FastifyReply) => {
+  const specFor = async (req: FastifyRequest, body: z.output<typeof previewSchema>, reply: FastifyReply) => {
     let team: { id: string; name: string } | null = null;
     let members: LabTeamMember[] | null = null;
     if (body.teamId !== null) {
-      const t = await repo.getTeam(pool, body.teamId);
+      const t = await repo.getTeam(pool, body.teamId, orgOf(req));
       if (!t) {
         void reply.code(404).send({ error: "team_not_found" });
         return null;
@@ -138,7 +144,10 @@ export function registerLabRoutes(app: FastifyInstance, ctx: Ctx) {
         void reply.code(400).send({ error: "invalid_body", message: "the play scenario needs playId" });
         return null;
       }
-      const r = await pool.query<{ id: string; version: number; document: { name: string } }>("SELECT id, version, document FROM play WHERE id = $1", [body.playId]);
+      const r = await pool.query<{ id: string; version: number; document: { name: string } }>(
+        "SELECT p.id, p.version, p.document FROM play p JOIN play_collection c ON c.id = p.collection_id WHERE p.id = $1 AND c.org_id = $2",
+        [body.playId, orgOf(req)],
+      );
       const row = r.rows[0];
       if (!row) {
         void reply.code(404).send({ error: "play_not_found" });
@@ -162,10 +171,10 @@ export function registerLabRoutes(app: FastifyInstance, ctx: Ctx) {
     return { spec, team };
   };
 
-  app.post("/v1/lab/preview", { preHandler: requireToken }, async (req, reply) => {
+  app.post("/v1/lab/preview", coach, async (req, reply) => {
     const body = parse(previewSchema, req.body, reply);
     if (!body) return;
-    const s = await specFor(body, reply);
+    const s = await specFor(req, body, reply);
     if (!s) return;
     try {
       return lab.preview(s.spec);
@@ -174,19 +183,19 @@ export function registerLabRoutes(app: FastifyInstance, ctx: Ctx) {
     }
   });
 
-  app.post("/v1/lab/runs", { preHandler: requireToken }, async (req, reply) => {
+  app.post("/v1/lab/runs", coach, async (req, reply) => {
     const body = parse(createRunSchema, req.body, reply);
     if (!body) return;
-    const s = await specFor(body, reply);
+    const s = await specFor(req, body, reply);
     if (!s) return;
     try {
-      return reply.code(201).send(await lab.start({ name: body.name, spec: s.spec, team: s.team, rate: body.rate }));
+      return reply.code(201).send(await lab.start({ name: body.name, spec: s.spec, team: s.team, rate: body.rate, actor: actor(req) }));
     } catch (e) {
       return fail(reply, e);
     }
   });
 
-  app.post("/v1/lab/runs/:id/control", { preHandler: requireToken }, async (req, reply) => {
+  app.post("/v1/lab/runs/:id/control", run("coach"), async (req, reply) => {
     const id = idParam(req, reply);
     if (!id) return;
     const body = parse(controlSchema, req.body, reply);
@@ -198,7 +207,7 @@ export function registerLabRoutes(app: FastifyInstance, ctx: Ctx) {
     }
   });
 
-  app.post("/v1/lab/runs/:id/disconnect", { preHandler: requireToken }, async (req, reply) => {
+  app.post("/v1/lab/runs/:id/disconnect", run("coach"), async (req, reply) => {
     const id = idParam(req, reply);
     if (!id) return;
     const body = parse(disconnectSchema, req.body, reply);
@@ -210,13 +219,13 @@ export function registerLabRoutes(app: FastifyInstance, ctx: Ctx) {
     }
   });
 
-  app.post("/v1/lab/runs/:id/reproduce", { preHandler: requireToken }, async (req, reply) => {
+  app.post("/v1/lab/runs/:id/reproduce", run("coach"), async (req, reply) => {
     const id = idParam(req, reply);
     if (!id) return;
     const body = parse(reproduceSchema, req.body ?? {}, reply);
     if (!body) return;
     try {
-      return reply.code(201).send(await lab.reproduce(id, body.rate));
+      return reply.code(201).send(await lab.reproduce(id, actor(req), body.rate));
     } catch (e) {
       return fail(reply, e);
     }

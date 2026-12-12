@@ -1,7 +1,6 @@
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import cors from "@fastify/cors";
 import websocket from "@fastify/websocket";
-import { timingSafeEqual } from "node:crypto";
 import type { Pool } from "pg";
 import { z } from "zod";
 import { geoToField } from "@kinetics/field";
@@ -18,6 +17,10 @@ import {
   type TrajectoryResponse,
 } from "@kinetics/telemetry";
 import type { Config } from "./config";
+import { installAccess, memberOf, open, orgOf, ownedSession, viewer, coach } from "./auth/access";
+import { OWASP_SCRYPT } from "./auth/crypto";
+import * as authRepo from "./auth/repo";
+import { DEFAULT_AUTH, registerAuthRoutes, type AuthConfig } from "./auth/routes";
 import { exportFilename, exportStream } from "./export";
 import type { LabManager } from "./lab/manager";
 import { getRunBySession } from "./lab/repo";
@@ -34,7 +37,9 @@ import * as repo from "./repo";
 
 export interface AppDeps {
   pool: Pool;
-  config: Pick<Config, "DEV_INGEST_TOKEN" | "WEB_ORIGIN" | "LOG_LEVEL">;
+  config: Pick<Config, "WEB_ORIGIN" | "LOG_LEVEL">;
+  /** Sign-in settings (P07-M01); defaults in DEFAULT_AUTH. Without a setup code, first-run setup is only possible with the CLI. */
+  auth?: Partial<AuthConfig>;
   hub?: LiveHub;
   now?: () => Date;
   /** Simulation Lab (P03-M04). Without it the /v1/lab endpoints do not exist. */
@@ -53,16 +58,13 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const now = deps.now ?? (() => new Date());
   const app = Fastify({ logger: { level: config.LOG_LEVEL }, bodyLimit: 1024 * 1024 });
 
-  await app.register(cors, { origin: config.WEB_ORIGIN, methods: ["GET", "POST"] });
+  const webOrigins = config.WEB_ORIGIN.split(",").map((o) => o.trim()).filter(Boolean);
+  // Browsers reach the API through the web server (same origin). CORS only serves token-authenticated tools on other origins.
+  await app.register(cors, { origin: webOrigins, methods: ["GET", "POST", "PUT", "DELETE"], credentials: false });
   await app.register(websocket);
 
-  const expected = Buffer.from(config.DEV_INGEST_TOKEN);
-  const requireToken = async (req: FastifyRequest, reply: FastifyReply) => {
-    const got = Buffer.from((req.headers.authorization ?? "").replace(/^Bearer\s+/i, ""));
-    if (got.length !== expected.length || !timingSafeEqual(got, expected)) {
-      return reply.code(401).send({ error: "unauthorized" });
-    }
-  };
+  const authConfig: AuthConfig = { ...DEFAULT_AUTH, scrypt: OWASP_SCRYPT, setupCode: null, ...deps.auth };
+  installAccess(app, { pool, idleS: authConfig.idleS, webOrigins });
 
   const parse = <S extends z.ZodType>(schema: S, body: unknown, reply: FastifyReply): z.output<S> | undefined => {
     const r = schema.safeParse(body);
@@ -85,6 +87,13 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     return id;
   };
 
+  const authorizeDevice = async (req: FastifyRequest, sessionId: string, deviceId: string) => {
+    const p = memberOf(req);
+    const credential = await authRepo.issueDeviceCredential(pool, { orgId: p.orgId, sessionId, deviceId, issuedBy: authRepo.actorLabel(p) });
+    await authRepo.audit(pool, { orgId: p.orgId, actor: p, action: "device.authorize", outcome: "ok", targetType: "device", targetId: `${sessionId}/${deviceId}` });
+    return credential;
+  };
+
   app.setErrorHandler((err: { statusCode?: number; message?: string }, req, reply) => {
     const status = err.statusCode;
     if (status && status >= 400 && status < 500) return reply.code(status).send({ error: err.message ?? "bad_request" });
@@ -92,20 +101,22 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     return reply.code(500).send({ error: "internal_error" });
   });
 
-  app.get("/health", async () => {
+  app.get("/health", open, async () => {
     await pool.query("SELECT 1");
     return { ok: true };
   });
 
-  app.post("/v1/sessions", { preHandler: requireToken }, async (req, reply) => {
+  app.post("/v1/sessions", coach, async (req, reply) => {
     const body = parse(createSessionSchema, req.body, reply);
     if (!body) return;
-    return reply.code(201).send(await repo.createSession(pool, body));
+    const session = await repo.createSession(pool, body, orgOf(req));
+    await authRepo.audit(pool, { orgId: orgOf(req), actor: req.principal, action: "session.create", outcome: "ok", targetType: "session", targetId: session.id, detail: { synthetic: session.synthetic } });
+    return reply.code(201).send(session);
   });
 
-  app.get("/v1/sessions", async () => ({ sessions: await repo.listSessions(pool) }));
+  app.get("/v1/sessions", viewer, async (req) => ({ sessions: await repo.listSessions(pool, orgOf(req)) }));
 
-  app.get("/v1/sessions/:id", async (req, reply) => {
+  app.get("/v1/sessions/:id", ownedSession("viewer"), async (req, reply) => {
     const id = sessionIdParam(req, reply);
     if (!id) return;
     const session = await repo.getSession(pool, id);
@@ -113,16 +124,19 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     return { session, devices: await repo.listDevices(pool, id) };
   });
 
-  app.post("/v1/sessions/:id/end", { preHandler: requireToken }, async (req, reply) => {
+  app.post("/v1/sessions/:id/end", ownedSession("coach"), async (req, reply) => {
     const id = sessionIdParam(req, reply);
     if (!id) return;
+    const before = await repo.getSession(pool, id);
     const endedAt = await repo.endSession(pool, id);
     if (!endedAt) return reply.code(404).send({ error: "session_not_found" });
     hub.endSession(id, endedAt);
+    if (!before?.endedAt) await authRepo.audit(pool, { orgId: orgOf(req), actor: req.principal, action: "session.end", outcome: "ok", targetType: "session", targetId: id });
     return { endedAt };
   });
 
-  app.post("/v1/sessions/:id/devices", { preHandler: requireToken }, async (req, reply) => {
+  // Registering a device authorizes it: the answer carries the device's credential for this session, shown once.
+  app.post("/v1/sessions/:id/devices", ownedSession("coach"), async (req, reply) => {
     const id = sessionIdParam(req, reply);
     if (!id) return;
     const body = parse(registerDeviceSchema, req.body, reply);
@@ -136,18 +150,32 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       return reply.code(409).send({ error: r.conflict === "athlete" ? "athlete_already_registered" : "device_already_registered" });
     }
     hub.announce({ type: "device_registered", sessionId: id, device: r.device });
-    return reply.code(201).send(r.device);
+    const credential = await authorizeDevice(req, id, r.device.deviceId);
+    return reply.code(201).send({ ...r.device, credential });
+  });
+
+  // A new credential for a device already in the session (e.g. a phone that lost its page); earlier ones stop working.
+  app.post("/v1/sessions/:id/devices/:deviceId/credential", ownedSession("coach"), async (req, reply) => {
+    const id = sessionIdParam(req, reply);
+    if (!id) return;
+    const deviceId = (req.params as { deviceId: string }).deviceId;
+    if (!ID_RE.test(deviceId)) return reply.code(400).send({ error: "invalid_device_id" });
+    const session = await repo.getSession(pool, id);
+    if (!session) return reply.code(404).send({ error: "session_not_found" });
+    if (session.endedAt) return reply.code(409).send({ error: "session_ended" });
+    if (!(await repo.getDevice(pool, id, deviceId))) return reply.code(404).send({ error: "device_not_registered" });
+    return reply.code(201).send({ deviceId, credential: await authorizeDevice(req, id, deviceId) });
   });
 
   // Session events (P04-M01): marks and drills, on the session's data timeline.
-  app.get("/v1/sessions/:id/events", async (req, reply) => {
+  app.get("/v1/sessions/:id/events", ownedSession("viewer"), async (req, reply) => {
     const id = sessionIdParam(req, reply);
     if (!id) return;
     if (!(await repo.getSession(pool, id))) return reply.code(404).send({ error: "session_not_found" });
     return { events: await repo.listEvents(pool, id) };
   });
 
-  app.post("/v1/sessions/:id/events", { preHandler: requireToken }, async (req, reply) => {
+  app.post("/v1/sessions/:id/events", ownedSession("coach"), async (req, reply) => {
     const id = sessionIdParam(req, reply);
     if (!id) return;
     const body = parse(createSessionEventSchema, req.body, reply);
@@ -167,9 +195,14 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     return reply.code(201).send(event);
   });
 
-  app.post("/v1/telemetry", { preHandler: requireToken }, async (req, reply) => {
+  // Devices send telemetry with their own credential, which is valid for one device in one session only.
+  app.post("/v1/telemetry", { config: { access: "device" } }, async (req, reply) => {
     const batch = parse(telemetryBatchSchema, req.body, reply);
     if (!batch) return;
+    const p = req.principal;
+    if (p?.kind !== "device" || p.sessionId !== batch.sessionId || p.deviceId !== batch.deviceId) {
+      return reply.code(403).send({ error: "credential_not_for_this_device" });
+    }
     const session = await repo.getSession(pool, batch.sessionId);
     if (!session) return reply.code(404).send({ error: "session_not_found" });
     // Tracking happens only during an authorised session; it ends when the session ends.
@@ -234,7 +267,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     return reply.code(202).send(res);
   });
 
-  app.get("/v1/sessions/:id/trajectory", async (req, reply) => {
+  app.get("/v1/sessions/:id/trajectory", ownedSession("viewer"), async (req, reply) => {
     const id = sessionIdParam(req, reply);
     if (!id) return;
     const { deviceId, since, stepMs: step } = req.query as { deviceId?: string; since?: string; stepMs?: string };
@@ -264,7 +297,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   //   window: "session" (default) or a drill_start event id
   //   hrMax:  "<deviceId>:<bpm>,…" maximum heart rate per athlete for zones and load (100–240 bpm)
   //   vHsr, vSprint: speed thresholds, m/s (2–12)
-  app.get("/v1/sessions/:id/metrics", async (req, reply) => {
+  app.get("/v1/sessions/:id/metrics", ownedSession("viewer"), async (req, reply) => {
     const id = sessionIdParam(req, reply);
     if (!id) return;
     const q = req.query as { window?: string; hrMax?: string; vHsr?: string; vSprint?: string };
@@ -301,7 +334,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     return res;
   });
 
-  app.get("/v1/sessions/:id/live", { websocket: true }, async (socket, req) => {
+  app.get("/v1/sessions/:id/live", { websocket: true, ...ownedSession("viewer") }, async (socket, req) => {
     const id = (req.params as { id?: string }).id ?? "";
     const session = ID_RE.test(id) ? await repo.getSession(pool, id) : null;
     if (!session) {
@@ -332,8 +365,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   });
 
   // Export (P03-M04): every sample of a session, with provenance and the synthetic flag on every row.
-  // Needs the token: an export is a copy of the data leaving the system.
-  app.get("/v1/sessions/:id/export", { preHandler: requireToken }, async (req, reply) => {
+  // Coaches only, and audited: an export is a copy of the data leaving the system.
+  app.get("/v1/sessions/:id/export", ownedSession("coach"), async (req, reply) => {
     const id = sessionIdParam(req, reply);
     if (!id) return;
     const format = (req.query as { format?: string }).format ?? "csv";
@@ -341,6 +374,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     const session = await repo.getSession(pool, id);
     if (!session) return reply.code(404).send({ error: "session_not_found" });
     const [devices, run, events] = await Promise.all([repo.listDevices(pool, id), getRunBySession(pool, id), repo.listEvents(pool, id)]);
+    await authRepo.audit(pool, { orgId: orgOf(req), actor: req.principal, action: "session.export", outcome: "ok", targetType: "session", targetId: id, detail: { format, synthetic: session.synthetic } });
     return reply
       .header("content-type", format === "csv" ? "text/csv; charset=utf-8" : "application/json; charset=utf-8")
       .header("content-disposition", `attachment; filename="${exportFilename(session, format)}"`)
@@ -348,15 +382,16 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       .send(exportStream(pool, format, session, devices, run, events));
   });
 
+  registerAuthRoutes(app, { pool, config: authConfig, parse });
   registerAthleteRoutes(app, { pool, now });
   registerTeamRoutes(app, { pool, now });
   registerObservationRoutes(app, { pool, now });
   registerReplayRoutes(app, { pool });
   registerSpatialRoutes(app, { pool, now });
-  registerPlaybookRoutes(app, { pool, requireToken, parse });
-  registerExecutionRoutes(app, { pool, now, requireToken, parse });
+  registerPlaybookRoutes(app, { pool, parse });
+  registerExecutionRoutes(app, { pool, now, parse });
 
-  if (deps.lab) registerLabRoutes(app, { pool, lab: deps.lab, requireToken, parse });
+  if (deps.lab) registerLabRoutes(app, { pool, lab: deps.lab, parse });
 
   app.addHook("onReady", async () => hub.start());
   app.addHook("onClose", async () => {

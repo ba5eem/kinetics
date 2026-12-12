@@ -1,3 +1,5 @@
+import { orgOf, ownedSession, viewer } from "./auth/access";
+import { audit } from "./auth/repo";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import type { Pool } from "pg";
 import {
@@ -74,14 +76,15 @@ function thresholds(q: { vHsr?: string; vSprint?: string }, reply: FastifyReply)
 export function registerAthleteRoutes(app: FastifyInstance, deps: { pool: Pool; now: () => Date }) {
   const { pool, now } = deps;
 
-  app.get("/v1/athletes", async () => {
-    const athletes: AthleteSummary[] = await repo.listAthletes(pool);
+  app.get("/v1/athletes", viewer, async (req) => {
+    const athletes: AthleteSummary[] = await repo.listAthletes(pool, orgOf(req));
     return { athletes };
   });
 
   //   hrMax: the athlete's maximum heart rate, bpm (100–240), for zones and load
   //   vHsr, vSprint: speed thresholds, m/s
-  app.get("/v1/athletes/:id/history", async (req, reply) => {
+  // Reads of one athlete's history are audited (docs/security.md §5).
+  app.get("/v1/athletes/:id/history", viewer, async (req, reply) => {
     const athleteId = (req.params as { id: string }).id;
     if (!ID_RE.test(athleteId)) return reply.code(400).send({ error: "invalid_athlete_id" });
     const q = req.query as { hrMax?: string; vHsr?: string; vSprint?: string };
@@ -93,8 +96,9 @@ export function registerAthleteRoutes(app: FastifyInstance, deps: { pool: Pool; 
     }
     const params = thresholds(q, reply);
     if (!params) return;
-    const sessions = await repo.athleteSessions(pool, athleteId, MAX_HISTORY_SESSIONS + 1);
+    const sessions = await repo.athleteSessions(pool, orgOf(req), athleteId, MAX_HISTORY_SESSIONS + 1);
     if (sessions.length === 0) return reply.code(404).send({ error: "athlete_not_found" });
+    await audit(pool, { orgId: orgOf(req), actor: req.principal, action: "athlete.history_read", outcome: "ok", targetType: "athlete", targetId: athleteId });
     const t = now().getTime();
     let budget = MAX_HISTORY_ROWS;
     let omitted = Math.max(0, sessions.length - MAX_HISTORY_SESSIONS);
@@ -126,7 +130,7 @@ export function registerAthleteRoutes(app: FastifyInstance, deps: { pool: Pool; 
     return res;
   });
 
-  app.get("/v1/athletes/:id/sessions/:sessionId/timeline", async (req, reply) => {
+  app.get("/v1/athletes/:id/sessions/:sessionId/timeline", ownedSession("viewer", "sessionId"), async (req, reply) => {
     const { id: athleteId, sessionId } = req.params as { id: string; sessionId: string };
     if (!ID_RE.test(athleteId) || !ID_RE.test(sessionId)) return reply.code(400).send({ error: "invalid_id" });
     const params = thresholds(req.query as { vHsr?: string; vSprint?: string }, reply);
