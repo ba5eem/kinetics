@@ -146,3 +146,8 @@ textarea:hover {
   .concept .print-hide { display: none !important; }
   .concept .play-card { break-inside: avoid; border: 1px solid #000; }
 }
+
+/* Playbook drawing (P06-M03): players are focusable; the focus ring is drawn, not outlined. */
+.play-player { outline: none; }
+.play-player .focus-ring { stroke: transparent; }
+.play-player:focus-visible .focus-ring { stroke: var(--focus); }

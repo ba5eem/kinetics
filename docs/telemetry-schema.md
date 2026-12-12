@@ -203,6 +203,9 @@ At most the 50 most recent sessions are read for a history, within the same samp
 - Also: `version` (`p06-m02`), `params` (every limit used), `window`, `windows` (whole session and drills), `steps`, `truncated`. Gzip as §6f.
 - Groups (team, chosen athletes) are summed by the app from these values (`groupGrid`, `groupRegions`, `groupSpacing` in `@kinetics/metrics`).
 
+## 6h. Digital playbook (`/v1/playbook`, P06-M03)
+- Collections of plays; each play is a `kinetics.play/1` document of intended movement (not telemetry). Routes, document fields, limits, timing and the version check (409 `version_conflict`) are in [`playbook.md`](playbook.md) §1 and §3. Reads are open; changes need the development token.
+
 ## 7. Known limitations
 - `recent` raises the live stream's volume to the received sample rate. Measured 2026-12-11 on this machine (Simulation Lab scrimmage, 28 vest-profile devices at 10 Hz, one viewer, 15 s): 271 samples/s, 98.7 KB/s of uncompressed JSON (373 bytes per sample including the update envelope). Not measured on a school network or an older iPad; compression or a compact format is a P10 item.
 - The stale (3×) and offline (10×) multipliers, the 5-minute clock tolerance and the 100 ms coalescing interval are assumptions. Tune them with real devices.

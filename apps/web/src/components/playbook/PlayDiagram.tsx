@@ -289,6 +289,8 @@ export function PlayDiagram({ svgRef, ...p }: PlayDiagramProps) {
               <circle cx={home.x} cy={home.y} r={r * 0.9} fill="none" stroke={c.faint} strokeWidth={0.1} strokeDasharray="0.3 0.3" opacity={0.7} />
             )}
             <circle cx={q.x} cy={q.y} r={hitM} fill="transparent" />
+            {/* Keyboard focus: a ring drawn around the player (an outline would follow the wide touch target). */}
+            {p.interactive && <circle className="focus-ring" cx={q.x} cy={q.y} r={r + 0.75} fill="none" strokeWidth={0.3} />}
             {shape}
             <text
               x={q.x}

@@ -11,6 +11,8 @@ All three concepts are **working previews on the real model and API**: the same 
 - Every concept shows planned speeds as "planned, not a measurement", in mph with m/s stored. Status is never colour alone (offense ○, defense △; routes end in an arrow, blocks in a T, motions are wavy). Every control has an explanation on hover, focus and long press (D-034).
 - The example plays in the screenshots are **examples** drawn for this review, not a recommended scheme.
 
+Screenshots: the Docker stack (`docker compose up`), three example plays seeded through the API, Playwright Chromium at deviceScaleFactor 2 (iPad and iPhone are emulated sizes, not real devices). "Light" is the name of the default dark-green theme.
+
 ## 1. Research (sources checked 2026-12-12)
 
 What coaches already use, from vendor pages and app listings (features as advertised; not tested by us):
@@ -47,7 +49,7 @@ What we did **not** take: video attached to plays (needs storage and sharing dec
 - An inspector beside the field edits the chosen player's label and each movement's planned speed and wait; the chosen note's text.
 - Play and scrub the animation under the field.
 
-| Desktop · light: X chosen, the inspector shows the slant | iPad · dark: trips with motion |
+| Desktop 1366 px, default theme: X chosen, the inspector shows the slant | iPad 1194 px, dark: Z chosen, X in motion |
 |---|---|
 | ![A whiteboard](../screenshots/p06-m03-whiteboard.webp) | ![A on iPad, dark](../screenshots/p06-m03-whiteboard-ipad-dark.webp) |
 
@@ -63,7 +65,7 @@ What we did **not** take: video attached to plays (needs storage and sharing dec
 - One row per player, offense and defense: label, **depth** (yards off the line), **split** (yards left or right of the ball), **motion** (choose one), **assignment** (choose a named route or block), planned **speed** and **wait**. Choosing changes the drawing at once.
 - **Print card** prints the card and the table on one page.
 
-| Desktop · light: Doubles slant-flat | Phone · outdoor |
+| Desktop 1366 px, default theme: Doubles slant-flat | iPhone 13 emulation, outdoor theme |
 |---|---|
 | ![B play card](../screenshots/p06-m03-card.webp) | ![B on a phone, outdoor](../screenshots/p06-m03-card-phone-outdoor.webp) |
 
@@ -79,7 +81,7 @@ What we did **not** take: video attached to plays (needs storage and sharing dec
 - **Moments**: Alignment, Snap, +1 s, +2 s… jump the drawing to that time; play at ½×, 1×, 2×.
 - The detail beside the field sets the chosen player's assignment and motion, draws a route, block or motion by taps, and edits speed and wait. By default only moving players have lanes; one button shows the rest.
 
-| Desktop · light: trips motion corner at +1 s | Phone |
+| Desktop 1366 px, default theme: Trips motion corner at +1 s | iPhone 13 emulation, default theme |
 |---|---|
 | ![C timeline](../screenshots/p06-m03-timeline.webp) | ![C on a phone](../screenshots/p06-m03-timeline-phone.webp) |
 

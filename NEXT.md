@@ -2,7 +2,7 @@
 
 _Last updated: 2026-12-12_
 
-## Owner approval pending: **NO** — P06-M03 (Digital playbook) is authorized; design research and three concepts come first.
+## Owner approval pending: **YES** — P06-M03 (Digital playbook): the owner chooses the design direction (A, B, C or a combination) before the production playbook screen is built.
 
 ## Milestones
 - **INIT, P00-M01, P01-M01–M04, P02-M01–M03, P03-M01–M04, P04-M01–M03, P05-M01:** approved and completed (owner, 2026-12-11).
@@ -18,10 +18,30 @@ _Last updated: 2026-12-12_
 - **P05-M04 — Explainable coaching observations:** authorized 2026-12-12 ("Approved, continue", after the P05-M03 report recommended P05-M04). Approved 2026-12-12 ("Approved, continue"; D-036 Accepted).
 - **P06-M01 — Advanced replay:** authorized 2026-12-12 ("Approved, continue", after the P05-M04 report recommended P06-M01). Approved 2026-12-12 ("Approved, continue"; D-037 Accepted, with the design additions in `docs/design/replay.md` §6).
 - **P06-M02 — Spatial analytics:** authorized 2026-12-12 ("Approved, continue", after the P06-M01 report recommended P06-M02). Approved 2026-12-12 ("Approved. Continue"; D-038 Accepted).
-- **P06-M03 — Digital playbook:** authorized 2026-12-12 ("Approved. Continue", after the P06-M02 report recommended P06-M03). Status: **Researching** (design approval process first).
+- **P06-M03 — Digital playbook:** authorized 2026-12-12 ("Approved. Continue", after the P06-M02 report recommended P06-M03). Status: **Awaiting owner approval of the design direction** (`docs/design/playbook-concepts.md`, D-039 proposed).
 
 ## Exact next task
-- P06-M03: design research for the playbook, then three functional concepts on a shared play model, previews, and stop for the owner's choice of direction before building the production screen.
+- Wait for the owner's choice of playbook direction. Then build the production playbook screen from it on the existing model, API and editing operations (`packages/playbook`, `/v1/playbook`, `apps/web/src/lib/playbook-edit.ts`), decide with the owner what happens to the previews, record the choice in D-039, test (unit, e2e, a11y, Docker), and report P06-M03 for approval.
+
+## Record: P06-M03 design stage (2026-12-12, awaiting the owner's choice)
+
+### What was produced
+- `packages/playbook` (`@kinetics/playbook`): play document `kinetics.play/1` in a play frame (metres, origin at the ball), `validatePlay`, mirror, templates (5 offensive formations, 3 defensive fronts, 15 named movements), timing and animation (`playTiming`, `positionsAt`). `docs/playbook.md`.
+- API `/v1/playbook` (migration `006_playbook.sql`, `apps/server/src/playbook.ts`): collections, plays, order, move, delete; version check with 409 on a stale save; changes through Next server actions holding the token.
+- Web: `/playbook` (collections), `/playbook/<collection>` (plays with thumbnails, reorder, move, delete), and three working concept editors at `/playbook/plays/<id>/whiteboard | card | timeline` sharing undo/redo, save with conflict handling, playback (½×, 1×, 2×). Research, concepts, screenshots, strengths and weaknesses: `docs/design/playbook-concepts.md`. Screenshots `docs/screenshots/p06-m03-*.webp`.
+- Recommendation given to the owner: A as the editor, with B's table and print card as a second view and C's lanes as the playback panel.
+
+### Test results (2026-12-12, this cloud container)
+- `pnpm lint`, `pnpm -r typecheck`: pass.
+- `pnpm test`: 558 passed — playbook 18 (new), web 233 (7 new), server 63 (6 new), metrics 88, simulator 123, field 18, telemetry 15.
+- `pnpm test:e2e` (full suite, fresh database): 36 of 36 passed (11.6 min), including the 4 new `playbook.spec.ts` tests and the a11y checks of the 5 playbook screens at 5 form factors × 3 themes. After the last change (drawn focus ring on players), `playbook.spec.ts` and `a11y.spec.ts` (playbook screens) were rerun: 6 of 6 passed.
+- Docker: server and web images rebuilt; postgres, server and web up and healthy; example plays seeded through the API; screenshots taken from the stack; stack stopped.
+
+### Limitations (design stage)
+- Previews, not the production screen. Speeds and timing are planned values, not measurements or predictions.
+- Linemen and their labels crowd each other in the card and the thumbnails (players 1.2–1.4 m apart); on a phone, taps reach the nearest player within 22 px instead of a separate target per player.
+- B has only named routes and straight motions; C has no notes on the field; no video, sharing with athletes, coverage shapes or version history.
+- Not tried on a real iPad, phone or printer: sizes are Playwright emulations; printing (Print card) was not tested on paper or in print preview.
 
 ## Record: P06-M02 (approved 2026-12-12, D-038)
 

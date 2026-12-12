@@ -32,7 +32,7 @@ Statuses: Not started · Authorized · Researching · In progress · Testing · 
 | P05-M04 | Explainable coaching observations | Approved and completed | Owner, 2026-12-12 |
 | P06-M01 | Advanced replay | Approved and completed | Owner, 2026-12-12 |
 | P06-M02 | Spatial analytics | Approved and completed | Owner, 2026-12-12 |
-| P06-M03 | Digital playbook | Researching | Authorized by owner, 2026-12-12 |
+| P06-M03 | Digital playbook | Awaiting owner approval (design direction) | Authorized by owner, 2026-12-12 |
 | P06-M04 | Planned versus executed plays | Not started | — |
 | P07-M01 | Organizations and security | Not started | — |
 | P07-M02 | Teams and sessions | Not started | — |
@@ -310,7 +310,8 @@ Dependencies default to "previous milestone approved" unless listed otherwise.
 - STOP.
 
 ### P06-M03 — Digital playbook
-- **Status:** Researching (authorized by the owner 2026-12-12: "Approved. Continue", after the P06-M02 report recommended P06-M03). A new production screen, so the design approval process applies first: research, three functional concepts, owner's choice, then the production build.
+- **Status:** Awaiting owner approval of the design direction (authorized by the owner 2026-12-12: "Approved. Continue", after the P06-M02 report recommended P06-M03). A new production screen, so the design approval process applies first: research, three functional concepts, owner's choice, then the production build.
+- **Done so far (2026-12-12):** research and three working concepts on one play model and API — A Whiteboard, B Play card, C Timeline (`docs/design/playbook-concepts.md`, D-039 proposed); play document, timing, templates and API (`docs/playbook.md`); collections screen. **Next:** the owner chooses a direction (or a combination); then the production playbook screen is built from it, the previews are removed or kept as decided, and the milestone is reported for approval.
 - **Requirements:** Create formations, position athletes, draw movement routes, annotate plays, animate intended movement, save play collections.
 - STOP.
 
