@@ -110,7 +110,6 @@ export function PlayCard({ playId }: { playId: string }) {
             label={`Play card of ${doc.name}: offense at the bottom attacking up. The table lists every player's alignment and assignment.`}
             positions={pb.positions}
             selection={sel}
-            interactive
             onPlayerDown={(id, e) => {
               e.stopPropagation();
               setSel({ playerId: id });
@@ -136,7 +135,7 @@ export function PlayCard({ playId }: { playId: string }) {
             <PlaybackBar pb={pb} compact />
           </div>
         </section>
-        <div className="flex-1 min-w-0 flex flex-col gap-4 print-hide">
+        <div className="flex-1 min-w-0 w-full flex flex-col gap-4 print-hide">
           {sides.map((side) => {
             const players = doc.players.filter((p) => p.side === side);
             if (!players.length) return null;

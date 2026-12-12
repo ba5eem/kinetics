@@ -3,6 +3,7 @@ import { join } from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { SYNTHETIC_DEMO_FIELD } from "@kinetics/field";
+import { ROUTES, actionFromTemplate, newPlay } from "@kinetics/playbook";
 import { buildRoster, createSyntheticSession, runPhantomSquad } from "@kinetics/simulator";
 import { API_PORT, TOKEN } from "../playwright.config";
 
@@ -90,6 +91,19 @@ test("accessibility and layout at every form factor (axe, 44 px targets, no side
   await request.post(`${API}/v1/sessions/${spatial.id}/events`, { headers: auth, data: { kind: "drill_end", label: "Spatial", t: new Date(spatialStart + 20_000).toISOString() } });
   expect((await request.post(`${API}/v1/sessions/${spatial.id}/end`, { headers: auth })).ok()).toBe(true);
 
+  // P06-M03: a playbook collection with one play (offense vs defense, a route, a motion, a note) for the three previews.
+  const pbDoc = newPlay("A11y play", "gun-trips", "d-425");
+  const pbZ = pbDoc.players.find((x) => x.label === "Z")!;
+  pbDoc.actions.push(actionFromTemplate(pbDoc, pbZ.id, ROUTES.find((r) => r.id === "post")!, pbZ));
+  const pbX = pbDoc.players.find((x) => x.label === "X")!;
+  pbDoc.actions.unshift({ id: "m1", playerId: pbX.id, kind: "motion", points: [{ x: -1.4, y: -4 }], speedMps: 3, delayS: 0 });
+  pbDoc.notesOnField.push({ id: "n1", x: 8, y: 6, text: "Read the safety" });
+  const pbCol = await (await request.post(`${API}/v1/playbook/collections`, { headers: { authorization: `Bearer ${TOKEN}` }, data: { name: `A11y playbook ${Date.now()}` } })).json();
+  const pbPlay = await (await request.post(`${API}/v1/playbook/collections/${pbCol.id}/plays`, { headers: { authorization: `Bearer ${TOKEN}` }, data: { document: pbDoc } })).json();
+  const pbReady = async (p: Page) => {
+    await expect(p.locator('[data-testid="play-player"]:visible')).toHaveCount(22, { timeout: 20_000 });
+  };
+
   const liveReady = async (p: Page) => {
     await expect.poll(() => p.getByTestId("athlete-dot").count(), { timeout: 20_000 }).toBeGreaterThanOrEqual(12);
   };
@@ -143,17 +157,46 @@ test("accessibility and layout at every form factor (axe, 44 px targets, no side
         await p.getByTestId("spatial-limits").locator("summary").click();
       },
     },
+    { id: "playbook", path: "/playbook", themed: true, ready: async (p) => { await expect(p.getByTestId("collection-list")).toBeVisible({ timeout: 20_000 }); } },
+    { id: "playbook-collection", path: `/playbook/${pbCol.id}`, themed: true, ready: async (p) => { await expect(p.getByTestId("play-tile")).toHaveCount(1, { timeout: 20_000 }); } },
+    {
+      id: "playbook-whiteboard",
+      path: `/playbook/plays/${pbPlay.id}/whiteboard`,
+      themed: true,
+      ready: async (p) => {
+        await pbReady(p);
+        await p.locator('[data-testid="play-player"][data-label="Z"]:visible').focus();
+        await p.keyboard.press("Enter");
+        await expect(p.getByTestId("inspector-action")).toHaveCount(1);
+        // Keyboard focus shows the player's hover explanation, which lives outside the landmarks; the check is of the screen.
+        await p.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      },
+    },
+    { id: "playbook-card", path: `/playbook/plays/${pbPlay.id}/card`, themed: true, ready: pbReady },
+    {
+      id: "playbook-timeline",
+      path: `/playbook/plays/${pbPlay.id}/timeline`,
+      themed: true,
+      ready: async (p) => {
+        await pbReady(p);
+        await p.getByTestId("lane-bar").first().focus();
+        await expect(p.getByTestId("timeline-action")).toBeVisible();
+        await p.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      },
+    },
     { id: "lab", path: "/lab", themed: false, ready: async (p) => { await expect(p.getByRole("heading", { name: "Simulation Lab" })).toBeVisible(); } },
   ];
 
   const problems: string[] = [];
   const report: unknown[] = [];
+  // A11Y_ONLY=<prefix> checks only the screens whose id starts with it (for working on one screen; the full check runs in CI).
+  const only = process.env.A11Y_ONLY;
   for (const ff of FORM_FACTORS) {
     const ctx = await browser.newContext({ viewport: { width: ff.width, height: ff.height }, hasTouch: ff.touch, reducedMotion: "reduce" });
     const page = await ctx.newPage();
     const errors: string[] = [];
     page.on("pageerror", (e) => errors.push(String(e)));
-    for (const s of screens) {
+    for (const s of screens.filter((x) => !only || x.id.startsWith(only))) {
       for (const theme of s.themed ? THEMES : (["light"] as const)) {
         const name = `${s.id}-${ff.id}-${theme}`;
         await page.goto(`${s.path}${s.themed ? `${s.path.includes("?") ? "&" : "?"}theme=${theme}` : ""}`);

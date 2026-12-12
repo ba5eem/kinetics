@@ -2,7 +2,7 @@
 
 import { END_ZONE_M, FIELD_LENGTH_M, FIELD_WIDTH_M, YARD_M } from "@kinetics/field";
 import { HASH_Y_M, PLAY_LIMITS, actionStart, type PlayAction, type PlayDoc, type PlayPlayer, type PlayPoint } from "@kinetics/playbook";
-import type { KeyboardEvent, PointerEvent, ReactNode, Ref } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode, type Ref } from "react";
 import { playerSummary } from "@/lib/playbook-edit";
 import { ConceptField, PAD } from "../concepts/shared";
 
@@ -142,8 +142,25 @@ export interface PlayDiagramProps {
   maxVh?: number;
 }
 
+/** Smallest touch target: a tap within 22 px of a player reaches them (a 44 px target, CLAUDE.md). */
+const TARGET_HALF_PX = 22;
+const HIT_M = 2.3;
+
 export function PlayDiagram({ svgRef, ...p }: PlayDiagramProps) {
   const pr = projector(p.orientation, p.doc.hash);
+  // Drawing scale, for touch targets that stay 44 px wide on a phone.
+  const box = useRef<HTMLDivElement | null>(null);
+  const ownSvg = () => box.current?.querySelector("svg") ?? null;
+  const [pxPerM, setPxPerM] = useState(0);
+  const viewW = p.view.w;
+  useEffect(() => {
+    const el = box.current?.querySelector("svg");
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => setPxPerM(el.getBoundingClientRect().width / viewW));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [viewW]);
+  const hitM = pxPerM > 0 ? Math.max(HIT_M, (TARGET_HALF_PX + 0.5) / pxPerM) : HIT_M;
   const c = INK[p.ink];
   const W = 0.28;
   const sel = p.selection ?? {};
@@ -264,7 +281,6 @@ export function PlayDiagram({ svgRef, ...p }: PlayDiagramProps) {
             aria-label={p.interactive ? playerSummary(p.doc, pl) : undefined}
             data-tip={p.interactive ? `${pl.label}: choose this player${p.onPlayerKey ? "; arrow keys move them half a yard (Shift: 5 yd)" : ""}` : undefined}
             opacity={dim ? 0.35 : 1}
-            onPointerDown={p.onPlayerDown ? (e) => p.onPlayerDown!(pl.id, e) : undefined}
             onKeyDown={p.onPlayerKey ? (e) => p.onPlayerKey!(pl.id, e) : undefined}
             style={p.onPlayerDown ? { cursor: "pointer", touchAction: "none" } : undefined}
             className="play-player"
@@ -272,7 +288,7 @@ export function PlayDiagram({ svgRef, ...p }: PlayDiagramProps) {
             {animating && (Math.abs(home.x - q.x) > 0.05 || Math.abs(home.y - q.y) > 0.05) && (
               <circle cx={home.x} cy={home.y} r={r * 0.9} fill="none" stroke={c.faint} strokeWidth={0.1} strokeDasharray="0.3 0.3" opacity={0.7} />
             )}
-            <circle cx={q.x} cy={q.y} r={2.3} fill="transparent" />
+            <circle cx={q.x} cy={q.y} r={hitM} fill="transparent" />
             {shape}
             <text
               x={q.x}
@@ -302,14 +318,34 @@ export function PlayDiagram({ svgRef, ...p }: PlayDiagramProps) {
     "data-testid": p.testid ?? "play-diagram",
     // Players, notes and movements stop the events they handle; whatever reaches here is a tap on the field.
     onPointerDown: (e: PointerEvent<Element>) => p.onBackgroundDown?.(e),
+    // A tap reaches the NEAREST player within reach, before anything drawn under them: players close together
+    // (linemen a yard apart) overlap their targets, and the one on top is not always the one meant.
+    onPointerDownCapture: (e: PointerEvent<Element>) => {
+      const svg = ownSvg();
+      const ctm = svg?.getScreenCTM();
+      if (!p.onPlayerDown || !svg || !ctm) return;
+      const at = new DOMPoint(e.clientX, e.clientY).matrixTransform(ctm.inverse());
+      let best: string | null = null;
+      let bestD = hitM;
+      for (const pl of p.doc.players) {
+        const q = pos(pl);
+        const d = Math.hypot(q.x - at.x, q.y - at.y);
+        if (d <= bestD) {
+          bestD = d;
+          best = pl.id;
+        }
+      }
+      // The handler stops the event when it takes it; otherwise (drawing a path) the tap goes on to the field.
+      if (best) p.onPlayerDown(best, e as unknown as PointerEvent<SVGGElement>);
+    },
     onPointerMove: p.onPointerMove,
     onPointerUp: p.onPointerUp,
     onPointerCancel: p.onPointerUp,
   };
   if (p.orientation === "field") {
     return (
-      <div {...wrap}>
-        <ConceptField tone={p.ink === "turf" ? "rich" : "quiet"} label={p.label} viewBox={p.view} svgRef={svgRef} className="touch-none select-none">
+      <div ref={box} {...wrap}>
+        <ConceptField tone={p.ink === "turf" ? "rich" : "quiet"} label={p.label} role={p.interactive ? "group" : "img"} viewBox={p.view} svgRef={svgRef} className="touch-none select-none">
           <rect x={-PAD} y={-PAD} width={FIELD_LENGTH_M + 2 * PAD} height={FIELD_WIDTH_M + 2 * PAD} fill="transparent" data-bg="1" />
           {body}
         </ConceptField>
@@ -317,8 +353,8 @@ export function PlayDiagram({ svgRef, ...p }: PlayDiagramProps) {
     );
   }
   return (
-    <div {...wrap}>
-      <svg ref={svgRef} viewBox={vb} role="img" aria-label={p.label} className="block w-full h-auto touch-none select-none" style={{ background: "var(--surface)", borderRadius: 14 }}>
+    <div ref={box} {...wrap}>
+      <svg ref={svgRef} viewBox={vb} role={p.interactive ? "group" : "img"} aria-label={p.label} className="block w-full h-auto touch-none select-none" style={{ background: "var(--surface)", borderRadius: 14 }}>
         {body}
       </svg>
     </div>

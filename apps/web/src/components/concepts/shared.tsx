@@ -91,7 +91,7 @@ export function Segmented<T extends string>(p: {
             data-tip={off ? `${o.label}: not available now. ${o.unavailable}` : o.tip}
             data-unavailable={off ? "true" : undefined}
             onClick={() => !off && p.onChange(o.id)}
-            className="min-h-11 px-3 rounded-full text-sm font-semibold"
+            className="min-h-11 min-w-11 px-3 rounded-full text-sm font-semibold"
             style={on ? { background: "var(--accent)", color: "var(--on-accent)" } : off ? { color: "var(--text-2)", textDecoration: "line-through", cursor: "not-allowed" } : { color: "var(--text)" }}
           >
             {o.label}
@@ -196,6 +196,8 @@ export function ConceptField({ svgRef, ...p }: {
   /** Visible part of the field (P04-M02 pan and zoom); the whole field when absent. */
   viewBox?: { x: number; y: number; w: number; h: number };
   svgRef?: Ref<SVGSVGElement>;
+  /** "group" when the drawing holds controls (an image may not contain buttons). */
+  role?: "img" | "group";
 }) {
   const v = p.tone === "quiet" ? "q" : "r";
   const lines: number[] = [];
@@ -205,7 +207,7 @@ export function ConceptField({ svgRef, ...p }: {
     <svg
       ref={svgRef}
       viewBox={p.viewBox ? `${p.viewBox.x} ${p.viewBox.y} ${p.viewBox.w} ${p.viewBox.h}` : `${-PAD} ${-PAD} ${FIELD_LENGTH_M + 2 * PAD} ${FIELD_WIDTH_M + 2 * PAD}`}
-      role="img"
+      role={p.role ?? "img"}
       aria-label={p.label}
       className={`block w-full h-auto ${p.className ?? ""}`}
       style={{ background: `var(--${v}-surround)`, borderRadius: 14 }}

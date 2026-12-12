@@ -136,7 +136,6 @@ export function Timeline({ playId }: { playId: string }) {
             draftKind={draw?.kind}
             dimOthers={playerId}
             svgRef={svg}
-            interactive
             onPlayerDown={(id, e) => {
               if (draw) return;
               e.stopPropagation();
@@ -307,10 +306,10 @@ export function Timeline({ playId }: { playId: string }) {
                 >
                   {p.side === "offense" ? "○" : "△"} {p.label}
                 </button>
-                <div className="relative flex-1 h-11">
+                <div className="relative flex-1 h-12">
                   <span className="absolute top-0 bottom-0 w-px" style={{ left: `${pct(0)}%`, background: "var(--text-2)" }} aria-hidden="true" />
                   {pb.t !== null && <span className="absolute top-0 bottom-0 w-0.5" style={{ left: `${pct(pb.t)}%`, background: "var(--sel)" }} aria-hidden="true" />}
-                  {mine.length === 0 && <span className="absolute left-1 top-3 text-xs muted">no movement</span>}
+                  {mine.length === 0 && <span className="absolute left-1 top-3.5 text-xs muted">no movement</span>}
                   {mine.map((a) => {
                     const sel = actionId === a.actionId;
                     const wait = a.startS - a.waitS;
@@ -318,14 +317,14 @@ export function Timeline({ playId }: { playId: string }) {
                       <span key={a.actionId}>
                         {wait > 0 && (
                           <span
-                            className="absolute top-[19px] h-1.5"
+                            className="absolute top-[21px] h-1.5"
                             style={{ left: `${pct(a.waitS)}%`, width: `${pct(a.startS) - pct(a.waitS)}%`, background: "repeating-linear-gradient(90deg, var(--text-2) 0 3px, transparent 3px 6px)" }}
                             aria-hidden="true"
                           />
                         )}
                         <button
                           type="button"
-                          className="absolute top-1 h-9 rounded-md text-[11px] font-semibold px-1 overflow-hidden whitespace-nowrap text-left"
+                          className="absolute top-0.5 h-11 rounded-md text-[11px] font-semibold px-1 overflow-hidden whitespace-nowrap text-left"
                           style={{
                             left: `${pct(a.startS)}%`,
                             width: `max(44px, ${pct(a.endS) - pct(a.startS)}%)`,

@@ -427,3 +427,16 @@ Owner approvals are recorded only when given explicitly.
 - **Routes are sent only for the athletes asked for** (at most 4): with 1 m noise at 10 Hz a route simplified to 25 cm keeps most points, and 28 routes made a 5-minute response 344 KB gzipped instead of 47 KB. Measured in `docs/spatial.md`.
 - **Links:** replay ⇄ spatial keep the drill or time range (`start`, `end` device times) and the charted or drawn athletes. Spatial is linked from the replay, metrics, team report, observations and live views.
 - **Not done:** smoothing, formation or play recognition, judgements of position, opponents or the ball, heatmaps across sessions.
+
+## D-039 — P06-M03 digital playbook: shared play model and three design concepts
+- **Date:** 2026-12-12 · **Status:** Proposed (awaiting the owner's choice of design direction; `docs/design/playbook-concepts.md`)
+- **A play is a JSON document (`kinetics.play/1`) in a play frame**: metres, origin at the ball on the line of scrimmage, +x downfield, +y the offense's right (`docs/playbook.md`). It does not depend on where the ball is spotted; the hash is a field of the play. SI inside, yards at the display edge, as everywhere else.
+  - Alternative: store plays in field coordinates. Rejected: every spot of the ball would be a different play, and mirroring and reuse would need conversions.
+  - Alternative: a table per player and per point in PostgreSQL. Rejected for now: plays are read and written whole, a document is simpler to validate, version and export; collections and order are relational.
+- **Planned movement only.** Each movement has a planned constant speed and a wait; motions end at the snap, routes and blocks start at it. Labelled "planned, not a measurement". No acceleration, reaction or ball model: it is a drawing of the plan, not a prediction.
+- **Templates are starting points** (5 offensive formations, 3 defensive fronts, 15 named movements). Routes are named, not numbered, because route-tree numbering differs between teams.
+- **Optimistic concurrency.** Every save names the version it replaces; a stale save gets 409 and the coach chooses to load the saved version or save a copy. Nothing is overwritten silently.
+- **Changes through Next server actions**, which hold the development token on the server; the token never reaches the browser (as the Simulation Lab).
+- **Three functional concepts on the same model** (A Whiteboard, B Play card, C Timeline), each a complete editor; recommendation: A as the editor, with B's table and print card as a second view and C's lanes as the playback panel. The owner chooses.
+- **Touch targets in a dense drawing:** a tap reaches the nearest player within 22 px (as the live field, D-030), so linemen a yard apart stay reachable on a phone; keyboard users choose players as buttons and move them with arrow keys; every drag has a tap alternative (WCAG 2.2 SC 2.5.7).
+- **Not done:** video, sharing with athletes, coverages and zones as shapes, version history, other sports' templates, comparison with recorded movement (P06-M04).
