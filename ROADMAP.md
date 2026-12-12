@@ -33,7 +33,7 @@ Statuses: Not started · Authorized · Researching · In progress · Testing · 
 | P06-M01 | Advanced replay | Approved and completed | Owner, 2026-12-12 |
 | P06-M02 | Spatial analytics | Approved and completed | Owner, 2026-12-12 |
 | P06-M03 | Digital playbook | Approved and completed | Owner, 2026-12-12 |
-| P06-M04 | Planned versus executed plays | In progress | Authorized by owner, 2026-12-12 |
+| P06-M04 | Planned versus executed plays | Awaiting owner approval | Authorized by owner, 2026-12-12 |
 | P07-M01 | Organizations and security | Not started | — |
 | P07-M02 | Teams and sessions | Not started | — |
 | P07-M03 | Field configuration | Not started | — |
@@ -316,7 +316,9 @@ Dependencies default to "previous milestone approved" unless listed otherwise.
 - STOP.
 
 ### P06-M04 — Planned versus executed plays
-- **Status:** In progress (authorized by the owner 2026-12-12: "approve, continue", after the P06-M03 report recommended P06-M04)
+- **Status:** Awaiting owner approval (authorized by the owner 2026-12-12: "approve, continue", after the P06-M03 report recommended P06-M04). Screens are additions within Direction D, approved with the milestone (D-040).
+- **Done (2026-12-12):** research and methods (`docs/execution.md`): snap suggestion, Hungarian assignment, least-squares ball spot and direction, comparison of alignment, start, path and drawn points with their possible error; reps stored with the coach's alignment (`play_rep`, API `/v1/sessions/:id/plays`); "Plays run" and the rep screen (`docs/design/execution.md`); the Simulation Lab "Play from the playbook" scenario and its measured synthetic validation.
+- **Acceptance:** methods and sources documented with dates; a rep can be found, compared, re-aligned and deleted in the browser; distances shown with their possible error and withheld above 5 m; untracked players and opponents not guessed; no ball, possession or outcome; synthetic data labelled; unit, API, e2e and accessibility tests pass; Docker stack verified.
 - **Requirements:** Research appropriate spatial and temporal alignment methods. Compare intended movement with recorded trajectories where accuracy permits. Do not fabricate ball possession, untracked opponents or unrecorded game events.
 - STOP.
 

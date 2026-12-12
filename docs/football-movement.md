@@ -142,6 +142,7 @@ List them with `--list-scenarios`.
 | `passing` | 7-on-7 passing | 14 (fixed) | 15 min | C, QB, RB, TE and three WR against two CB, two S and three LB; Cover 1–4; pursuit after the catch; walk back |
 | `coverage` | Defensive coverage drill | 7 (fixed) | 10 min | Corners, safeties and linebackers align, drop to Cover 2/3/4 landmarks and break on a coach's throw |
 | `scrimmage` | 11-on-11 scrimmage | 28 (fixed) | 20 min | Runs and passes from four formations against Cover 1–4; play clock, series, downs, substitutions |
+| `play` | Play from the playbook (P06-M04) | one per drawn player (fixed) | 5 min | A drawn play run rep after rep from the offense's own 35: align on the drawing, motions, snap, routes and blocks with small deliberate differences, walk back, huddle. Simulation Lab only (needs a play); see [`execution.md`](execution.md) §6 |
 
 **Scrimmage squad:** 14 offense (including a spare OL and WR, and an FB and a third WR who swap by personnel) and 14 defense (spare DL, LB and CB). Substitutes rotate in at each new series. Players coming off go to the team area near where they were. Players coming on walk or jog to the huddle.
 

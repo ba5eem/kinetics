@@ -41,7 +41,7 @@ Written 2026-12-11.
 | Setting | Options | Notes |
 |---|---|---|
 | Virtual team | None, or a saved team | Without a team, athletes are generated from the seed, as in P03-M02. |
-| Scenario | Warm-up, conditioning, receiver routes, 7-on-7, coverage, 11-on-11 | [`football-movement.md`](football-movement.md) |
+| Scenario | Warm-up, conditioning, receiver routes, 7-on-7, coverage, 11-on-11, a play from the playbook (P06-M04) | [`football-movement.md`](football-movement.md); the play scenario: [`execution.md`](execution.md) §6 |
 | Length | 1–60 min | The scenario ends at its first natural break after this. |
 | Athletes | 1–60 | Warm-up, conditioning and routes without a team only. |
 | Seed | 0 – 2³¹−1 | The same seed and settings give the same telemetry. |
@@ -172,7 +172,7 @@ All changes need `Authorization: Bearer <DEV_INGEST_TOKEN>`. Reads are open, lik
 | `POST /v1/lab/teams` | `{name, members}` or `{name, generate: {seed}}` (28 synthetic athletes) |
 | `PUT /v1/lab/teams/:id`, `DELETE /v1/lab/teams/:id` | Edit, delete |
 | `POST /v1/lab/preview` | Who would run, for how long, and the highest speed allowed, without starting anything |
-| `POST /v1/lab/runs` | Start: `{name, teamId, rate, scenario, minutes, athletes, seed, device, failures}` |
+| `POST /v1/lab/runs` | Start: `{name, teamId, rate, scenario, playId, minutes, athletes, seed, device, failures}` (`playId` only, and required, for the play scenario: one synthetic athlete per drawn player) |
 | `GET /v1/lab/runs`, `GET /v1/lab/runs/:id` | Runs, with the simulated clock while active |
 | `POST /v1/lab/runs/:id/control` | `{action: "pause" \| "resume" \| "stop"}` or `{action: "speed", rate}` |
 | `POST /v1/lab/runs/:id/disconnect` | `{device, durationS \| null}`: from the device's next sample |

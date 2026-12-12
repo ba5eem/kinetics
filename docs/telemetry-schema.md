@@ -206,6 +206,13 @@ At most the 50 most recent sessions are read for a history, within the same samp
 ## 6h. Digital playbook (`/v1/playbook`, P06-M03)
 - Collections of plays; each play is a `kinetics.play/1` document of intended movement (not telemetry). Routes, document fields, limits, timing and the version check (409 `version_conflict`) are in [`playbook.md`](playbook.md) §1 and §3. Reads are open; changes need the development token.
 
+## 6i. Planned versus executed plays (`/v1/sessions/:id/plays`, P06-M04)
+- `GET /v1/sessions/:id/plays`: the session's reps (newest snap last) and `windows` (whole session and drills) to search; `synthetic`.
+- `POST /v1/sessions/:id/plays/suggest` (token): `{playId, from, to}` (at most 30 min) returns snap candidates (`snapAt`, how many started of how many tracked) each with a suggested assignment, spot and direction; `{playId, at}` treats `at` as the snap. `minStarted` is the play's threshold.
+- `POST /v1/sessions/:id/plays` (token): `{playId, label, snapAt, spot|null, dir|null, assignments: [{playerId, deviceId}]}`; a null spot is fitted from the alignment (400 `cannot_fit` when it cannot be). The play document and version are copied into the rep.
+- `GET /v1/sessions/:id/plays/:rep`: the rep, its athletes (labels, synthetic flag), the fitted placement for its assignments, the comparison and `params`. `PUT` changes label, snap, spot, direction or assignments with a version check (409 with `current`); `DELETE` removes the rep (never telemetry).
+- Definitions and limits: [`execution.md`](execution.md). At most 500 reps per session.
+
 ## 7. Known limitations
 - `recent` raises the live stream's volume to the received sample rate. Measured 2026-12-11 on this machine (Simulation Lab scrimmage, 28 vest-profile devices at 10 Hz, one viewer, 15 s): 271 samples/s, 98.7 KB/s of uncompressed JSON (373 bytes per sample including the update envelope). Not measured on a school network or an older iPad; compression or a compact format is a P10 item.
 - The stale (3×) and offline (10×) multipliers, the 5-minute clock tolerance and the 100 ms coalescing interval are assumptions. Tune them with real devices.

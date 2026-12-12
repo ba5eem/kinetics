@@ -104,7 +104,11 @@ test("accessibility and layout at every form factor (axe, 44 px targets, no side
   const pbPlay = await (await request.post(`${API}/v1/playbook/collections/${pbCol.id}/plays`, { headers: { authorization: `Bearer ${TOKEN}` }, data: { document: pbDoc } })).json();
   // P06-M04: synthetic athletes run a drawn play (vest-class devices, about 80 s: two reps); one rep is compared.
   const exPlay = await (await request.post(`${API}/v1/playbook/collections/${pbCol.id}/plays`, { headers: auth, data: { document: { ...testPlay(), name: "A11y doubles" } } })).json();
-  const exRoster = buildRoster(22, field, 2, "none", { scenario: "play", seed: 5, profile: "vest-gnss-10hz", play: exPlay.document });
+  // Own athlete ids, so the athlete page checked below keeps its own history.
+  const exRoster = buildRoster(22, field, 2, "none", { scenario: "play", seed: 5, profile: "vest-gnss-10hz", play: exPlay.document }).map((r) => ({
+    ...r,
+    athleteId: r.athleteId.replace("syn-athlete-", "syn-play-athlete-"),
+  }));
   const exStart = Date.now() - 90_000;
   const exSession = await createSyntheticSession(target, { field, hz: 2, name: `A11y plays ${Date.now()}`, roster: exRoster });
   await runPhantomSquad({ target, sessionId: exSession.id, roster: exRoster, field, hz: 2, count: 170, startMs: exStart });
