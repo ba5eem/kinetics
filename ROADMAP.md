@@ -36,8 +36,8 @@ Statuses: Not started · Authorized · Researching · In progress · Testing · 
 | P06-M04 | Planned versus executed plays | Approved and completed | Approved by owner, 2026-12-12 |
 | P07-M01 | Organizations and security | Approved and completed | Owner, 2026-12-12 |
 | P07-M02 | Teams and sessions | Approved and completed | Owner, 2026-12-12 |
-| P07-M03 | Field configuration | Awaiting owner approval | Authorized by owner, 2026-12-12 |
-| P07-M04 | Secure enrollment | Not started | — |
+| P07-M03 | Field configuration | Approved and completed | Owner, 2026-12-13 |
+| P07-M04 | Secure enrollment | In progress | Authorized by owner, 2026-12-13 |
 | P08-M01 | iOS architecture | Not started | — |
 | P08-M02 | iOS application design | Not started | — |
 | P08-M03 | Native telemetry recording | Not started | — |
@@ -341,13 +341,14 @@ Dependencies default to "previous milestone approved" unless listed otherwise.
 - STOP.
 
 ### P07-M03 — Field configuration
-- **Status:** Awaiting owner approval (authorized by the owner 2026-12-12: "Approved. Continue", after the P07-M02 report recommended P07-M03). New screens (venues, venue, field) and the field picker are additions within Direction D, for approval with the milestone (D-043, `docs/design/fields.md`).
+- **Status:** Approved and completed (owner, 2026-12-13: "Approved, continue"; authorized 2026-12-12: "Approved. Continue", after the P07-M02 report recommended P07-M03). New screens (venues, venue, field) and the field picker are additions within Direction D, approved with the milestone (D-043, `docs/design/fields.md`).
 - **Done (2026-12-12):** research (`docs/fields.md` §5, §7: NFHS field size via secondary sources, IFAB Law 1 read, GPS.gov phone accuracy, Kabsch–Umeyama least squares); migration 010 (venue, field, field_reference_point; session.field_id); geometry kinds (American football fixed, soccer within IFAB Law 1, custom 10–300 m); calibration from two to four measured corners by a closed-form least-squares rigid fit with residuals, RMS, scale check and a verdict, or by hand; "Measure here" averages browser location fixes on a corner; sessions start on a calibrated American football field and copy its calibration; API with declared access, organization ownership, audit without coordinates; screens `/venues`, `/venues/:id`, `/fields/:id`, field picker on the start page and season form, field link in the live view and session list; antimeridian bug in `geoToField`/`fieldToGeo` fixed.
 - **Acceptance:** transformations tested against known examples (GeographicLib at six locations incl. the antimeridian, a hand-computed equator field); every new route in the route inventory and cross-organization sweep; recalibration never moves an earlier session; unit, API, e2e and accessibility tests pass; Docker stack verified; synthetic data only.
 - **Requirements:** Standard and custom field geometry, geographic orientation, venue management, GPS-to-field calibration. Coordinate transformations tested against known examples.
 - STOP.
 
 ### P07-M04 — Secure enrollment
+- **Status:** In progress (authorized by the owner 2026-12-13: "Approved, continue", after the P07-M03 report recommended P07-M04)
 - **Requirements:** QR-code enrollment, short session codes, expiring credentials, athlete identity confirmation, device registration, consent records, tracking disclosures. Prevent device impersonation and unauthorized session participation.
 - STOP.
 

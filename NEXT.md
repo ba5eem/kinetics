@@ -1,8 +1,8 @@
 # NEXT — Current State
 
-_Last updated: 2026-12-12_
+_Last updated: 2026-12-13_
 
-## Owner approval pending: **YES** — P07-M03 (Field configuration) is complete and awaiting the owner's approval. Do not start P07-M04 until the owner approves.
+## Owner approval pending: **NO** — P07-M04 (Secure enrollment) is authorized and in progress.
 
 ## Milestones
 - **INIT, P00-M01, P01-M01–M04, P02-M01–M03, P03-M01–M04, P04-M01–M03, P05-M01:** approved and completed (owner, 2026-12-11).
@@ -22,13 +22,14 @@ _Last updated: 2026-12-12_
 - **P06-M04 — Planned versus executed plays:** authorized 2026-12-12 ("approve, continue", after the P06-M03 report recommended P06-M04). Approved 2026-12-12 ("Approved. Continue"; D-040 Accepted).
 - **P07-M01 — Organizations and security:** authorized 2026-12-12 ("Approved. Continue", after the P06-M04 report recommended P07-M01). Approved 2026-12-12 ("Approved. Continue"; D-041 Accepted).
 - **P07-M02 — Teams and sessions:** authorized 2026-12-12 ("Approved. Continue", after the P07-M01 report recommended P07-M02). Approved 2026-12-12 ("Approved. Continue"; D-042 Accepted).
-- **P07-M03 — Field configuration:** authorized 2026-12-12 ("Approved. Continue", after the P07-M02 report recommended P07-M03). Status: **Awaiting owner approval** (D-043 Proposed).
+- **P07-M03 — Field configuration:** authorized 2026-12-12 ("Approved. Continue", after the P07-M02 report recommended P07-M03). Approved 2026-12-13 ("Approved, continue"; D-043 Accepted).
+- **P07-M04 — Secure enrollment:** authorized 2026-12-13 ("Approved, continue", after the P07-M03 report recommended P07-M04). Status: **In progress**.
 
 ## Exact next task
-- Wait for the owner's decision on P07-M03. If approved: record the approval (ROADMAP, NEXT, D-043 Accepted) and, only if the owner authorizes it, start P07-M04 (Secure enrollment: QR-code enrollment, short session codes, expiring credentials, athlete identity confirmation, device registration, consent records, tracking disclosures). If revisions are asked for, they stay within P07-M03.
+- P07-M04: research (QR enrollment flows, short-code entropy and brute-force limits, credential expiry, consent and tracking-disclosure practice for minors, device impersonation threats); decision record; enrollment of a device into a session by QR code or short code with expiring, single-use credentials; athlete identity confirmation against the roster; device registration records; consent records and tracking disclosures; prevention of impersonation and unauthorized participation; screens as additions within Direction D; tests, Docker, records; then stop for the owner's approval.
 - Real student data stays prohibited until the owner explicitly authorizes it.
 
-## Record: P07-M03 (2026-12-12, awaiting approval)
+## Record: P07-M03 (2026-12-12, approved 2026-12-13)
 
 ### What was produced (`docs/fields.md`, `docs/design/fields.md`, D-043)
 - Research (`docs/fields.md` §5, §7, checked 2026-12-12): NFHS football field 360 × 160 ft via secondary sources (rules book itself not read); IFAB Law 1.3–1.4 read directly; GPS.gov typical smartphone accuracy 4.9 m (search summary); Umeyama (1991) least squares (citation only).

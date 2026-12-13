@@ -482,7 +482,7 @@ Owner approvals are recorded only when given explicitly.
 - **Not done:** per-team permissions, schedules, bulk import, per-athlete roster page, rules checks, deletion of an athlete's telemetry (P09-M03/P10-M04), real rosters (owner authorization; P07-M04 enrollment and consent).
 
 ## D-043 — P07-M03 venues, fields and GPS-to-field calibration
-- **Date:** 2026-12-12 · **Status:** Proposed, awaiting owner approval with P07-M03. Details: `docs/fields.md`, `docs/design/fields.md`.
+- **Date:** 2026-12-12 · **Status:** Accepted. Approved by the owner with P07-M03, 2026-12-13: "Approved, continue". Details: `docs/fields.md`, `docs/design/fields.md`.
 - **Organization → venue → field.** A field is a rectangle of known kind and size: American football (fixed 120 × 53⅓ yd with end zones, NFHS), soccer (IFAB Law 1 ranges) or a custom area (10–300 m a side). Size cannot change after creation (it would invalidate the calibration); make a new field instead.
   - Alternative: arbitrary polygons. Deferred: every field Kinetics draws or analyses is a rectangle, and the field frame (D-006) is rectangular.
 - **Calibration = corner A's WGS84 position + bearing of the length**, the same origin-and-bearing model sessions already used (D-006, D-020), so nothing downstream changes.
