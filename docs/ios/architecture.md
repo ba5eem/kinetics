@@ -168,3 +168,5 @@ Relevant guidelines (October 16, 2026) [S45], and how the design meets them:
 - Server: after a session ends, a batch is stored up to `endedAt` (202 `sessionEnded`, `afterEnd`); readings measured after the end are refused. The phone stops recording at once and uploads the rest.
 - Upload progress (`RecordingText.upload`), space used and write problems are on the recording screen.
 - Verified on Linux, against the live API, and in the iOS Simulator (end the app mid-recording, open it again). **Not verified on a device.**
+
+![Recording; continued after the app was ended and opened again; the receipt after the coach ended the session](../screenshots/p08-m04-simulator-resumed.webp)

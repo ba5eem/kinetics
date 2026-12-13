@@ -41,7 +41,7 @@ Statuses: Not started · Authorized · Researching · In progress · Testing · 
 | P08-M01 | iOS architecture | Approved and completed | Owner, 2026-12-13 |
 | P08-M02 | iOS application design | Approved and completed | Owner, 2026-12-13 |
 | P08-M03 | Native telemetry recording | Approved and completed | Owner, 2026-12-13 |
-| P08-M04 | Offline synchronization | In progress | Authorized by owner, 2026-12-13 |
+| P08-M04 | Offline synchronization | Awaiting owner approval | Authorized by owner, 2026-12-13 |
 | P08-M05 | Bluetooth sensor integration | Not started | — |
 | P08-M06 | Affordable hardware research | Not started | — |
 | P08-M07 | Apple Watch integration | Not started | — |
@@ -382,7 +382,13 @@ Inspect available Xcode and Apple development environments before implementation
 - STOP.
 
 ### P08-M04 — Offline synchronization
-- **Status:** In progress (authorized by the owner 2026-12-13: "Approved. Continue", after the P08-M03 report recommended P08-M04)
+- **Status:** Awaiting owner approval (authorized by the owner 2026-12-13: "Approved. Continue", after the P08-M03 report recommended P08-M04). Built:
+  - a recording journal on the phone (KineticsCore, Linux-tested): every reading written as it is taken, restored after the app is ended with no reading resent or renumbered, torn lines tolerated, compaction, a 12-hour (43,200-reading) limit;
+  - recovery in the app: opening it again continues the recording by itself, or finishes the upload; files protected, excluded from backups and erased when done;
+  - a server change: after a session ends, readings measured before the end are still stored; those after it are refused and counted;
+  - upload progress and space used on the recording screen.
+
+  Verified on Linux, against the API, and in the iOS Simulator on GitHub's macOS runners (the UI test ends the app mid-recording and opens it again). Not tested on a physical iPhone. Decisions in D-048 (Proposed).
 - **Requirements:** Persistent local recording, data protection, batched uploads, retry logic, duplicate prevention, synchronization progress, storage limits, recovery after interruption.
 - STOP.
 

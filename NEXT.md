@@ -2,7 +2,7 @@
 
 _Last updated: 2026-12-13_
 
-## Owner approval pending: **NO** — P08-M04 (offline synchronization) is authorized and in progress.
+## Owner approval pending: **YES** — P08-M04 (offline synchronization) is complete and awaits the owner's approval. Nothing new is to be implemented until then.
 
 ## Milestones
 - **INIT, P00-M01, P01-M01–M04, P02-M01–M03, P03-M01–M04, P04-M01–M03, P05-M01:** approved and completed (owner, 2026-12-11).
@@ -27,11 +27,39 @@ _Last updated: 2026-12-13_
 - **P08-M01 — iOS architecture:** authorized 2026-12-13 ("Approved, continue", after the P07-M04 report recommended P08-M01). Approved 2026-12-13 ("Approved, continue"; D-045 Accepted).
 - **P08-M02 — iOS application design:** authorized 2026-12-13 ("Approved, continue", after the P08-M01 report recommended P08-M02). Direction chosen 2026-12-13 ("Go with your recommendation, continue"). Approved 2026-12-13 ("Approved, continue"; D-046 Accepted).
 - **P08-M03 — Native telemetry recording:** authorized 2026-12-13 ("Approved, continue", after the P08-M02 report recommended P08-M03). Approved 2026-12-13 ("Approved. Continue"; D-047 Accepted).
-- **P08-M04 — Offline synchronization:** authorized 2026-12-13 ("Approved. Continue", after the P08-M03 report recommended P08-M04). Status: **In progress**.
+- **P08-M04 — Offline synchronization:** authorized 2026-12-13 ("Approved. Continue", after the P08-M03 report recommended P08-M04). Status: **Awaiting owner approval** (D-048 Proposed).
 
 ## Exact next task
-- P08-M04: a persistent sample store in KineticsCore (file journal, Linux-tested), recovery after the app is ended (automatic resume of an authorized recording, upload of what is left), a server change so readings recorded before a session ended can be uploaded afterwards (never readings after the end), upload progress, storage limits; verify on Linux, against the API, and in the iOS Simulator on GitHub's macOS runners.
+- Wait for the owner's decision on P08-M04. If approved: mark D-048 Accepted and P08-M04 approved in ROADMAP.md, and start the milestone the owner authorizes (recommended: P08-M05, Bluetooth heart-rate straps).
 - Real student data stays prohibited until the owner explicitly authorizes it.
+
+## Record: P08-M04 (2026-12-13, awaiting approval)
+
+### What was produced (D-048, `docs/ios/architecture.md` §14, `ios/KineticsAthlete/README.md`)
+- **Server** `POST /v1/telemetry`: after a session ends, a batch is stored up to `endedAt` and answered 202 `{accepted, duplicates, sessionEnded: true, afterEnd}`; readings measured after the end are refused (409 `session_ended` when none remain). Nothing is published live after the end. The web phone tracker and phantom devices stop on that answer.
+- **KineticsCore**:
+  - `RecordingJournal`: `state.json` (atomic) + `queue.jsonl` (append-only), replayed on load, torn lines skipped and counted, compaction, file protection on iOS. 250 bytes per reading measured.
+  - `RecordingEngine(restoring:)`, `snapshot`, change list; late-upload state (`finishingAfterEnd`); the queue limit raised to 43,200 readings (12 h at 1 Hz, about 11 MB).
+  - `RecordingSession` writes the journal after every change; `restore(from:)`, `eraseIfDone()`; `storageProblem`.
+  - `RecordingText.upload` ("Uploading X of Y readings" / "All N readings uploaded") and the after-end detail line.
+- **App**: `RecordingStorage` (Application Support, excluded from backup, `completeUntilFirstUserAuthentication`); on launch a valid pass plus its journal continues the recording by itself or finishes the upload; the pass is kept until the upload is done; rows for upload progress and space used; a "Continued after the app was closed" note; erase on finish and reset. A diagnostics log (states and counts only).
+- **CI job `ios-app`**: the UI test now ends the app mid-recording, opens it again, checks the note, new readings on the server and sequence order. The job keeps the app's log and launch messages.
+- Screenshot: `docs/screenshots/p08-m04-simulator-resumed.webp` (recording; continued after the app was ended; receipt).
+
+### Test results (2026-12-13)
+- This container, `swift test` in `ios/KineticsCore`: **52 tests in 10 suites passed** (11 new: classification of the new answer, late upload, whole batch after the end, restore and `seq` continuity, restore after expiry and after a stop, journal round trip, torn line, compaction and erase, storage per reading, actor restore without resending).
+- This container, `live-contract.sh` against a running API: **4 of 4 passed**, including the new test (record online then offline into a journal, the coach ends the session, 3 readings after the end, restore from disk: 23 stored, 3 refused and counted, files erased, server `seq` 0–22). The existing session-code test was changed to send its after-end reading with a time after the end.
+- `apps/server` vitest: **129 passed** (end-of-session test rewritten for the late-upload rule; security test's after-end sample is now dated after the end). `packages/simulator`: **137 passed** (1 new). `apps/web` unit tests: **270 passed**. `pnpm -r typecheck` and web lint: pass.
+- GitHub run 49084756568: `ios-app` **passed** (3 unit tests including the new storage test; UI test 1 of 1, 113 s: join, record, background, end the app, open it again: recording continued at 38 recorded / 35 sent, then the coach ended the session: 39 sent, 0 not sent). `ios-core` and `docker` passed. The `test` job (server, web, e2e) of the run before (49082618349, same server and web code) passed.
+- Two earlier `ios-app` runs failed in the Simulator before the app's code was involved: one timed out bringing the app back from the background, one timed out at the very first launch. The run that passed changed only the log level and the diagnostics. Recorded as Simulator flakiness on the runner, not as fixed.
+
+### Limitations (P08-M04)
+- **No physical iPhone test.** File protection while locked, recovery after iOS ends the app on a device, and storage behaviour on a full phone are unverified.
+- Not claimed: that iOS relaunches the app by itself after it was ended. In the passing Simulator run the system log shows the app started twice by the system within seconds of being ended (before the test opened it); this is not evidence for a device.
+- Readings arriving while the app is not running are not recorded: recording continues only once the app runs again.
+- The late-upload cutoff trusts the phone's clock.
+- The journal is not compacted until 600 removals, so "Kept on phone" can show a few KB with few readings waiting.
+- The Live Activity appeared in the Dynamic Island in a Simulator screen recording (failed run 49082618349); the Lock Screen appearance is still unverified.
 
 ## Record: P08-M03 (2026-12-13, approved 2026-12-13)
 

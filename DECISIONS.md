@@ -608,3 +608,4 @@ Owner approvals are recorded only when given explicitly.
   - The web phone tracker and phantom devices stop on the new 202 as they did on 409.
 - **Synchronization progress.** "Uploading X of Y readings" / "All N readings uploaded" (`RecordingText.upload`) while finishing, besides the connection row and the Live Activity.
 - **Verification.** Linux (`swift test`), the live API (`live-contract.sh`, including restore from disk and late upload), server and simulator vitest, and the iOS Simulator on GitHub's macOS runners, where the UI test ends the app mid-recording, opens it again and checks new readings arrive in sequence. Not on a physical device.
+  - Two earlier Simulator runs timed out launching or activating the app before any of its code was involved; the passing run changed only logging. Treated as runner flakiness; the job now keeps the app's log and the system's launch messages.
