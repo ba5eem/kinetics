@@ -187,9 +187,10 @@ function AthleteTable({ devices, now, sessionId }: { devices: DeviceView[]; now:
             const s = d.latest;
             const ageS = d.lastReceivedAt ? Math.max(0, (now - Date.parse(d.lastReceivedAt)) / 1000) : null;
             const noFix = s !== null && s.x === null;
-            // Values of a stale/offline device are last-known, not current: shown faded and labelled.
+            // Values of a stale/offline device are last-known, not current: shown in secondary text, italic, and labelled.
+            // Not faded with opacity: that failed WCAG contrast on light phone screens (axe, CI 2026-12-13).
             const lastKnown = d.state !== "live" && s !== null;
-            const val = lastKnown ? { opacity: 0.55 } : undefined;
+            const val = lastKnown ? { color: "var(--text-2)", fontStyle: "italic" as const } : undefined;
             return (
               <tr key={d.deviceId} data-testid="athlete-row" data-device={d.deviceId} className="border-b last:border-0" style={{ borderColor: "var(--border)" }}>
                 <td className={`${td} num font-bold`}>{d.marker}</td>

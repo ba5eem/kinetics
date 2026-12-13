@@ -269,4 +269,4 @@ S42–S47 were found by a research pass on 2026-12-12 (abstracts via Europe PMC;
 5. **Licensing** is undecided (P12-M04). Until a license is chosen the repository is not yet legally "open source" — consider prioritizing P12-M04 earlier (owner decision).
 6. **Affordable hardware** (straps, GNSS receivers) not yet researched by model or price — deferred to P08-M06 by the roadmap.
 7. **Legal**: FERPA/COPPA/state law obligations require qualified review before real student data (P07-M01).
-8. **Tooling blocker (future):** this Linux environment has no Xcode/Swift; native iOS builds (P08) cannot be verified here.
+8. **Tooling blocker:** this Linux environment has no Xcode, so native iOS builds cannot be verified here. Since P08-M01 the platform-independent Swift core (`ios/KineticsCore`) is built and tested on Linux with the swift.org toolchain, in CI and against the API; the app target needs Xcode on macOS (`docs/ios/architecture.md`, D-045).

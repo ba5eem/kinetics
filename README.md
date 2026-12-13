@@ -165,6 +165,18 @@ pnpm test:e2e          # Playwright: phantom → API → DB → WebSocket → br
 
 The test databases must be disposable: the integration tests drop and recreate their tables.
 
+The iPhone app's Swift core (`ios/KineticsCore`, Foundation only) is built and tested on Linux with Swift 6.4 ([swift.org](https://www.swift.org/install/)); it is meant to build on macOS too, which has not been verified yet:
+
+```bash
+cd ios/KineticsCore && swift test
+```
+
+To run the Swift client against a running API with a fresh, disposable database (it performs first-run setup):
+
+```bash
+KINETICS_API=http://127.0.0.1:4000 KINETICS_SETUP_CODE=<setup code> ios/KineticsCore/scripts/live-contract.sh
+```
+
 ## Repository layout
 
 | Path | What |
@@ -175,6 +187,7 @@ The test databases must be disposable: the integration tests drop and recreate t
 | `packages/field` | Field geometry, geographic ↔ field transforms, unit conversion |
 | `packages/simulator` | Phantom devices that use the production ingestion API; simulated clock, virtual teams and lab run specification |
 | `e2e` | Playwright end-to-end tests |
+| `ios/KineticsCore` | Swift core of the native iPhone app (wire format, enrollment, recording rules), tested on Linux; architecture in `docs/ios/architecture.md` |
 | `website` | Static "coming soon" page for the public site (no scripts, no analytics) |
 | `deploy/caddy` | Optional local HTTPS (Compose profile `https`) for phone testing |
 | `docs/` | Architecture, metrics and design guide (`docs/design/README.md`) |

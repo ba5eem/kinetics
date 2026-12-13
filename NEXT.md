@@ -2,7 +2,7 @@
 
 _Last updated: 2026-12-13_
 
-## Owner approval pending: **NO** — P08-M01 (iOS architecture) is authorized and in progress.
+## Owner approval pending: **YES** — P08-M01 (iOS architecture) is complete and awaiting the owner's approval. Do not start P08-M02 until the owner approves.
 
 ## Milestones
 - **INIT, P00-M01, P01-M01–M04, P02-M01–M03, P03-M01–M04, P04-M01–M03, P05-M01:** approved and completed (owner, 2026-12-11).
@@ -24,11 +24,38 @@ _Last updated: 2026-12-13_
 - **P07-M02 — Teams and sessions:** authorized 2026-12-12 ("Approved. Continue", after the P07-M01 report recommended P07-M02). Approved 2026-12-12 ("Approved. Continue"; D-042 Accepted).
 - **P07-M03 — Field configuration:** authorized 2026-12-12 ("Approved. Continue", after the P07-M02 report recommended P07-M03). Approved 2026-12-13 ("Approved, continue"; D-043 Accepted).
 - **P07-M04 — Secure enrollment:** authorized 2026-12-13 ("Approved, continue", after the P07-M03 report recommended P07-M04). Approved 2026-12-13 ("Approved, continue"; D-044 Accepted).
-- **P08-M01 — iOS architecture:** authorized 2026-12-13 ("Approved, continue", after the P07-M04 report recommended P08-M01). Status: **In progress**.
+- **P08-M01 — iOS architecture:** authorized 2026-12-13 ("Approved, continue", after the P07-M04 report recommended P08-M01). Status: **Awaiting owner approval** (D-045 Proposed).
 
 ## Exact next task
-- P08-M01: inspect the available Apple tooling (this container is Linux x86_64 with no Xcode; the owner's Mac is in the Remote Control list but not offered to cloud sessions); research Core Location (foreground/background updates, authorization, indicators), screen-locked recording, battery, Core Bluetooth (Heart Rate Service, background, state restoration), data protection and Keychain classes for writes while locked, offline storage, App Attest, App Store review and privacy requirements (checked dates, primary Apple sources); write the iOS architecture and decision record; a platform-independent Swift core (wire models, enrollment client, batching, session gating) tested on Linux against the server's contract where a Swift toolchain is available; no iOS build claims; then stop for the owner's approval.
+- Wait for the owner's decision on P08-M01. If approved: mark P08-M01 "Approved and completed" in ROADMAP.md, D-045 Accepted, and start only the milestone the owner authorizes (recommended: P08-M02 iOS application design — research, three functional concepts with previews, the owner's choice; design approval is required before production UI). If revisions are requested: make them within P08-M01.
+- Owner decisions that later iOS milestones depend on (not needed for P08-M02): access to a Mac with Xcode for builds (the owner's Mac is not offered to cloud sessions); an Apple Developer Program account (costs money or needs a fee waiver); a demo server for App Review (public deployment).
 - Real student data stays prohibited until the owner explicitly authorizes it.
+
+## Record: P08-M01 (2026-12-13, awaiting approval)
+
+### What was produced (`docs/ios/architecture.md`, `docs/ios/research.md`, D-045)
+- Tooling inspection: this environment is Linux (no Xcode, iOS SDK or Simulator); the owner's Mac appears in Remote Control but is not offered to cloud sessions; Swift 6.4.3 for Linux installed from swift.org.
+- Research (Apple primary sources, checked 2026-12-13; 96 sources, a few marked as search summaries only): Core Location live updates, background activity and service sessions, authorization, stationary pause, relaunch; screen-locked recording and uploads; battery (no Apple figures exist); Core Bluetooth Heart Rate Service; file protection and Keychain classes; App Attest vs Secure Enclave; QR scanning, universal links, URL schemes; App Store Review Guidelines (2026-10-16), privacy manifest, ATS; Developer Program; Swift on Linux.
+- Architecture: Swift core + thin app target; When-In-Use + `CLBackgroundActivitySession` from the foreground, iOS 18 minimum; in-app QR scanning (no universal links); Keychain and storage classes; Secure Enclave device keys (App Attest optional); HTTPS only; App Store questions listed.
+- `ios/KineticsCore` (Foundation only): wire models matching `packages/telemetry`, enrollment codes and QR links, UTC millisecond times, Core Location value mapping, `RecordingGate` stop rules and server-answer handling (same as the web publisher), batch planning, HTTPS-only client with injectable transport.
+- Contract: fixtures encoded by the Swift tests and validated by the server's schemas (`packages/telemetry/src/ios-contract.test.ts`); `scripts/live-contract.sh` runs the Swift client against a running API.
+- CI: new job `ios-core`; the `docker` job repaired (it had failed since P07-M01 because the simulator needs a coach API token: it now runs first-run setup and creates one); a light-phone contrast failure that made the accessibility test fail intermittently in CI fixed (last-known values in the live table were faded with opacity; now secondary text colour and italic, still labelled).
+
+### Test results (2026-12-13, this cloud container)
+- `swift test` (Swift 6.4.3, Linux): 20 passed, 2 live tests skipped without a server.
+- Live contract (`live-contract.sh` against the API on a fresh database): 2 of 2 passed (invitation, telemetry, duplicates, wrong credential, stored trajectory, removal; session code, matching number, approval, one-time credential, end of session).
+- `packages/telemetry`: 24 passed (incl. 4 iOS contract tests). `apps/web`: 259 passed. `pnpm -r lint`, `pnpm -r typecheck`: pass.
+- `e2e/tests/a11y.spec.ts` after the contrast change (fresh database): 4 of 4 passed. The CI failure was intermittent and had not reproduced locally before the change either, so CI is the check.
+- Docker: the repaired CI smoke steps run locally against freshly built images (setup, coach token, simulator `--count 3`: "66 taken, 66 accepted"; web responds); stack stopped with `down -v`.
+- CI results on GitHub: see the PR for the run of this commit.
+
+### Limitations (P08-M01)
+- No iOS build, Simulator run or device test: no Xcode available. The Swift package has not been compiled by an Apple toolchain.
+- Background recording on iOS 27 (forum reports of deliveries stopping), relaunch of a When-In-Use app after termination, and battery cost are unconfirmed until tested on devices (P08-M03).
+- App Store questions open: guideline 5.1.2(i) wording on required location services; privacy labels for data sent to a school-run server; a live demo server for review. Distribution needs a Developer Program account (owner decision). No legal or App Store compliance is claimed.
+- Self-hosted servers need publicly trusted HTTPS for iPhones (ATS).
+- Signed telemetry with Secure Enclave keys and a stationary marker are designed, not built (server and wire changes).
+- The swift.org toolchain was downloaded over HTTPS without checking its signature.
 
 ## Record: P07-M04 (2026-12-13, approved 2026-12-13)
 

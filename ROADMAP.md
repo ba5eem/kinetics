@@ -38,7 +38,7 @@ Statuses: Not started · Authorized · Researching · In progress · Testing · 
 | P07-M02 | Teams and sessions | Approved and completed | Owner, 2026-12-12 |
 | P07-M03 | Field configuration | Approved and completed | Owner, 2026-12-13 |
 | P07-M04 | Secure enrollment | Approved and completed | Owner, 2026-12-13 |
-| P08-M01 | iOS architecture | In progress | Authorized by owner, 2026-12-13 |
+| P08-M01 | iOS architecture | Awaiting owner approval | Authorized by owner, 2026-12-13 |
 | P08-M02 | iOS application design | Not started | — |
 | P08-M03 | Native telemetry recording | Not started | — |
 | P08-M04 | Offline synchronization | Not started | — |
@@ -360,7 +360,9 @@ Dependencies default to "previous milestone approved" unless listed otherwise.
 Inspect available Xcode and Apple development environments before implementation.
 
 ### P08-M01 — iOS architecture
-- **Status:** In progress (authorized by the owner 2026-12-13: "Approved, continue", after the P07-M04 report recommended P08-M01)
+- **Status:** Awaiting owner approval (authorized by the owner 2026-12-13: "Approved, continue", after the P07-M04 report recommended P08-M01). D-045 Proposed.
+- **Done (2026-12-13):** tooling inspected (no Xcode here; owner's Mac not offered to cloud sessions; Swift 6.4.3 for Linux installed); research from Apple primary sources (`docs/ios/research.md`: Core Location live updates and background activity sessions, screen-locked recording, uploads, battery, Core Bluetooth Heart Rate Service, data protection and Keychain classes, App Attest and Secure Enclave, QR scanning and links, App Store Review Guidelines of 2026-10-16, Developer Program); architecture (`docs/ios/architecture.md`, D-045); `ios/KineticsCore`, the app's Foundation-only Swift core (wire format, enrollment client, codes and QR links, Core Location value mapping, recording stop rules, batch planning, HTTPS-only client) with unit tests, contract fixtures checked by both the Swift tests and the server's zod schemas, and a live test of the Swift client against the API; CI job `ios-core`. CI repairs: Docker smoke test (needs a coach token since P07-M01) and a contrast failure on faded last-known values.
+- **Acceptance:** architecture covers each listed research area with dated primary sources and states what is unverified; the Swift core passes its tests on Linux and against the running API; no iOS build, device or App Store claim.
 - **Requirements:** Design the native Swift/SwiftUI app. Research Core Location, background location permissions, screen-locked recording, battery consumption, Core Bluetooth, local data protection, offline storage, relevant App Store requirements. No build claims without appropriate tools.
 - STOP.
 
