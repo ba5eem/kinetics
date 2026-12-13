@@ -163,4 +163,54 @@ struct LiveServerTests {
         let ended = await client.send(after, credential: cred.credential)
         #expect(ended == .stop(.sessionEnded) || ended == .stop(.credentialRefused))
     }
+
+    /// P08-M03: the recording engine end to end. It thins fixes to the sampling rate, sends batches with the
+    /// credential, and stops recording, discarding what can no longer be sent, when the coach ends the session.
+    @Test func recordingSessionSendsThenStopsWhenTheSessionEnds() async throws {
+        let session = try await newSession()
+        let (s1, created) = try await coach("POST", "v1/sessions/\(session)/enrollments",
+                                           ["kind": "invite", "ttlMinutes": 5, "participant": ["label": "Swift recorder", "marker": "R"]])
+        #expect(s1 == 201)
+        let code = try #require(created["code"] as? String)
+        let lookup = try await client.lookup(code: code)
+        guard case .enrolled(let cred) = try await client.claim(
+            ClaimRequest(code: code, disclosureVersion: lookup.disclosure.version, adultSelfTest: true, device: device)
+        ) else { Issue.record("not enrolled"); return }
+        let engine = try #require(RecordingEngine(credential: cred))
+        let recording = RecordingSession(engine: engine, client: client, credential: cred.credential)
+        let t0 = Date().addingTimeInterval(-20)
+        let started = await recording.start(now: t0)
+        #expect(started)
+        await recording.setBattery(0.75)
+        // Ten fixes at 2 Hz: thinned to one sample per second.
+        for i in 0..<10 {
+            let at = t0.addingTimeInterval(Double(i) * 0.5)
+            await recording.fix(LocationFix(timestamp: at, latitude: 21.26 + Double(i) * 0.000005, longitude: -157.91,
+                                            horizontalAccuracy: 6, speed: 1.5, speedAccuracy: 0.4, course: 45, courseAccuracy: 20),
+                                now: at)
+        }
+        #expect(await recording.status.recorded == 5)
+        let later = t0.addingTimeInterval(6)
+        await recording.pump(now: { later })
+        #expect(await recording.status.sent == 5)
+        #expect(await recording.status.queued == 0)
+
+        let (st, traj) = try await coach("GET", "v1/sessions/\(session)/trajectory")
+        #expect(st == 200)
+        let stored = try #require(((traj["devices"] as? [[String: Any]])?.first?["samples"]) as? [[String: Any]])
+        #expect(stored.count == 5)
+        #expect(stored.first?["battery"] as? Double == 0.75)
+        #expect(stored.first?["heading"] as? Double == 45)
+
+        let (se, _) = try await coach("POST", "v1/sessions/\(session)/end", [:])
+        #expect(se == 200)
+        let after = t0.addingTimeInterval(7)
+        await recording.fix(LocationFix(timestamp: after, latitude: 21.26, longitude: -157.91, horizontalAccuracy: 6), now: after)
+        let end = t0.addingTimeInterval(9)
+        await recording.pump(now: { end })
+        let phase = await recording.status.phase
+        #expect(phase == .stopped(.sessionEnded) || phase == .stopped(.credentialRefused))
+        #expect(await recording.status.discarded == 1)
+        #expect(await recording.status.queued == 0)
+    }
 }
