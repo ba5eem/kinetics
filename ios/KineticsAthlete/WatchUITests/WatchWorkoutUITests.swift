@@ -56,20 +56,24 @@ final class WatchWorkoutUITests: XCTestCase {
             review.tap()
             return "review"
         }
-        let all = app.switches["UIA.Health.WatchAuthSheet.SwitchOutlet"].firstMatch
-        if all.exists {
-            if (all.value as? String) == "0" {
-                if !all.isHittable { app.swipeUp() }
-                all.tap()
-                return "switch"
+        // Each page: turn on its switches ("All Requested Data Below", or each data type), then "Next" (a cell
+        // identified ConfigureCell.Button, also used for the last page's button), scrolling down when needed.
+        let switches = app.switches.matching(identifier: "UIA.Health.WatchAuthSheet.SwitchOutlet")
+        if switches.count > 0 {
+            for i in 0..<switches.count {
+                let sw = switches.element(boundBy: i)
+                if sw.exists, (sw.value as? String) == "0" {
+                    if !sw.isHittable { app.swipeUp() }
+                    sw.tap()
+                    return "switch"
+                }
             }
-            let sheet = NSPredicate(format: "identifier BEGINSWITH 'UIA.Health.WatchAuthSheet' AND NOT (identifier CONTAINS 'Review')")
-            let button = app.buttons.matching(sheet).firstMatch
-            if button.exists {
-                print("sheet button: \(button.identifier) '\(button.label)'")
-                if !button.isHittable { app.swipeUp() }
-                button.tap()
-                return button.identifier
+            let next = app.cells["UIA.Health.WatchAuthSheet.ConfigureCell.Button"]
+            if next.exists {
+                if !next.isHittable { app.swipeUp() }
+                let label = next.label
+                next.tap()
+                return "next '\(label)'"
             }
             app.swipeUp()
             return "swipe"
