@@ -19,7 +19,7 @@ final class DeviceStatus {
         UIDevice.current.isBatteryMonitoringEnabled = true
     }
 
-    deinit { monitor.cancel() }
+    // Lives as long as the app; the monitor is never cancelled.
 
     /// 0…1, or nil when unknown (`batteryLevel` is -1 then, and in the Simulator).
     var battery: Double? {

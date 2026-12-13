@@ -24,6 +24,7 @@ public struct APIError: Error, Equatable, Sendable {
     public var status: Int?
     /// The server's error code, e.g. `code_not_found`, `disclosure_changed`, `too_many_attempts`.
     public var code: String
+    public init(status: Int?, code: String) { self.status = status; self.code = code }
 }
 
 /// The school's own Kinetics server. Only HTTPS, except loopback addresses for development and tests: the

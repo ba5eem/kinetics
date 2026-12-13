@@ -5,7 +5,7 @@ import KineticsCore
 /// What this iPhone keeps about the session it joined: the device credential and what the screens show. One
 /// Keychain item, `AfterFirstUnlockThisDeviceOnly` (readable while locked after the first unlock, so recording
 /// continues on a locked phone; never moved to another device or a backup) [D-045]. Never in files or logs.
-struct ActiveJoin: Codable, Equatable {
+nonisolated struct ActiveJoin: Codable, Equatable, Sendable {
     var server: URL
     var organization: String
     var teamName: String?
