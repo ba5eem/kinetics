@@ -1,0 +1,113 @@
+# XcodeGen spec for the Kinetics athlete app (P08-M03, D-047). The .xcodeproj is generated, not committed:
+#   brew install xcodegen && cd ios/KineticsAthlete && xcodegen generate && open KineticsAthlete.xcodeproj
+# To run on an iPhone, set your own team (Signing & Capabilities) and, if needed, a bundle identifier you own.
+name: KineticsAthlete
+options:
+  bundleIdPrefix: org.cyclebyte.kinetics
+  deploymentTarget:
+    iOS: "18.0"
+  createIntermediateGroups: true
+  generateEmptyDirectories: true
+packages:
+  KineticsCore:
+    path: ../KineticsCore
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    TARGETED_DEVICE_FAMILY: "1"
+    CODE_SIGN_STYLE: Automatic
+    "CODE_SIGN_IDENTITY[sdk=iphonesimulator*]": "-"
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+targets:
+  KineticsAthlete:
+    type: application
+    platform: iOS
+    sources:
+      - App
+      - Shared
+    dependencies:
+      - package: KineticsCore
+      - target: KineticsWidgets
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: Kinetics
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIBackgroundModes: [location]
+        NSSupportsLiveActivities: true
+        NSLocationWhenInUseUsageDescription: "Kinetics shares this iPhone's position, speed and heading with your coach's Kinetics server only while you are recording a session you joined. It stops when you stop, or when the session ends."
+        NSCameraUsageDescription: "Kinetics uses the camera only to scan the join code your coach shows. No picture is kept."
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        ITSAppUsesNonExemptEncryption: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.cyclebyte.kinetics.athlete
+        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+        SWIFT_APPROACHABLE_CONCURRENCY: YES
+  KineticsWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Widgets
+      - Shared
+    dependencies:
+      - package: KineticsCore
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
+    info:
+      path: Widgets/Info.plist
+      properties:
+        CFBundleDisplayName: Kinetics
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.cyclebyte.kinetics.athlete.widgets
+        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+        SWIFT_APPROACHABLE_CONCURRENCY: YES
+  KineticsAthleteTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests]
+    dependencies:
+      - target: KineticsAthlete
+      - package: KineticsCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.cyclebyte.kinetics.athlete.tests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.0"
+  KineticsAthleteUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: KineticsAthlete
+    info:
+      path: UITests/Info.plist
+      properties:
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.cyclebyte.kinetics.athlete.uitests
+        SWIFT_VERSION: "5.0"
+        TEST_TARGET_NAME: KineticsAthlete
+schemes:
+  KineticsAthlete:
+    build:
+      targets:
+        KineticsAthlete: all
+    test:
+      gatherCoverageData: false
+      targets:
+        - KineticsAthleteTests
+        - KineticsAthleteUITests

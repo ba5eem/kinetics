@@ -1,0 +1,153 @@
+import XCTest
+
+/// The whole athlete flow in the iOS Simulator against a real Kinetics API (CI job "ios-app"): type the code,
+/// confirm, agree, allow location, start, record simulated movement into a SYNTHETIC session, keep recording
+/// with the app in the background, then stop when the coach ends the session.
+///
+/// Needs `KINETICS_API`, `KINETICS_CODE`, `KINETICS_TOKEN` and `KINETICS_SESSION` (from
+/// `scripts/ui-test-fixture.sh`, passed to xcodebuild as `TEST_RUNNER_KINETICS_…`), and the Simulator playing a
+/// route (`xcrun simctl location … start`). Without them the test is skipped, never passed.
+@MainActor
+final class RecordingFlowUITests: XCTestCase {
+    let env = ProcessInfo.processInfo.environment
+    var api: String { env["KINETICS_API"] ?? "" }
+    var token: String { env["KINETICS_TOKEN"] ?? "" }
+    var sessionId: String { env["KINETICS_SESSION"] ?? "" }
+
+    override func setUp() {
+        continueAfterFailure = false
+    }
+
+    func testJoinRecordInTheBackgroundAndStopWhenTheSessionEnds() throws {
+        guard let code = env["KINETICS_CODE"], !api.isEmpty, !token.isEmpty, !sessionId.isEmpty else {
+            throw XCTSkip("KINETICS_API, KINETICS_CODE, KINETICS_TOKEN and KINETICS_SESSION are not set")
+        }
+        let app = XCUIApplication()
+        app.launch()
+
+        // Code
+        tap(app.buttons["type-code"])
+        let server = app.textFields["server"]
+        server.tap()
+        server.typeText(api)
+        let codeField = app.textFields["code"]
+        codeField.tap()
+        codeField.typeText(code)
+        shot(app, "01-code")
+        tap(app.buttons["next"])
+
+        // Is this you?
+        let isMe = app.switches["is-me"]
+        XCTAssertTrue(isMe.waitForExistence(timeout: 20), "the lookup did not reach the identity screen")
+        XCTAssertTrue(app.staticTexts["Sim Tester"].exists)
+        switchOn(isMe)
+        shot(app, "02-identity")
+        tap(app.buttons["identity-continue"])
+
+        // What this phone will share
+        let agree = app.switches["agree"]
+        XCTAssertTrue(agree.waitForExistence(timeout: 5))
+        switchOn(agree)
+        shot(app, "03-disclosure")
+        tap(app.buttons["disclosure-continue"])
+
+        // Location: the app's explanation, then the system's prompt (While Using the App).
+        if app.buttons["location-continue"].waitForExistence(timeout: 5) {
+            shot(app, "04-location")
+            tap(app.buttons["location-continue"])
+            let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+            let allow = springboard.alerts.buttons["Allow While Using App"]
+            if allow.waitForExistence(timeout: 10) { allow.tap() }
+        }
+
+        // You're in
+        let start = app.buttons["start-recording"]
+        XCTAssertTrue(start.waitForExistence(timeout: 20), "did not join")
+        shot(app, "05-joined")
+        start.tap()
+
+        // Recording: readings reach the server.
+        let sentRow = app.descendants(matching: .any)["row-sent"]
+        XCTAssertTrue(sentRow.waitForExistence(timeout: 10))
+        let band = app.descendants(matching: .any)["band-title"]
+        XCTAssertTrue(waitUntil(60) { (try? self.storedSamples()) ?? 0 >= 3 }, "no readings reached the server")
+        XCTAssertTrue(waitUntil(10) { band.label.contains("Recording") })
+        shot(app, "06-recording")
+
+        // Background: the app keeps recording with the location background mode (the Simulator, not a device).
+        let before = try storedSamples()
+        XCUIDevice.shared.press(.home)
+        sleep(3)
+        shot(XCUIApplication(bundleIdentifier: "com.apple.springboard"), "07-background")
+        sleep(20)
+        let after = try storedSamples()
+        XCTAssertGreaterThan(after, before + 5, "recording did not continue in the background (\(before) → \(after))")
+        app.activate()
+
+        // The coach ends the session: the phone stops by itself and says why.
+        XCTAssertEqual(try coach("POST", "v1/sessions/\(sessionId)/end", body: "{}").status, 200)
+        let reason = app.staticTexts["done-reason"]
+        XCTAssertTrue(reason.waitForExistence(timeout: 30), "the app did not stop when the session ended")
+        XCTAssertTrue(reason.label == "Your coach ended the session" || reason.label == "Your coach removed this phone",
+                      "unexpected stop reason: \(reason.label)")
+        shot(app, "08-done")
+    }
+
+    // MARK: - Helpers
+
+    private func tap(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(element.waitForExistence(timeout: 10), "missing \(element)", file: file, line: line)
+        element.tap()
+    }
+
+    /// SwiftUI toggles: tap the switch itself, at its right edge.
+    private func switchOn(_ toggle: XCUIElement) {
+        if toggle.value as? String == "1" { return }
+        let inner = toggle.switches.firstMatch
+        if inner.exists { inner.tap() } else { toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap() }
+        if toggle.value as? String != "1" { toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap() }
+        XCTAssertEqual(toggle.value as? String, "1")
+    }
+
+    private func shot(_ app: XCUIApplication, _ name: String) {
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    private func waitUntil(_ seconds: TimeInterval, _ condition: () -> Bool) -> Bool {
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end {
+            if condition() { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(1))
+        }
+        return condition()
+    }
+
+    /// The coach's side, as the web app would do it.
+    private func coach(_ method: String, _ path: String, body: String? = nil) throws -> (status: Int, json: [String: Any]) {
+        var request = URLRequest(url: URL(string: api)!.appendingPathComponent(path))
+        request.httpMethod = method
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        if let body {
+            request.httpBody = Data(body.utf8)
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        let done = expectation(description: path)
+        var result: (Int, Data) = (0, Data())
+        URLSession.shared.dataTask(with: request) { data, response, _ in
+            result = ((response as? HTTPURLResponse)?.statusCode ?? 0, data ?? Data())
+            done.fulfill()
+        }.resume()
+        wait(for: [done], timeout: 15)
+        return (result.0, (try? JSONSerialization.jsonObject(with: result.1)) as? [String: Any] ?? [:])
+    }
+
+    private func storedSamples() throws -> Int {
+        let (status, json) = try coach("GET", "v1/sessions/\(sessionId)/trajectory")
+        guard status == 200 else { return 0 }
+        let devices = json["devices"] as? [[String: Any]] ?? []
+        return devices.reduce(0) { $0 + (($1["samples"] as? [Any])?.count ?? 0) }
+    }
+}

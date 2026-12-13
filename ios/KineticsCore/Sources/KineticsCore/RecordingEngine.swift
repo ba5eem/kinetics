@@ -22,6 +22,9 @@ public struct RecordingEngine: Sendable {
         public var maxQueued: Int = 3_600
         /// Longest wait between retries after network or server trouble.
         public var maxBackoff: TimeInterval = 60
+        /// The app runs in the iOS Simulator: its simulated locations are recorded, labelled synthetic, and only
+        /// into a synthetic session. A real device records only real measurements, only into a real session.
+        public var simulatorBuild = false
         public init() {}
     }
 
@@ -63,6 +66,8 @@ public struct RecordingEngine: Sendable {
 
     public let sessionId: String
     public let deviceId: String
+    /// The session is a synthetic demonstration (from the credential).
+    public let synthetic: Bool
     public let config: Config
     public private(set) var gate: RecordingGate
     public private(set) var status = Status(phase: .ready)
@@ -74,20 +79,31 @@ public struct RecordingEngine: Sendable {
     private var nextSendAt: Date?
     private var failures = 0
 
-    public init(sessionId: String, deviceId: String, credentialExpiry: Date, config: Config = Config()) {
-        self.sessionId = sessionId; self.deviceId = deviceId; self.config = config
+    /// `startingSeq`: the next sequence number when a recording continues after the app was restarted, so no
+    /// number is reused (the server keeps the first sample with a given seq and discards later ones).
+    public init(sessionId: String, deviceId: String, credentialExpiry: Date, synthetic: Bool = false,
+                startingSeq: Int = 0, config: Config = Config()) {
+        self.sessionId = sessionId; self.deviceId = deviceId; self.synthetic = synthetic; self.config = config
+        nextSeq = max(0, startingSeq)
         gate = RecordingGate(credentialExpiry: credentialExpiry)
     }
 
-    public init?(credential: DeviceCredential, config: Config = Config()) {
+    public init?(credential: DeviceCredential, startingSeq: Int = 0, config: Config = Config()) {
         guard let expiry = credential.expiry else { return nil }
-        self.init(sessionId: credential.sessionId, deviceId: credential.deviceId, credentialExpiry: expiry, config: config)
+        self.init(sessionId: credential.sessionId, deviceId: credential.deviceId, credentialExpiry: expiry,
+                  synthetic: credential.synthetic, startingSeq: startingSeq, config: config)
     }
 
     // MARK: - Person and system events
 
-    /// The person tapped Start. False after any stop, or when the credential has expired.
+    /// A real phone never sends its location into a synthetic demonstration session (the server would refuse
+    /// it, and the session's data must stay synthetic); the Simulator records only into one.
+    public var canRecordHere: Bool { synthetic == config.simulatorBuild }
+
+    /// The person tapped Start. False after any stop, when the credential has expired, or when `canRecordHere`
+    /// is false.
     public mutating func start(now: Date) -> Bool {
+        guard canRecordHere else { return false }
         guard gate.start(now: now) else { syncStopped(); return false }
         status.startedAt = now
         status.phase = .waitingForGPS
@@ -138,7 +154,8 @@ public struct RecordingEngine: Sendable {
            fix.timestamp.timeIntervalSince(last) < config.minSampleInterval - 0.05 {
             return .thinned
         }
-        switch FixMapping.sample(from: fix, seq: nextSeq, previous: lastAcceptedFix, battery: status.battery, hr: hr) {
+        switch FixMapping.sample(from: fix, seq: nextSeq, previous: lastAcceptedFix, battery: status.battery, hr: hr,
+                                   simulatorBuild: config.simulatorBuild) {
         case .failure(let e):
             status.rejected[e.reason, default: 0] += 1
             refreshGPS(now: now)
@@ -214,6 +231,9 @@ public struct RecordingEngine: Sendable {
     // MARK: - Reading
 
     public var isRecording: Bool { gate.isRecording }
+
+    /// The sequence number the next recorded sample will get; persist it to continue after a restart.
+    public var nextSequence: Int { nextSeq }
 
     /// True while the queue can still reach the server: recording, or stopped for a reason that leaves the
     /// session and credential valid (the person stopped, or location permission was withdrawn).

@@ -54,6 +54,13 @@ import Testing
         #expect(RecordingText.detail(e.status) == "✓ Sent to your coach")
     }
 
+    @Test func aContinuedRecordingNeverReusesASequenceNumber() {
+        var e = RecordingEngine(sessionId: "s", deviceId: "d", credentialExpiry: expiry, startingSeq: 42)
+        _ = e.start(now: t0)
+        #expect(e.ingest(fix(0), now: t0) == .recorded(seq: 42))
+        #expect(e.nextSequence == 43)
+    }
+
     @Test func thinsToTheSamplingRateAndCountsRejections() {
         var e = engine()
         _ = e.start(now: t0)
@@ -212,6 +219,25 @@ import Testing
         #expect(e.status.phase == .stopped(.stoppedByPerson))
         #expect(e.status.queued == 0 && e.status.discarded == 4)
         #expect(e.nextBatch(now: t0.addingTimeInterval(9)) == nil)
+    }
+
+    @Test func aRealPhoneNeverRecordsIntoASyntheticSessionAndTheSimulatorOnlyDoes() {
+        var phone = RecordingEngine(sessionId: "s", deviceId: "d", credentialExpiry: expiry, synthetic: true)
+        #expect(!phone.canRecordHere)
+        let phoneStarted = phone.start(now: t0)
+        #expect(!phoneStarted && phone.status.phase == .ready)
+
+        var c = RecordingEngine.Config()
+        c.simulatorBuild = true
+        var simReal = RecordingEngine(sessionId: "s", deviceId: "d", credentialExpiry: expiry, synthetic: false, config: c)
+        let simRealStarted = simReal.start(now: t0)
+        #expect(!simRealStarted)
+
+        var sim = RecordingEngine(sessionId: "s", deviceId: "d", credentialExpiry: expiry, synthetic: true, config: c)
+        let simStarted = sim.start(now: t0)
+        #expect(simStarted)
+        #expect(sim.ingest(fix(0, simulated: true), now: t0) == .recorded(seq: 0))
+        #expect(sim.nextBatch(now: t0.addingTimeInterval(3))?.samples.first?.synthetic == true)
     }
 
     @Test func liveActivityContentIsSmallAndCarriesNoMeasurements() throws {

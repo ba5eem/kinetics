@@ -1,0 +1,39 @@
+import ActivityKit
+import Foundation
+import KineticsCore
+
+/// Starts, updates and ends the recording Live Activity. Updates only when the content changes (the timer on the
+/// Lock Screen counts by itself from `startedAt`), and every update carries a stale date, so a Lock Screen that
+/// stops hearing from the app says so instead of showing an old state as current.
+final class LiveActivityController {
+    private var activity: Activity<RecordingActivityAttributes>?
+    private var last: RecordingActivityContent?
+
+    func start(_ attributes: RecordingActivityAttributes, _ content: RecordingActivityContent) {
+        guard activity == nil, ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        activity = try? Activity.request(
+            attributes: attributes,
+            content: ActivityContent(state: content, staleDate: RecordingActivityContent.staleDate(after: Date()))
+        )
+        last = content
+    }
+
+    func update(_ content: RecordingActivityContent) {
+        guard let activity, content != last || isAging else { return }
+        last = content
+        lastUpdate = Date()
+        Task {
+            await activity.update(ActivityContent(state: content, staleDate: RecordingActivityContent.staleDate(after: Date())))
+        }
+    }
+
+    func end(_ content: RecordingActivityContent) {
+        guard let activity else { return }
+        self.activity = nil
+        Task { await activity.end(ActivityContent(state: content, staleDate: nil), dismissalPolicy: .after(Date().addingTimeInterval(60))) }
+    }
+
+    private var lastUpdate = Date()
+    /// Refresh before the stale date passes even if nothing changed.
+    private var isAging: Bool { Date().timeIntervalSince(lastUpdate) > 60 }
+}

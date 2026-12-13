@@ -106,6 +106,64 @@ jobs:
         if: failure()
         run: cat server.log || true
 
+  ios-app:
+    # P08-M03: the athlete app built with Xcode and tested in the iOS Simulator against the real API, on GitHub's
+    # macOS runners. A Simulator run is not a device test: background recording and accuracy on a real iPhone
+    # still need a physical device.
+    runs-on: macos-26
+    timeout-minutes: 50
+    env:
+      KINETICS_SETUP_CODE: CI-IOS-APP-0001
+    steps:
+      - uses: actions/checkout@v4
+      - name: Xcode and simulators
+        run: |
+          sw_vers
+          xcodebuild -version
+          xcrun simctl list runtimes
+      - name: Install XcodeGen and PostgreSQL
+        run: brew install xcodegen postgresql@16
+      - name: Start PostgreSQL
+        run: |
+          pg="$(brew --prefix postgresql@16)/bin"
+          "$pg/initdb" -D "$RUNNER_TEMP/pg" -U kinetics --auth=trust > /dev/null
+          "$pg/pg_ctl" -D "$RUNNER_TEMP/pg" -l "$RUNNER_TEMP/pg.log" -o "-p 5432 -k $RUNNER_TEMP" start
+          "$pg/createdb" -h 127.0.0.1 -U kinetics kinetics_ios
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Start the API
+        env:
+          DATABASE_URL: postgres://kinetics@127.0.0.1:5432/kinetics_ios
+          KINETICS_SCRYPT_LOG_N: "14"
+          PORT: "4000"
+          HOST: "::"
+          LOG_LEVEL: warn
+        run: |
+          (cd apps/server && nohup npx tsx src/index.ts > ../../server.log 2>&1 &)
+          timeout 90 bash -c 'until curl -sf http://localhost:4000/health >/dev/null; do sleep 1; done'
+      - name: Synthetic session for the UI test
+        run: |
+          KINETICS_API=http://localhost:4000 ios/KineticsAthlete/scripts/ui-test-fixture.sh > "$RUNNER_TEMP/fixture.env"
+          echo "::add-mask::$(sed -n 's/^KINETICS_TOKEN=//p' "$RUNNER_TEMP/fixture.env")"
+      - name: Build and test in the iOS Simulator
+        run: FIXTURE_ENV="$RUNNER_TEMP/fixture.env" ios/KineticsAthlete/scripts/ci-simulator.sh
+      - name: Screenshots and test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-app-simulator
+          path: |
+            ios/KineticsAthlete/build/screenshots
+            ios/KineticsAthlete/build/xcodebuild.log
+          if-no-files-found: warn
+      - name: Server log
+        if: always()
+        run: tail -50 server.log || true
+
   docker:
     runs-on: ubuntu-latest
     timeout-minutes: 20

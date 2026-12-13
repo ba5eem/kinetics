@@ -52,11 +52,14 @@ public enum FixMapping {
     public static let positionSource = "ios.corelocation"
 
     /// Turns one fix into a sample, or says why not. `previous` is the time of the last accepted fix.
+    /// `simulatorBuild`: the app runs in the iOS Simulator, where every location is simulated. Those fixes are
+    /// then accepted and the sample is labelled synthetic; a real device never sets it.
     public static func sample(from fix: LocationFix, seq: Int, previous: Date?, battery: Double? = nil,
-                              hr: (bpm: Double, source: String)? = nil) -> Result<Sample, FixRejectionError> {
+                              hr: (bpm: Double, source: String)? = nil,
+                              simulatorBuild: Bool = false) -> Result<Sample, FixRejectionError> {
         guard fix.horizontalAccuracy >= 0, fix.latitude.isFinite, fix.longitude.isFinite,
               abs(fix.latitude) <= 90, abs(fix.longitude) <= 180 else { return .failure(.init(.invalidCoordinate)) }
-        if fix.isSimulatedBySoftware { return .failure(.init(.simulatedBySoftware)) }
+        if fix.isSimulatedBySoftware && !simulatorBuild { return .failure(.init(.simulatedBySoftware)) }
         if fix.isReducedAccuracy { return .failure(.init(.reducedAccuracy)) }
         guard fix.horizontalAccuracy <= 100_000 else { return .failure(.init(.accuracyOutOfRange)) }
         if let previous, fix.timestamp <= previous { return .failure(.init(.notNewer)) }
@@ -73,7 +76,7 @@ public enum FixMapping {
             speed: speed, speedAcc: speedAcc, heading: heading, headingAcc: headingAcc,
             hr: bpm?.bpm, battery: battery.flatMap { (0...1).contains($0) ? $0 : nil },
             source: SampleSource(position: positionSource, hr: bpm.map { String($0.source.prefix(64)) }),
-            synthetic: false
+            synthetic: simulatorBuild
         ))
     }
 

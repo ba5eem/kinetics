@@ -1,0 +1,139 @@
+import SwiftUI
+import KineticsCore
+
+/// Recording (D-046 §7): a full-width state band that changes as a whole, a very large timer, the status rows,
+/// and one Stop control that asks before stopping.
+struct RecordingView: View {
+    @Environment(AppModel.self) private var model
+    @State private var confirming = false
+
+    var body: some View {
+        let s = model.status
+        let band = RecordingText.band(s)
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("\(glyph(band.tone, s)) \(band.title)")
+                    .font(.title2.weight(.heavy))
+                    .accessibilityIdentifier("band-title")
+                Text(RecordingText.detail(s))
+                    .font(.headline)
+                    .accessibilityIdentifier("band-detail")
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    Text(Format.clock(s.startedAt.map { context.date.timeIntervalSince($0) } ?? 0))
+                        .font(.system(size: 64, weight: .bold).monospacedDigit())
+                        .accessibilityLabel("Time since start")
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(16)
+            .background(bandBackground(band.tone))
+            .foregroundStyle(bandForeground(band.tone))
+            .accessibilityElement(children: .combine)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    StatusRow(label: "Position", value: position(s))
+                    StatusRow(label: "Connection", value: RecordingText.connection(s))
+                        .accessibilityIdentifier("row-connection")
+                    StatusRow(label: "Recorded", value: Format.readings(s.recorded))
+                    StatusRow(label: "Sent to coach", value: Format.readings(s.sent))
+                        .accessibilityIdentifier("row-sent")
+                    if s.discarded > 0 { StatusRow(label: "Not sent", value: Format.readings(s.discarded)) }
+                    StatusRow(label: "Battery", value: s.battery.map { "\(Int(($0 * 100).rounded())) %" } ?? "Unknown")
+                    if !rejected(s).isEmpty { StatusRow(label: "Positions not used", value: rejected(s)) }
+                    StatusRow(label: "Session", value: model.sessionName)
+                }
+                .padding(.horizontal, 16)
+            }
+
+            VStack(spacing: 8) {
+                if case .stopped = s.phase {
+                    if s.queued > 0 {
+                        Text("Finishing the upload: \(Format.readings(s.queued)) left.").font(.headline)
+                        BigButton("Leave now (delete what is left)", kind: .secondary) { model.finishNow() }
+                    }
+                } else {
+                    BigButton("■ Stop sharing", kind: .danger) { confirming = true }
+                        .accessibilityIdentifier("stop")
+                        .accessibilityLabel("Stop sharing")
+                }
+            }
+            .padding(16)
+        }
+        .confirmationDialog("Stop sharing?", isPresented: $confirming, titleVisibility: .visible) {
+            Button("Stop sharing", role: .destructive) { model.stopSharing() }
+            Button("Keep recording", role: .cancel) {}
+        } message: {
+            Text("This phone stops recording for this session and cannot start again with this pass. Readings already on the phone are still sent.")
+        }
+    }
+
+    private func glyph(_ tone: RecordingText.Tone, _ s: RecordingEngine.Status) -> String {
+        switch tone { case .ok: "●"; case .warn: "!"; case .stopped: "■" }
+    }
+
+    private func bandBackground(_ tone: RecordingText.Tone) -> Color {
+        switch tone { case .ok: Palette.up; case .warn: Palette.warnBackground; case .stopped: Palette.subtle }
+    }
+
+    private func bandForeground(_ tone: RecordingText.Tone) -> Color {
+        switch tone { case .ok: Color(uiColor: .systemBackground); case .warn: Palette.warnText; case .stopped: .primary }
+    }
+
+    private func position(_ s: RecordingEngine.Status) -> String {
+        guard let acc = s.accuracy, case .recording = s.phase else { return "Searching" }
+        return "± \(Int(acc.rounded())) m"
+    }
+
+    private func rejected(_ s: RecordingEngine.Status) -> String {
+        let words: [FixRejection: String] = [.reducedAccuracy: "approximate", .simulatedBySoftware: "simulated",
+                                             .invalidCoordinate: "invalid", .accuracyOutOfRange: "too inaccurate",
+                                             .notNewer: "out of order"]
+        return FixRejection.allCases.compactMap { r in s.rejected[r].map { "\($0) \(words[r] ?? r.rawValue)" } }
+            .joined(separator: ", ")
+    }
+}
+
+struct StatusRow: View {
+    let label: String
+    let value: String
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(label).foregroundStyle(.secondary)
+            Spacer()
+            Text(value).fontWeight(.semibold).multilineTextAlignment(.trailing)
+        }
+        .frame(minHeight: 44)
+        .overlay(alignment: .bottom) { Divider() }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The receipt on the pass card.
+struct DoneView: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let s = model.status
+        let stop: StopReason = { if case .stopped(let r) = s.phase { r } else { .stoppedByPerson } }()
+        Screen(title: "Done") {
+            PassCard(state: .closed, organization: model.organization, session: model.sessionName,
+                     name: model.passName, marker: model.passMarker, server: model.serverHost, validUntil: nil) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(RecordingText.stopText(stop).title).font(.headline).accessibilityIdentifier("done-reason")
+                    Text(RecordingText.stopText(stop).body).font(.subheadline)
+                    Text("\(Format.readings(s.sent)) sent to your coach.").accessibilityIdentifier("done-sent")
+                    if s.discarded > 0 {
+                        Text("\(Format.readings(s.discarded)) were deleted from this phone without being sent.")
+                    }
+                }
+            }
+            Label("Tracking is off. Kinetics is not using your location.", systemImage: "location.slash")
+            Text("Nothing from this session is kept on this phone. Ask your coach to see, export or delete your data.")
+                .foregroundStyle(.secondary)
+        } actions: {
+            BigButton("Join another session") { model.reset() }
+        }
+    }
+}
