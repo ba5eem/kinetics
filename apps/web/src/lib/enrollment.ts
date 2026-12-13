@@ -1,0 +1,83 @@
+import type { CredentialState, DeviceRegistration, EnrollmentStatus } from "@kinetics/telemetry";
+
+/** Words for enrollment (P07-M04): API errors, states and the device's own description of itself. */
+
+const ERRORS: Record<string, string> = {
+  code_not_found: "No code matches. Check the letters and try again, or ask your coach for the code.",
+  code_used: "This invitation has already been used. If it was not you, tell your coach: they can remove that device and invite you again.",
+  code_expired: "This code has expired. Ask your coach for a new one.",
+  code_revoked: "This code was cancelled by the coach. Ask your coach for a new one.",
+  session_ended: "This session has ended. Nothing more can be recorded in it.",
+  too_many_attempts: "Too many wrong codes were tried recently. Wait a few minutes, then try again.",
+  disclosure_changed: "What this device will share has changed since this page loaded. Open the code again and read it.",
+  adult_self_test_required: "This session is an adult developer test: confirm that you are an adult testing on yourself.",
+  athlete_not_available: "That athlete cannot join now (no current consent on record, or no longer on the roster). Ask your coach.",
+  athlete_already_registered: "That athlete already has a device in this session.",
+  athlete_required: "Choose your name.",
+  participant_required: "Enter your name and marker.",
+  consent_missing: "Record this athlete's consent first: devices are enrolled only for athletes with current consent on record.",
+  not_a_season_session: "This session does not belong to a season, so it has no roster.",
+  use_the_roster: "This session belongs to a season: invite athletes from its roster.",
+  athlete_not_on_roster: "That athlete is not active on this season's roster.",
+  synthetic_mismatch: "Synthetic athletes take synthetic consent records only, and real athletes never do.",
+  request_expired: "This join waited too long and expired. The person can enter the session code again.",
+  request_denied: "This join was already refused.",
+  request_approved: "This join was already approved.",
+  request_collected: "This join was already approved.",
+  request_not_found: "This join no longer exists.",
+  enrollment_not_found: "This code no longer exists.",
+  consent_not_found: "This consent record no longer exists.",
+  device_not_registered: "That device is not in this session.",
+};
+
+export function enrollErrorText(status: number, body: unknown): string {
+  const code = (body as { error?: string } | null)?.error;
+  if (code && ERRORS[code]) return ERRORS[code];
+  if (status === 400) {
+    const issue = (body as { issues?: { path: string; message: string }[] } | null)?.issues?.[0];
+    return issue ? `Check ${issue.path || "the form"}: ${issue.message}.` : "Some of what was entered is not valid.";
+  }
+  if (status === 404) return "Not found, or it belongs to another organization.";
+  if (status >= 500) return "The server had a problem. Try again.";
+  return `The server refused this (${code ?? status}).`;
+}
+
+export const ENROLLMENT_STATUS_LABEL: Record<EnrollmentStatus, string> = { open: "Open", used: "Used", expired: "Expired", revoked: "Cancelled" };
+
+export const CREDENTIAL_LABEL: Record<CredentialState, { code: string; label: string }> = {
+  active: { code: "●", label: "Sending allowed" },
+  expired: { code: "◌", label: "Permission expired" },
+  revoked: { code: "✕", label: "Removed" },
+  none: { code: "–", label: "No permission yet" },
+};
+
+export const METHOD_LABEL: Record<DeviceRegistration["method"], string> = {
+  coach: "Registered by a coach",
+  invite: "Invitation",
+  session_code: "Session code, approved",
+};
+
+/** "4 min 05 s", "45 s", "expired". */
+export function timeLeft(untilIso: string, nowMs: number): string {
+  const s = Math.floor((Date.parse(untilIso) - nowMs) / 1000);
+  if (!(s > 0)) return "expired";
+  if (s < 60) return `${s} s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m} min ${String(s % 60).padStart(2, "0")} s`;
+  return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min`;
+}
+
+/**
+ * A coarse description of this device for the coach, from the browser's user agent: the kind of device and
+ * the browser, nothing that identifies the device itself.
+ */
+export function describeBrowser(ua: string): string {
+  const device = /iPhone/.test(ua) ? "iPhone" : /iPad/.test(ua) ? "iPad" : /Android/.test(ua) ? "Android phone"
+    : /Macintosh/.test(ua) ? "Mac" : /Windows/.test(ua) ? "Windows computer" : /Linux/.test(ua) ? "Linux computer" : "Device";
+  const browser = /EdgA?\//.test(ua) ? "Edge" : /FxiOS|Firefox\//.test(ua) ? "Firefox" : /CriOS|Chrome\//.test(ua) ? "Chrome"
+    : /Safari\//.test(ua) ? "Safari" : "browser";
+  return `${device} · ${browser}`;
+}
+
+/** The code in the page address (/enroll#ABCD-EFGH), if any. */
+export const codeFromHash = (hash: string): string => decodeURIComponent(hash.replace(/^#/, "")).trim().slice(0, 20);

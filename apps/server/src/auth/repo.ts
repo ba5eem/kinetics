@@ -294,24 +294,34 @@ export async function resolveApiToken(pool: Pool, secret: string): Promise<Princ
 
 // ── Device credentials ──────────────────────────────────────────────────────
 
-/** Issues a credential for one device in one session, revoking any earlier one for that device. */
-export async function issueDeviceCredential(pool: Pool, c: { orgId: string; sessionId: string; deviceId: string; issuedBy: string }): Promise<string> {
+/** Issues a credential for one device in one session, revoking any earlier one for that device. It expires after `hours`. */
+export async function issueDeviceCredential(
+  pool: Pool | PoolClient,
+  c: { orgId: string; sessionId: string; deviceId: string; issuedBy: string; hours: number },
+): Promise<{ credential: string; expiresAt: string }> {
   const secret = newSecret("kd");
   await pool.query("UPDATE device_credential SET revoked_at = now() WHERE session_id = $1 AND device_id = $2 AND revoked_at IS NULL", [c.sessionId, c.deviceId]);
-  await pool.query(
-    "INSERT INTO device_credential (token_hash, org_id, session_id, device_id, issued_by) VALUES ($1, $2, $3, $4, $5)",
-    [digest(secret), c.orgId, c.sessionId, c.deviceId, c.issuedBy],
+  const { rows } = await pool.query<{ expires_at: Date }>(
+    `INSERT INTO device_credential (token_hash, org_id, session_id, device_id, issued_by, expires_at)
+     VALUES ($1, $2, $3, $4, $5, now() + make_interval(hours => $6)) RETURNING expires_at`,
+    [digest(secret), c.orgId, c.sessionId, c.deviceId, c.issuedBy, c.hours],
   );
-  return secret;
+  return { credential: secret, expiresAt: rows[0]!.expires_at.toISOString() };
 }
 
 export async function resolveDeviceCredential(pool: Pool, secret: string): Promise<Principal | null> {
   const { rows } = await pool.query<{ org_id: string; session_id: string; device_id: string }>(
-    "SELECT org_id, session_id, device_id FROM device_credential WHERE token_hash = $1 AND revoked_at IS NULL",
+    "SELECT org_id, session_id, device_id FROM device_credential WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > now()",
     [digest(secret)],
   );
   const r = rows[0];
   return r ? { kind: "device", orgId: r.org_id, sessionId: r.session_id, deviceId: r.device_id } : null;
+}
+
+/** Revokes every live credential of a device in a session; returns how many. */
+export async function revokeDeviceCredentials(pool: Pool | PoolClient, sessionId: string, deviceId: string): Promise<number> {
+  const r = await pool.query("UPDATE device_credential SET revoked_at = now() WHERE session_id = $1 AND device_id = $2 AND revoked_at IS NULL", [sessionId, deviceId]);
+  return r.rowCount ?? 0;
 }
 
 // ── Audit ───────────────────────────────────────────────────────────────────
@@ -381,7 +391,7 @@ export async function recentFailedSetups(pool: Pool, windowS: number): Promise<n
 
 // ── Ownership ───────────────────────────────────────────────────────────────
 
-export type OwnedKind = "session" | "lab_team" | "lab_run" | "collection" | "play" | "team" | "season" | "roster_athlete" | "venue" | "field";
+export type OwnedKind = "session" | "lab_team" | "lab_run" | "collection" | "play" | "team" | "season" | "roster_athlete" | "venue" | "field" | "enrollment" | "consent";
 const OWNER_SQL: Record<OwnedKind, string> = {
   session: "SELECT org_id FROM session WHERE id = $1",
   lab_team: "SELECT org_id FROM lab_team WHERE id = $1",
@@ -393,6 +403,8 @@ const OWNER_SQL: Record<OwnedKind, string> = {
   roster_athlete: "SELECT org_id FROM roster_athlete WHERE id = $1",
   venue: "SELECT org_id FROM venue WHERE id = $1",
   field: "SELECT v.org_id FROM field f JOIN venue v ON v.id = f.venue_id WHERE f.id = $1",
+  enrollment: "SELECT org_id FROM enrollment WHERE id = $1",
+  consent: "SELECT org_id FROM consent_record WHERE id = $1",
 };
 
 /** The organization that owns a record, or null if it does not exist. */

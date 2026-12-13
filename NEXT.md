@@ -2,7 +2,7 @@
 
 _Last updated: 2026-12-13_
 
-## Owner approval pending: **NO** — P07-M04 (Secure enrollment) is authorized and in progress.
+## Owner approval pending: **YES** — P07-M04 (Secure enrollment) is complete and awaiting the owner's approval. Do not start P08-M01 until the owner approves.
 
 ## Milestones
 - **INIT, P00-M01, P01-M01–M04, P02-M01–M03, P03-M01–M04, P04-M01–M03, P05-M01:** approved and completed (owner, 2026-12-11).
@@ -23,11 +23,30 @@ _Last updated: 2026-12-13_
 - **P07-M01 — Organizations and security:** authorized 2026-12-12 ("Approved. Continue", after the P06-M04 report recommended P07-M01). Approved 2026-12-12 ("Approved. Continue"; D-041 Accepted).
 - **P07-M02 — Teams and sessions:** authorized 2026-12-12 ("Approved. Continue", after the P07-M01 report recommended P07-M02). Approved 2026-12-12 ("Approved. Continue"; D-042 Accepted).
 - **P07-M03 — Field configuration:** authorized 2026-12-12 ("Approved. Continue", after the P07-M02 report recommended P07-M03). Approved 2026-12-13 ("Approved, continue"; D-043 Accepted).
-- **P07-M04 — Secure enrollment:** authorized 2026-12-13 ("Approved, continue", after the P07-M03 report recommended P07-M04). Status: **In progress**.
+- **P07-M04 — Secure enrollment:** authorized 2026-12-13 ("Approved, continue", after the P07-M03 report recommended P07-M04). Status: **Awaiting owner approval** (D-044 Proposed, with the screens in `docs/design/enrollment.md`).
 
 ## Exact next task
-- P07-M04: research (QR enrollment flows, short-code entropy and brute-force limits, credential expiry, consent and tracking-disclosure practice for minors, device impersonation threats); decision record; enrollment of a device into a session by QR code or short code with expiring, single-use credentials; athlete identity confirmation against the roster; device registration records; consent records and tracking disclosures; prevention of impersonation and unauthorized participation; screens as additions within Direction D; tests, Docker, records; then stop for the owner's approval.
+- Wait for the owner's decision on P07-M04. If approved: mark P07-M04 "Approved and completed" in ROADMAP.md, D-044 Accepted, and start only the milestone the owner authorizes (recommended: P08-M01 iOS architecture; inspect the Xcode/Apple tooling actually available first and claim no builds without it). If revisions are requested: make them within P07-M04.
 - Real student data stays prohibited until the owner explicitly authorizes it.
+
+## Record: P07-M04 (2026-12-13, awaiting approval)
+
+### What was produced (`docs/enrollment.md`, `docs/design/enrollment.md`, D-044)
+- Research (checked 2026-12-13): RFC 8628 §5.1 user-code brute forcing and rate limiting, §5.4 remote phishing (read via web fetch; §6.1 not read in full); OWASP QRLJacking; NIST SP 800-63B-4 rate limiting as cited in `docs/security.md`.
+- `packages/telemetry/src/enrollment.ts`: code alphabet (31 symbols, no 0/O/1/I/L), formatting, schemas, versioned `TRACKING_DISCLOSURE` ("2026-12-13").
+- Migration `011_enrollment.sql`: consent_record, enrollment, enrollment_request, device_registration (earlier registrations backfilled as "coach"); `device_credential.expires_at`.
+- API (`apps/server/src/enrollment.ts`): invitations (single use, one roster athlete or named participant, 5/15/60 min, QR + 8-character code), session codes (6 characters; each join is a pending request with a 4-digit match number the coach approves; the phone polls with a `kr_` token), consent records (record, list, withdraw; withdrawal revokes credentials in unended sessions), device removal, public lookup/claim/poll. Codes stored as SHA-256 only; device ids assigned by the server; credentials expire (`KINETICS_DEVICE_CREDENTIAL_HOURS`, default 12) and end with the session; install-wide limit of 60 failed attempts per 10 min (429); every step audited without codes or secrets.
+- Web: `/sessions/:id/enroll` (codes with QR, approvals, roster consent, devices and how they joined, code history), `/enroll` phone page (code from the QR address is removed from the URL at once; organization, team, session, invitee, disclosure; two confirmations; joined state with expiry), `PhoneTracker` shared with `/publish` (sends location only in real adult developer tests; synthetic sessions send nothing). Links from the live view.
+- Screenshots (Docker stack, synthetic demo organization, iPhone 13 emulation in Chromium): `docs/screenshots/p07-m04-{enroll,phone-review,phone-waiting,phone-joined}.webp`.
+
+### Test results (2026-12-13, this cloud container)
+- `pnpm -r lint`, `pnpm -r typecheck`: pass.
+- `pnpm test`: 704 passed (server 129 incl. 13 enrollment tests and the security sweep with the new routes, web 259, simulator 136, metrics 103, field 39, telemetry 20, playbook 18).
+- `pnpm test:e2e` (full suite, fresh database): 47 of 48 passed (14.7 min). The failure was `enroll.spec.ts` expecting a disabled Invite button, which a late design fix had replaced with no button until consent is recorded; the test was updated and `enroll.spec.ts` then passed (both tests, fresh database). The full suite was not re-run after that test-only change.
+- Docker: images rebuilt; postgres, server, web healthy; migration 011 applied; setup, token, synthetic team/season/roster, five synthetic consents, a session; two phones joined by invitation, a third waited on a session code with its match number shown on both screens; screenshots taken; stack stopped with `down -v`.
+
+### Limitations (P07-M04)
+- Credentials are bearer secrets in page memory, not hardware-bound (device keys belong with the iOS app, P08). The failed-attempt limit is install-wide (no addresses recorded), so a flood of wrong codes can block codes for up to 10 minutes. Identity confirmation is the person's statement plus the coach's eyes. Roster athletes and consent records are synthetic only. Phones need HTTPS and must reach the QR address. Tested in Chromium with iPhone emulation, not on a real iPhone. No legal review of the disclosure or consent model.
 
 ## Record: P07-M03 (2026-12-12, approved 2026-12-13)
 

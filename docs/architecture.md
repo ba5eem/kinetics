@@ -167,6 +167,7 @@ Finalized in P01-M02 as `kinetics.telemetry/1`. See [telemetry-schema.md](teleme
 - P07-M01 (implemented 2026-12-12, [`security.md`](security.md), D-041): organizations, accounts with viewer/coach/admin roles, cookie sign-in, API tokens, per-device per-session credentials for telemetry, organization isolation checked on every route (declared access policy per route), Origin check against cross-site requests, access audit. The browser reaches the API through the web server's `/v1` forwarding (single origin).
 - P07-M02 (2026-12-12, [`teams.md`](teams.md), D-042): teams, seasons and rosters per organization; athletes by school-controlled identifier (no email); practices and games as sessions of a season; device assignments bound at registration; attendance, notes and substitutions; synthetic only until the owner authorizes real student data.
 - P07-M03 (2026-12-12, [`fields.md`](fields.md), D-043): venues and fields per organization, calibrations audited without coordinates; a field's location is the organization's information and goes nowhere else.
+- P07-M04 (2026-12-13, [`enrollment.md`](enrollment.md), D-044): devices join with an invitation (QR code, single use) or a coach-approved session code, after the person confirms identity and a versioned tracking disclosure on the device; consent records; device credentials expire and can be removed.
 - Always: input validation at the boundary (zod), parameterized SQL only, no secrets in the repo, HTTPS required for any non-localhost deployment.
 
 ### 6.9 Deployment

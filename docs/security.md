@@ -66,6 +66,8 @@ Added in P07-M02 (teams and rosters, `docs/teams.md` §4): `team.create`, `team.
 
 Added in P07-M03 (venues and fields, `docs/fields.md` §6): `venue.create`, `venue.update`, `venue.delete`, `field.create`, `field.update`, `field.delete`, `field.calibrate` (method, number of points and fit quality; never coordinates).
 
+Added in P07-M04 (enrollment, `docs/enrollment.md`): `enroll.invite`, `enroll.session_code`, `enroll.revoke`, `enroll.attempt` (failed code attempts, counted for the rate limit), `enroll.claim`, `enroll.request`, `enroll.approve`, `enroll.deny`, `enroll.collect`, `device.revoke`, `consent.record`, `consent.withdraw`. They hold ids and outcomes, never codes, polling tokens, credentials or names (tested).
+
 Administrators read it under **Administration → Access audit** (filter by kind, 50 at a time).
 
 ## 7. Threats considered
@@ -79,6 +81,7 @@ Administrators read it under **Administration → Access audit** (filter by kind
 | CSRF from another website | Origin check on cookie changes and upgrades; SameSite=Lax | CSRF tests |
 | A viewer changing data | Role checked on every change; the web app hides change controls from viewers | role tests; e2e `accounts.spec.ts` |
 | A device sending as another, or after the session | Per-device, per-session credentials; ended session refuses | device-credential tests |
+| A device joining as someone else, guessed codes, codes in logs (P07-M04) | Bound single-use invitations, coach-approved session codes with matching numbers, install-wide rate limit, codes in URL fragments, expiring and revocable device credentials (`enrollment.md` §6) | `enrollment.test.ts` |
 | A leaked API token | Shown once, expires, revocable, audited, capped at the creator's role | token tests |
 | Username discovery by timing | Dummy hash for unknown names; one error text | — (not measured) |
 
@@ -88,7 +91,7 @@ Administrators read it under **Administration → Access audit** (filter by kind
 - **No multi-factor authentication** and no passkeys: sign-in is AAL1 only.
 - **Lockout can be abused** to keep a known username locked out for 15 minutes at a time; there is no per-address limit, because addresses are not recorded.
 - **No IP address or user agent in the audit** (data minimization); investigations have less to go on.
-- **No audit retention, export or deletion controls yet**, and no retention or deletion controls for athlete data (ROADMAP P10-M04); consent records come with P07-M04.
+- **No audit retention, export or deletion controls yet**, and no retention or deletion controls for athlete data (ROADMAP P10-M04). Consent records exist since P07-M04 (`enrollment.md` §3).
 - **No account recovery by email** (there is no email). A forgotten administrator password needs another administrator or the server's `pnpm admin reset-password`.
 - **One install, many organizations, one database:** isolation is in the application, not in PostgreSQL row-level security.
 - **Not independently reviewed.** No penetration test, no external audit, no legal review.

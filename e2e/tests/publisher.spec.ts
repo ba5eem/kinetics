@@ -82,7 +82,7 @@ test("a developer test session records a phone's browser location through the pr
 
   // Ending the session from the phone stops the server accepting its telemetry.
   await page.getByRole("button", { name: "End the session on the server" }).click();
-  await expect(page.getByTestId("stop-reason")).toContainText("Session ended");
+  await expect(page.getByTestId("end-result")).toContainText("Session ended");
 
   // The coach's views label it as real developer data, not synthetic.
   await page.goto("/");

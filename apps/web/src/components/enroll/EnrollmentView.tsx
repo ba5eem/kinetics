@@ -1,0 +1,441 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useState, useTransition } from "react";
+import {
+  CODE_TTL_MINUTES,
+  type CreatedEnrollment,
+  type EnrollmentRosterAthlete,
+  type SessionEnrollmentView,
+} from "@kinetics/telemetry";
+import { createEnrollment, decideRequest, recordConsent, removeDevice, revokeEnrollment, withdrawConsent } from "@/app/sessions/enroll-actions";
+import { CoachOnly, useCanEdit } from "@/components/account/CoachOnly";
+import { getJson } from "@/lib/api";
+import { CREDENTIAL_LABEL, ENROLLMENT_STATUS_LABEL, METHOD_LABEL, timeLeft } from "@/lib/enrollment";
+import { fmtTime } from "@/lib/format";
+import { Card, ErrorText, Field, fieldStyle, inputCls, primaryCls, secondaryCls } from "../lab/ui";
+import { SyntheticChip } from "../SyntheticChip";
+import { ConfirmButton } from "../teams/ConfirmButton";
+import { QrCode } from "./QrCode";
+
+/**
+ * P07-M04: the coach's view of who may join a session and how each device joined. Invitations (QR code and
+ * 8-character code, one person, single use), session codes (6 characters; every join is approved here by
+ * matching a 4-digit number), consent records, and every device with its permission. Codes are shown once:
+ * they are not stored and cannot be shown again after this page is left.
+ */
+
+type Ttl = (typeof CODE_TTL_MINUTES)[number];
+const GIVERS = [{ v: "parent_guardian", label: "Parent or guardian" }, { v: "athlete", label: "Athlete" }] as const;
+const METHODS = [{ v: "paper_form", label: "Paper form" }, { v: "in_person", label: "In person" }, { v: "electronic", label: "Electronic form" }] as const;
+const today = () => new Date().toISOString().slice(0, 10);
+const jersey = (j: string | null) => (j ? ` #${j}` : "");
+
+function ConsentForm({ athlete, onDone }: { athlete: EnrollmentRosterAthlete; onDone: (msg: string | null, error?: string) => void }) {
+  const [f, setF] = useState({ givenBy: "parent_guardian", method: athlete.synthetic ? "synthetic" : "paper_form", givenOn: today(), expiresOn: "", note: "" });
+  const [pending, run] = useTransition();
+  const idp = `consent-${athlete.athleteId}`;
+  return (
+    <form
+      className="flex flex-wrap items-end gap-3 rounded-xl border p-3"
+      style={{ borderColor: "var(--border)" }}
+      aria-label={`Record consent for ${athlete.displayName}`}
+      onSubmit={(e) => {
+        e.preventDefault();
+        run(async () => {
+          const r = await recordConsent(athlete.athleteId, {
+            givenBy: f.givenBy as "athlete" | "parent_guardian", method: f.method as "synthetic", givenOn: f.givenOn,
+            expiresOn: f.expiresOn || null, note: f.note.trim() || null,
+          });
+          onDone(r.ok ? `Consent recorded for ${athlete.displayName}.` : null, r.ok ? undefined : r.error);
+        });
+      }}
+    >
+      <Field label="Given by" htmlFor={`${idp}-by`} className="w-44">
+        <select id={`${idp}-by`} className={inputCls} style={fieldStyle} value={f.givenBy} onChange={(e) => setF({ ...f, givenBy: e.target.value })} data-tip="Given by: who gave consent (a parent or guardian for a minor)">
+          {GIVERS.map((g) => <option key={g.v} value={g.v}>{g.label}</option>)}
+        </select>
+      </Field>
+      <Field label="How" htmlFor={`${idp}-how`} className="w-48" hint={athlete.synthetic ? "Synthetic athletes: synthetic only" : undefined}>
+        <select id={`${idp}-how`} className={inputCls} style={fieldStyle} value={f.method} disabled={athlete.synthetic} onChange={(e) => setF({ ...f, method: e.target.value })} data-tip="How: how consent was given; the form itself stays with the school">
+          {athlete.synthetic ? <option value="synthetic">Synthetic (demonstration)</option> : METHODS.map((m) => <option key={m.v} value={m.v}>{m.label}</option>)}
+        </select>
+      </Field>
+      <Field label="Given on" htmlFor={`${idp}-on`} className="w-40">
+        <input id={`${idp}-on`} type="date" required className={inputCls} style={fieldStyle} value={f.givenOn} onChange={(e) => setF({ ...f, givenOn: e.target.value })} />
+      </Field>
+      <Field label="Last day (optional)" htmlFor={`${idp}-until`} className="w-40" hint="blank = until withdrawn">
+        <input id={`${idp}-until`} type="date" className={inputCls} style={fieldStyle} value={f.expiresOn} onChange={(e) => setF({ ...f, expiresOn: e.target.value })} />
+      </Field>
+      <Field label="Note (optional)" htmlFor={`${idp}-note`} className="w-56">
+        <input id={`${idp}-note`} maxLength={300} className={inputCls} style={fieldStyle} value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} placeholder="e.g. form filed with the athletic office" />
+      </Field>
+      <div className="flex gap-2 mb-0.5">
+        <button type="submit" disabled={pending} className={primaryCls} style={{ background: "var(--accent)", color: "var(--on-accent)" }} data-tip="Save consent: record that consent was given, by whom and how">Save consent</button>
+        <button type="button" className={secondaryCls} style={{ borderColor: "var(--border)" }} onClick={() => onDone(null)} data-tip="Cancel: close this form without saving">Cancel</button>
+      </div>
+    </form>
+  );
+}
+
+export function EnrollmentView({ sessionId }: { sessionId: string }) {
+  const canEdit = useCanEdit();
+  const [view, setView] = useState<SessionEnrollmentView | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [status, setStatus] = useState<string | null>(null);
+  const [shown, setShown] = useState<{ created: CreatedEnrollment; who: string } | null>(null);
+  const [ttl, setTtl] = useState<Ttl>(15);
+  const [participant, setParticipant] = useState({ label: "", marker: "" });
+  const [consentFor, setConsentFor] = useState<string | null>(null);
+  const [origin, setOrigin] = useState("");
+  const [now, setNow] = useState(0);
+  const [pending, run] = useTransition();
+
+  const load = useCallback(
+    (signal?: AbortSignal) =>
+      getJson<SessionEnrollmentView>(`/v1/sessions/${encodeURIComponent(sessionId)}/enrollment`, signal).then(setView, (e: Error) => {
+        if (!signal?.aborted) {
+          setError(e.message.startsWith("404") ? "This session does not exist, or belongs to another organization."
+            : e.message.startsWith("403") ? "Enrolling devices needs the coach role." : `Cannot load enrollment (${e.message}).`);
+        }
+      }),
+    [sessionId],
+  );
+  useEffect(() => {
+    const ac = new AbortController();
+    void load(ac.signal);
+    // Joins arrive from phones: look again every 3 s while this page is in front.
+    const t = setInterval(() => {
+      if (document.visibilityState === "visible") void load(ac.signal);
+    }, 3000);
+    const tick = setInterval(() => setNow(Date.now()), 1000);
+    const o = setTimeout(() => { setOrigin(window.location.origin); setNow(Date.now()); }, 0);
+    return () => { ac.abort(); clearInterval(t); clearInterval(tick); clearTimeout(o); };
+  }, [load]);
+
+  if (!view) return <main className="p-6">{error ? <ErrorText>{error}</ErrorText> : <p>Loading enrollment…</p>}</main>;
+
+  const act = (fn: () => Promise<{ ok: true } | { ok: false; error: string }>, done?: string) =>
+    run(async () => {
+      setError(null);
+      setStatus(null);
+      const r = await fn();
+      if (!r.ok) return setError(r.error);
+      await load();
+      if (done) setStatus(done);
+    });
+  const create = (input: Parameters<typeof createEnrollment>[1], who: string) =>
+    run(async () => {
+      setError(null);
+      setStatus(null);
+      const r = await createEnrollment(sessionId, input);
+      if (!r.ok) return setError(r.error);
+      setShown({ created: r.data, who });
+      await load();
+    });
+
+  const nameOf = (athleteId: string | null, fallback: string | null) => {
+    const a = athleteId ? view.roster.find((x) => x.athleteId === athleteId) : undefined;
+    return a ? `${a.displayName}${jersey(a.jersey)}` : fallback ?? "—";
+  };
+  const pendingRequests = view.requests.filter((r) => r.status === "pending" && Date.parse(r.expiresAt) > now);
+  const shownEnrollment = shown ? view.enrollments.find((e) => e.id === shown.created.enrollment.id) ?? shown.created.enrollment : null;
+  const shownOpen = shownEnrollment?.status === "open" && Date.parse(shownEnrollment.expiresAt) > now;
+  const open = !view.ended;
+
+  return (
+    <main className="flex-1 w-full max-w-5xl mx-auto p-6 flex flex-col gap-5">
+      <header className="flex flex-col gap-1">
+        <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1 text-sm">
+          <Link href="/" className="min-h-11 inline-flex items-center font-bold no-underline" style={{ color: "var(--text)" }} data-tip="Kinetics: go to the start page (sessions and teams)">Kinetics</Link>
+          <span aria-hidden="true" style={{ color: "var(--text-2)" }}>›</span>
+          <Link href={`/sessions/${sessionId}`} className="min-h-11 min-w-11 px-1 inline-flex items-center underline" data-tip="Session: open this session's live or final field">{view.sessionName}</Link>
+        </nav>
+        <div className="flex flex-wrap items-center gap-3">
+          <h1 className="text-2xl font-bold tracking-tight">Devices and enrollment</h1>
+          {view.synthetic && <SyntheticChip />}
+          {view.ended && <span className="text-sm font-semibold" style={{ color: "var(--text-2)" }}>■ Session ended</span>}
+        </div>
+      </header>
+
+      <p className="text-sm max-w-3xl" style={{ color: "var(--text-2)" }}>
+        A device joins with a code shown here. On the device, the person sees who the code is for and what will be shared,
+        and confirms both before anything is sent. Each device may send only to this session, for at most {view.credentialHours} h,
+        and never after the session ends; removing a device or withdrawing consent stops it at once. Codes are shown once and are
+        not stored.
+      </p>
+      {view.ended && <p className="text-sm font-semibold" role="status">This session has ended: no device can join it or send to it.</p>}
+      {error && <ErrorText>{error}</ErrorText>}
+      {status && <p role="status" className="text-sm">{status}</p>}
+
+      {shown && shownEnrollment && (
+        <Card title={shown.created.enrollment.kind === "invite" ? `Invitation for ${shown.who}` : "Session code"} id="enroll-code">
+          <div className="flex flex-wrap gap-6 items-start">
+            {shownOpen ? (
+              <QrCode text={`${origin}${shown.created.path}`} label={`QR code that opens the enrollment page with this code, for ${shown.who}`} />
+            ) : (
+              <div className="w-[240px] h-[240px] grid place-items-center rounded-xl border text-center p-4" style={{ borderColor: "var(--border)" }}>
+                <p className="font-semibold">{shownEnrollment.status === "used" ? "✓ Used: the device has joined." : `${ENROLLMENT_STATUS_LABEL[shownEnrollment.status === "open" ? "expired" : shownEnrollment.status]}. This code no longer works.`}</p>
+              </div>
+            )}
+            <div className="flex flex-col gap-2 min-w-0">
+              <p className="text-sm" style={{ color: "var(--text-2)" }}>Scan with the phone’s camera, or open <span className="num">{origin}/enroll</span> and type:</p>
+              <p className="num text-4xl font-bold tracking-widest" data-testid="enroll-code-text" aria-label={`Code ${shown.created.code.split("").join(" ")}`}>{shown.created.code}</p>
+              <p className="text-sm num" data-testid="enroll-code-status">
+                {shownOpen ? `Open · ${timeLeft(shownEnrollment.expiresAt, now)} left` : ENROLLMENT_STATUS_LABEL[shownEnrollment.status === "open" ? "expired" : shownEnrollment.status]}
+                {shown.created.enrollment.kind === "invite" ? " · single use, for this person only" : " · each join waits for your approval below"}
+              </p>
+              <p className="text-xs max-w-md" style={{ color: "var(--text-2)" }}>
+                Phones must be able to reach this address, and a browser shares its location only with an HTTPS page
+                (see docs/iphone-testing.md). Show the code only to the person it is for.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {shownOpen && (
+                  <CoachOnly>
+                    <button type="button" className={secondaryCls} style={{ borderColor: "var(--down)", color: "var(--down)" }} disabled={pending} onClick={() => act(() => revokeEnrollment(shownEnrollment.id), "Code cancelled.")} data-tip="Cancel code: stop this code working now; joins still waiting on it are refused">Cancel code</button>
+                  </CoachOnly>
+                )}
+                <button type="button" className={secondaryCls} style={{ borderColor: "var(--border)" }} onClick={() => setShown(null)} data-tip="Hide: take the code off the screen (it keeps working until it expires or is used)">Hide</button>
+              </div>
+            </div>
+          </div>
+        </Card>
+      )}
+
+      {(pendingRequests.length > 0 || view.enrollments.some((e) => e.kind === "session_code" && e.status === "open")) && (
+        <Card title={`Waiting for approval (${pendingRequests.length})`} id="enroll-requests">
+          <p className="text-sm" style={{ color: "var(--text-2)" }}>
+            Approve a join only when the person is in front of you and the 4-digit number on their screen is the one shown here.
+          </p>
+          {pendingRequests.length === 0 && <p className="text-sm">Nobody is waiting.</p>}
+          <ul className="flex flex-col divide-y" style={{ borderColor: "var(--border)" }}>
+            {pendingRequests.map((r) => (
+              <li key={r.id} className="flex flex-wrap items-center gap-4 py-2" data-testid="enroll-request">
+                <span className="font-semibold">{r.label}{r.athleteId ? "" : ` (${r.marker})`}</span>
+                <span className="num text-2xl font-bold tracking-widest" aria-label={`Number ${r.matchCode.split("").join(" ")}`}>{r.matchCode}</span>
+                <span className="text-sm" style={{ color: "var(--text-2)" }}>{r.clientLabel} · {timeLeft(r.expiresAt, now)} left</span>
+                <span className="flex-1" />
+                <CoachOnly>
+                  <button type="button" className={primaryCls} style={{ background: "var(--accent)", color: "var(--on-accent)" }} disabled={pending || !open} onClick={() => act(() => decideRequest(sessionId, r.id, true), `${r.label} joined.`)} data-tip={`Approve: let ${r.label}'s device join and send to this session (check the number ${r.matchCode} first)`}>Approve</button>
+                  <button type="button" className={secondaryCls} style={{ borderColor: "var(--down)", color: "var(--down)" }} disabled={pending} onClick={() => act(() => decideRequest(sessionId, r.id, false), "Join refused.")} data-tip="Refuse: the device does not join and is told so">Refuse</button>
+                </CoachOnly>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+
+      {open && (
+        <CoachOnly note="Enrolling devices needs the coach role.">
+          <div className="flex flex-wrap items-end gap-3">
+            <Field label="Codes work for" htmlFor="enroll-ttl" className="w-40">
+              <select id="enroll-ttl" className={inputCls} style={fieldStyle} value={ttl} onChange={(e) => setTtl(Number(e.target.value) as Ttl)} data-tip="Codes work for: how long a new code can be used before it expires">
+                {CODE_TTL_MINUTES.map((m) => <option key={m} value={m}>{m} minutes</option>)}
+              </select>
+            </Field>
+            <button type="button" className={secondaryCls + " mb-0.5"} style={{ borderColor: "var(--border)" }} disabled={pending} onClick={() => create({ kind: "session_code", ttlMinutes: ttl }, "")} data-tip="Open a session code: one short code for everyone, shown on a screen; each join waits for your approval with a matching number">
+              Open a session code
+            </button>
+          </div>
+        </CoachOnly>
+      )}
+
+      {view.mode === "roster" ? (
+        <Card title="Athletes on the roster" id="enroll-roster">
+          <p className="text-xs" style={{ color: "var(--text-2)" }}>
+            A device is enrolled only for an athlete with current consent on record. Record who gave it and how; the form
+            itself stays with the school. Kinetics does not decide what consent the law requires: that is for the school.
+          </p>
+          <div className="relative max-w-full overflow-x-auto" tabIndex={0} role="region" aria-label="Roster athletes, consent and devices">
+            <table className="w-full text-sm min-w-[760px]">
+              <thead>
+                <tr className="text-left" style={{ color: "var(--text-2)" }}>
+                  <th className="p-1">Athlete</th>
+                  <th className="p-1">Consent</th>
+                  <th className="p-1">Device in this session</th>
+                  <th className="p-1"><span className="sr-only">Actions</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                {view.roster.map((a) => (
+                  <tr key={a.athleteId} data-testid="enroll-athlete">
+                    <td className="p-1 font-semibold">{a.displayName}{jersey(a.jersey)}</td>
+                    <td className="p-1">
+                      {a.consent ? (
+                        <span>
+                          <span aria-hidden="true">● </span>Current · {a.consent.givenBy === "parent_guardian" ? "parent or guardian" : "athlete"} ·{" "}
+                          {a.consent.method === "synthetic" ? "synthetic" : a.consent.method.replace("_", " ")} · since <span className="num whitespace-nowrap">{a.consent.givenOn}</span>
+                          {a.consent.expiresOn && <> to <span className="num whitespace-nowrap">{a.consent.expiresOn}</span></>}
+                        </span>
+                      ) : (
+                        <span style={{ color: "var(--text-2)" }}><span aria-hidden="true">– </span>None on record</span>
+                      )}
+                    </td>
+                    <td className="p-1 num">{a.enrolledDeviceId ?? "—"}</td>
+                    <td className="p-1">
+                      <div className="flex gap-2 justify-end whitespace-nowrap">
+                        {canEdit && open && a.consent && !a.enrolledDeviceId && (
+                          <button
+                            type="button" className={primaryCls} style={{ background: "var(--accent)", color: "var(--on-accent)" }}
+                            disabled={pending}
+                            onClick={() => create({ kind: "invite", athleteId: a.athleteId, ttlMinutes: ttl }, `${a.displayName}${jersey(a.jersey)}`)}
+                            data-tip={`Invite: show a QR code and code that only ${a.displayName}'s device can use, once`}
+                          >
+                            Invite
+                          </button>
+                        )}
+                        {canEdit && !a.consent && consentFor !== a.athleteId && (
+                          <button type="button" className={secondaryCls} style={{ borderColor: "var(--border)" }} onClick={() => setConsentFor(a.athleteId)} data-tip={`Record consent: record that consent was given for ${a.displayName} to be tracked during sessions`}>Record consent</button>
+                        )}
+                        {canEdit && a.consent && (
+                          <ConfirmButton
+                            label="Withdraw consent" confirmLabel="Withdraw and stop devices" disabled={pending}
+                            tip={`Withdraw consent: record that consent for ${a.displayName} was withdrawn; their devices stop sending at once`}
+                            onConfirm={() => act(() => withdrawConsent(a.consent!.id), `Consent withdrawn for ${a.displayName}. Their devices were stopped.`)}
+                          />
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {view.roster.length === 0 && <p className="text-sm">No active athletes on this season’s roster.</p>}
+          {consentFor && view.roster.find((a) => a.athleteId === consentFor) && (
+            <ConsentForm
+              athlete={view.roster.find((a) => a.athleteId === consentFor)!}
+              onDone={(msg, err) => {
+                if (err) return setError(err);
+                setConsentFor(null);
+                if (msg) {
+                  setError(null);
+                  setStatus(msg);
+                  void load();
+                }
+              }}
+            />
+          )}
+        </Card>
+      ) : (
+        open && (
+          <CoachOnly>
+            <Card title="Invite a participant" id="enroll-participant">
+              <p className="text-xs" style={{ color: "var(--text-2)" }}>
+                {view.synthetic
+                  ? "This synthetic session has no roster: name the participant as they should appear on the field."
+                  : "! This is an adult developer test: invite only adults testing on themselves, outdoors and non-contact. They confirm it on their device."}
+              </p>
+              <form
+                className="flex flex-wrap items-end gap-3"
+                aria-label="Invite a participant"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  create({ kind: "invite", participant: { label: participant.label, marker: participant.marker }, ttlMinutes: ttl }, participant.label.trim());
+                  setParticipant({ label: "", marker: "" });
+                }}
+              >
+                <Field label="Name on the field" htmlFor="enroll-label" className="w-64">
+                  <input id="enroll-label" required maxLength={60} className={inputCls} style={fieldStyle} value={participant.label} onChange={(e) => setParticipant({ ...participant, label: e.target.value })} />
+                </Field>
+                <Field label="Marker" htmlFor="enroll-marker" className="w-24" hint="1–3 characters">
+                  <input id="enroll-marker" required maxLength={3} className={inputCls} style={fieldStyle} value={participant.marker} onChange={(e) => setParticipant({ ...participant, marker: e.target.value })} />
+                </Field>
+                <button type="submit" disabled={pending} className={primaryCls + " mb-5"} style={{ background: "var(--accent)", color: "var(--on-accent)" }} data-tip="Invite: show a QR code and code that one device can use, once">Invite</button>
+              </form>
+            </Card>
+          </CoachOnly>
+        )
+      )}
+
+      <Card title={`Devices in this session (${view.devices.length})`} id="enroll-devices">
+        {view.devices.length === 0 ? (
+          <p className="text-sm">No devices yet.</p>
+        ) : (
+          <div className="relative max-w-full overflow-x-auto" tabIndex={0} role="region" aria-label="Devices in this session">
+            <table className="w-full text-sm min-w-[820px]">
+              <thead>
+                <tr className="text-left" style={{ color: "var(--text-2)" }}>
+                  <th className="p-1">Who</th>
+                  <th className="p-1">How it joined</th>
+                  <th className="p-1">Device</th>
+                  <th className="p-1">Shown to the person</th>
+                  <th className="p-1">Permission</th>
+                  <th className="p-1"><span className="sr-only">Actions</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                {view.devices.map((d) => {
+                  const c = CREDENTIAL_LABEL[d.credential];
+                  return (
+                    <tr key={d.deviceId} data-testid="enroll-device">
+                      <td className="p-1"><b>{d.label}</b> <span className="num" style={{ color: "var(--text-2)" }}>({d.marker})</span></td>
+                      <td className="p-1">{METHOD_LABEL[d.method]}{d.approvedBy && d.method !== "coach" ? ` by ${d.approvedBy}` : ""}<div className="text-xs num" style={{ color: "var(--text-2)" }}>{fmtTime(d.enrolledAt)}</div></td>
+                      <td className="p-1">{d.clientLabel ?? "—"}<div className="text-xs num" style={{ color: "var(--text-2)" }}>{d.deviceId}</div></td>
+                      <td className="p-1">
+                        {d.disclosureVersion ? (
+                          <>Disclosure <span className="num">{d.disclosureVersion}</span> · identity confirmed<div className="text-xs num" style={{ color: "var(--text-2)" }}>{fmtTime(d.disclosureAcknowledgedAt!)}</div></>
+                        ) : (
+                          <span style={{ color: "var(--text-2)" }}>— (registered by a coach)</span>
+                        )}
+                      </td>
+                      <td className="p-1" data-testid="enroll-device-permission">
+                        <span aria-hidden="true">{c.code} </span>{c.label}
+                        {d.credentialExpiresAt && <div className="text-xs num" style={{ color: "var(--text-2)" }}>until {fmtTime(d.credentialExpiresAt)}</div>}
+                      </td>
+                      <td className="p-1 text-right">
+                        {canEdit && d.credential === "active" && (
+                          <ConfirmButton
+                            label="Remove" confirmLabel="Stop this device" disabled={pending}
+                            tip={`Remove: stop ${d.label}'s device sending now; what it already sent stays`}
+                            onConfirm={() => act(() => removeDevice(sessionId, d.deviceId), `${d.label}'s device was removed from tracking.`)}
+                          />
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+
+      {view.enrollments.length > 0 && (
+        <Card title={`Codes (${view.enrollments.length})`} id="enroll-codes">
+          <div className="relative max-w-full overflow-x-auto" tabIndex={0} role="region" aria-label="Codes for this session">
+            <table className="w-full text-sm min-w-[640px]">
+              <thead>
+                <tr className="text-left" style={{ color: "var(--text-2)" }}>
+                  <th className="p-1">Kind</th>
+                  <th className="p-1">For</th>
+                  <th className="p-1">State</th>
+                  <th className="p-1">Made</th>
+                  <th className="p-1"><span className="sr-only">Actions</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                {view.enrollments.map((e) => {
+                  const st = e.status === "open" && Date.parse(e.expiresAt) <= now ? "expired" : e.status;
+                  return (
+                    <tr key={e.id} data-testid="enroll-code-row">
+                      <td className="p-1">{e.kind === "invite" ? "Invitation" : "Session code"}</td>
+                      <td className="p-1">{e.kind === "invite" ? nameOf(e.athleteId, e.participantLabel) : "Anyone, with your approval"}</td>
+                      <td className="p-1">{ENROLLMENT_STATUS_LABEL[st]}{st === "open" && <span className="num"> · {timeLeft(e.expiresAt, now)} left</span>}</td>
+                      <td className="p-1 num">{fmtTime(e.createdAt)} <span style={{ color: "var(--text-2)" }}>by {e.createdBy}</span></td>
+                      <td className="p-1 text-right">
+                        {canEdit && st === "open" && (
+                          <button type="button" className={secondaryCls} style={{ borderColor: "var(--border)" }} disabled={pending} onClick={() => act(() => revokeEnrollment(e.id), "Code cancelled.")} data-tip="Cancel: stop this code working now">Cancel</button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      )}
+    </main>
+  );
+}

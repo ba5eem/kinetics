@@ -15,6 +15,6 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  // Every page except sign-in and first-run setup; never the API (/v1), Next's own files or icons.
-  matcher: ["/((?!v1/|signin|setup|_next/|favicon\\.ico|.*\\.(?:png|svg|webp|ico|txt)$).*)"],
+  // Every page except sign-in, first-run setup and the device enrollment page (P07-M04); never the API (/v1), Next's own files or icons.
+  matcher: ["/((?!v1/|signin|setup|enroll$|_next/|favicon\\.ico|.*\\.(?:png|svg|webp|ico|txt)$).*)"],
 };

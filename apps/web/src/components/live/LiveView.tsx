@@ -226,7 +226,7 @@ export function LiveView({ sessionId }: { sessionId: string }) {
       ) : list.length === 0 ? (
         <div className="card mx-4 p-4 flex flex-col gap-3">
           <p>
-            Waiting for devices. Connect the phantom squad with this command, or start a run in the <Link href="/lab">Simulation Lab</Link>.
+            Waiting for devices. <Link href={`/sessions/${sessionId}/enroll`}>Invite athletes’ devices</Link> with a code, connect the phantom squad with this command, or start a run in the <Link href="/lab">Simulation Lab</Link>.
           </p>
           <CommandLine command={`docker compose run --rm simulator --session ${sessionId}`} label="Command that connects the phantom squad to this session" />
         </div>
@@ -350,6 +350,7 @@ export function LiveView({ sessionId }: { sessionId: string }) {
         <Link href={`/sessions/${sessionId}/observations?theme=${theme}`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }} data-tip="Observations: what fixed rules found in this session’s data, each with its measurements">Observations</Link>
         <Link href={`/sessions/${sessionId}/replay`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }} data-tip="Replay: play this session back from its stored data, with a timeline">Replay (stored data)</Link>
         <Link href={`/sessions/${sessionId}/sheet`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }} data-tip="Session record: attendance, notes, substitutions and drills for this practice or game">Session record</Link>
+        <Link href={`/sessions/${sessionId}/enroll`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }} data-tip="Devices and enrollment: invite athletes' devices with a QR code or code, approve joins, record consent and remove devices" data-testid="session-enroll-link">Devices and enrollment</Link>
         {session?.venueField && (
           <Link href={`/fields/${session.venueField.id}`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }} data-tip={`Field: ${session.venueField.venueName} · ${session.venueField.name}; where it lies and how it was calibrated (this session keeps the position it started with)`} data-testid="session-venue-field">
             Field: {session.venueField.venueName} · {session.venueField.name}

@@ -18,6 +18,8 @@ const envSchema = z.object({
   ),
   /** scrypt cost as log2 N; 17 (OWASP minimum) unless a slow machine needs less. Tests use less. */
   KINETICS_SCRYPT_LOG_N: z.coerce.number().int().min(10).max(20).default(17),
+  /** Hours a device credential works at most (P07-M04); it also stops when its session ends. */
+  KINETICS_DEVICE_CREDENTIAL_HOURS: z.coerce.number().int().min(1).max(24).default(12),
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
 });
 

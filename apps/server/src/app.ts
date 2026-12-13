@@ -34,6 +34,7 @@ import { registerPlaybookRoutes } from "./playbook";
 import { registerExecutionRoutes } from "./execution";
 import { bindToRoster, registerTeamsRoutes, seasonContext } from "./teams";
 import { fieldForSession, registerFieldRoutes } from "./fields";
+import { DEFAULT_ENROLLMENT, recordCoachRegistration, registerEnrollmentRoutes, type EnrollmentConfig } from "./enrollment";
 import { LiveHub } from "./live-hub";
 import * as repo from "./repo";
 
@@ -46,6 +47,8 @@ export interface AppDeps {
   now?: () => Date;
   /** Simulation Lab (P03-M04). Without it the /v1/lab endpoints do not exist. */
   lab?: LabManager;
+  /** Enrollment settings (P07-M04); defaults in DEFAULT_ENROLLMENT. */
+  enrollment?: Partial<EnrollmentConfig>;
 }
 
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -66,6 +69,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(websocket);
 
   const authConfig: AuthConfig = { ...DEFAULT_AUTH, scrypt: OWASP_SCRYPT, setupCode: null, ...deps.auth };
+  const enrollmentConfig: EnrollmentConfig = { ...DEFAULT_ENROLLMENT, ...deps.enrollment };
   installAccess(app, { pool, idleS: authConfig.idleS, webOrigins });
 
   const parse = <S extends z.ZodType>(schema: S, body: unknown, reply: FastifyReply): z.output<S> | undefined => {
@@ -91,9 +95,9 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
 
   const authorizeDevice = async (req: FastifyRequest, sessionId: string, deviceId: string) => {
     const p = memberOf(req);
-    const credential = await authRepo.issueDeviceCredential(pool, { orgId: p.orgId, sessionId, deviceId, issuedBy: authRepo.actorLabel(p) });
+    const issued = await authRepo.issueDeviceCredential(pool, { orgId: p.orgId, sessionId, deviceId, issuedBy: authRepo.actorLabel(p), hours: enrollmentConfig.deviceCredentialHours });
     await authRepo.audit(pool, { orgId: p.orgId, actor: p, action: "device.authorize", outcome: "ok", targetType: "device", targetId: `${sessionId}/${deviceId}` });
-    return credential;
+    return issued;
   };
 
   app.setErrorHandler((err: { statusCode?: number; message?: string }, req, reply) => {
@@ -167,8 +171,9 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       return reply.code(409).send({ error: r.conflict === "athlete" ? "athlete_already_registered" : "device_already_registered" });
     }
     hub.announce({ type: "device_registered", sessionId: id, device: r.device });
-    const credential = await authorizeDevice(req, id, r.device.deviceId);
-    return reply.code(201).send({ ...r.device, credential });
+    await recordCoachRegistration(pool, id, r.device.deviceId, memberOf(req));
+    const { credential, expiresAt } = await authorizeDevice(req, id, r.device.deviceId);
+    return reply.code(201).send({ ...r.device, credential, credentialExpiresAt: expiresAt });
   });
 
   // A new credential for a device already in the session (e.g. a phone that lost its page); earlier ones stop working.
@@ -181,7 +186,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     if (!session) return reply.code(404).send({ error: "session_not_found" });
     if (session.endedAt) return reply.code(409).send({ error: "session_ended" });
     if (!(await repo.getDevice(pool, id, deviceId))) return reply.code(404).send({ error: "device_not_registered" });
-    return reply.code(201).send({ deviceId, credential: await authorizeDevice(req, id, deviceId) });
+    const { credential, expiresAt } = await authorizeDevice(req, id, deviceId);
+    return reply.code(201).send({ deviceId, credential, credentialExpiresAt: expiresAt });
   });
 
   // Session events (P04-M01): marks and drills, on the session's data timeline.
@@ -409,6 +415,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   registerExecutionRoutes(app, { pool, now, parse });
   registerTeamsRoutes(app, { pool, now, parse });
   registerFieldRoutes(app, { pool, parse });
+  registerEnrollmentRoutes(app, { pool, parse, hub, config: enrollmentConfig });
 
   if (deps.lab) registerLabRoutes(app, { pool, lab: deps.lab, parse });
 

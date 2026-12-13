@@ -1,11 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { SessionSummary } from "@kinetics/telemetry";
-import { mpsToMph } from "@kinetics/field";
 import { DASH } from "@/lib/format";
-import { batch, classifySendFailure, Outbox, positionToSample, randomId } from "@/lib/publisher";
+import { randomId } from "@/lib/publisher";
 import { useAccount } from "@/components/account/AccountProvider";
+import { geoErrorText, PhoneTracker } from "@/components/PhoneTracker";
 
 /**
  * Phone location publisher (P01-M04): a minimal foreground web page that sends
@@ -14,15 +14,14 @@ import { useAccount } from "@/components/account/AccountProvider";
  *
  * P07-M01: the coach's sign-in creates or joins the session and registers this phone; the phone then
  * sends telemetry with the device credential the server issued for this device in this session only.
- * The credential is kept in memory, never stored.
+ * The credential is kept in memory, never stored. P07-M04: athletes' devices enroll with a code instead
+ * (/enroll); this page stays for an adult developer whose coach account is signed in on the phone.
  */
 
 const IDENTITY_KEY = "kinetics.publisher.identity";
-const seqKey = (sessionId: string) => `kinetics.publisher.seq.${sessionId}`;
 
-type Phase = "setup" | "ready" | "recording" | "stopped";
 interface Identity { deviceId: string; athleteId: string }
-interface Fix { lat: number; lon: number; acc: number | null; speed: number | null; heading: number | null; at: number }
+interface Fix { lat: number; lon: number; acc: number | null; at: number }
 
 function identity(): Identity {
   const raw = localStorage.getItem(IDENTITY_KEY);
@@ -52,14 +51,6 @@ async function api<T>(method: "GET" | "POST", path: string, body?: unknown, cred
   return { status: res.status, data };
 }
 
-function geoErrorText(e: GeolocationPositionError): string {
-  if (e.code === e.PERMISSION_DENIED) {
-    return "Location permission was denied. On iPhone: Settings → Privacy & Security → Location Services → Safari Websites → “While Using”, then reload this page and allow it.";
-  }
-  if (e.code === e.POSITION_UNAVAILABLE) return "No location fix is available. Go outdoors with a clear view of the sky.";
-  return "Timed out waiting for a location fix. Go outdoors and try again.";
-}
-
 const SIGNED_OUT = "Your sign-in has ended. Sign in again, then come back to this page.";
 
 const card = "rounded-2xl border p-4 flex flex-col gap-3";
@@ -69,7 +60,6 @@ const inputStyle = { background: "var(--surface)", borderColor: "var(--border)",
 const primary = "min-h-12 rounded-full px-5 font-semibold w-full disabled:opacity-60";
 
 export function Publisher() {
-  const [phase, setPhase] = useState<Phase>("setup");
   const [secure, setSecure] = useState<boolean | null>(null);
   const { can, account } = useAccount();
   const [credential, setCredential] = useState("");
@@ -83,30 +73,12 @@ export function Publisher() {
   const [error, setError] = useState<string | null>(null);
   const [session, setSession] = useState<SessionSummary | null>(null);
   const [me, setMe] = useState<Identity | null>(null);
-  const [fix, setFix] = useState<Fix | null>(null);
-  const [geoError, setGeoError] = useState<string | null>(null);
-  const [stats, setStats] = useState({ taken: 0, sent: 0, queued: 0, rejected: 0, lastSentAt: null as number | null, failing: false });
-  const [stopReason, setStopReason] = useState<string | null>(null);
-  const [wake, setWake] = useState<"on" | "unsupported" | "failed" | "off">("off");
-  const [hiddenGapS, setHiddenGapS] = useState<number | null>(null);
-  const [now, setNow] = useState(0); // set by the 1 s tick after mount
-
-  const outbox = useRef(new Outbox());
-  const seq = useRef(0);
-  const lastTs = useRef<number | null>(null);
-  const watchId = useRef<number | null>(null);
-  const wakeLock = useRef<WakeLockSentinel | null>(null);
-  const hiddenAt = useRef<number | null>(null);
-  const sending = useRef(false);
+  const [endResult, setEndResult] = useState<string | null>(null);
 
   // Client-only facts (secure context) are read after mount.
   useEffect(() => {
-    const t = setTimeout(() => {
-      setSecure(window.isSecureContext && "geolocation" in navigator);
-      setNow(Date.now());
-    }, 0);
-    const tick = setInterval(() => setNow(Date.now()), 1000);
-    return () => { clearTimeout(t); clearInterval(tick); };
+    const t = setTimeout(() => setSecure(window.isSecureContext && "geolocation" in navigator), 0);
+    return () => clearTimeout(t);
   }, []);
 
   const takeOrigin = () => {
@@ -114,7 +86,7 @@ export function Publisher() {
     setBusy(true);
     navigator.geolocation.getCurrentPosition(
       (p) => {
-        setOrigin({ lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy, speed: null, heading: null, at: p.timestamp });
+        setOrigin({ lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy, at: p.timestamp });
         setBusy(false);
       },
       (e) => { setError(geoErrorText(e)); setBusy(false); },
@@ -173,10 +145,8 @@ export function Publisher() {
       }
       if (!cred) throw new Error("The server did not issue a credential for this device.");
       setCredential(cred);
-      seq.current = Number(localStorage.getItem(seqKey(s.id)) ?? "0") || 0;
       setMe(id);
       setSession(s);
-      setPhase("ready");
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -184,121 +154,16 @@ export function Publisher() {
     }
   };
 
-  const flush = useCallback(async () => {
-    if (sending.current || !session || !me) return;
-    const items = outbox.current.peek(100);
-    if (items.length === 0) return;
-    sending.current = true;
-    let status: number | null = null;
-    try {
-      const r = await api<{ accepted: number }>("POST", "telemetry", batch(session.id, me.deviceId, items), credential);
-      status = r.status;
-    } catch {
-      status = null;
-    }
-    sending.current = false;
-    if (status === 202) {
-      outbox.current.ack(items.length);
-      setStats((st) => ({ ...st, sent: st.sent + items.length, queued: outbox.current.size, lastSentAt: Date.now(), failing: false }));
-      return;
-    }
-    const outcome = classifySendFailure(status);
-    if (outcome === "drop") {
-      outbox.current.ack(items.length);
-      setStats((st) => ({ ...st, rejected: st.rejected + items.length, queued: outbox.current.size }));
-    } else if (outcome === "retry") {
-      setStats((st) => ({ ...st, queued: outbox.current.size, failing: true }));
-    } else {
-      setStopReason(outcome === "stop-unauthorized" ? "The server no longer accepts this device’s credential (it was replaced or revoked)." : "The session has ended or no longer exists.");
-      stopWatching();
-      setPhase("stopped");
-    }
-    // stopWatching is stable (refs only).
-  }, [session, me, credential]);
-
-  // Transmission rate (1 s) is independent of the sensor rate (whatever the device delivers).
-  useEffect(() => {
-    if (phase !== "recording") return;
-    const t = setInterval(() => void flush(), 1000);
-    return () => clearInterval(t);
-  }, [phase, flush]);
-
-  // The page cannot track in the background: measure and report any hidden period.
-  useEffect(() => {
-    if (phase !== "recording") return;
-    const onVis = () => {
-      if (document.visibilityState === "hidden") hiddenAt.current = Date.now();
-      else if (hiddenAt.current !== null) {
-        setHiddenGapS(Math.round((Date.now() - hiddenAt.current) / 1000));
-        hiddenAt.current = null;
-        void requestWake();
-      }
-    };
-    document.addEventListener("visibilitychange", onVis);
-    return () => document.removeEventListener("visibilitychange", onVis);
-  }, [phase]);
-
-  async function requestWake() {
-    if (!("wakeLock" in navigator)) return setWake("unsupported");
-    try {
-      wakeLock.current = await navigator.wakeLock.request("screen");
-      setWake("on");
-      wakeLock.current.addEventListener("release", () => setWake("off"));
-    } catch {
-      setWake("failed");
-    }
-  }
-
-  function stopWatching() {
-    if (watchId.current !== null) navigator.geolocation.clearWatch(watchId.current);
-    watchId.current = null;
-    void wakeLock.current?.release().catch(() => {});
-    wakeLock.current = null;
-  }
-
-  const start = () => {
-    if (!session) return;
-    setGeoError(null);
-    setHiddenGapS(null);
-    void requestWake();
-    watchId.current = navigator.geolocation.watchPosition(
-      (p) => {
-        setGeoError(null);
-        if (lastTs.current === p.timestamp) return; // repeated fix
-        lastTs.current = p.timestamp;
-        const s = positionToSample(p, seq.current);
-        if (!s) return;
-        seq.current += 1;
-        localStorage.setItem(seqKey(session.id), String(seq.current));
-        outbox.current.push(s);
-        setFix({ lat: p.coords.latitude, lon: p.coords.longitude, acc: s.hAcc ?? null, speed: s.speed ?? null, heading: s.heading ?? null, at: p.timestamp });
-        setStats((st) => ({ ...st, taken: st.taken + 1, queued: outbox.current.size }));
-      },
-      (e) => setGeoError(geoErrorText(e)),
-      { enableHighAccuracy: true, maximumAge: 0, timeout: 30_000 },
-    );
-    setPhase("recording");
-  };
-
-  const stop = async () => {
-    stopWatching();
-    await flush();
-    setStopReason("Stopped. Tracking has ended on this device.");
-    setPhase("stopped");
-  };
-
   const endSession = async () => {
     if (!session) return;
     const r = await api("POST", `sessions/${session.id}/end`);
-    setStopReason(
+    setEndResult(
       r.status === 200 ? "Session ended. The server now rejects any telemetry for it."
         : r.status === 401 ? SIGNED_OUT
         : r.status === 403 ? "Only a coach or an administrator can end the session."
         : `Could not end the session (${r.status}).`,
     );
   };
-
-  useEffect(() => () => stopWatching(), []); // stop tracking if the page is left
 
   return (
     <div className="flex flex-col gap-4 p-4 max-w-md mx-auto w-full">
@@ -315,7 +180,7 @@ export function Publisher() {
         </p>
       )}
 
-      {phase === "setup" && (
+      {!session && (
         <section className={card} style={cardStyle} aria-label="Connect">
           {account && !can("coach") && (
             <p role="alert" className="text-sm" style={{ color: "var(--down)" }}>
@@ -379,64 +244,13 @@ export function Publisher() {
         </section>
       )}
 
-      {phase !== "setup" && session && (
-        <section className={card} style={cardStyle} aria-label="Recording">
-          <div className="flex items-center justify-between gap-2">
-            <b>{session.name}</b>
-            <span className="text-xs num" style={{ color: "var(--text-2)" }}>{session.id}</span>
-          </div>
-          <p className="text-lg font-bold" data-testid="publisher-state" style={{ color: phase === "recording" ? "var(--up)" : "var(--text-2)" }} aria-live="polite">
-            {phase === "recording" ? "● Recording" : phase === "ready" ? "Ready" : "Stopped"}
-          </p>
-
-          {phase === "ready" && (
-            <button type="button" className={primary} style={{ background: "var(--accent)", color: "var(--on-accent)" }} onClick={start} data-tip="Start sending my location: start reading this phone's location and send it to the session every second">
-              Start sending my location
-            </button>
-          )}
-          {phase === "recording" && (
-            <button type="button" className={primary} style={{ background: "var(--down)", color: "var(--on-solid)" }} onClick={() => void stop()} data-tip="Stop: stop tracking on this device and send the queued samples once; samples that cannot be sent then are lost">
-              Stop
-            </button>
-          )}
-
-          <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-sm">
-            <dt style={{ color: "var(--text-2)" }}>Location fix</dt>
-            <dd className="num" data-testid="fix">{fix ? `±${fix.acc === null ? DASH : fix.acc.toFixed(1)} m · ${Math.max(0, Math.round((now - fix.at) / 1000))} s ago` : `${DASH} none yet`}</dd>
-            <dt style={{ color: "var(--text-2)" }}>Speed</dt>
-            <dd className="num">{fix?.speed == null ? `${DASH} not provided` : `${mpsToMph(fix.speed).toFixed(1)} mph`}</dd>
-            <dt style={{ color: "var(--text-2)" }}>Heading</dt>
-            <dd className="num">{fix?.heading == null ? `${DASH} not provided` : `${Math.round(fix.heading)}°`}</dd>
-            <dt style={{ color: "var(--text-2)" }}>Connection</dt>
-            <dd className="num" data-testid="connection" style={{ color: stats.failing ? "var(--down)" : undefined }}>
-              {stats.failing ? `! retrying · ${stats.queued} queued` : stats.lastSentAt ? `sent ${Math.max(0, Math.round((now - stats.lastSentAt) / 1000))} s ago` : `${DASH} nothing sent yet`}
-            </dd>
-            <dt style={{ color: "var(--text-2)" }}>Samples</dt>
-            <dd className="num" data-testid="counts">{stats.taken} taken · {stats.sent} sent · {stats.queued} queued{stats.rejected ? ` · ${stats.rejected} rejected` : ""}</dd>
-            <dt style={{ color: "var(--text-2)" }}>Screen</dt>
-            <dd>{wake === "on" ? "kept awake" : wake === "off" ? DASH : "may sleep — keep it awake manually"}</dd>
-          </dl>
-
-          {geoError && <p role="alert" className="text-sm" style={{ color: "var(--down)" }}>{geoError}</p>}
-          {hiddenGapS !== null && (
-            <p role="alert" className="text-sm rounded-xl px-3 py-2" style={{ background: "var(--warn-bg)", color: "var(--warn-fg)" }}>
-              ! The page was in the background for {hiddenGapS} s. Browsers stop location updates in the background, so that period
-              was not recorded.
-            </p>
-          )}
-          <p className="text-xs" style={{ color: "var(--text-2)" }}>
-            Keep this page open and in front, with the screen on. Tracking stops when you tap Stop, close the page, lock the
-            phone or switch apps. Browser location is not professional-grade tracking.
-          </p>
-          {phase === "stopped" && (
-            <>
-              {stopReason && <p className="text-sm" data-testid="stop-reason">{stopReason}</p>}
-              <button type="button" className="min-h-11 rounded-full border font-semibold" style={{ borderColor: "var(--border)", color: "var(--text)" }} onClick={() => void endSession()} data-tip="End the session on the server: close the session for good; the server then rejects any further telemetry for it">
-                End the session on the server
-              </button>
-            </>
-          )}
-        </section>
+      {session && me && (
+        <PhoneTracker session={session} deviceId={me.deviceId} credential={credential}>
+          {endResult && <p className="text-sm" data-testid="end-result">{endResult}</p>}
+          <button type="button" className="min-h-11 rounded-full border font-semibold" style={{ borderColor: "var(--border)", color: "var(--text)" }} onClick={() => void endSession()} data-tip="End the session on the server: close the session for good; the server then rejects any further telemetry for it">
+            End the session on the server
+          </button>
+        </PhoneTracker>
       )}
     </div>
   );

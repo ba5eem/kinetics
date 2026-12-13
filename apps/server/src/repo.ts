@@ -1,4 +1,4 @@
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
 import { randomBytes } from "node:crypto";
 import type {
   CreateSession,
@@ -127,7 +127,7 @@ const toDevice = (r: DeviceRow): SessionDevice => ({
 export type RegisterResult = { device: SessionDevice } | { conflict: "device" | "athlete" };
 
 /** Registers a device for a session, bound to one athlete. Device and athlete must each be unregistered. */
-export async function registerDevice(pool: Pool, sessionId: string, d: RegisterDevice): Promise<RegisterResult> {
+export async function registerDevice(pool: Pool | PoolClient, sessionId: string, d: RegisterDevice): Promise<RegisterResult> {
   try {
     const { rows } = await pool.query<DeviceRow>(
       `INSERT INTO session_device (session_id, device_id, athlete_id, athlete_label, athlete_marker, capabilities,
@@ -146,7 +146,7 @@ export async function registerDevice(pool: Pool, sessionId: string, d: RegisterD
   }
 }
 
-export async function getDevice(pool: Pool, sessionId: string, deviceId: string): Promise<SessionDevice | null> {
+export async function getDevice(pool: Pool | PoolClient, sessionId: string, deviceId: string): Promise<SessionDevice | null> {
   const { rows } = await pool.query<DeviceRow>(
     "SELECT * FROM session_device WHERE session_id = $1 AND device_id = $2",
     [sessionId, deviceId],

@@ -64,6 +64,15 @@ Open http://localhost:3000/venues:
 
 See [`docs/fields.md`](docs/fields.md).
 
+### Enrolling devices
+
+Open a session, then **Devices and enrollment** (`/sessions/<id>/enroll`):
+- record an athlete's consent (synthetic for synthetic athletes), then **Invite**: the athlete scans the QR code or types the code at `/enroll` on their own device, confirms it is them and reads what will be shared, and joins;
+- or **Open a session code** for several people: each join shows a 4-digit number that you match before approving;
+- every device is listed with how it joined and its permission, which expires (default 12 h, `KINETICS_DEVICE_CREDENTIAL_HOURS`), ends with the session, and stops at once when you remove the device or consent is withdrawn.
+
+Phones must reach the address in the QR code, and only HTTPS pages get location (see below). See [`docs/enrollment.md`](docs/enrollment.md).
+
 Stop everything with `docker compose down`. Add `-v` to also delete the database.
 
 ### Testing with your own iPhone (adult developer only)

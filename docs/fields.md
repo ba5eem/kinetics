@@ -1,6 +1,6 @@
 # Venues, fields and GPS-to-field calibration (P07-M03)
 
-Status: **implemented in P07-M03, awaiting owner approval** (D-043). Code: `packages/field/src/calibration.ts` (geometry and fit), `apps/server/src/fields.ts` (API), `apps/server/migrations/010_fields.sql`, screens `/venues`, `/venues/:id`, `/fields/:id` (`design/fields.md`). Tests: `packages/field/src/calibration.test.ts`, `apps/server/test/fields.test.ts`, `apps/server/test/security.test.ts`, `apps/web/src/lib/fields.test.ts`, `e2e/tests/fields.spec.ts`, `e2e/tests/a11y.spec.ts`.
+Status: **implemented in P07-M03, approved by the owner 2026-12-13** (D-043). Code: `packages/field/src/calibration.ts` (geometry and fit), `apps/server/src/fields.ts` (API), `apps/server/migrations/010_fields.sql`, screens `/venues`, `/venues/:id`, `/fields/:id` (`design/fields.md`). Tests: `packages/field/src/calibration.test.ts`, `apps/server/test/fields.test.ts`, `apps/server/test/security.test.ts`, `apps/web/src/lib/fields.test.ts`, `e2e/tests/fields.spec.ts`, `e2e/tests/a11y.spec.ts`.
 
 ## 1. What it does
 

@@ -55,8 +55,8 @@ export async function verifyPassword(password: string, stored: string): Promise<
   return key.length === expected.length && timingSafeEqual(key, expected);
 }
 
-/** A random secret with a prefix that says what it is: kt_ API token, kd_ device credential, ks_ sign-in. */
-export const newSecret = (prefix: "kt" | "kd" | "ks") => `${prefix}_${randomBytes(32).toString("base64url")}`;
+/** A random secret with a prefix that says what it is: kt_ API token, kd_ device credential, ks_ sign-in, kr_ enrollment request (P07-M04). */
+export const newSecret = (prefix: "kt" | "kd" | "ks" | "kr") => `${prefix}_${randomBytes(32).toString("base64url")}`;
 export const digest = (secret: string) => createHash("sha256").update(secret).digest();
 export const newId = (prefix: string) => `${prefix}_${randomBytes(9).toString("base64url")}`;
 

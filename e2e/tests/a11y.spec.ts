@@ -4,6 +4,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { type Page } from "@playwright/test";
 import { apiTarget, expect, test, token } from "./auth";
 import { CORNERS, DEFAULT_SIZE, SYNTHETIC_DEMO_FIELD, cornerXY, fieldToGeo } from "@kinetics/field";
+import { TRACKING_DISCLOSURE } from "@kinetics/telemetry";
 import { ROUTES, actionFromTemplate, newPlay } from "@kinetics/playbook";
 import type { PlayRep, SuggestResponse } from "@kinetics/metrics";
 import { testPlay } from "../../packages/simulator/src/football/test-play";
@@ -145,6 +146,17 @@ test("accessibility and layout at every form factor (axe, 44 px targets, no side
   await request.put(`${API}/v1/sessions/${tmGame.id}/attendance/${tmB!.athleteId}`, { headers: auth, data: { status: "late" } });
   await request.post(`${API}/v1/sessions/${tmGame.id}/notes`, { headers: auth, data: { athleteId: tmA!.athleteId, body: "Synthetic note for the accessibility check." } });
   await request.post(`${API}/v1/sessions/${tmGame.id}/substitutions`, { headers: auth, data: { inAthleteId: tmA!.athleteId, outAthleteId: tmB!.athleteId } });
+  // P07-M04: consent for three athletes, one device enrolled with an invitation, one join waiting on a session code.
+  const tmRoster = tmFill.roster as { athleteId: string }[];
+  for (const a of tmRoster.slice(0, 3)) {
+    await request.post(`${API}/v1/roster-athletes/${a.athleteId}/consents`, { headers: auth, data: { givenBy: "parent_guardian", method: "synthetic", givenOn: "2026-08-01" } });
+  }
+  const enDevice = { clientKind: "browser", clientLabel: "iPhone · Safari", capabilities: { position: true, speed: true, heading: true, hr: false, battery: false }, expectedIntervalS: 1 };
+  const enClaim = (code: string, extra: object) => request.post(`${API}/v1/enroll/claim`, { data: { code, identityConfirmed: true, disclosureVersion: TRACKING_DISCLOSURE.version, disclosureAcknowledged: true, device: enDevice, ...extra } });
+  const enInvite = await (await request.post(`${API}/v1/sessions/${tmGame.id}/enrollments`, { headers: auth, data: { kind: "invite", athleteId: tmRoster[0]!.athleteId } })).json();
+  expect((await enClaim(enInvite.code, {})).status()).toBe(201);
+  const enCode = await (await request.post(`${API}/v1/sessions/${tmGame.id}/enrollments`, { headers: auth, data: { kind: "session_code", ttlMinutes: 60 } })).json();
+  expect((await enClaim(enCode.code, { athleteId: tmRoster[1]!.athleteId })).status()).toBe(202);
 
   const pbReady = async (p: Page) => {
     await expect(p.locator('[data-testid="play-player"]:visible')).toHaveCount(22, { timeout: 20_000 });
@@ -226,6 +238,7 @@ test("accessibility and layout at every form factor (axe, 44 px targets, no side
     { id: "team", path: `/teams/${tmTeam.id}`, themed: false, ready: async (p) => { await expect(p.getByTestId("season-item")).toHaveCount(1, { timeout: 20_000 }); } },
     { id: "season", path: `/seasons/${tmSeason.id}`, themed: false, ready: async (p) => { await expect(p.getByTestId("roster-row")).toHaveCount(11, { timeout: 20_000 }); } },
     { id: "session-sheet", path: `/sessions/${tmGame.id}/sheet`, themed: false, ready: async (p) => { await expect(p.getByTestId("attendance-row")).toHaveCount(11, { timeout: 20_000 }); await expect(p.getByTestId("sub-item")).toHaveCount(1); } },
+    { id: "enroll", path: `/sessions/${tmGame.id}/enroll`, themed: false, ready: async (p) => { await expect(p.getByTestId("enroll-athlete")).toHaveCount(11, { timeout: 20_000 }); await expect(p.getByTestId("enroll-device")).toHaveCount(1); } },
     { id: "venues", path: "/venues", themed: false, ready: async (p) => { await expect(p.getByTestId("venue-item").first()).toBeVisible({ timeout: 20_000 }); } },
     { id: "venue", path: `/venues/${vnVenue.id}`, themed: false, ready: async (p) => { await expect(p.getByTestId("field-row")).toHaveCount(2, { timeout: 20_000 }); } },
     { id: "field", path: `/fields/${vnField.id}`, themed: false, ready: async (p) => { await expect(p.getByTestId("residuals")).toHaveCount(1, { timeout: 20_000 }); await expect(p.getByTestId("corner-key")).toBeVisible(); } },
@@ -268,8 +281,11 @@ test("accessibility and layout at every form factor (axe, 44 px targets, no side
   expect(problems).toEqual([]);
 });
 
-test("signed-out pages (sign-in, first-run setup) pass the same checks at every form factor", async ({ browser }) => {
+test("signed-out pages (sign-in, first-run setup, device enrollment) pass the same checks at every form factor", async ({ browser, request }) => {
   const problems: string[] = [];
+  // P07-M04: a session code for a synthetic session without a season (participants give their name).
+  const enSession = await (await request.post(`${API}/v1/sessions`, { headers: { authorization: `Bearer ${token()}` }, data: { name: `A11y enroll ${Date.now()}`, synthetic: true, field: SYNTHETIC_DEMO_FIELD } })).json();
+  const enCode = (await (await request.post(`${API}/v1/sessions/${enSession.id}/enrollments`, { headers: { authorization: `Bearer ${token()}` }, data: { kind: "session_code", ttlMinutes: 60 } })).json()).code as string;
   if (OUT) mkdirSync(join(OUT, "shots"), { recursive: true });
   for (const ff of FORM_FACTORS) {
     const ctx = await browser.newContext({ storageState: { cookies: [], origins: [] }, viewport: { width: ff.width, height: ff.height }, hasTouch: ff.touch, reducedMotion: "reduce" });
@@ -283,6 +299,8 @@ test("signed-out pages (sign-in, first-run setup) pass the same checks at every 
         await expect(page.getByRole("alert").filter({ hasText: /./ })).toBeVisible();
       } },
       { id: "setup", path: "/setup", ready: async () => { await expect(page.getByRole("heading").first()).toBeVisible(); } },
+      { id: "enroll-code", path: "/enroll", ready: async () => { await expect(page.getByLabel("Code from your coach")).toBeVisible(); } },
+      { id: "enroll-review", path: `/enroll?check=review#${enCode}`, ready: async () => { await expect(page.getByTestId("enroll-disclosure")).toBeVisible(); } },
     ]) {
       const name = `${s.id}-${ff.id}`;
       await page.goto(s.path);

@@ -41,6 +41,7 @@ const app = await buildApp({
   config,
   lab,
   auth: { setupCode, scrypt: { ...OWASP_SCRYPT, logN: config.KINETICS_SCRYPT_LOG_N } },
+  enrollment: { deviceCredentialHours: config.KINETICS_DEVICE_CREDENTIAL_HOURS },
 });
 
 const shutdown = async () => {

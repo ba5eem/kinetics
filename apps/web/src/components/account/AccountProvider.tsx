@@ -22,7 +22,7 @@ interface AccountState {
 const Ctx = createContext<AccountState>({ status: "loading", account: null, setupRequired: false, refresh: () => {}, can: () => false });
 export const useAccount = () => useContext(Ctx);
 
-const PUBLIC_PATHS = ["/signin", "/setup"];
+const PUBLIC_PATHS = ["/signin", "/setup", "/enroll"];
 
 function toSignIn(setup: unknown = false) {
   const { pathname, search } = window.location;

@@ -496,3 +496,16 @@ Owner approvals are recorded only when given explicitly.
 - **Privacy:** a venue's location is the organization's information. No map tiles, geocoding or other third-party requests (a map background is deferred until it can be self-hosted). Audit records hold the calibration method, point count and verdict, never coordinates.
 - **Bug fixed on the way:** `geoToField`/`fieldToGeo` did not wrap longitude, so a field across the antimeridian was placed half a world away. Found by the new GeographicLib test; longitudes are now wrapped to ±180°.
 - **Not done:** sessions on soccer and custom fields; map background; survey-file import; per-session recalibration from athlete tracks; any rules certification of a field.
+
+## D-044 — P07-M04 secure enrollment: invitations, session codes, consent records, disclosures, expiring credentials
+- **Date:** 2026-12-13 · **Status:** Proposed, awaiting owner approval with P07-M04. Details: `docs/enrollment.md`, `docs/design/enrollment.md`.
+- **Two ways in, both without an account on the device.** An **invitation** (QR code + 8-character code; one person; single use; 5/15/60 min) and a **session code** (6 characters; many joins; each approved by the coach when a 4-digit number on the device matches the one on the coach's screen).
+  - Alternative: one session code and self-selection without approval. Rejected: anyone with the code could join as anyone.
+  - Alternative: a per-athlete permanent device pairing. Deferred to the native app (P08), where a device key can be held in the Secure Enclave.
+- **Nothing is sent until the person confirms, on their device, who it is for and the tracking disclosure** (versioned text; the version and time are stored with the device's registration). Adult developer tests also need "I am an adult testing on myself".
+- **Consent records**: a roster athlete's device is enrolled only while a current consent record exists (who gave it, how, from when, until when; synthetic for synthetic athletes). Withdrawal stops the athlete's devices at once. A participant's consent is recorded on the device. Kinetics records that consent exists; the school decides what is required; no legal compliance is claimed.
+- **Device credentials expire** (default 12 h, `KINETICS_DEVICE_CREDENTIAL_HOURS`, 1–24) besides stopping at session end; coaches can remove a device; device ids are assigned by the server.
+- **Codes:** 31-character unambiguous alphabet, unbiased random draw, stored as SHA-256 only, shown once; the QR code points to `/enroll#code` (fragment: never sent to servers or referrers, removed from the address at once); drawn locally with the `qrcode` package (MIT, ~1.5) — no third-party service. Failed attempts are rate-limited install-wide (60 per 10 min), following RFC 8628 §5.1's advice to size the limit to the code's entropy.
+- **Synthetic stays synthetic.** Roster athletes are still synthetic only (D-042), so a phone enrolled in a synthetic session sends nothing and says so; real tracking through enrollment works in adult developer tests. The `/publish` recording panel is now a shared component used by both pages.
+- **Not done:** hardware-bound device keys (P08), per-address rate limits (addresses are not recorded), printed invitation sheets, email/SMS invitations (no email is collected), legal review of the disclosure and consent model.
+

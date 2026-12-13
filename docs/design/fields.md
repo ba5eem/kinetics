@@ -1,6 +1,6 @@
 # Venues and field calibration screens (P07-M03)
 
-Additions within the approved Direction D (D-028), in the walking-skeleton styling of the team screens (`teams.md`): light theme, Direction D type, cards, 44 px targets, every control with a `data-tip`, status never by colour alone. Status: **awaiting owner approval with P07-M03.**
+Additions within the approved Direction D (D-028), in the walking-skeleton styling of the team screens (`teams.md`): light theme, Direction D type, cards, 44 px targets, every control with a `data-tip`, status never by colour alone. Status: **approved by the owner with P07-M03, 2026-12-13.**
 
 ## Screens
 

@@ -36,6 +36,7 @@ services:
       DATABASE_URL: postgres://kinetics:kinetics@postgres:5432/kinetics
       WEB_ORIGIN: http://localhost:${WEB_PORT:-3000},https://${KINETICS_HTTPS_HOST:-localhost}:${HTTPS_PORT:-8443}
       KINETICS_SETUP_CODE: ${KINETICS_SETUP_CODE:-}
+      KINETICS_DEVICE_CREDENTIAL_HOURS: ${KINETICS_DEVICE_CREDENTIAL_HOURS:-12}
     depends_on:
       postgres:
         condition: service_healthy

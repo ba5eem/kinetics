@@ -4,7 +4,7 @@ import WebSocket from "ws";
 import type { FastifyInstance } from "fastify";
 import { SYNTHETIC_DEMO_FIELD, fieldToGeo } from "@kinetics/field";
 import { ROUTES, actionFromTemplate, newPlay } from "@kinetics/playbook";
-import { TELEMETRY_SCHEMA_ID } from "@kinetics/telemetry";
+import { TELEMETRY_SCHEMA_ID, TRACKING_DISCLOSURE } from "@kinetics/telemetry";
 import { buildApp } from "../src/app";
 import { routePolicies } from "../src/auth/access";
 import { hashPassword, passwordProblem, verifyPassword } from "../src/auth/crypto";
@@ -189,6 +189,9 @@ interface Fixture {
   subId: string;
   venueId: string;
   fieldId: string;
+  consentId: string;
+  enrollmentId: string;
+  requestId: string;
 }
 let fx: Fixture;
 
@@ -240,7 +243,21 @@ async function fixture(): Promise<Fixture> {
   const fieldId = (await call("POST", `/v1/venues/${venueId}/fields`, a.coach, { name: "A main field", kind: "american_football" })).json().id as string;
   const calibrated = await call("PUT", `/v1/fields/${fieldId}/calibration`, a.coach, { method: "manual", ...SYNTHETIC_DEMO_FIELD, source: "synthetic" });
   expect(calibrated.statusCode).toBe(200);
-  fx = { a, b, sessionId, deviceCredential, collectionId, playId, teamId: team.json().id, runId, tokenId: tok.json().token.id, rosterTeamId, seasonId, athleteId, noteId, subId, venueId, fieldId };
+  // P07-M04: a consent record, an invitation and a join waiting for approval.
+  const consent = await call("POST", `/v1/roster-athletes/${athleteId}/consents`, a.coach, { givenBy: "parent_guardian", method: "synthetic", givenOn: "2026-08-01" });
+  expect(consent.statusCode).toBe(201);
+  const invite = await call("POST", `/v1/sessions/${game.json().id}/enrollments`, a.coach, { kind: "invite", athleteId });
+  expect(invite.statusCode).toBe(201);
+  const code = (await call("POST", `/v1/sessions/${sessionId}/enrollments`, a.coach, { kind: "session_code" })).json().code as string;
+  const join = await call("POST", "/v1/enroll/claim", {}, {
+    code, identityConfirmed: true, disclosureVersion: TRACKING_DISCLOSURE.version, disclosureAcknowledged: true, participant: { label: "A joiner", marker: "J" },
+    device: { clientKind: "browser", clientLabel: "Phone", capabilities: { position: true, speed: false, heading: false, hr: false, battery: false }, expectedIntervalS: 1 },
+  });
+  expect(join.statusCode).toBe(202);
+  fx = {
+    a, b, sessionId, deviceCredential, collectionId, playId, teamId: team.json().id, runId, tokenId: tok.json().token.id, rosterTeamId, seasonId, athleteId, noteId, subId, venueId, fieldId,
+    consentId: consent.json().id, enrollmentId: invite.json().enrollment.id, requestId: join.json().requestId,
+  };
   return fx;
 }
 
@@ -261,9 +278,11 @@ function urlFor(route: string, f: Fixture): string {
     : route.startsWith("/v1/roster-athletes/") ? f.athleteId
     : route.startsWith("/v1/venues/") ? f.venueId
     : route.startsWith("/v1/fields/") ? f.fieldId
+    : route.startsWith("/v1/enrollments/") ? f.enrollmentId
+    : route.startsWith("/v1/consents/") ? f.consentId
     : "";
   return route.replace(":id", id).replace(":sessionId", f.sessionId).replace(":deviceId", "dev-1").replace(":rep", "rep_none")
-    .replace(":athleteId", f.athleteId).replace(":noteId", f.noteId).replace(":subId", f.subId);
+    .replace(":athleteId", f.athleteId).replace(":noteId", f.noteId).replace(":subId", f.subId).replace(":requestId", f.requestId);
 }
 
 describe("organization isolation and roles, route by route", () => {
@@ -275,7 +294,8 @@ describe("organization isolation and roles, route by route", () => {
       expect(r.owner !== null || FILTERED_IN_HANDLER.has(r.url), `${r.method} ${r.url}`).toBe(true);
     }
     const open = routes.filter((r) => r.access === "public").map((r) => `${r.method} ${r.url}`);
-    expect(open.sort()).toEqual(["GET /health", "GET /v1/auth/status", "HEAD /health", "HEAD /v1/auth/status", "POST /v1/auth/setup", "POST /v1/auth/signin", "POST /v1/auth/signout"]);
+    expect(open.sort()).toEqual(["GET /health", "GET /v1/auth/status", "HEAD /health", "HEAD /v1/auth/status", "POST /v1/auth/setup", "POST /v1/auth/signin", "POST /v1/auth/signout",
+      "POST /v1/enroll/claim", "POST /v1/enroll/lookup", "POST /v1/enroll/poll"]);
     expect(routes.filter((r) => r.access === "device").map((r) => r.url)).toEqual(["/v1/telemetry"]);
   });
 
@@ -290,7 +310,8 @@ describe("organization isolation and roles, route by route", () => {
   it("answers organization B's administrator on organization A's records exactly as if they did not exist, and changes nothing", async () => {
     const f = await fixture();
     const secrets = [f.sessionId, f.collectionId, f.playId, f.teamId, f.runId, f.tokenId, "A secret play", "A athlete", "ath-a1", f.a.accounts.coach.username,
-      f.rosterTeamId, f.seasonId, f.athleteId, "A rostered athlete", "A-0001", "A private note", "A rival", f.venueId, f.fieldId, "A home stadium", "A main field"];
+      f.rosterTeamId, f.seasonId, f.athleteId, "A rostered athlete", "A-0001", "A private note", "A rival", f.venueId, f.fieldId, "A home stadium", "A main field",
+      f.consentId, f.enrollmentId, f.requestId, "A joiner"];
     for (const r of routePolicies(app).filter((x) => x.url.includes(":") && x.method !== "HEAD")) {
       const res = await call(r.method as "GET", urlFor(r.url, f), f.b.admin, r.method === "GET" || r.method === "DELETE" ? undefined : {});
       const where = `${r.method} ${r.url}`;
