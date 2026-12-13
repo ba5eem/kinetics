@@ -2,7 +2,7 @@
 
 _Last updated: 2026-12-13_
 
-## Owner approval pending: **YES** — P08-M04 (offline synchronization) is complete and awaits the owner's approval. Nothing new is to be implemented until then.
+## Owner approval pending: **NO** — P08-M05 (Bluetooth sensor integration) is authorized and in progress.
 
 ## Milestones
 - **INIT, P00-M01, P01-M01–M04, P02-M01–M03, P03-M01–M04, P04-M01–M03, P05-M01:** approved and completed (owner, 2026-12-11).
@@ -27,13 +27,14 @@ _Last updated: 2026-12-13_
 - **P08-M01 — iOS architecture:** authorized 2026-12-13 ("Approved, continue", after the P07-M04 report recommended P08-M01). Approved 2026-12-13 ("Approved, continue"; D-045 Accepted).
 - **P08-M02 — iOS application design:** authorized 2026-12-13 ("Approved, continue", after the P08-M01 report recommended P08-M02). Direction chosen 2026-12-13 ("Go with your recommendation, continue"). Approved 2026-12-13 ("Approved, continue"; D-046 Accepted).
 - **P08-M03 — Native telemetry recording:** authorized 2026-12-13 ("Approved, continue", after the P08-M02 report recommended P08-M03). Approved 2026-12-13 ("Approved. Continue"; D-047 Accepted).
-- **P08-M04 — Offline synchronization:** authorized 2026-12-13 ("Approved. Continue", after the P08-M03 report recommended P08-M04). Status: **Awaiting owner approval** (D-048 Proposed).
+- **P08-M04 — Offline synchronization:** authorized 2026-12-13 ("Approved. Continue", after the P08-M03 report recommended P08-M04). Approved 2026-12-13 ("Approved, continue"; D-048 Accepted).
+- **P08-M05 — Bluetooth sensor integration:** authorized 2026-12-13 ("Approved, continue", after the P08-M04 report recommended P08-M05). Status: **In progress**.
 
 ## Exact next task
-- Wait for the owner's decision on P08-M04. If approved: mark D-048 Accepted and P08-M04 approved in ROADMAP.md, and start the milestone the owner authorizes (recommended: P08-M05, Bluetooth heart-rate straps).
+- P08-M05: Bluetooth SIG Heart Rate Service in KineticsCore (measurement parsing, body location, battery, capability detection, connection and reconnection rules; Linux-tested), Core Bluetooth adapter in the app (permission on demand, discovery, connect, notifications, reconnection, state restoration), a clearly labelled simulated strap for Simulator builds, strap screen and live bpm in the recording UI, readings attached to samples with `source.hr`; verify on Linux, against the API, and in the iOS Simulator CI.
 - Real student data stays prohibited until the owner explicitly authorizes it.
 
-## Record: P08-M04 (2026-12-13, awaiting approval)
+## Record: P08-M04 (2026-12-13, approved 2026-12-13)
 
 ### What was produced (D-048, `docs/ios/architecture.md` §14, `ios/KineticsAthlete/README.md`)
 - **Server** `POST /v1/telemetry`: after a session ends, a batch is stored up to `endedAt` and answered 202 `{accepted, duplicates, sessionEnded: true, afterEnd}`; readings measured after the end are refused (409 `session_ended` when none remain). Nothing is published live after the end. The web phone tracker and phantom devices stop on that answer.

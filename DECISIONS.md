@@ -584,7 +584,7 @@ Owner approvals are recorded only when given explicitly.
   - Heart rate is P08-M05.
 
 ## D-048 — P08-M04 offline synchronization: a journal file on the phone, recovery after the app is ended, and late upload of readings measured before a session ended
-- **Date:** 2026-12-13 · **Status:** Proposed (awaiting owner approval with P08-M04). Details: `docs/ios/architecture.md` §14, `ios/KineticsAthlete/README.md`.
+- **Date:** 2026-12-13 · **Status:** Accepted. Approved by the owner with P08-M04, 2026-12-13: "Approved, continue". Details: `docs/ios/architecture.md` §14, `ios/KineticsAthlete/README.md`.
 - **Persistent local recording: `RecordingJournal` (KineticsCore), two files, not SQLite.**
   - `state.json`: counters, next `seq`, stop reason, credential expiry. Replaced atomically (write, then rename).
   - `queue.jsonl`: one line per change, appended: `{"a":sample}` when recorded, `{"r":[seq…]}` when sent or dropped. Replaying the lines gives exactly the readings still waiting. When removal lines outnumber waiting readings (and at least 600 have accumulated), the file is rewritten with only the waiting readings.
