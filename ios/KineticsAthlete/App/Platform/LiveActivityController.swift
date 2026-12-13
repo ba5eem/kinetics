@@ -19,21 +19,21 @@ final class LiveActivityController {
     }
 
     func update(_ content: RecordingActivityContent) {
-        guard let activity, content != last || isAging else { return }
+        guard let current = activity, content != last || isAging else { return }
         last = content
         lastUpdate = Date()
         // Activity is not marked Sendable. Only this one call uses the copy; this type never mutates the activity.
-        nonisolated(unsafe) let activity = activity
+        nonisolated(unsafe) let target = current
         Task {
-            await activity.update(ActivityContent(state: content, staleDate: RecordingActivityContent.staleDate(after: Date())))
+            await target.update(ActivityContent(state: content, staleDate: RecordingActivityContent.staleDate(after: Date())))
         }
     }
 
     func end(_ content: RecordingActivityContent) {
-        guard let activity else { return }
-        self.activity = nil
-        nonisolated(unsafe) let activity = activity
-        Task { await activity.end(ActivityContent(state: content, staleDate: nil), dismissalPolicy: .after(Date().addingTimeInterval(60))) }
+        guard let current = activity else { return }
+        activity = nil
+        nonisolated(unsafe) let target = current
+        Task { await target.end(ActivityContent(state: content, staleDate: nil), dismissalPolicy: ActivityUIDismissalPolicy.after(Date().addingTimeInterval(60))) }
     }
 
     private var lastUpdate = Date()
