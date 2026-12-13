@@ -47,6 +47,7 @@ _Last updated: 2026-12-13_
 - This container, `swift test` in `ios/KineticsCore`: **all passed** (14 new heart-rate tests: format, short values, usable readings, battery and location, simulated strap bytes, discovery, capability detection, a device without the service, freshness and contact, reconnection and backoff, Bluetooth off or not allowed, forgetting, samples carrying heart rate, no link outside a session).
 - This container, `live-contract.sh` against a running API: **5 of 5 passed**, including the new test: heart rate stored with `ble.hrs`, null for a no-contact notification and for a stale strap.
 - GitHub run 49101386680, `ios-app`: **passed** (3 unit tests; UI test 1 of 1, 134 s, with the strap steps above).
+- GitHub run 49103360721 (final commit, heart-rate row separator fix): `ios-core`, `ios-app`, `docker` **passed**; `test` first failed on a 10 s setup timeout in `apps/server/test/api.test.ts` (database reset on the runner; no server code changed in this milestone), passed on re-run. The same server suite here: **129 of 129 passed**.
 - Earlier `ios-app` runs in this milestone failed on real defects found by the Apple compiler and the test: an overlapping access in `HeartRateStrap.tick` (Linux's compiler did not flag it), a Swift 6 data-race error in the Core Bluetooth delegate, and a UI test check made before the strap's details were shown. All fixed; the run above passed.
 - Server and web code are unchanged in this milestone.
 

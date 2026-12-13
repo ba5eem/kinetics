@@ -177,3 +177,5 @@ Relevant guidelines (October 16, 2026) [S45], and how the design meets them:
 - App: `StrapRadio.swift` (`CoreBluetoothStrapRadio` with state restoration; `SimulatedStrapRadio` for the Simulator), `StrapController`, `StrapViews` (strap screen, heart-rate row). `NSBluetoothAlwaysUsageDescription`; background mode `bluetooth-central`.
 - Sources: `docs/ios/bluetooth-research.md`.
 - Verified on Linux, against the live API, and in the iOS Simulator with the simulated strap. **No real strap or iPhone has been used.**
+
+![Simulator (synthetic data): strap search, strap connected, recording with heart rate, recording continued after the app was reopened](../screenshots/p08-m05-simulator-strap.webp)
