@@ -38,9 +38,10 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
-        UIBackgroundModes: [location]
+        UIBackgroundModes: [location, bluetooth-central]
         NSSupportsLiveActivities: true
         NSLocationWhenInUseUsageDescription: "Kinetics shares this iPhone's position, speed and heading with your coach's Kinetics server only while you are recording a session you joined. It stops when you stop, or when the session ends."
+        NSBluetoothAlwaysUsageDescription: "Kinetics uses Bluetooth only to read a heart-rate strap you choose, so your heart rate can be added to the readings you share while recording. Nothing else is read."
         NSCameraUsageDescription: "Kinetics uses the camera only to scan the join code your coach shows. No picture is kept."
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true

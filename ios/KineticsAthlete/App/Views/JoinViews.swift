@@ -304,6 +304,7 @@ struct WaitingView: View {
 
 struct JoinedView: View {
     @Environment(AppModel.self) private var model
+    @State private var strapShown = false
 
     var body: some View {
         Screen(title: model.interrupted ? "Recording was interrupted" : "You're in") {
@@ -320,6 +321,7 @@ struct JoinedView: View {
                         .font(.footnote)
                 }
                 Text("Recording stops by itself when your coach ends the session.").foregroundStyle(.secondary)
+                StrapRow(showing: $strapShown)
             } else if model.isSynthetic {
                 Text("This is a synthetic demonstration session, so this phone will not send its location.")
             } else {
@@ -333,5 +335,6 @@ struct JoinedView: View {
             }
             BigButton("Leave the session", kind: .secondary) { model.reset() }
         }
+        .sheet(isPresented: $strapShown) { StrapView() }
     }
 }

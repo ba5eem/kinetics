@@ -24,6 +24,8 @@ final class RecordingFlowUITests: XCTestCase {
             throw XCTSkip("KINETICS_API, KINETICS_CODE, KINETICS_TOKEN and KINETICS_SESSION are not set")
         }
         let app = XCUIApplication()
+        // The simulated strap goes out of range once, 25 s after connecting, to exercise reconnection (P08-M05).
+        app.launchEnvironment["KINETICS_SIM_STRAP_DROP_AFTER"] = "25"
         app.launch()
 
         // Code
@@ -65,6 +67,20 @@ final class RecordingFlowUITests: XCTestCase {
         let start = app.buttons["start-recording"]
         XCTAssertTrue(start.waitForExistence(timeout: 20), "did not join")
         shot(app, "05-joined")
+
+        // Heart-rate strap (P08-M05): the Simulator's simulated strap, through the same standard format and rules.
+        tap(app.buttons["row-heart-rate"])
+        let simStrap = app.buttons["strap-simulated-strap"]
+        XCTAssertTrue(simStrap.waitForExistence(timeout: 15), "the simulated strap was not found")
+        shot(app, "05a-strap-search")
+        simStrap.tap()
+        let strapStatus = app.descendants(matching: .any)["strap-status"]
+        XCTAssertTrue(strapStatus.waitForExistence(timeout: 10))
+        XCTAssertTrue(waitUntil(15) { strapStatus.label.contains("bpm") }, "no heart rate from the strap: \(strapStatus.label)")
+        XCTAssertTrue(app.descendants(matching: .any)["strap-details"].label.contains("chest"))
+        shot(app, "05b-strap-connected")
+        tap(app.buttons["strap-done"])
+        XCTAssertTrue(start.waitForExistence(timeout: 5))
         start.tap()
 
         // Recording: readings reach the server.
@@ -73,6 +89,9 @@ final class RecordingFlowUITests: XCTestCase {
         let band = app.descendants(matching: .any)["band-title"]
         XCTAssertTrue(waitUntil(60) { (try? self.storedSamples()) ?? 0 >= 3 }, "no readings reached the server")
         XCTAssertTrue(waitUntil(10) { band.label.contains("Recording") })
+        XCTAssertTrue(waitUntil(15) { (try? self.storedHeartRates().compactMap { $0 }.count) ?? 0 >= 2 },
+                      "no heart rate reached the server")
+        XCTAssertEqual(try storedHeartRateSources(), ["simulated.hrs"])
         shot(app, "06-recording")
 
         // Background: the app keeps recording with the location background mode (the Simulator, not a device).
@@ -84,6 +103,11 @@ final class RecordingFlowUITests: XCTestCase {
         let after = try storedSamples()
         XCTAssertGreaterThan(after, before + 5, "recording did not continue in the background (\(before) → \(after))")
         app.activate()
+
+        // The strap went out of range for 4 s and came back by itself: a gap with no heart rate (unknown, never 0),
+        // then readings again.
+        XCTAssertTrue(waitUntil(20) { self.hasReconnectionGap((try? self.storedHeartRates()) ?? []) },
+                      "no reconnection after the strap was lost: \((try? self.storedHeartRates()) ?? [])")
 
         // Interruption (P08-M04): the app is ended mid-recording, then opened again. It continues by itself from
         // what it kept on the phone, with new sequence numbers (a reused one would be a duplicate and not stored).
@@ -160,6 +184,27 @@ final class RecordingFlowUITests: XCTestCase {
         }.resume()
         wait(for: [done], timeout: 15)
         return (result.0, (try? JSONSerialization.jsonObject(with: result.1)) as? [String: Any] ?? [:])
+    }
+
+    private func samples() throws -> [[String: Any]] {
+        let (status, json) = try coach("GET", "v1/sessions/\(sessionId)/trajectory")
+        guard status == 200 else { return [] }
+        let devices = json["devices"] as? [[String: Any]] ?? []
+        return devices.flatMap { ($0["samples"] as? [[String: Any]]) ?? [] }
+    }
+
+    /// Heart rate per stored reading, in time order (nil where there was none).
+    private func storedHeartRates() throws -> [Double?] { try samples().map { $0["hr"] as? Double } }
+
+    private func storedHeartRateSources() throws -> Set<String> {
+        Set(try samples().compactMap { $0["hrSource"] as? String })
+    }
+
+    /// Readings with heart rate, then at least one without, then with again.
+    private func hasReconnectionGap(_ hr: [Double?]) -> Bool {
+        guard let first = hr.firstIndex(where: { $0 != nil }) else { return false }
+        guard let gap = hr[first...].firstIndex(where: { $0 == nil }) else { return false }
+        return hr[gap...].contains { $0 != nil }
     }
 
     private func storedSeqs() throws -> [Int] {

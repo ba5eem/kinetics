@@ -493,9 +493,9 @@ public actor RecordingSession {
 
     public func start(now: Date = Date()) -> Bool { defer { persist() }; return engine.start(now: now) }
     @discardableResult
-    public func fix(_ fix: LocationFix, now: Date = Date()) -> RecordingEngine.FixResult {
+    public func fix(_ fix: LocationFix, now: Date = Date(), hr: (bpm: Double, source: String)? = nil) -> RecordingEngine.FixResult {
         defer { persist() }
-        return engine.ingest(fix, now: now)
+        return engine.ingest(fix, now: now, hr: hr)
     }
     public func tick(now: Date = Date()) { engine.tick(now: now); persist() }
     public func setOnline(_ online: Bool, now: Date = Date()) { engine.setOnline(online, now: now) }

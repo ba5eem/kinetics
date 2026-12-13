@@ -283,4 +283,50 @@ struct LiveServerTests {
         let stored = try #require(((traj["devices"] as? [[String: Any]])?.first?["samples"]) as? [[String: Any]])
         #expect(stored.compactMap { $0["seq"] as? Int } == Array(0..<23))
     }
+
+    /// P08-M05: heart rate from a strap (standard Heart Rate Measurement bytes through `HeartRateStrap`) is stored
+    /// with each reading and its source; a stale or contact-less strap sends nothing (null), never 0.
+    @Test func strapHeartRateIsStoredWithItsSource() async throws {
+        let session = try await newSession()
+        let (s1, created) = try await coach("POST", "v1/sessions/\(session)/enrollments",
+                                           ["kind": "invite", "ttlMinutes": 5, "participant": ["label": "Swift strap", "marker": "H"]])
+        #expect(s1 == 201)
+        let code = try #require(created["code"] as? String)
+        let lookup = try await client.lookup(code: code)
+        let withStrap = EnrollingDevice(clientKind: .ios_app, clientLabel: "iPhone · Kinetics app (strap test)",
+                                        capabilities: .init(position: true, speed: true, heading: true, hr: true, battery: true),
+                                        expectedIntervalS: 1)
+        guard case .enrolled(let cred) = try await client.claim(
+            ClaimRequest(code: code, disclosureVersion: lookup.disclosure.version, adultSelfTest: true, device: withStrap)
+        ) else { Issue.record("not enrolled"); return }
+        let recording = RecordingSession(engine: try #require(RecordingEngine(credential: cred)), client: client,
+                                         credential: cred.credential)
+        let t0 = Date().addingTimeInterval(-20)
+        _ = await recording.start(now: t0)
+        var strap = HeartRateStrap()
+        _ = strap.handle(.radio(.poweredOn), now: t0)
+        _ = strap.choose(id: "strap", name: "Test strap", now: t0)
+        _ = strap.handle(.connected(id: "strap"), now: t0)
+        _ = strap.handle(.characteristics([.init("2A37", notify: true)]), now: t0)
+        let notifications: [[UInt8]] = [[0x16, 141, 0, 2], [0x17, 143, 0, 0, 2], [0x04, 0], [0x16, 145, 0, 2]]
+        for (i, bytes) in notifications.enumerated() {
+            let at = t0.addingTimeInterval(Double(i))
+            _ = strap.handle(.value(characteristic: "2A37", bytes: bytes), now: at)
+            await recording.fix(LocationFix(timestamp: at, latitude: 21.26, longitude: -157.91, horizontalAccuracy: 5),
+                                now: at, hr: strap.reading(now: at))
+        }
+        // No notification for 4 s: stale, so no heart rate.
+        let late = t0.addingTimeInterval(7)
+        await recording.fix(LocationFix(timestamp: late, latitude: 21.26, longitude: -157.91, horizontalAccuracy: 5),
+                            now: late, hr: strap.reading(now: late))
+        let t9 = t0.addingTimeInterval(9)
+        await recording.pump(now: { t9 })
+        #expect(await recording.status.sent == 5)
+        let (st, traj) = try await coach("GET", "v1/sessions/\(session)/trajectory")
+        #expect(st == 200)
+        let device = try #require((traj["devices"] as? [[String: Any]])?.first)
+        let stored = try #require(device["samples"] as? [[String: Any]])
+        #expect(stored.map { $0["hr"] as? Double } == [141, 143, nil, 145, nil])
+        #expect(stored.map { $0["hrSource"] as? String } == ["ble.hrs", "ble.hrs", nil, "ble.hrs", nil])
+    }
 }

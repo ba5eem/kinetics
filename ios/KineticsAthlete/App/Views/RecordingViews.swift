@@ -6,6 +6,7 @@ import KineticsCore
 struct RecordingView: View {
     @Environment(AppModel.self) private var model
     @State private var confirming = false
+    @State private var strapShown = false
 
     var body: some View {
         let s = model.status
@@ -48,6 +49,7 @@ struct RecordingView: View {
                     StatusRow(label: "Position", value: position(s))
                     StatusRow(label: "Connection", value: RecordingText.connection(s))
                         .accessibilityIdentifier("row-connection")
+                    if s.phase.isActive { StrapRow(showing: $strapShown) }
                     StatusRow(label: "Recorded", value: Format.readings(s.recorded))
                     StatusRow(label: "Sent to coach", value: Format.readings(s.sent))
                         .accessibilityIdentifier("row-sent")
@@ -82,6 +84,7 @@ struct RecordingView: View {
             }
             .padding(16)
         }
+        .sheet(isPresented: $strapShown) { StrapView() }
         .confirmationDialog("Stop sharing?", isPresented: $confirming, titleVisibility: .visible) {
             Button("Stop sharing", role: .destructive) { model.stopSharing() }
             Button("Keep recording", role: .cancel) {}
@@ -158,4 +161,9 @@ struct DoneView: View {
             BigButton("Join another session") { model.reset() }
         }
     }
+}
+
+extension RecordingEngine.Phase {
+    /// Recording or waiting for GPS (not stopped).
+    var isActive: Bool { if case .stopped = self { false } else { true } }
 }

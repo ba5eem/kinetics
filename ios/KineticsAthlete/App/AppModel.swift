@@ -39,7 +39,12 @@ final class AppModel {
 
     // MARK: State the screens read
 
-    var step: Step = .start
+    var step: Step = .start {
+        didSet {
+            let inSession = step == .joined || step == .recording
+            if inSession != (oldValue == .joined || oldValue == .recording) { strap.inSession(inSession) }
+        }
+    }
     var serverText: String = UserDefaults.standard.string(forKey: "server") ?? ""
     var codeText: String = ""
     var error: String?
@@ -68,6 +73,8 @@ final class AppModel {
     private let recorder = LocationRecorder()
     private let device = DeviceStatus()
     private let activity = LiveActivityController()
+    /// The optional heart-rate strap (P08-M05).
+    let strap = StrapController()
     /// Whether the Lock Screen Live Activity is shown (or why not).
     var lockScreen: String { activity.shown }
     private var session: RecordingSession?
@@ -98,6 +105,8 @@ final class AppModel {
             CredentialStore.clear()
             RecordingStorage.erase()
         }
+        // Property observers do not run in init: connect the remembered strap if this launch is in a session.
+        strap.inSession(step == .joined || step == .recording)
     }
 
     /// The app was closed (by the person or by iOS) while recording or uploading: continue from what was kept on
@@ -260,7 +269,7 @@ final class AppModel {
     private var enrollingDevice: EnrollingDevice {
         EnrollingDevice(clientKind: .ios_app,
                         clientLabel: "\(device.model) · Kinetics app\(Self.simulatorBuild ? " (Simulator)" : "")",
-                        capabilities: .init(position: true, speed: true, heading: true, hr: false, battery: !Self.simulatorBuild),
+                        capabilities: .init(position: true, speed: true, heading: true, hr: true, battery: !Self.simulatorBuild),
                         expectedIntervalS: 1)
     }
 
@@ -379,7 +388,7 @@ final class AppModel {
         switch event {
         case .fix(let fix):
             Task {
-                await session.fix(fix)
+                await session.fix(fix, hr: self.strap.reading())
                 await self.refresh()
             }
         case .permissionWithdrawn:
