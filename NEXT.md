@@ -39,7 +39,7 @@ _Last updated: 2026-12-13_
 - Architecture: Swift core + thin app target; When-In-Use + `CLBackgroundActivitySession` from the foreground, iOS 18 minimum; in-app QR scanning (no universal links); Keychain and storage classes; Secure Enclave device keys (App Attest optional); HTTPS only; App Store questions listed.
 - `ios/KineticsCore` (Foundation only): wire models matching `packages/telemetry`, enrollment codes and QR links, UTC millisecond times, Core Location value mapping, `RecordingGate` stop rules and server-answer handling (same as the web publisher), batch planning, HTTPS-only client with injectable transport.
 - Contract: fixtures encoded by the Swift tests and validated by the server's schemas (`packages/telemetry/src/ios-contract.test.ts`); `scripts/live-contract.sh` runs the Swift client against a running API.
-- CI: new job `ios-core`; the `docker` job repaired (it had failed since P07-M01 because the simulator needs a coach API token: it now runs first-run setup and creates one); a light-phone contrast failure that made the accessibility test fail intermittently in CI fixed (last-known values in the live table were faded with opacity; now secondary text colour and italic, still labelled).
+- CI: new job `ios-core`; the `docker` job repaired (it had failed since P07-M01 because the simulator needs a coach API token: it now runs first-run setup and creates one); a light-phone contrast failure that made the accessibility test fail intermittently in CI fixed (last-known values in the live table were faded with opacity; now secondary text colour and italic, still labelled); the playbook editor no longer shows "View only" to a coach while the account is loading (it made `playbook.spec.ts` fail intermittently in CI).
 
 ### Test results (2026-12-13, this cloud container)
 - `swift test` (Swift 6.4.3, Linux): 20 passed, 2 live tests skipped without a server.
@@ -47,7 +47,7 @@ _Last updated: 2026-12-13_
 - `packages/telemetry`: 24 passed (incl. 4 iOS contract tests). `apps/web`: 259 passed. `pnpm -r lint`, `pnpm -r typecheck`: pass.
 - `e2e/tests/a11y.spec.ts` after the contrast change (fresh database): 4 of 4 passed. The CI failure was intermittent and had not reproduced locally before the change either, so CI is the check.
 - Docker: the repaired CI smoke steps run locally against freshly built images (setup, coach token, simulator `--count 3`: "66 taken, 66 accepted"; web responds); stack stopped with `down -v`.
-- CI results on GitHub: see the PR for the run of this commit.
+- CI on GitHub for the first P08-M01 commit: `ios-core` and `docker` passed; `test` failed once in `playbook.spec.ts` (the loading flash above, also seen in earlier CI runs). After the fix, `playbook.spec.ts` and `accounts.spec.ts` passed locally; see the PR for the final run.
 
 ### Limitations (P08-M01)
 - No iOS build, Simulator run or device test: no Xcode available. The Swift package has not been compiled by an Apple toolchain.

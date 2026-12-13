@@ -7,6 +7,7 @@ import { getJson } from "@/lib/api";
 import { fmtPlayTime } from "@/lib/playbook-edit";
 import { createPlay, savePlay } from "@/app/playbook/actions";
 import { useCanEdit } from "@/components/account/CoachOnly";
+import { useAccount } from "@/components/account/AccountProvider";
 import { Segmented, THEMES, type Theme } from "../concepts/shared";
 
 /* P06-M03: the play editor's parts: loading and saving a play, undo, playback, header. */
@@ -329,6 +330,10 @@ export function PlaybookHeader(p: { ed: PlayEditor; view: PlayView; setView: (v:
 
 export function SaveControls({ ed }: { ed: PlayEditor }) {
   const canEdit = useCanEdit();
+  // While the account is still loading the role is unknown: say nothing rather than "view only" to a coach
+  // (as CoachOnly does). The notice flashed on every load and sat next to the real controls in CI.
+  const { status } = useAccount();
+  if (status === "loading") return null;
   if (!canEdit) {
     return (
       <span className="text-sm muted" data-testid="save-state">
