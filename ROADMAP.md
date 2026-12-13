@@ -43,8 +43,8 @@ Statuses: Not started · Authorized · Researching · In progress · Testing · 
 | P08-M03 | Native telemetry recording | Approved and completed | Owner, 2026-12-13 |
 | P08-M04 | Offline synchronization | Approved and completed | Owner, 2026-12-13 |
 | P08-M05 | Bluetooth sensor integration | Approved and completed | Owner, 2026-12-13 |
-| P08-M06 | Affordable hardware research | Awaiting owner approval | Authorized by owner, 2026-12-13 |
-| P08-M07 | Apple Watch integration | Not started | — |
+| P08-M06 | Affordable hardware research | Approved and completed | Owner, 2026-12-13 |
+| P08-M07 | Apple Watch integration | In progress | Authorized by owner, 2026-12-13 |
 | P09-M01 | Session reports | Not started | — |
 | P09-M02 | Longitudinal development | Not started | — |
 | P09-M03 | Data portability | Not started | — |
@@ -403,11 +403,12 @@ Inspect available Xcode and Apple development environments before implementation
 - STOP.
 
 ### P08-M06 — Affordable hardware research
-- **Status:** Awaiting owner approval (authorized by the owner 2026-12-13: "Approved. Continue", after the P08-M05 report recommended P08-M06). Produced `docs/hardware.md` (D-050 Proposed): 13 heart-rate sensors, 4 Bluetooth GPS receivers, 6 team-pod systems and 5 open GPS products, each with price and date, protocol, measurements, rate, live access, phone needs, accuracy evidence, safety notes and a verification status. No device physically verified; nothing bought.
+- **Status:** Approved and completed (owner, 2026-12-13: "Approved. Continue"; D-050 Accepted; no purchase approved). (Authorized by the owner 2026-12-13: "Approved. Continue", after the P08-M05 report recommended P08-M06.) Produced `docs/hardware.md` (D-050 Proposed): 13 heart-rate sensors, 4 Bluetooth GPS receivers, 6 team-pod systems and 5 open GPS products, each with price and date, protocol, measurements, rate, live access, phone needs, accuracy evidence, safety notes and a verification status. No device physically verified; nothing bought.
 - **Requirements:** Research specific inexpensive sensors (Amazon and other accessible retailers). Document manufacturer and model; approximate price and date checked; protocol; measurements; sampling capabilities; live access; phone/gateway requirements; accuracy limitations; safety restrictions; verification status. Classify as physically verified, simulator tested, documented candidate, experimental, unsupported or unknown. No purchases without approval. No affiliate links.
 - STOP.
 
 ### P08-M07 — Apple Watch integration
+- **Status:** In progress (authorized by the owner 2026-12-13: "Approved. Continue", after the P08-M06 report recommended P08-M07).
 - **Requirements:** Research watchOS, HealthKit, WatchConnectivity and supported live sensor capabilities. Distinguish historical health access from live telemetry. Implement supported integrations where tools and hardware permit. Clearly identify unverified functionality. No Wear OS or Android.
 - STOP.
 
