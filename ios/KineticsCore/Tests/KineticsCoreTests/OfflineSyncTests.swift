@@ -52,6 +52,7 @@ import Testing
         #expect(!e.isRecording && e.status.phase == .stopped(.sessionEnded))
         #expect(e.status.finishingAfterEnd && e.mayStillSend && e.status.queued == 3 && e.status.sent == 3)
         #expect(RecordingText.upload(e.status) == "Uploading 3 of 6 readings")
+        #expect(RecordingText.detail(e.status).hasPrefix("The session ended while readings were on this phone."))
         #expect(e.ingest(fix(7), now: t0.addingTimeInterval(7)) == .notRecording)
         #expect(e.nextBatch(now: t0.addingTimeInterval(6))?.samples.map(\.seq) == [3, 4, 5])
         e.handle(.acceptedSessionEnded(accepted: 2, duplicates: 0, afterEnd: 1), now: t0.addingTimeInterval(6))

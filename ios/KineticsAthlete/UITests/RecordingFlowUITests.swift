@@ -2,7 +2,8 @@ import XCTest
 
 /// The whole athlete flow in the iOS Simulator against a real Kinetics API (CI job "ios-app"): type the code,
 /// confirm, agree, allow location, start, record simulated movement into a SYNTHETIC session, keep recording
-/// with the app in the background, then stop when the coach ends the session.
+/// with the app in the background, continue by itself after the app is ended and opened again (P08-M04), then
+/// stop when the coach ends the session.
 ///
 /// Needs `KINETICS_API`, `KINETICS_CODE`, `KINETICS_TOKEN` and `KINETICS_SESSION` (from
 /// `scripts/ui-test-fixture.sh`, passed to xcodebuild as `TEST_RUNNER_KINETICS_…`), and the Simulator playing a
@@ -84,6 +85,23 @@ final class RecordingFlowUITests: XCTestCase {
         XCTAssertGreaterThan(after, before + 5, "recording did not continue in the background (\(before) → \(after))")
         app.activate()
 
+        // Interruption (P08-M04): the app is ended mid-recording, then opened again. It continues by itself from
+        // what it kept on the phone, with new sequence numbers (a reused one would be a duplicate and not stored).
+        XCTAssertTrue(sentRow.waitForExistence(timeout: 10))
+        app.terminate()
+        let whileClosed = try storedSamples()
+        sleep(3)
+        app.launch()
+        let resumed = app.descendants(matching: .any)["resumed"]
+        XCTAssertTrue(resumed.waitForExistence(timeout: 20), "the recording did not continue after the app was ended")
+        XCTAssertTrue(waitUntil(30) { (try? self.storedSamples()) ?? 0 >= whileClosed + 5 },
+                      "no new readings after the app was opened again")
+        XCTAssertTrue(app.descendants(matching: .any)["row-storage"].exists)
+        let seqs = try storedSeqs()
+        XCTAssertEqual(seqs.count, Set(seqs).count)
+        XCTAssertEqual(seqs, seqs.sorted(), "readings are not in sequence order")
+        shot(app, "09-resumed")
+
         // The coach ends the session: the phone stops by itself and says why.
         XCTAssertEqual(try coach("POST", "v1/sessions/\(sessionId)/end", body: "{}").status, 200)
         let reason = app.staticTexts["done-reason"]
@@ -142,6 +160,13 @@ final class RecordingFlowUITests: XCTestCase {
         }.resume()
         wait(for: [done], timeout: 15)
         return (result.0, (try? JSONSerialization.jsonObject(with: result.1)) as? [String: Any] ?? [:])
+    }
+
+    private func storedSeqs() throws -> [Int] {
+        let (status, json) = try coach("GET", "v1/sessions/\(sessionId)/trajectory")
+        guard status == 200 else { return [] }
+        let devices = json["devices"] as? [[String: Any]] ?? []
+        return devices.flatMap { (($0["samples"] as? [[String: Any]]) ?? []).compactMap { $0["seq"] as? Int } }
     }
 
     private func storedSamples() throws -> Int {

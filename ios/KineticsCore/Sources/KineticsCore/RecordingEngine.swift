@@ -418,7 +418,11 @@ public enum RecordingText {
         case .recording:
             if s.queued > 0 && (!s.online || s.holding) { return "\(s.queued) readings kept on this phone until it can send." }
             return "✓ Sent to your coach"
-        case .stopped(let r): return stopText(r).body
+        case .stopped(let r):
+            if r == .sessionEnded && s.finishingAfterEnd && s.queued > 0 {
+                return "The session ended while readings were on this phone. Those measured before the end are still uploaded."
+            }
+            return stopText(r).body
         }
     }
 

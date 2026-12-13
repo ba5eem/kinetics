@@ -52,4 +52,29 @@ final class AdapterTests: XCTestCase {
         CredentialStore.clear()
         XCTAssertNil(CredentialStore.load())
     }
+
+    /// P08-M04: the recording on disk is protected, excluded from backups, and erased.
+    func testTheRecordingIsKeptProtectedOutOfBackupsAndErased() throws {
+        RecordingStorage.erase()
+        let journal = RecordingStorage.journal()
+        let t0 = Date()
+        var engine = RecordingEngine(sessionId: "ses_test", deviceId: "dev_test", credentialExpiry: t0.addingTimeInterval(3600),
+                                     synthetic: true, config: { var c = RecordingEngine.Config(); c.simulatorBuild = true; return c }())
+        XCTAssertTrue(engine.start(now: t0))
+        engine.ingest(LocationFix(timestamp: t0, latitude: 21.26, longitude: -157.91, horizontalAccuracy: 5,
+                                  isSimulatedBySoftware: true), now: t0)
+        try journal.persist(engine.takeChanges(), snapshot: engine.snapshot, pending: engine.pending)
+
+        let dir = RecordingStorage.directory
+        XCTAssertEqual(try dir.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+        let queueFile = dir.appendingPathComponent("queue.jsonl")
+        let protection = try FileManager.default.attributesOfItem(atPath: queueFile.path)[.protectionKey] as? FileProtectionType
+        // The Simulator may not report data protection; when it does, it is this class.
+        if let protection { XCTAssertEqual(protection, .completeUntilFirstUserAuthentication) }
+        XCTAssertEqual(try RecordingJournal(directory: dir).load()?.queue.count, 1)
+        XCTAssertGreaterThan(journal.bytesOnDisk, 0)
+
+        RecordingStorage.erase()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.path))
+    }
 }

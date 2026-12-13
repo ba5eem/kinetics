@@ -32,6 +32,19 @@ struct RecordingView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
+                    if model.resumed {
+                        Label("Continued after the app was closed. Readings kept on this phone were not lost.",
+                              systemImage: "arrow.clockwise")
+                            .font(.subheadline)
+                            .padding(.vertical, 10)
+                            .accessibilityIdentifier("resumed")
+                    }
+                    if let problem = model.storageProblem {
+                        Label(problem, systemImage: "exclamationmark.triangle")
+                            .font(.subheadline)
+                            .padding(.vertical, 10)
+                            .accessibilityIdentifier("storage-problem")
+                    }
                     StatusRow(label: "Position", value: position(s))
                     StatusRow(label: "Connection", value: RecordingText.connection(s))
                         .accessibilityIdentifier("row-connection")
@@ -39,6 +52,12 @@ struct RecordingView: View {
                     StatusRow(label: "Sent to coach", value: Format.readings(s.sent))
                         .accessibilityIdentifier("row-sent")
                     if s.discarded > 0 { StatusRow(label: "Not sent", value: Format.readings(s.discarded)) }
+                    if case .stopped = s.phase {
+                        StatusRow(label: "Upload", value: RecordingText.upload(s))
+                            .accessibilityIdentifier("row-upload")
+                    }
+                    StatusRow(label: "Kept on phone", value: model.storage)
+                        .accessibilityIdentifier("row-storage")
                     StatusRow(label: "Battery", value: s.battery.map { "\(Int(($0 * 100).rounded())) %" } ?? "Unknown")
                     if !rejected(s).isEmpty { StatusRow(label: "Positions not used", value: rejected(s)) }
                     StatusRow(label: "Lock Screen", value: model.lockScreen)
@@ -52,6 +71,7 @@ struct RecordingView: View {
                 if case .stopped = s.phase {
                     if s.queued > 0 {
                         Text("Finishing the upload: \(Format.readings(s.queued)) left.").font(.headline)
+                            .accessibilityIdentifier("finishing")
                         BigButton("Leave now (delete what is left)", kind: .secondary) { model.finishNow() }
                     }
                 } else {

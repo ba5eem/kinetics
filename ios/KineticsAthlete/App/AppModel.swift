@@ -52,6 +52,11 @@ final class AppModel {
     private(set) var status = RecordingEngine.Status(phase: .ready)
     /// A recording on this phone was interrupted (the app was closed) and can be continued from the pass.
     private(set) var interrupted = false
+    /// The recording continued by itself from what was kept on this phone after the app was closed (P08-M04).
+    private(set) var resumed = false
+    /// How much of this phone's storage the recording uses, and any problem writing it.
+    private(set) var storage = ""
+    private(set) var storageProblem: String?
 
     // MARK: Collaborators
 
@@ -62,6 +67,7 @@ final class AppModel {
     /// Whether the Lock Screen Live Activity is shown (or why not).
     var lockScreen: String { activity.shown }
     private var session: RecordingSession?
+    private var journal: RecordingJournal?
     private var pollTask: Task<Void, Never>?
     private var ticker: Task<Void, Never>?
 
@@ -72,18 +78,46 @@ final class AppModel {
     #endif
 
     init() {
-        if let saved = CredentialStore.load(), let expiry = saved.credential.expiry, expiry > Date() {
-            join = saved
-            server = ServerAddress(saved.server)
-            interrupted = true
-            step = .joined
-        } else {
-            CredentialStore.clear()
-        }
         device.onChange = { [weak self] online in
             guard let self, let session = self.session else { return }
             Task { await session.setOnline(online); await self.refresh() }
         }
+        if let saved = CredentialStore.load(), let expiry = saved.credential.expiry, expiry > Date() {
+            join = saved
+            server = ServerAddress(saved.server)
+            if !restoreRecording(saved) {
+                interrupted = true
+                step = .joined
+            }
+        } else {
+            CredentialStore.clear()
+            RecordingStorage.erase()
+        }
+    }
+
+    /// The app was closed (by the person or by iOS) while recording or uploading: continue from what was kept on
+    /// this phone. A recording that had not stopped starts again by itself, with the next sequence number; one that
+    /// had stopped only finishes its upload. Nothing is restored for another session or device.
+    private func restoreRecording(_ saved: ActiveJoin) -> Bool {
+        let journal = RecordingStorage.journal()
+        guard let server, let loaded = try? journal.load(),
+              loaded.snapshot.sessionId == saved.credential.sessionId,
+              loaded.snapshot.deviceId == saved.credential.deviceId,
+              loaded.snapshot.startedAt != nil else {
+            RecordingStorage.erase()
+            return false
+        }
+        var config = RecordingEngine.Config()
+        config.simulatorBuild = Self.simulatorBuild
+        var engine = RecordingEngine(restoring: loaded.snapshot, queue: loaded.queue, now: Date(), config: config)
+        engine.setOnline(device.online, now: Date())
+        engine.setBattery(device.battery)
+        if loaded.unreadableLines > 0 {
+            storageProblem = "\(Format.readings(loaded.unreadableLines)) could not be read back after the app closed and are lost."
+        }
+        resumed = true
+        begin(engine, journal: journal, join: saved, server: server)
+        return true
     }
 
     // MARK: - Code
@@ -302,19 +336,30 @@ final class AppModel {
         guard engine.start(now: Date()) else {
             status = engine.status
             step = .recording
-            stopEverything()
+            finishRecording()
             return
         }
+        RecordingStorage.erase()
+        resumed = false
+        storageProblem = nil
+        begin(engine, journal: RecordingStorage.journal(), join: join, server: server)
+    }
+
+    /// Recording (or finishing an upload) with the readings kept on this phone as they are taken.
+    private func begin(_ engine: RecordingEngine, journal: RecordingJournal, join: ActiveJoin, server: ServerAddress) {
         let session = RecordingSession(engine: engine, client: KineticsClient(server: server),
-                                       credential: join.credential.credential)
+                                       credential: join.credential.credential, journal: journal)
         self.session = session
+        self.journal = journal
         interrupted = false
         status = engine.status
         step = .recording
-        recorder.start { [weak self] event in self?.locationEvent(event) }
-        activity.start(RecordingActivityAttributes(organization: join.organization, sessionName: join.credential.sessionName,
-                                                   synthetic: join.credential.synthetic),
-                       RecordingActivityContent(status: status))
+        if engine.isRecording {
+            recorder.start { [weak self] event in self?.locationEvent(event) }
+            activity.start(RecordingActivityAttributes(organization: join.organization, sessionName: join.credential.sessionName,
+                                                       synthetic: join.credential.synthetic),
+                           RecordingActivityContent(status: status))
+        }
         ticker = Task { [weak self] in
             while !Task.isCancelled {
                 await self?.tick()
@@ -353,6 +398,8 @@ final class AppModel {
         guard let session else { return }
         let engine = await session.engine
         status = engine.status
+        if let problem = await session.storageProblem { storageProblem = problem }
+        storage = RecordingStorage.usage(journal?.bytesOnDisk ?? 0)
         if var saved = join, saved.nextSeq != engine.nextSequence {
             saved.nextSeq = engine.nextSequence
             join = saved
@@ -362,14 +409,15 @@ final class AppModel {
         activity.update(RecordingActivityContent(status: status))
         // Stopped and nothing left to send: the receipt.
         if case .stopped = status.phase, status.queued == 0 || !engine.mayStillSend {
+            await session.eraseIfDone()
             finishRecording()
         }
     }
 
-    /// Stops Core Location and the background session at once (the location indicator goes away).
+    /// Stops Core Location and the background session at once (the location indicator goes away). The pass stays
+    /// in the Keychain until the upload is done, so an upload interrupted by the app closing can still finish.
     private func stopEverything() {
         if recorder.isRunning { recorder.stop() }
-        CredentialStore.clear()
     }
 
     /// The person confirmed Stop sharing.
@@ -396,6 +444,9 @@ final class AppModel {
         guard step == .recording else { return }
         ticker?.cancel(); ticker = nil
         stopEverything()
+        CredentialStore.clear()
+        RecordingStorage.erase()
+        journal = nil
         activity.end(RecordingActivityContent(status: status))
         step = .done
     }
@@ -406,8 +457,12 @@ final class AppModel {
         join = nil
         lookup = nil
         interrupted = false
+        resumed = false
+        storageProblem = nil
+        journal = nil
         status = RecordingEngine.Status(phase: .ready)
         CredentialStore.clear()
+        RecordingStorage.erase()
         codeText = ""
         step = .start
     }
