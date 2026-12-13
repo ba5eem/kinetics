@@ -34,6 +34,12 @@ Live Activity, and the adapters to Apple's frameworks.
   still uploaded; those measured after it are not stored and are counted. The files are erased when the upload is
   done or the person leaves.
 
+- **Heart-rate strap (P08-M05, optional):** any strap that uses the standard Bluetooth heart-rate service. Open
+  **Heart rate** on the pass or while recording; Bluetooth permission is asked then. The screen lists straps nearby,
+  shows live bpm, body location, the strap's battery and maker, and reconnects by itself if the strap is lost. Heart
+  rate goes into each reading (unknown when stale or without skin contact, never 0); the strap is connected only
+  during a session. The Simulator has no Bluetooth, so it offers a simulated strap labelled synthetic.
+
 ## Run it
 You need a Mac with Xcode 26 and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
 
@@ -64,6 +70,6 @@ open KineticsAthlete.xcodeproj
 ## Not yet (later milestones)
 - Whether iOS relaunches the app by itself after ending it during a background recording is not verified; the
   recording continues when the app is next opened.
-- Heart-rate straps (P08-M05), Apple Watch (P08-M07), signed telemetry with a Secure Enclave key (D-045).
+- No real strap has been tested (none bought; buying hardware needs approval). Apple Watch (P08-M07), signed telemetry with a Secure Enclave key (D-045).
 - **Not tested on a physical iPhone yet.** Recording with the screen locked, battery use and accuracy on a field
   must be measured on a device before any claim.

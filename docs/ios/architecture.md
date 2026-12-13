@@ -170,3 +170,10 @@ Relevant guidelines (October 16, 2026) [S45], and how the design meets them:
 - Verified on Linux, against the live API, and in the iOS Simulator (end the app mid-recording, open it again). **Not verified on a device.**
 
 ![Recording; continued after the app was ended and opened again; the receipt after the coach ended the session](../screenshots/p08-m04-simulator-resumed.webp)
+
+## 15. Built in P08-M05 (D-049)
+
+- `ios/KineticsCore/Sources/KineticsCore/HeartRate.swift`: `GATT` numbers; `HeartRateMeasurement`, `BodySensorLocation`, `BatteryLevel` decoding; `HeartRateStrap` (discovery, connection, capability detection, stale and no-contact handling, reconnection, pause outside a session); `StrapText`; `SimulatedStrap`. Tested on Linux, and against the API (heart rate stored with `source.hr`, null when stale or without contact).
+- App: `StrapRadio.swift` (`CoreBluetoothStrapRadio` with state restoration; `SimulatedStrapRadio` for the Simulator), `StrapController`, `StrapViews` (strap screen, heart-rate row). `NSBluetoothAlwaysUsageDescription`; background mode `bluetooth-central`.
+- Sources: `docs/ios/bluetooth-research.md`.
+- Verified on Linux, against the live API, and in the iOS Simulator with the simulated strap. **No real strap or iPhone has been used.**

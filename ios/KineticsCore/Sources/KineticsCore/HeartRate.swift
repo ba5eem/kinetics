@@ -396,7 +396,8 @@ public struct HeartRateStrap: Sendable {
 
     /// Call about once a second: retries a failed connection and drops straps no longer heard while searching.
     public mutating func tick(now: Date) -> [Command] {
-        nearby.removeAll { now.timeIntervalSince($0.lastSeen) > config.forgetDiscoveredAfter }
+        let forgetAfter = config.forgetDiscoveredAfter
+        nearby.removeAll { now.timeIntervalSince($0.lastSeen) > forgetAfter }
         if let at = retryAt, now >= at, let id = chosen?.id, phase == .reconnecting, radio == .poweredOn {
             retryAt = nil
             return [.connect(id)]
