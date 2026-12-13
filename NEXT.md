@@ -42,7 +42,7 @@ _Last updated: 2026-12-13_
 ### Test results (2026-12-13, this cloud container)
 - `apps/web` unit tests: 268 passed (incl. 9 new flow tests). `pnpm -r lint`, `pnpm -r typecheck`: pass.
 - `e2e/tests/athlete-app.spec.ts`: 7 of 7 passed. `e2e/tests/a11y.spec.ts` with the three new concept screens (`A11Y_ONLY=app`, 3 themes × 5 form factors): 0 problems.
-- Full e2e suite: running at commit time; result recorded in the next commit.
+- Full e2e suite (fresh database): 55 of 55 passed (15.9 min). A first full run had 2 failures, both in the new checks and not in the product: a hidden, still-mounted earlier preview matched a locator, and a hover hint left open by the pointer was flagged by axe; both checks fixed and the full suite rerun.
 - Docker: images rebuilt, `docker compose up` started the stack on a fresh volume; screenshots taken from it; stack stopped with `down -v`.
 
 ### Limitations (P08-M02)

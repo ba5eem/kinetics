@@ -154,7 +154,7 @@ The owner may prefer otherwise: B if fewer taps matter most, or C if sideline re
 ## 6. Verification (2026-12-13, this cloud container)
 
 - Flow state machine: `apps/web/src/lib/athlete-flow.test.ts`, 9 tests passed.
-- e2e: `e2e/tests/athlete-app.spec.ts`, 7 tests passed. Coverage:
+- e2e: `e2e/tests/athlete-app.spec.ts`, 7 tests passed; the full suite, 55 of 55. Coverage:
   - each concept walks invitation → record → offline → Lock Screen → stop → upload → done;
   - each concept walks wrong code → session code → approximate location refused → fixed in Settings → match number → coach approves → record → coach removes the phone while offline (readings deleted, not uploaded);
   - concept switching keeps the theme.
