@@ -611,7 +611,7 @@ Owner approvals are recorded only when given explicitly.
   - Two earlier Simulator runs timed out launching or activating the app before any of its code was involved; the passing run changed only logging. Treated as runner flakiness; the job now keeps the app's log and the system's launch messages.
 
 ## D-049 — P08-M05 heart-rate straps: the standard Heart Rate Service, rules in KineticsCore, a simulated strap for the Simulator
-- **Date:** 2026-12-13 · **Status:** Proposed (awaiting owner approval with P08-M05). Sources: `docs/ios/bluetooth-research.md` (checked 2026-12-13). Details: `docs/ios/architecture.md` §15.
+- **Date:** 2026-12-13 · **Status:** Accepted. Approved by the owner with P08-M05, 2026-12-13: "Approved. Continue". Sources: `docs/ios/bluetooth-research.md` (checked 2026-12-13). Details: `docs/ios/architecture.md` §15.
 - **Only the documented Bluetooth SIG Heart Rate Service (0x180D)** is supported, as D-011 chose. No vendor SDKs or proprietary protocols. Battery Service (0x180F) and Device Information (0x180A) are read when present.
 - **Decoding and rules in KineticsCore (Linux-tested), not in the app.**
   - `HeartRateMeasurement`: flags, 8- or 16-bit values, sensor contact, energy expended, RR intervals (1/1024 s), little-endian; short values rejected and counted.

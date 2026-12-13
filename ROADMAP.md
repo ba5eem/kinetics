@@ -42,8 +42,8 @@ Statuses: Not started · Authorized · Researching · In progress · Testing · 
 | P08-M02 | iOS application design | Approved and completed | Owner, 2026-12-13 |
 | P08-M03 | Native telemetry recording | Approved and completed | Owner, 2026-12-13 |
 | P08-M04 | Offline synchronization | Approved and completed | Owner, 2026-12-13 |
-| P08-M05 | Bluetooth sensor integration | Awaiting owner approval | Authorized by owner, 2026-12-13 |
-| P08-M06 | Affordable hardware research | Not started | — |
+| P08-M05 | Bluetooth sensor integration | Approved and completed | Owner, 2026-12-13 |
+| P08-M06 | Affordable hardware research | In progress | Authorized by owner, 2026-12-13 |
 | P08-M07 | Apple Watch integration | Not started | — |
 | P09-M01 | Session reports | Not started | — |
 | P09-M02 | Longitudinal development | Not started | — |
@@ -393,7 +393,7 @@ Inspect available Xcode and Apple development environments before implementation
 - STOP.
 
 ### P08-M05 — Bluetooth sensor integration
-- **Status:** Awaiting owner approval (authorized by the owner 2026-12-13: "Approved, continue", after the P08-M04 report recommended P08-M05). Built:
+- **Status:** Approved and completed (owner, 2026-12-13: "Approved. Continue"; D-049 Accepted). (Authorized by the owner 2026-12-13: "Approved, continue", after the P08-M04 report recommended P08-M05.) Built:
   - the Bluetooth SIG Heart Rate Service in KineticsCore (Linux-tested): measurement decoding (8/16-bit, contact, energy, RR), body location, battery, capability detection, discovery, connection, reconnection with backoff, stale and no-contact readings as unknown, no link outside a session;
   - the app's Core Bluetooth adapter (state restoration, background mode), the strap screen and a heart-rate row; heart rate added to each reading with `source.hr`;
   - a simulated strap for the iOS Simulator (no Bluetooth there), labelled synthetic, used by the CI UI test (connect, heart rate on the server, reconnection after a drop, reconnection after the app is reopened).
@@ -403,6 +403,7 @@ Inspect available Xcode and Apple development environments before implementation
 - STOP.
 
 ### P08-M06 — Affordable hardware research
+- **Status:** In progress (authorized by the owner 2026-12-13: "Approved. Continue", after the P08-M05 report recommended P08-M06).
 - **Requirements:** Research specific inexpensive sensors (Amazon and other accessible retailers). Document manufacturer and model; approximate price and date checked; protocol; measurements; sampling capabilities; live access; phone/gateway requirements; accuracy limitations; safety restrictions; verification status. Classify as physically verified, simulator tested, documented candidate, experimental, unsupported or unknown. No purchases without approval. No affiliate links.
 - STOP.
 

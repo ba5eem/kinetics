@@ -2,7 +2,7 @@
 
 _Last updated: 2026-12-13_
 
-## Owner approval pending: **YES** — P08-M05 (Bluetooth sensor integration) is complete and awaits the owner's approval. Nothing new is to be implemented until then.
+## Owner approval pending: **NO** — P08-M06 (Affordable hardware research) is authorized and in progress. Research only: no purchases, no affiliate links.
 
 ## Milestones
 - **INIT, P00-M01, P01-M01–M04, P02-M01–M03, P03-M01–M04, P04-M01–M03, P05-M01:** approved and completed (owner, 2026-12-11).
@@ -28,13 +28,14 @@ _Last updated: 2026-12-13_
 - **P08-M02 — iOS application design:** authorized 2026-12-13 ("Approved, continue", after the P08-M01 report recommended P08-M02). Direction chosen 2026-12-13 ("Go with your recommendation, continue"). Approved 2026-12-13 ("Approved, continue"; D-046 Accepted).
 - **P08-M03 — Native telemetry recording:** authorized 2026-12-13 ("Approved, continue", after the P08-M02 report recommended P08-M03). Approved 2026-12-13 ("Approved. Continue"; D-047 Accepted).
 - **P08-M04 — Offline synchronization:** authorized 2026-12-13 ("Approved. Continue", after the P08-M03 report recommended P08-M04). Approved 2026-12-13 ("Approved, continue"; D-048 Accepted).
-- **P08-M05 — Bluetooth sensor integration:** authorized 2026-12-13 ("Approved, continue", after the P08-M04 report recommended P08-M05). Status: **Awaiting owner approval** (D-049 Proposed).
+- **P08-M05 — Bluetooth sensor integration:** authorized 2026-12-13 ("Approved, continue", after the P08-M04 report recommended P08-M05). Approved 2026-12-13 ("Approved. Continue"; D-049 Accepted).
+- **P08-M06 — Affordable hardware research:** authorized 2026-12-13 ("Approved. Continue", after the P08-M05 report recommended P08-M06). Status: **In progress**.
 
 ## Exact next task
-- Wait for the owner's decision on P08-M05. If approved: mark D-049 Accepted and P08-M05 approved in ROADMAP.md, and start the milestone the owner authorizes (recommended: P08-M06, affordable hardware research — research only, no purchases without approval).
+- P08-M06: research specific inexpensive sensors (heart-rate straps first, plus GNSS options) from accessible retailers; for each, manufacturer and model, approximate price with the date checked, protocol, measurements, sampling, live access, phone or gateway needs, accuracy limits, safety restrictions, verification status (physically verified / simulator tested / documented candidate / experimental / unsupported / unknown). Write `docs/hardware.md`. No purchases, no affiliate links. Then report and STOP.
 - Real student data stays prohibited until the owner explicitly authorizes it.
 
-## Record: P08-M05 (2026-12-13, awaiting approval)
+## Record: P08-M05 (2026-12-13, approved)
 
 ### What was produced (D-049, `docs/ios/bluetooth-research.md`, `docs/ios/architecture.md` §15, `ios/KineticsAthlete/README.md`)
 - **Research:** Bluetooth SIG assigned numbers, Heart Rate Service 1.0, GATT supplement entries, Battery Service; Apple Core Bluetooth (background, scanning, connect without timeout, retrieval, state restoration and relaunch conditions, permission key and authorization), Simulator hardware support, App Review 1.4.1/2.5.4/5.1.x. Checked 2026-12-13; open points listed (byte order not stated in the parts read, energy unit kJ vs J).
