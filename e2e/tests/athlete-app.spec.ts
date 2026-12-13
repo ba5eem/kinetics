@@ -5,8 +5,9 @@ import { expect, test } from "./auth";
 
 const CONCEPTS = ["guided", "pass", "glance"] as const;
 
-const phone = (page: Page) => page.getByTestId("aa-phone");
-const step = (page: Page) => page.getByTestId("aa-step");
+// Next keeps a previously visited route mounted but hidden, so look at the visible preview only.
+const phone = (page: Page) => page.locator('[data-testid="aa-phone"]:visible');
+const step = (page: Page) => page.locator('[data-testid="aa-step"]:visible');
 
 /** Code → identity → disclosure → location, the way each concept asks. */
 async function join(page: Page, concept: (typeof CONCEPTS)[number], answer = "Allow While Using App") {
@@ -37,8 +38,8 @@ async function join(page: Page, concept: (typeof CONCEPTS)[number], answer = "Al
 for (const concept of CONCEPTS) {
   test(`concept ${concept}: invitation → record → offline → stop → upload → done`, async ({ page }) => {
     await page.goto(`/athlete-app/${concept}`);
-    await expect(page.getByTestId("athlete-app-preview")).toHaveAttribute("data-concept", concept);
-    await expect(page.getByText("SYNTHETIC DATA")).toBeVisible();
+    await expect(page.locator('[data-testid="athlete-app-preview"]:visible')).toHaveAttribute("data-concept", concept);
+    await expect(page.locator(".concept").filter({ visible: true }).getByText("SYNTHETIC DATA")).toBeVisible();
     await join(page, concept);
     await expect(step(page)).toHaveText("joined");
     await phone(page).getByTestId("aa-start-recording").click();
@@ -46,12 +47,12 @@ for (const concept of CONCEPTS) {
     await expect(phone(page).getByTestId("aa-state").first()).toContainText("Recording");
 
     // Offline: readings wait on the phone.
-    await page.getByTestId("aa-controls").getByRole("radio", { name: "Offline" }).click();
-    await page.getByTestId("aa-plus-minute").click();
+    await page.locator('[data-testid="aa-controls"]:visible').getByRole("radio", { name: "Offline" }).click();
+    await page.locator('[data-testid="aa-plus-minute"]:visible').click();
     await expect(phone(page)).toContainText(/6\d readings|on phone/);
 
     // The Lock Screen shows the Live Activity, never location or heart rate.
-    await page.getByTestId("aa-lock-toggle").click();
+    await page.locator('[data-testid="aa-lock-toggle"]:visible').click();
     await expect(phone(page).getByTestId("aa-activity")).toBeVisible();
     await expect(phone(page).getByTestId("aa-activity")).not.toContainText(/bpm|lat|°/);
     await phone(page).getByTestId("aa-unlock").click();
@@ -62,14 +63,14 @@ for (const concept of CONCEPTS) {
     await phone(page).getByTestId("aa-confirm-stop").click();
     await expect(step(page)).toHaveText("stopped");
     await expect(phone(page).getByRole("progressbar")).toBeVisible();
-    await page.getByTestId("aa-controls").getByRole("radio", { name: "Online" }).click();
+    await page.locator('[data-testid="aa-controls"]:visible').getByRole("radio", { name: "Online" }).click();
     await expect(step(page)).toHaveText("done", { timeout: 5000 });
     await expect(phone(page).getByTestId("aa-summary")).toContainText("You stopped sharing");
   });
 
   test(`concept ${concept}: session code waits for the coach's match; problems are shown`, async ({ page }) => {
     await page.goto(`/athlete-app/${concept}`);
-    const controls = page.getByTestId("aa-controls");
+    const controls = page.locator('[data-testid="aa-controls"]:visible');
     // A wrong code stops before anything is shown.
     await controls.getByRole("radio", { name: "Wrong" }).click();
     await phone(page).getByTestId("aa-start-type").click();
@@ -102,11 +103,11 @@ for (const concept of CONCEPTS) {
     await expect(p.getByTestId("aa-match")).toHaveText("3852");
     await controls.getByTestId("aa-coach-approve").click();
     await p.getByTestId("aa-start-recording").click();
-    await page.getByTestId("aa-plus-minute").click();
+    await page.locator('[data-testid="aa-plus-minute"]:visible').click();
 
     // The coach removes the phone while it is offline: what it held is deleted, not uploaded.
     await controls.getByRole("radio", { name: "Offline" }).click();
-    await page.getByTestId("aa-plus-minute").click();
+    await page.locator('[data-testid="aa-plus-minute"]:visible').click();
     await controls.getByTestId("aa-coach-remove").click();
     await expect(step(page)).toHaveText("done");
     await expect(p.getByTestId("aa-summary")).toContainText("Deleted without upload");
@@ -120,5 +121,5 @@ test("athlete app previews switch concept and keep the theme", async ({ page }) 
   await expect(page.locator(".concept").first()).toHaveAttribute("data-theme", "outdoor");
   await page.getByRole("link", { name: "B · Session pass" }).click();
   await expect(page).toHaveURL(/\/athlete-app\/pass\?theme=outdoor/);
-  await expect(page.getByTestId("athlete-app-preview")).toHaveAttribute("data-concept", "pass");
+  await expect(page.locator('[data-testid="athlete-app-preview"]:visible')).toHaveAttribute("data-concept", "pass");
 });

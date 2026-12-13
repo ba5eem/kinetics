@@ -252,6 +252,10 @@ test("accessibility and layout at every form factor (axe, 44 px targets, no side
       await ph.getByTestId("aa-confirm-identity").click();
       await expect(ph.getByTestId("aa-disclosure")).toBeVisible();
       await p.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      // The hover hint of the last control clicked is not part of the screen: rest the pointer on the phone's status bar.
+      const box = await ph.boundingBox();
+      if (box) await p.mouse.move(box.x + box.width / 2, box.y + 22);
+      await p.keyboard.press("Escape");
     } },
     { id: "app-pass", path: "/athlete-app/pass", themed: true, ready: async (p) => {
       const ph = p.locator('[data-testid="aa-phone"]:visible');
@@ -259,6 +263,10 @@ test("accessibility and layout at every form factor (axe, 44 px targets, no side
       await ph.getByTestId("aa-code-continue").click();
       await expect(ph.getByTestId("aa-pass")).toBeVisible();
       await p.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      // The hover hint of the last control clicked is not part of the screen: rest the pointer on the phone's status bar.
+      const box = await ph.boundingBox();
+      if (box) await p.mouse.move(box.x + box.width / 2, box.y + 22);
+      await p.keyboard.press("Escape");
     } },
     { id: "app-glance", path: "/athlete-app/glance", themed: true, ready: async (p) => {
       const ph = p.locator('[data-testid="aa-phone"]:visible');
@@ -275,6 +283,10 @@ test("accessibility and layout at every form factor (axe, 44 px targets, no side
       await p.locator('[data-testid="aa-plus-minute"]:visible').click();
       await expect(ph.getByTestId("aa-state")).toContainText("on phone");
       await p.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      // The hover hint of the last control clicked is not part of the screen: rest the pointer on the phone's status bar.
+      const box = await ph.boundingBox();
+      if (box) await p.mouse.move(box.x + box.width / 2, box.y + 22);
+      await p.keyboard.press("Escape");
     } },
     { id: "admin", path: "/admin", themed: false, ready: async (p) => { await expect(p.getByTestId("audit-row").first()).toBeVisible({ timeout: 20_000 }); await expect(p.getByTestId("token-row").first()).toBeVisible(); } },
   ];
