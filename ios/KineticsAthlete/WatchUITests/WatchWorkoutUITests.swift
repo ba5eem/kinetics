@@ -17,10 +17,12 @@ final class WatchWorkoutUITests: XCTestCase {
         // HealthKit asks for permission the first time. Its sheet is not part of this app's elements on every
         // version, so try the app and the system, and record what was there.
         let stop = app.buttons["watch-stop"]
+        // The sheet is shown by the system (Carousel), not by this app (seen in CI).
+        let carousel = XCUIApplication(bundleIdentifier: "com.apple.Carousel")
         let deadline = Date().addingTimeInterval(150)
         var tapped: [String] = []
         while !stop.exists && Date() < deadline {
-            if let label = tapPermission(in: app) {
+            if let label = tapPermission(in: carousel) {
                 tapped.append(label)
             }
             _ = stop.waitForExistence(timeout: 4)
@@ -28,6 +30,7 @@ final class WatchWorkoutUITests: XCTestCase {
         print("permission buttons tapped: \(tapped)")
         if !stop.exists {
             print(app.debugDescription)
+            print(carousel.debugDescription)
         }
         attach(app, "w2-after-start")
         XCTAssertTrue(stop.exists, "the workout did not start: \(status.label)")
