@@ -3,7 +3,7 @@ import { expect, test } from "./auth";
 
 /** P08-M02: the three athlete-app design concepts walk the whole workflow in the simulated phone. */
 
-const CONCEPTS = ["guided", "pass", "glance"] as const;
+const CONCEPTS = ["refined", "guided", "pass", "glance"] as const;
 
 // Next keeps a previously visited route mounted but hidden, so look at the visible preview only.
 const phone = (page: Page) => page.locator('[data-testid="aa-phone"]:visible');
@@ -117,9 +117,29 @@ for (const concept of CONCEPTS) {
 
 test("athlete app previews switch concept and keep the theme", async ({ page }) => {
   await page.goto("/athlete-app?theme=outdoor");
-  await expect(page).toHaveURL(/\/athlete-app\/guided/);
+  await expect(page).toHaveURL(/\/athlete-app\/refined/);
   await expect(page.locator(".concept").first()).toHaveAttribute("data-theme", "outdoor");
   await page.getByRole("link", { name: "B · Session pass" }).click();
   await expect(page).toHaveURL(/\/athlete-app\/pass\?theme=outdoor/);
   await expect(page.locator('[data-testid="athlete-app-preview"]:visible')).toHaveAttribute("data-concept", "pass");
 });
+
+test("refined direction: nothing is recorded while the phone waits for GPS; the Lock Screen says so", async ({ page }) => {
+  await page.goto("/athlete-app/refined");
+  const controls = page.locator('[data-testid="aa-controls"]:visible');
+  await controls.getByRole("radio", { name: "Searching" }).click();
+  await join(page, "refined");
+  await expect(phone(page).getByTestId("aa-invitee")).toHaveCount(0); // identity has passed
+  await phone(page).getByTestId("aa-start-recording").click();
+  await expect(phone(page).getByTestId("aa-state")).toContainText("Waiting for GPS");
+  await page.locator('[data-testid="aa-plus-minute"]:visible').click();
+  await expect(page.locator('[data-testid="aa-controls"]:visible')).toContainText("recorded 0");
+  await page.locator('[data-testid="aa-lock-toggle"]:visible').click();
+  await expect(phone(page).getByTestId("aa-activity")).toContainText("Nothing recorded until GPS is back");
+  await phone(page).getByTestId("aa-unlock").click();
+  await controls.getByRole("radio", { name: "Position" }).click();
+  await expect(phone(page).getByTestId("aa-state")).toHaveText(/● Recording$/);
+  await page.locator('[data-testid="aa-plus-minute"]:visible').click();
+  await expect(controls).toContainText("recorded 60");
+});
+

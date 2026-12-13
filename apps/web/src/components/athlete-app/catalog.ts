@@ -1,6 +1,12 @@
 /** P08-M02: the athlete-app design concepts (plain module: usable from server and client components). */
 export const APP_CONCEPTS = [
   {
+    id: "refined",
+    letter: "A+",
+    name: "Refined direction",
+    idea: "The owner's choice (2026-12-13): A's guided steps, B's pass card for identity, joining, the receipt and the Lock Screen, and C's full-screen recording state; adds waiting for GPS.",
+  },
+  {
     id: "guided",
     letter: "A",
     name: "Guided steps",

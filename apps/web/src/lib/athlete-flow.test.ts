@@ -99,3 +99,21 @@ describe("athlete app flow (P08-M02 preview)", () => {
     expect(clock(3725)).toBe("1:02:05");
   });
 });
+
+describe("waiting for GPS (P08-M02 refinement)", () => {
+  it("records nothing until the phone has a position, and nothing while it searches again", () => {
+    let st = run(toJoined(initialFlow("invite", false, true, false)), { t: "startRecording" }, { t: "tick", seconds: 20 });
+    expect(st).toMatchObject({ step: { s: "recording" }, elapsed: 20, recorded: 0, sent: 0 });
+    st = run(st, { t: "setGps", on: true }, { t: "tick", seconds: 10 });
+    expect(st).toMatchObject({ elapsed: 30, recorded: 10, sent: 10 });
+    st = run(st, { t: "setOnline", on: false }, { t: "tick", seconds: 5 }, { t: "setGps", on: false }, { t: "tick", seconds: 5 });
+    expect(st).toMatchObject({ elapsed: 40, recorded: 15, queued: 5 });
+    st = run(st, { t: "setOnline", on: true }, { t: "tick", seconds: 1 });
+    expect(st).toMatchObject({ recorded: 15, sent: 15, queued: 0 }); // queued readings still upload while searching
+  });
+
+  it("restart keeps the scenario, including GPS", () => {
+    const st = run(initialFlow("session", true, false, false), { t: "scan" }, { t: "restart" });
+    expect(st).toMatchObject({ step: { s: "start" }, code: "session", strap: true, online: false, gps: false });
+  });
+});

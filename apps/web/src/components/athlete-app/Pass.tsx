@@ -27,7 +27,7 @@ import {
  * end turns into a receipt. The Lock Screen Live Activity is the main recording view.
  */
 
-type PassState = "review" | "pending" | "active" | "live" | "closing" | "closed";
+export type PassState = "review" | "pending" | "active" | "live" | "closing" | "closed";
 const STAMP: Record<PassState, { glyph: string; text: string }> = {
   review: { glyph: "○", text: "Not joined" },
   pending: { glyph: "…", text: "Waiting for coach" },
@@ -37,7 +37,7 @@ const STAMP: Record<PassState, { glyph: string; text: string }> = {
   closed: { glyph: "✓", text: "Closed · tracking off" },
 };
 
-function PassCard(p: { state: PassState; name?: string; marker?: string; children?: ReactNode }) {
+export function PassCard(p: { state: PassState; name?: string; marker?: string; children?: ReactNode }) {
   const s = STAMP[p.state];
   const live = p.state === "live";
   return (

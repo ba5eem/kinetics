@@ -1,6 +1,6 @@
 # P08-M02 — iPhone athlete app: three design concepts
 
-_2026-12-13 · Status: concepts presented; the owner chooses a direction. Production UI waits for design approval (CLAUDE.md design process)._
+_2026-12-13 · Status: direction chosen by the owner ("Go with your recommendation, continue"); refined design in §7 awaits explicit design approval. Production UI waits for that approval (CLAUDE.md design process)._
 
 The athlete app does one job: record this phone during one authorized session, and nothing else (`docs/ios/architecture.md` §2). These concepts design the whole workflow from the roadmap:
 
@@ -163,3 +163,48 @@ The owner may prefer otherwise: B if fewer taps matter most, or C if sideline re
   - a hover hint left open by focus during the check.
 - Screenshots were taken from the Docker stack (`docker compose up --build` images) at 2× scale.
 - Not verified: anything on an iPhone, or in SwiftUI.
+
+## 7. Refined direction (owner's choice, 2026-12-13)
+
+The owner chose the recommendation on 2026-12-13: "Go with your recommendation, continue". The refined design is a working preview at **`/athlete-app/refined`**, which `/athlete-app` now opens. Concepts A–C stay available for comparison.
+
+![Refined direction, light theme: the whole flow from start to the match number](../screenshots/p08-m02-refined-flow.webp)
+
+What comes from where:
+
+| Part | From |
+|---|---|
+| One question per screen, step bar, code entry, disclosure, the location pre-permission screen with a single Continue, finishing the upload | A · Guided steps |
+| "Is this you?" / "Who are you?", "You're in" and the end receipt, shown on the pass card | B · Session pass |
+| Lock Screen Live Activity: pass-style, state + time + upload status only | B, coloured as a whole when something needs attention (from C) |
+| Recording: a full-width state band that changes as a whole, with a very large timer, above A's status list | C · Glance |
+
+**New: waiting for GPS** (research lesson 11; missing from all three concepts):
+- After Start, the phone records nothing until it has a usable position. The band reads "! Waiting for GPS · Stay outdoors, away from buildings. Nothing is recorded until the position is good."
+- If the position is lost later, the band reads "Position lost. Nothing is recorded until it is back".
+- Readings already on the phone still upload while it searches.
+- The Lock Screen says "Nothing recorded until GPS is back".
+- Preview control: GPS · Position / Searching.
+- Tested in the flow model: no readings while searching.
+- The rule for "usable" is KineticsCore's `FixMapping`, which refuses approximate, invalid or simulated fixes. Whether to also wait for a minimum accuracy is a P08-M03 question, to be measured on devices.
+
+Recording states, in priority order. Each has a glyph and words, and the band's colour changes with it:
+1. **! Waiting for GPS** (warning colours).
+2. **! Recording · on phone**, with the count of readings kept (warning colours).
+3. **● Recording · ✓ Sent to your coach** ("up" colour).
+
+![Refined recording states in Light, Dark and Outdoor: waiting for GPS, recording, recording offline, Lock Screen](../screenshots/p08-m02-refined-recording.webp)
+
+![The refined preview page](../screenshots/p08-m02-refined-page.webp)
+
+Unchanged from §5, still open: uploading after the session ends (server change, P08-M04); the QR route; haptics, Dynamic Type and VoiceOver order (checked in SwiftUI on a device, P08-M03); strap pairing (P08-M05).
+
+### Verification of the refinement (2026-12-13, this cloud container)
+- Flow model: 11 tests passed (2 new, for waiting for GPS).
+- `e2e/tests/athlete-app.spec.ts`: 11 of 11 passed:
+  - the two walks for each of the four previews;
+  - a new waiting-for-GPS walk (nothing recorded while searching; the Lock Screen says so; recording resumes with a position);
+  - concept switching.
+- Accessibility (`a11y.spec.ts`, `A11Y_ONLY=app`): the refined preview recording while waiting for GPS, plus the three concepts, in 3 themes at 5 form factors. 0 problems.
+- Screenshots were taken from freshly built Docker images.
+

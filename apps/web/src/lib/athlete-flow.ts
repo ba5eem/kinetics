@@ -43,6 +43,8 @@ export interface FlowState {
   strap: boolean;
   /** Simulated network reachability of the school's server. */
   online: boolean;
+  /** Simulated GPS: true once the phone has a usable position; false while it searches (no positions are recorded). */
+  gps: boolean;
   /** Seconds recorded. */
   elapsed: number;
   /** Readings recorded (1 per second, the GPS rate). */
@@ -60,6 +62,7 @@ export type FlowAction =
   | { t: "setCode"; code: CodeCase }
   | { t: "setStrap"; on: boolean }
   | { t: "setOnline"; on: boolean }
+  | { t: "setGps"; on: boolean }
   | { t: "scan" }
   | { t: "type" }
   | { t: "back" }
@@ -81,11 +84,12 @@ export type FlowAction =
 /** Readings uploaded per second while finishing (a batch holds at most 500; one batch every 2 s is assumed). */
 export const DRAIN_PER_SECOND = 250;
 
-export const initialFlow = (code: CodeCase = "invite", strap = false, online = true): FlowState => ({
+export const initialFlow = (code: CodeCase = "invite", strap = false, online = true, gps = true): FlowState => ({
   step: { s: "start" },
   code,
   strap,
   online,
+  gps,
   elapsed: 0,
   recorded: 0,
   sent: 0,
@@ -102,9 +106,11 @@ export function flowReducer(st: FlowState, a: FlowAction): FlowState {
   const go = (step: Step): FlowState => ({ ...st, step });
   switch (a.t) {
     case "restart":
-      return initialFlow(st.code, st.strap, st.online);
+      return initialFlow(st.code, st.strap, st.online, st.gps);
     case "setCode":
-      return { ...initialFlow(a.code, st.strap, st.online) };
+      return initialFlow(a.code, st.strap, st.online, st.gps);
+    case "setGps":
+      return { ...st, gps: a.on };
     case "setStrap":
       return { ...st, strap: a.on };
     case "setOnline":
@@ -154,6 +160,8 @@ export function flowReducer(st: FlowState, a: FlowAction): FlowState {
       const n = Math.max(0, Math.floor(a.seconds));
       if (n === 0) return st;
       if (at === "recording") {
+        // Without a usable position nothing is recorded: the time runs, the reading count does not.
+        if (!st.gps) return { ...st, elapsed: st.elapsed + n, sent: st.online ? st.sent + st.queued : st.sent, queued: st.online ? 0 : st.queued };
         const queued = st.queued + n;
         return st.online
           ? { ...st, elapsed: st.elapsed + n, recorded: st.recorded + n, sent: st.sent + queued, queued: 0 }

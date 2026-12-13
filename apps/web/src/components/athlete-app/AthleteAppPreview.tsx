@@ -8,12 +8,14 @@ import { TeamHeader } from "../team/parts";
 import { Glance, GlanceActivity } from "./Glance";
 import { Guided, GuidedActivity } from "./Guided";
 import { Pass, PassActivity } from "./Pass";
+import { Refined, RefinedActivity } from "./Refined";
 import { APP_CONCEPTS, type AppConceptId } from "./catalog";
 import { LockScreen, Phone, type ScreenProps } from "./parts";
 
 /* P08-M02: one concept of the athlete app in a simulated iPhone, with preview controls that play the coach and the world. */
 
 const SCREENS: Record<AppConceptId, { Screen: ComponentType<ScreenProps>; Activity: ComponentType<ScreenProps> }> = {
+  refined: { Screen: Refined, Activity: RefinedActivity },
   guided: { Screen: Guided, Activity: GuidedActivity },
   pass: { Screen: Pass, Activity: PassActivity },
   glance: { Screen: Glance, Activity: GlanceActivity },
@@ -120,6 +122,18 @@ export function AthleteAppPreview({ concept }: { concept: AppConceptId }) {
                   ]}
                   value={st.online ? "on" : "off"}
                   onChange={(v) => dispatch({ t: "setOnline", on: v === "on" })}
+                />
+              </div>
+              <div className="flex flex-col gap-1">
+                <span className="text-xs label muted">GPS</span>
+                <Segmented
+                  label="GPS"
+                  options={[
+                    { id: "fix", label: "Position", tip: "The phone has a usable GPS position" },
+                    { id: "search", label: "Searching", tip: "No usable position yet (or lost): nothing is recorded" },
+                  ]}
+                  value={st.gps ? "fix" : "search"}
+                  onChange={(v) => dispatch({ t: "setGps", on: v === "fix" })}
                 />
               </div>
               <div className="flex flex-col gap-1">

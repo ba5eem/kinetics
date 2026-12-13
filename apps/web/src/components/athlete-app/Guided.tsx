@@ -27,7 +27,7 @@ import {
  * screen. Recording is a calm, readable status screen with a large timer and a list of what is working.
  */
 
-function Steps(p: { at: number }) {
+export function Steps(p: { at: number }) {
   return (
     <ol className="flex gap-1" aria-label={`Step ${p.at + 1} of ${JOIN_STEPS.length}: ${JOIN_STEPS[p.at]}`}>
       {JOIN_STEPS.map((s, i) => (
@@ -43,7 +43,7 @@ function Steps(p: { at: number }) {
   );
 }
 
-function Screen(p: { title: string; hideTitle?: boolean; children: ReactNode; actions?: ReactNode; step?: number | null; overlay?: ReactNode }) {
+export function Screen(p: { title: string; hideTitle?: boolean; children: ReactNode; actions?: ReactNode; step?: number | null; overlay?: ReactNode }) {
   return (
     <>
       <div className="flex-1 flex flex-col gap-4 px-5 pt-2 pb-4">

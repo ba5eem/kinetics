@@ -293,7 +293,7 @@ export function PermissionProblem(p: ScreenProps & { stage: "approximate" | "den
 export function StatusRows(p: { st: FlowState; dense?: boolean }) {
   const { st } = p;
   const rows: { k: string; glyph: string; v: string; tone: "ok" | "warn" | "muted" }[] = [
-    { k: "Location", glyph: "✓", v: "Precise · about once a second", tone: "ok" },
+    st.gps ? { k: "Location", glyph: "✓", v: "Precise · about once a second", tone: "ok" } : { k: "Location", glyph: "!", v: "Searching for GPS · not recording", tone: "warn" },
     st.strap ? { k: "Heart rate", glyph: "✓", v: "Chest strap connected", tone: "ok" } : { k: "Heart rate", glyph: "–", v: "No strap · not measured", tone: "muted" },
     st.online ? { k: "Coach's server", glyph: "✓", v: "Reached", tone: "ok" } : { k: "Coach's server", glyph: "!", v: "Not reachable · keeping readings", tone: "warn" },
     { k: "Waiting to upload", glyph: st.queued ? "!" : "✓", v: st.queued ? readings(st.queued) : "Nothing", tone: st.queued ? "warn" : "ok" },

@@ -245,6 +245,22 @@ test("accessibility and layout at every form factor (axe, 44 px targets, no side
     { id: "lab", path: "/lab", themed: false, ready: async (p) => { await expect(p.getByRole("heading", { name: "Simulation Lab" })).toBeVisible(); } },
     { id: "account", path: "/account", themed: false, ready: async (p) => { await expect(p.getByTestId("password-form")).toBeVisible({ timeout: 20_000 }); } },
     // P08-M02: the athlete-app concepts, each walked to a screen that holds most of its parts.
+    { id: "app-refined", path: "/athlete-app/refined", themed: true, ready: async (p) => {
+      const ph = p.locator('[data-testid="aa-phone"]:visible');
+      await p.locator('[data-testid="aa-controls"]:visible').getByRole("radio", { name: "Searching" }).click();
+      await ph.getByTestId("aa-start-scan").click();
+      await ph.getByTestId("aa-simulate-scan").click();
+      await ph.getByTestId("aa-confirm-identity").click();
+      await ph.getByTestId("aa-agree").click();
+      await ph.getByTestId("aa-perm-continue").click();
+      await ph.getByTestId("aa-ios-prompt").getByRole("button", { name: "Allow While Using App" }).click();
+      await ph.getByTestId("aa-start-recording").click();
+      await expect(ph.getByTestId("aa-state")).toContainText("Waiting for GPS");
+      // The hover hint of the last control clicked is not part of the screen: rest the pointer on the phone's status bar.
+      const box = await ph.boundingBox();
+      if (box) await p.mouse.move(box.x + box.width / 2, box.y + 22);
+      await p.keyboard.press("Escape");
+    } },
     { id: "app-guided", path: "/athlete-app/guided", themed: true, ready: async (p) => {
       const ph = p.locator('[data-testid="aa-phone"]:visible');
       await ph.getByTestId("aa-start-scan").click();
