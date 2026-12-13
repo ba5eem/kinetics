@@ -74,7 +74,7 @@ final class CoreBluetoothStrapRadio: NSObject, StrapRadio, CBCentralManagerDeleg
 
     private func emit(_ event: HeartRateStrap.Event) { onEvent?(event) }
 
-    static func radio(_ c: CBCentralManager) -> HeartRateStrap.Radio {
+    nonisolated static func radio(_ c: CBCentralManager) -> HeartRateStrap.Radio {
         if CBManager.authorization == .denied || CBManager.authorization == .restricted { return .unauthorized }
         switch c.state {
         case .poweredOn: return .poweredOn
@@ -88,7 +88,8 @@ final class CoreBluetoothStrapRadio: NSObject, StrapRadio, CBCentralManagerDeleg
     // MARK: CBCentralManagerDelegate (main queue)
 
     nonisolated func centralManagerDidUpdateState(_ central: CBCentralManager) {
-        MainActor.assumeIsolated { emit(.radio(Self.radio(central))) }
+        let radio = Self.radio(central)
+        MainActor.assumeIsolated { emit(.radio(radio)) }
     }
 
     nonisolated func centralManager(_ central: CBCentralManager, willRestoreState dict: [String: Any]) {
