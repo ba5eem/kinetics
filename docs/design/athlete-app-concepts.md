@@ -206,5 +206,6 @@ Unchanged from §5, still open: uploading after the session ends (server change,
   - a new waiting-for-GPS walk (nothing recorded while searching; the Lock Screen says so; recording resumes with a position);
   - concept switching.
 - Accessibility (`a11y.spec.ts`, `A11Y_ONLY=app`): the refined preview recording while waiting for GPS, plus the three concepts, in 3 themes at 5 form factors. 0 problems.
+- Full e2e suite (fresh database): 58 of 58 passed.
 - Screenshots were taken from freshly built Docker images.
 

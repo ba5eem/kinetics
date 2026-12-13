@@ -35,7 +35,7 @@ _Last updated: 2026-12-13_
 
 ### Refinement after the owner's choice (2026-12-13: "Go with your recommendation, continue")
 - `/athlete-app/refined` (now the default): A's guided steps; B's pass card for identity, joining, the receipt and the Lock Screen; C's full-screen recording band; new "waiting for GPS" state (nothing recorded without a usable position; band and Lock Screen say so). `docs/design/athlete-app-concepts.md` §7; screenshots `docs/screenshots/p08-m02-refined-flow.webp`, `-refined-recording.webp`, `-refined-page.webp` (Docker images rebuilt).
-- Tests: flow model 11 passed; `athlete-app.spec.ts` 11 of 11; accessibility of the app previews (`A11Y_ONLY=app`, 3 themes × 5 form factors) 0 problems; lint and typecheck pass. Full e2e suite: running at commit time; result recorded in the next commit.
+- Tests: flow model 11 passed; `athlete-app.spec.ts` 11 of 11; accessibility of the app previews (`A11Y_ONLY=app`, 3 themes × 5 form factors) 0 problems; lint and typecheck pass. Full e2e suite (fresh database): 58 of 58 passed (15.7 min).
 
 ### Concepts (first presentation)
 
