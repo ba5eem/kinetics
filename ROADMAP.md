@@ -39,8 +39,8 @@ Statuses: Not started · Authorized · Researching · In progress · Testing · 
 | P07-M03 | Field configuration | Approved and completed | Owner, 2026-12-13 |
 | P07-M04 | Secure enrollment | Approved and completed | Owner, 2026-12-13 |
 | P08-M01 | iOS architecture | Approved and completed | Owner, 2026-12-13 |
-| P08-M02 | iOS application design | Awaiting owner approval | Authorized by owner, 2026-12-13; direction chosen 2026-12-13; design approval pending |
-| P08-M03 | Native telemetry recording | Not started | — |
+| P08-M02 | iOS application design | Approved and completed | Owner, 2026-12-13 |
+| P08-M03 | Native telemetry recording | In progress | Authorized by owner, 2026-12-13 |
 | P08-M04 | Offline synchronization | Not started | — |
 | P08-M05 | Bluetooth sensor integration | Not started | — |
 | P08-M06 | Affordable hardware research | Not started | — |
@@ -367,11 +367,12 @@ Inspect available Xcode and Apple development environments before implementation
 - STOP.
 
 ### P08-M02 — iOS application design
-- **Status:** Awaiting owner approval — three concepts presented 2026-12-13; the owner chose the recommended direction 2026-12-13 ("Go with your recommendation, continue"); the refined design (`/athlete-app/refined`, `docs/design/athlete-app-concepts.md` §7, D-046) awaits explicit design approval (authorized by the owner 2026-12-13: "Approved, continue", after the P08-M01 report recommended P08-M02)
+- **Status:** Approved and completed (owner, 2026-12-13: "Approved, continue"). Three concepts presented; the owner chose the recommended direction ("Go with your recommendation, continue"); the refined design (`/athlete-app/refined`, `docs/design/athlete-app-concepts.md` §7, D-046 Accepted) approved. (Authorized by the owner 2026-12-13: "Approved, continue", after the P08-M01 report recommended P08-M02.)
 - **Requirements:** Functional visual concepts for the athlete app; exceptionally simple. Workflow: open app → scan QR or enter session code → confirm athlete identity → review tracking disclosures → grant permissions → join session → record → end session → synchronize remaining measurements. Present previews; refine per feedback.
 - STOP — wait for explicit design approval.
 
 ### P08-M03 — Native telemetry recording
+- **Status:** In progress (authorized by the owner 2026-12-13: "Approved, continue", after the P08-M02 report recommended P08-M03)
 - **Requirements:** Supported iPhone location, speed, heading, accuracy, battery and connection measurements. Authorized background and screen-locked recording where platform permits. Visible recording indicator and accessible stop control. Tracking ends outside authorized sessions.
 - STOP.
 

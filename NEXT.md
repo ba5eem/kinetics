@@ -2,7 +2,7 @@
 
 _Last updated: 2026-12-13_
 
-## Owner approval pending: **YES** — P08-M02 (iOS application design): the owner chose the recommended direction; the refined design awaits explicit design approval. Do not build production iOS UI or start P08-M03.
+## Owner approval pending: **NO** — P08-M03 (native telemetry recording) is authorized and in progress.
 
 ## Milestones
 - **INIT, P00-M01, P01-M01–M04, P02-M01–M03, P03-M01–M04, P04-M01–M03, P05-M01:** approved and completed (owner, 2026-12-11).
@@ -25,13 +25,14 @@ _Last updated: 2026-12-13_
 - **P07-M03 — Field configuration:** authorized 2026-12-12 ("Approved. Continue", after the P07-M02 report recommended P07-M03). Approved 2026-12-13 ("Approved, continue"; D-043 Accepted).
 - **P07-M04 — Secure enrollment:** authorized 2026-12-13 ("Approved, continue", after the P07-M03 report recommended P07-M04). Approved 2026-12-13 ("Approved, continue"; D-044 Accepted).
 - **P08-M01 — iOS architecture:** authorized 2026-12-13 ("Approved, continue", after the P07-M04 report recommended P08-M01). Approved 2026-12-13 ("Approved, continue"; D-045 Accepted).
-- **P08-M02 — iOS application design:** authorized 2026-12-13 ("Approved, continue", after the P08-M01 report recommended P08-M02). Direction chosen 2026-12-13 ("Go with your recommendation, continue"). Status: **Awaiting owner approval** of the refined design (D-046 Proposed).
+- **P08-M02 — iOS application design:** authorized 2026-12-13 ("Approved, continue", after the P08-M01 report recommended P08-M02). Direction chosen 2026-12-13 ("Go with your recommendation, continue"). Approved 2026-12-13 ("Approved, continue"; D-046 Accepted).
+- **P08-M03 — Native telemetry recording:** authorized 2026-12-13 ("Approved, continue", after the P08-M02 report recommended P08-M03). Status: **In progress**.
 
 ## Exact next task
-- Wait for the owner's explicit approval of the refined athlete-app design (`/athlete-app/refined`, `docs/design/athlete-app-concepts.md` §7), or revisions. On approval: mark D-046 Accepted, P08-M02 Approved and completed, and recommend P08-M03 (native telemetry recording). Production iOS UI waits for that approval and for P08-M03's own authorization.
+- P08-M03: build the SwiftUI athlete app (approved design D-046) on KineticsCore with Core Location background recording; verify what can be verified without a Mac: Linux tests for the recording engine, and an Xcode build plus iOS Simulator tests on GitHub's macOS runners (public repository: no cost). Physical-device testing needs the owner's Mac and iPhone.
 - Real student data stays prohibited until the owner explicitly authorizes it.
 
-## Record: P08-M02 (2026-12-13, direction chosen; design approval pending)
+## Record: P08-M02 (2026-12-13, approved 2026-12-13)
 
 ### Refinement after the owner's choice (2026-12-13: "Go with your recommendation, continue")
 - `/athlete-app/refined` (now the default): A's guided steps; B's pass card for identity, joining, the receipt and the Lock Screen; C's full-screen recording band; new "waiting for GPS" state (nothing recorded without a usable position; band and Lock Screen say so). `docs/design/athlete-app-concepts.md` §7; screenshots `docs/screenshots/p08-m02-refined-flow.webp`, `-refined-recording.webp`, `-refined-page.webp` (Docker images rebuilt).
