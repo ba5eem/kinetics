@@ -162,6 +162,7 @@ jobs:
             ios/KineticsAthlete/build/screenshots
             ios/KineticsAthlete/build/xcodebuild.log
             ios/KineticsAthlete/build/app.log
+            ios/KineticsAthlete/build/system.log
             ios/KineticsAthlete/build/diagnostics
           if-no-files-found: warn
       - name: Server log

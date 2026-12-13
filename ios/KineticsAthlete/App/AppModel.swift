@@ -89,7 +89,7 @@ final class AppModel {
         if let saved = CredentialStore.load(), let expiry = saved.credential.expiry, expiry > Date() {
             join = saved
             server = ServerAddress(saved.server)
-            log.info("launch with a pass")
+            log.notice("launch with a pass")
             if !restoreRecording(saved) {
                 interrupted = true
                 step = .joined
@@ -121,7 +121,7 @@ final class AppModel {
             storageProblem = "\(Format.readings(loaded.unreadableLines)) could not be read back after the app closed and are lost."
         }
         resumed = true
-        log.info("restored: recording=\(engine.isRecording) waiting=\(loaded.queue.count) unreadable=\(loaded.unreadableLines)")
+        log.notice("restored: recording=\(engine.isRecording) waiting=\(loaded.queue.count) unreadable=\(loaded.unreadableLines)")
         begin(engine, journal: journal, join: saved, server: server)
         return true
     }
@@ -398,7 +398,7 @@ final class AppModel {
         guard let session else { return }
         ticks += 1
         if ticks % 10 == 0 {
-            log.info("tick \(self.ticks) phase=\(String(describing: self.status.phase)) recorded=\(self.status.recorded) sent=\(self.status.sent) queued=\(self.status.queued)")
+            log.notice("tick \(self.ticks) phase=\(String(describing: self.status.phase)) recorded=\(self.status.recorded) sent=\(self.status.sent) queued=\(self.status.queued)")
         }
         await session.setBattery(device.battery)
         await session.tick()
@@ -454,7 +454,7 @@ final class AppModel {
 
     private func finishRecording() {
         guard step == .recording else { return }
-        log.info("finished: phase=\(String(describing: self.status.phase))")
+        log.notice("finished: phase=\(String(describing: self.status.phase))")
         ticker?.cancel(); ticker = nil
         stopEverything()
         CredentialStore.clear()

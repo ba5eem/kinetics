@@ -10,6 +10,6 @@ struct KineticsAthleteApp: App {
             RootView()
                 .environment(model)
         }
-        .onChange(of: phase) { _, now in log.info("scene \(String(describing: now))") }
+        .onChange(of: phase) { _, now in log.notice("scene \(String(describing: now))") }
     }
 }

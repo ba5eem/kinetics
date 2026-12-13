@@ -46,9 +46,11 @@ grep -E "error:|Test Case|Test Suite|\*\* (BUILD|TEST)|Executed|skipped" build/x
 xcrun xcresulttool export attachments --path build/Results.xcresult --output-path build/screenshots || true
 xcrun simctl location "$udid" clear || true
 # Diagnostics: the app's own log lines and any crash or hang report of the app.
-xcrun simctl spawn "$udid" log show --last 15m --style compact \
-  --predicate 'process == "KineticsAthlete" AND (subsystem == "org.cyclebyte.kinetics.athlete" OR messageType == fault OR messageType == error)' \
-  > build/app.log 2>&1 || true
+xcrun simctl spawn "$udid" log show --last 20m --style compact \
+  --predicate 'subsystem == "org.cyclebyte.kinetics.athlete"' > build/app.log 2>&1 || true
+xcrun simctl spawn "$udid" log show --last 20m --style compact \
+  --predicate '(process == "KineticsAthlete" AND messageType >= error) OR (eventMessage CONTAINS "KineticsAthlete" AND (eventMessage CONTAINS[c] "launch" OR eventMessage CONTAINS[c] "terminat" OR eventMessage CONTAINS[c] "watchdog" OR eventMessage CONTAINS[c] "assertion"))' \
+  2>&1 | tail -400 > build/system.log || true
 mkdir -p build/diagnostics
 find "$HOME/Library/Logs/DiagnosticReports" -name 'KineticsAthlete*' -newer build/xcodebuild.log -o -name 'KineticsAthlete*' -mmin -30 2>/dev/null \
   | head -5 | xargs -I{} cp {} build/diagnostics/ 2>/dev/null || true
