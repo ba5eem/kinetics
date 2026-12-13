@@ -2,7 +2,7 @@
 
 _Last updated: 2026-12-13_
 
-## Owner approval pending: **YES** — P07-M04 (Secure enrollment) is complete and awaiting the owner's approval. Do not start P08-M01 until the owner approves.
+## Owner approval pending: **NO** — P08-M01 (iOS architecture) is authorized and in progress.
 
 ## Milestones
 - **INIT, P00-M01, P01-M01–M04, P02-M01–M03, P03-M01–M04, P04-M01–M03, P05-M01:** approved and completed (owner, 2026-12-11).
@@ -23,13 +23,14 @@ _Last updated: 2026-12-13_
 - **P07-M01 — Organizations and security:** authorized 2026-12-12 ("Approved. Continue", after the P06-M04 report recommended P07-M01). Approved 2026-12-12 ("Approved. Continue"; D-041 Accepted).
 - **P07-M02 — Teams and sessions:** authorized 2026-12-12 ("Approved. Continue", after the P07-M01 report recommended P07-M02). Approved 2026-12-12 ("Approved. Continue"; D-042 Accepted).
 - **P07-M03 — Field configuration:** authorized 2026-12-12 ("Approved. Continue", after the P07-M02 report recommended P07-M03). Approved 2026-12-13 ("Approved, continue"; D-043 Accepted).
-- **P07-M04 — Secure enrollment:** authorized 2026-12-13 ("Approved, continue", after the P07-M03 report recommended P07-M04). Status: **Awaiting owner approval** (D-044 Proposed, with the screens in `docs/design/enrollment.md`).
+- **P07-M04 — Secure enrollment:** authorized 2026-12-13 ("Approved, continue", after the P07-M03 report recommended P07-M04). Approved 2026-12-13 ("Approved, continue"; D-044 Accepted).
+- **P08-M01 — iOS architecture:** authorized 2026-12-13 ("Approved, continue", after the P07-M04 report recommended P08-M01). Status: **In progress**.
 
 ## Exact next task
-- Wait for the owner's decision on P07-M04. If approved: mark P07-M04 "Approved and completed" in ROADMAP.md, D-044 Accepted, and start only the milestone the owner authorizes (recommended: P08-M01 iOS architecture; inspect the Xcode/Apple tooling actually available first and claim no builds without it). If revisions are requested: make them within P07-M04.
+- P08-M01: inspect the available Apple tooling (this container is Linux x86_64 with no Xcode; the owner's Mac is in the Remote Control list but not offered to cloud sessions); research Core Location (foreground/background updates, authorization, indicators), screen-locked recording, battery, Core Bluetooth (Heart Rate Service, background, state restoration), data protection and Keychain classes for writes while locked, offline storage, App Attest, App Store review and privacy requirements (checked dates, primary Apple sources); write the iOS architecture and decision record; a platform-independent Swift core (wire models, enrollment client, batching, session gating) tested on Linux against the server's contract where a Swift toolchain is available; no iOS build claims; then stop for the owner's approval.
 - Real student data stays prohibited until the owner explicitly authorizes it.
 
-## Record: P07-M04 (2026-12-13, awaiting approval)
+## Record: P07-M04 (2026-12-13, approved 2026-12-13)
 
 ### What was produced (`docs/enrollment.md`, `docs/design/enrollment.md`, D-044)
 - Research (checked 2026-12-13): RFC 8628 §5.1 user-code brute forcing and rate limiting, §5.4 remote phishing (read via web fetch; §6.1 not read in full); OWASP QRLJacking; NIST SP 800-63B-4 rate limiting as cited in `docs/security.md`.

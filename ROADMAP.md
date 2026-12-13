@@ -37,8 +37,8 @@ Statuses: Not started · Authorized · Researching · In progress · Testing · 
 | P07-M01 | Organizations and security | Approved and completed | Owner, 2026-12-12 |
 | P07-M02 | Teams and sessions | Approved and completed | Owner, 2026-12-12 |
 | P07-M03 | Field configuration | Approved and completed | Owner, 2026-12-13 |
-| P07-M04 | Secure enrollment | Awaiting owner approval | Authorized by owner, 2026-12-13 |
-| P08-M01 | iOS architecture | Not started | — |
+| P07-M04 | Secure enrollment | Approved and completed | Owner, 2026-12-13 |
+| P08-M01 | iOS architecture | In progress | Authorized by owner, 2026-12-13 |
 | P08-M02 | iOS application design | Not started | — |
 | P08-M03 | Native telemetry recording | Not started | — |
 | P08-M04 | Offline synchronization | Not started | — |
@@ -348,7 +348,7 @@ Dependencies default to "previous milestone approved" unless listed otherwise.
 - STOP.
 
 ### P07-M04 — Secure enrollment
-- **Status:** Awaiting owner approval (authorized by the owner 2026-12-13: "Approved, continue", after the P07-M03 report recommended P07-M04). New screens (`/sessions/:id/enroll`, `/enroll`) are proposed additions within Direction D (D-044 Proposed, `docs/design/enrollment.md`).
+- **Status:** Approved and completed (owner, 2026-12-13: "Approved, continue"; authorized 2026-12-13: "Approved, continue", after the P07-M03 report recommended P07-M04). New screens (`/sessions/:id/enroll`, `/enroll`) are additions within Direction D, approved with the milestone (D-044, `docs/design/enrollment.md`).
 - **Done (2026-12-13):** research (`docs/enrollment.md`, checked 2026-12-13: RFC 8628 §5.1 and §5.4 on user-code entropy, rate limits and remote phishing (§6.1 not read in full); OWASP QRLJacking; NIST SP 800-63B-4 as cited in `docs/security.md`); migration 011 (consent_record, enrollment, enrollment_request, device_registration; expiring `device_credential.expires_at`); single-use invitations bound to one roster athlete or named participant, shown as a QR code and 8-character code (31-symbol alphabet, 5/15/60 min); 6-character session codes where each join waits for the coach to approve a matching 4-digit number; consent records required for roster athletes (who gave it, how, when, withdrawal), on-device confirmation for adult developer-test participants; a versioned tracking disclosure the device must accept; identity confirmation on the device; server-assigned device ids, codes stored as SHA-256 only, credentials that expire (default 12 h), end with the session and stop at once when a device is removed or consent withdrawn; install-wide rate limit on failed attempts; audit of every step; coach screen and phone `/enroll` page (shared `PhoneTracker` sends location only in real adult developer tests).
 - **Acceptance:** enrollment, expiry, reuse, rate-limit, impersonation and cross-organization tests (`apps/server/test/enrollment.test.ts`, security sweep with the new routes); e2e of invitation, session code with matching numbers, removal, and a developer-test phone that stops when removed; accessibility review of both screens; Docker stack verified; synthetic data only.
 - **Requirements:** QR-code enrollment, short session codes, expiring credentials, athlete identity confirmation, device registration, consent records, tracking disclosures. Prevent device impersonation and unauthorized session participation.
@@ -360,6 +360,7 @@ Dependencies default to "previous milestone approved" unless listed otherwise.
 Inspect available Xcode and Apple development environments before implementation.
 
 ### P08-M01 — iOS architecture
+- **Status:** In progress (authorized by the owner 2026-12-13: "Approved, continue", after the P07-M04 report recommended P08-M01)
 - **Requirements:** Design the native Swift/SwiftUI app. Research Core Location, background location permissions, screen-locked recording, battery consumption, Core Bluetooth, local data protection, offline storage, relevant App Store requirements. No build claims without appropriate tools.
 - STOP.
 

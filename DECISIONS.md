@@ -498,7 +498,7 @@ Owner approvals are recorded only when given explicitly.
 - **Not done:** sessions on soccer and custom fields; map background; survey-file import; per-session recalibration from athlete tracks; any rules certification of a field.
 
 ## D-044 — P07-M04 secure enrollment: invitations, session codes, consent records, disclosures, expiring credentials
-- **Date:** 2026-12-13 · **Status:** Proposed, awaiting owner approval with P07-M04. Details: `docs/enrollment.md`, `docs/design/enrollment.md`.
+- **Date:** 2026-12-13 · **Status:** Accepted. Approved by the owner with P07-M04, 2026-12-13: "Approved, continue". Details: `docs/enrollment.md`, `docs/design/enrollment.md`.
 - **Two ways in, both without an account on the device.** An **invitation** (QR code + 8-character code; one person; single use; 5/15/60 min) and a **session code** (6 characters; many joins; each approved by the coach when a 4-digit number on the device matches the one on the coach's screen).
   - Alternative: one session code and self-selection without approval. Rejected: anyone with the code could join as anyone.
   - Alternative: a per-athlete permanent device pairing. Deferred to the native app (P08), where a device key can be held in the Secure Enclave.
