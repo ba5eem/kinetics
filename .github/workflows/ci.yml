@@ -169,6 +169,28 @@ jobs:
         if: always()
         run: tail -50 server.log || true
 
+  watch-app:
+    # P08-M07: the Apple Watch app built with Xcode and its workout run in the watchOS Simulator. Mirroring to the
+    # iPhone does not run in the Simulator, and no watch has been used: the heart-rate path is not device-verified.
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Build and test in the watchOS Simulator
+        run: ios/KineticsAthlete/scripts/ci-watch.sh
+      - name: Upload screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: watch-app-simulator
+          path: |
+            ios/KineticsAthlete/build/watch-screenshots
+            ios/KineticsAthlete/build/watch-xcodebuild.log
+            ios/KineticsAthlete/build/watch-app.log
+          if-no-files-found: warn
+
   docker:
     runs-on: ubuntu-latest
     timeout-minutes: 20

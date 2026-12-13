@@ -57,3 +57,7 @@ ios/KineticsAthlete/App/Info.plist
 ios/KineticsAthlete/Widgets/Info.plist
 ios/KineticsAthlete/build/
 ios/KineticsAthlete/UITests/Info.plist
+ios/KineticsAthlete/Watch/Info.plist
+ios/KineticsAthlete/WatchUITests/Info.plist
+ios/KineticsAthlete/App/KineticsAthlete.entitlements
+ios/KineticsAthlete/Watch/KineticsWatch.entitlements

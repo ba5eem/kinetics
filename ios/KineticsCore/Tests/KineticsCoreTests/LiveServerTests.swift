@@ -329,4 +329,54 @@ struct LiveServerTests {
         #expect(stored.map { $0["hr"] as? Double } == [141, 143, nil, 145, nil])
         #expect(stored.map { $0["hrSource"] as? String } == ["ble.hrs", "ble.hrs", nil, "ble.hrs", nil])
     }
+
+    @Test func watchHeartRateIsStoredWithItsSourceAndTheStrapWinsWhenBothHaveOne() async throws {
+        let session = try await newSession()
+        let (s1, created) = try await coach("POST", "v1/sessions/\(session)/enrollments",
+                                           ["kind": "invite", "ttlMinutes": 5, "participant": ["label": "Swift watch", "marker": "W"]])
+        #expect(s1 == 201)
+        let code = try #require(created["code"] as? String)
+        let lookup = try await client.lookup(code: code)
+        let device = EnrollingDevice(clientKind: .ios_app, clientLabel: "iPhone · Kinetics app (watch test)",
+                                     capabilities: .init(position: true, speed: true, heading: true, hr: true, battery: true),
+                                     expectedIntervalS: 1)
+        guard case .enrolled(let cred) = try await client.claim(
+            ClaimRequest(code: code, disclosureVersion: lookup.disclosure.version, adultSelfTest: true, device: device)
+        ) else { Issue.record("not enrolled"); return }
+        let recording = RecordingSession(engine: try #require(RecordingEngine(credential: cred)), client: client,
+                                         credential: cred.credential)
+        let t0 = Date().addingTimeInterval(-40)
+        _ = await recording.start(now: t0)
+        var watch = WatchHeartRate(wanted: true, paused: false)
+        _ = watch.handle(.availability(.ready), now: t0)
+        _ = watch.handle(.mirrored, now: t0)
+        _ = watch.handle(.data(WatchMessage.started(at: t0, simulated: false).encoded()), now: t0)
+        var strap = HeartRateStrap()
+        _ = strap.handle(.radio(.poweredOn), now: t0)
+        _ = strap.choose(id: "strap", name: "Test strap", now: t0)
+        func fix(_ s: Double) async {
+            let at = t0.addingTimeInterval(s)
+            await recording.fix(LocationFix(timestamp: at, latitude: 21.26, longitude: -157.91, horizontalAccuracy: 5), now: at,
+                                hr: HeartRateSources.pick(strap: strap.reading(now: at), watch: watch.reading(now: at)))
+        }
+        // Watch values every 5 s, as a watch workout gives them.
+        _ = watch.handle(.data(WatchMessage.heartRate(bpm: 128, at: t0).encoded()), now: t0.addingTimeInterval(0.5))
+        await fix(1)                                    // watch 128
+        await fix(6)                                    // watch 128, still fresh (5.5 s old)
+        // The strap connects and sends: it is preferred.
+        _ = strap.handle(.connected(id: "strap"), now: t0.addingTimeInterval(7))
+        _ = strap.handle(.characteristics([.init("2A37", notify: true)]), now: t0.addingTimeInterval(7))
+        _ = strap.handle(.value(characteristic: "2A37", bytes: [0x16, 133, 0, 2]), now: t0.addingTimeInterval(7))
+        await fix(7.5)                                  // strap 133
+        // Nothing from either for a while: no heart rate, never 0.
+        await fix(20)
+        let t25 = t0.addingTimeInterval(25)
+        await recording.pump(now: { t25 })
+        #expect(await recording.status.sent == 4)
+        let (st, traj) = try await coach("GET", "v1/sessions/\(session)/trajectory")
+        #expect(st == 200)
+        let stored = try #require(((traj["devices"] as? [[String: Any]])?.first)?["samples"] as? [[String: Any]])
+        #expect(stored.map { $0["hr"] as? Double } == [128, 128, 133, nil])
+        #expect(stored.map { $0["hrSource"] as? String } == ["watch.hk", "watch.hk", "ble.hrs", nil])
+    }
 }

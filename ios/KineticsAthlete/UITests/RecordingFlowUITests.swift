@@ -81,6 +81,14 @@ final class RecordingFlowUITests: XCTestCase {
         XCTAssertTrue(waitUntil(10) { details.exists && details.label.contains("chest") },
                       "strap details: \(details.exists ? details.label : "missing") · status: \(strapStatus.label)")
         shot(app, "05b-strap-connected")
+        // Apple Watch (P08-M07): the Simulator iPhone has no paired watch, and mirroring does not run in the
+        // Simulator, so only the words for that case can be checked here.
+        let watchStatus = app.descendants(matching: .any)["watch-status"]
+        if !watchStatus.exists { app.swipeUp() }
+        XCTAssertTrue(watchStatus.waitForExistence(timeout: 10), "no Apple Watch section")
+        XCTAssertTrue(waitUntil(10) { watchStatus.label.contains("Apple Watch") || watchStatus.label.contains("watch") },
+                      "watch status: \(watchStatus.label)")
+        shot(app, "05c-watch-none")
         tap(app.buttons["strap-done"])
         XCTAssertTrue(start.waitForExistence(timeout: 5))
         start.tap()

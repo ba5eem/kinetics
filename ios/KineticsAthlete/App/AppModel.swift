@@ -42,7 +42,10 @@ final class AppModel {
     var step: Step = .start {
         didSet {
             let inSession = step == .joined || step == .recording
-            if inSession != (oldValue == .joined || oldValue == .recording) { strap.inSession(inSession) }
+            if inSession != (oldValue == .joined || oldValue == .recording) {
+                strap.inSession(inSession)
+                watch.inSession(inSession)
+            }
         }
     }
     var serverText: String = UserDefaults.standard.string(forKey: "server") ?? ""
@@ -75,6 +78,8 @@ final class AppModel {
     private let activity = LiveActivityController()
     /// The optional heart-rate strap (P08-M05).
     let strap = StrapController()
+    /// Optional heart rate from an Apple Watch (P08-M07).
+    let watch = WatchController()
     /// Whether the Lock Screen Live Activity is shown (or why not).
     var lockScreen: String { activity.shown }
     private var session: RecordingSession?
@@ -107,6 +112,7 @@ final class AppModel {
         }
         // Property observers do not run in init: connect the remembered strap if this launch is in a session.
         strap.inSession(step == .joined || step == .recording)
+        watch.inSession(step == .joined || step == .recording)
     }
 
     /// The app was closed (by the person or by iOS) while recording or uploading: continue from what was kept on
@@ -262,6 +268,20 @@ final class AppModel {
         if case .permissions = step { continueToPermissions() }
     }
 
+    /// The heart rate for a reading taken now: the strap's if it has a current value, else the watch's, else none.
+    func heartRate() -> (bpm: Double, source: String)? {
+        HeartRateSources.pick(strap: strap.reading(), watch: watch.reading())
+    }
+
+    /// The heart-rate row's words.
+    var heartRateSummary: String {
+        if strap.reading() != nil { return strap.status }
+        if let w = watch.reading() { return "\(Int(w.bpm.rounded())) bpm · watch" }
+        if strap.hasStrap { return strap.status }
+        if watch.watch.wanted { return "Watch: " + watch.status }
+        return "Add a strap or watch (optional)"
+    }
+
     func openSettings() {
         if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
     }
@@ -388,7 +408,7 @@ final class AppModel {
         switch event {
         case .fix(let fix):
             Task {
-                await session.fix(fix, hr: self.strap.reading())
+                await session.fix(fix, hr: self.heartRate())
                 await self.refresh()
             }
         case .permissionWithdrawn:

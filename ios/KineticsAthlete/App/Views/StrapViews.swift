@@ -59,8 +59,9 @@ struct StrapView: View {
                         }
                     }
                 }
+                WatchSection()
             }
-            .navigationTitle("Heart-rate strap")
+            .navigationTitle("Heart rate")
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }.accessibilityIdentifier("strap-done")
@@ -87,7 +88,7 @@ struct StrapRow: View {
             HStack(alignment: .firstTextBaseline) {
                 Text("Heart rate").foregroundStyle(.secondary)
                 Spacer()
-                Text(model.strap.hasStrap ? model.strap.status : "Add a strap (optional)")
+                Text(model.heartRateSummary)
                     .fontWeight(.semibold).multilineTextAlignment(.trailing)
                 Image(systemName: "chevron.right").foregroundStyle(.tertiary)
             }
@@ -98,6 +99,40 @@ struct StrapRow: View {
         // A drawn line: a Divider inside a button's label is laid out vertically.
         .overlay(alignment: .bottom) { Rectangle().fill(Palette.border).frame(height: 0.5) }
         .accessibilityIdentifier("row-heart-rate")
-        .accessibilityHint("Opens the heart-rate strap screen")
+        .accessibilityHint("Opens the heart-rate screen")
+    }
+}
+
+/// The Apple Watch part of the heart-rate screen (P08-M07, D-051). The watch measures heart rate during a workout
+/// it runs while the athlete is in a session; the iPhone uses it when no strap value is current.
+struct WatchSection: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let watch = model.watch
+        Section("Apple Watch") {
+            StatusRow(label: "Watch", value: watch.status)
+                .accessibilityIdentifier("watch-status")
+            if watch.canUse {
+                if watch.watch.wanted {
+                    switch watch.watch.phase {
+                    case .failed, .ended:
+                        Button("Start on the watch again") { watch.retry() }
+                            .frame(minHeight: 44).accessibilityIdentifier("watch-retry")
+                    default: EmptyView()
+                    }
+                    Button("Stop using the watch", role: .destructive) { watch.stopUsing() }
+                        .frame(minHeight: 44).accessibilityIdentifier("watch-stop-using")
+                } else {
+                    Text("While you are in a session, the Kinetics watch app measures your heart rate in a Football workout and sends it to this iPhone, which adds it to the readings it shares with your coach. A strap is used instead when both have a reading. The watch saves the workout in your Health app; Kinetics does not read your Health data.")
+                        .font(.subheadline)
+                    Button("Use my Apple Watch") { watch.use() }
+                        .frame(minHeight: 44).accessibilityIdentifier("watch-use")
+                }
+            }
+            Label("A watch measures every few seconds and is less steady during irregular movement. Never wear a watch in contact drills.",
+                  systemImage: "exclamationmark.triangle.fill")
+                .font(.footnote)
+        }
     }
 }
