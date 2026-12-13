@@ -1,0 +1,61 @@
+# Kinetics athlete app (iPhone)
+
+The iPhone app an athlete uses to join one session and record their phone's position during it (P08-M03, design
+D-046, architecture D-045, recording D-047). The rules that decide what is recorded, sent and stopped are in
+[`../KineticsCore`](../KineticsCore) and are tested on Linux; this folder holds the SwiftUI app, the Lock Screen
+Live Activity, and the adapters to Apple's frameworks.
+
+> **Safety:** outdoor, non-contact training only. Never carry a phone in tackling or contact drills.
+> GPS on a phone is not professional-grade tracking and does not work indoors.
+
+## What it does
+- **Join:** scan the coach's QR code (VisionKit) or type the server and code → "Is this you?" on the pass card →
+  what the phone will share (the server's disclosure) → location permission (**While Using the App** only, never
+  Always) → joined, or a match number for the coach to approve.
+- **Record:** after **Start recording**, Core Location's live updates (fitness configuration) with a background
+  activity session, so recording continues with the screen locked; iOS shows its location indicator. The screen
+  shows one state band: **! Waiting for GPS**, **! Recording · on phone** (readings kept while offline) or
+  **● Recording · ✓ Sent to your coach**, a large timer, position accuracy, connection, readings recorded and
+  sent, battery. The Lock Screen and Dynamic Island show the state, the timer and readings waiting — never a
+  position, heart rate or name.
+- **Stop:** **■ Stop sharing** (asks first); or by itself when the coach ends the session, removes the phone,
+  the pass expires on the phone's clock (even offline), or location permission is turned off. Core Location and
+  the background session stop at once. The receipt says why it stopped, what was sent and what was not.
+- **Measurements:** latitude, longitude, horizontal accuracy, speed and speed accuracy, course and course accuracy
+  (when moving), battery level; unknown values are sent as null, never 0. Approximate, simulated (on a device),
+  invalid and out-of-order positions are not recorded and are counted on screen. At most one reading per second;
+  a batch every 2 seconds.
+
+## Run it
+You need a Mac with Xcode 26 and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
+
+```bash
+cd ios/KineticsAthlete
+xcodegen generate
+open KineticsAthlete.xcodeproj
+```
+
+- **Simulator:** choose an iPhone simulator and Run. The Simulator's location is simulated, so the app records
+  only into a **synthetic** session and labels every reading synthetic. Use Features › Location (or
+  `xcrun simctl location`) to move. `scripts/ui-test-fixture.sh` prepares such a session on a throwaway server.
+- **iPhone:** select the KineticsAthlete and KineticsWidgets targets, set your Team under Signing & Capabilities
+  (a free Apple ID works for your own device; change the bundle identifier if Xcode asks), connect the iPhone and
+  Run. A real phone records only into a real (non-synthetic) session; until real-student-data work is approved,
+  that means an adult developer testing on themselves (`purpose: developer_test`). The school's server must be
+  reachable over HTTPS with a publicly trusted certificate.
+
+## Tests
+- `../KineticsCore`: `swift test` (Linux or Mac) — recording engine, wire format, stop rules; plus
+  `scripts/live-contract.sh` against a running API.
+- This app, in the iOS Simulator: `scripts/ci-simulator.sh` (used by the CI job `ios-app` on GitHub's macOS
+  runners): unit tests of the adapters, and a UI test that joins a synthetic session on a real local API, records
+  a simulated route, keeps recording with the app in the background, and stops when the coach ends the session.
+  Screenshots are exported to `build/screenshots`.
+
+## Not yet (later milestones)
+- Readings are kept in memory only: if iOS closes the app, the pass stays in the Keychain and the app offers to
+  continue, but readings not yet sent are lost and recording does not restart by itself (P08-M04: persistent
+  queue, relaunch, upload after the session ends).
+- Heart-rate straps (P08-M05), Apple Watch (P08-M07), signed telemetry with a Secure Enclave key (D-045).
+- **Not tested on a physical iPhone yet.** Recording with the screen locked, battery use and accuracy on a field
+  must be measured on a device before any claim.
