@@ -77,7 +77,7 @@ Metric definitions live in `docs/metrics.md`.
 | iPhone native app | Yes, background-capable with indicator | Yes, with accuracy | No | P08. |
 | iPhone + BLE HR strap (HRS 0x180D) | Yes | Yes | Yes (~1 Hz, RR optional) | Best zero-to-small budget combo. P08-M05. |
 | iPhone + Apple Watch | Yes | Yes | Yes (~0.2 Hz) | P08-M07. Watch not for contact drills. |
-| Third-party GNSS / tracker | Device-dependent | Device-dependent | Device-dependent | Only if it exposes live data via a documented protocol. P08-M06. |
+| Third-party GNSS / tracker | Device-dependent | Device-dependent | Device-dependent | Only if it exposes live data via a documented protocol. Researched in P08-M06 (`docs/hardware.md`): team pods closed; Bluetooth GPS receivers experimental. |
 | Phantom device | Simulated | Simulated | Simulated | Labeled synthetic; uses production API. |
 
 ---
@@ -267,6 +267,6 @@ S42–S47 were found by a research pass on 2026-12-12 (abstracts via Europe PMC;
 3. **iPhone accuracy on open fields** is unquantified for current models — measure in P01-M04 and P15-M02.
 4. **Browser background behavior on current iOS** — verify on device in P01-M04.
 5. **Licensing** is undecided (P12-M04). Until a license is chosen the repository is not yet legally "open source" — consider prioritizing P12-M04 earlier (owner decision).
-6. **Affordable hardware** (straps, GNSS receivers) not yet researched by model or price — deferred to P08-M06 by the roadmap.
+6. **Affordable hardware** researched by model and price in P08-M06 (`docs/hardware.md`, D-050). No device has been bought or physically tested.
 7. **Legal**: FERPA/COPPA/state law obligations require qualified review before real student data (P07-M01).
 8. **Tooling blocker:** this Linux environment has no Xcode, so native iOS builds cannot be verified here. Since P08-M01 the platform-independent Swift core (`ios/KineticsCore`) is built and tested on Linux with the swift.org toolchain, in CI and against the API; the app target needs Xcode on macOS (`docs/ios/architecture.md`, D-045).

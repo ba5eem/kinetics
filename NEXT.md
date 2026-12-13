@@ -2,7 +2,7 @@
 
 _Last updated: 2026-12-13_
 
-## Owner approval pending: **NO** — P08-M06 (Affordable hardware research) is authorized and in progress. Research only: no purchases, no affiliate links.
+## Owner approval pending: **YES** — P08-M06 (Affordable hardware research) is complete and awaits the owner's approval. Nothing new is to be implemented until then.
 
 ## Milestones
 - **INIT, P00-M01, P01-M01–M04, P02-M01–M03, P03-M01–M04, P04-M01–M03, P05-M01:** approved and completed (owner, 2026-12-11).
@@ -29,11 +29,17 @@ _Last updated: 2026-12-13_
 - **P08-M03 — Native telemetry recording:** authorized 2026-12-13 ("Approved, continue", after the P08-M02 report recommended P08-M03). Approved 2026-12-13 ("Approved. Continue"; D-047 Accepted).
 - **P08-M04 — Offline synchronization:** authorized 2026-12-13 ("Approved. Continue", after the P08-M03 report recommended P08-M04). Approved 2026-12-13 ("Approved, continue"; D-048 Accepted).
 - **P08-M05 — Bluetooth sensor integration:** authorized 2026-12-13 ("Approved, continue", after the P08-M04 report recommended P08-M05). Approved 2026-12-13 ("Approved. Continue"; D-049 Accepted).
-- **P08-M06 — Affordable hardware research:** authorized 2026-12-13 ("Approved. Continue", after the P08-M05 report recommended P08-M06). Status: **In progress**.
+- **P08-M06 — Affordable hardware research:** authorized 2026-12-13 ("Approved. Continue", after the P08-M05 report recommended P08-M06). Status: **Awaiting owner approval** (D-050 Proposed).
 
 ## Exact next task
-- P08-M06: research specific inexpensive sensors (heart-rate straps first, plus GNSS options) from accessible retailers; for each, manufacturer and model, approximate price with the date checked, protocol, measurements, sampling, live access, phone or gateway needs, accuracy limits, safety restrictions, verification status (physically verified / simulator tested / documented candidate / experimental / unsupported / unknown). Write `docs/hardware.md`. No purchases, no affiliate links. Then report and STOP.
+- Wait for the owner's decision on P08-M06. If approved: mark D-050 Accepted and P08-M06 approved in ROADMAP.md, and start the milestone the owner authorizes (recommended: P08-M07, Apple Watch integration). Buying the two test straps recommended in `docs/hardware.md` §6 needs separate explicit approval.
 - Real student data stays prohibited until the owner explicitly authorizes it.
+
+## Record: P08-M06 (2026-12-13, awaiting approval)
+- **Produced:** `docs/hardware.md` (D-050). Heart-rate sensors: Polar H10, H9, Verity Sense; Garmin HRM 200; Wahoo TRACKR, TICKR FIT; CooSpo H6, H808S, HW807; Scosche Rhythm+ 2.0; Decathlon belt; Wahoo TICKR (2020) and Magene H64 (unknown). Positioning: Garmin GLO 2, Bad Elf Flex Mini, Dual XGPS160, Bad Elf GPS Pro+; STATSports, Catapult One, Polar Team Pro, PlayerData, Hudl Titan, Kinexon; SparkFun boards and RTK Facet, ArduSimple kit, Emlid Reach RX. Five accuracy studies; NFHS and one state association's equipment rules.
+- **Verification:** research by two agents; eight key claims re-read independently on 2026-12-13 (Polar H10 price and services, Verity Sense services, CooSpo H6 price, Wahoo TICKR FIT connection limit and price: confirmed; Garmin HRM 200 page and Apple's documentation page could not be re-read as text; the NFHS PDF was read locally and its quoted wording confirmed).
+- **Tests:** no code changed in this milestone; nothing to run.
+- **Limitations:** no device bought or tested; prices change and several are from search summaries; competition legality unresolved; no study in collision sport or high-school athletes.
 
 ## Record: P08-M05 (2026-12-13, approved)
 

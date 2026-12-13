@@ -43,7 +43,7 @@ Statuses: Not started · Authorized · Researching · In progress · Testing · 
 | P08-M03 | Native telemetry recording | Approved and completed | Owner, 2026-12-13 |
 | P08-M04 | Offline synchronization | Approved and completed | Owner, 2026-12-13 |
 | P08-M05 | Bluetooth sensor integration | Approved and completed | Owner, 2026-12-13 |
-| P08-M06 | Affordable hardware research | In progress | Authorized by owner, 2026-12-13 |
+| P08-M06 | Affordable hardware research | Awaiting owner approval | Authorized by owner, 2026-12-13 |
 | P08-M07 | Apple Watch integration | Not started | — |
 | P09-M01 | Session reports | Not started | — |
 | P09-M02 | Longitudinal development | Not started | — |
@@ -403,7 +403,7 @@ Inspect available Xcode and Apple development environments before implementation
 - STOP.
 
 ### P08-M06 — Affordable hardware research
-- **Status:** In progress (authorized by the owner 2026-12-13: "Approved. Continue", after the P08-M05 report recommended P08-M06).
+- **Status:** Awaiting owner approval (authorized by the owner 2026-12-13: "Approved. Continue", after the P08-M05 report recommended P08-M06). Produced `docs/hardware.md` (D-050 Proposed): 13 heart-rate sensors, 4 Bluetooth GPS receivers, 6 team-pod systems and 5 open GPS products, each with price and date, protocol, measurements, rate, live access, phone needs, accuracy evidence, safety notes and a verification status. No device physically verified; nothing bought.
 - **Requirements:** Research specific inexpensive sensors (Amazon and other accessible retailers). Document manufacturer and model; approximate price and date checked; protocol; measurements; sampling capabilities; live access; phone/gateway requirements; accuracy limitations; safety restrictions; verification status. Classify as physically verified, simulator tested, documented candidate, experimental, unsupported or unknown. No purchases without approval. No affiliate links.
 - STOP.
 
