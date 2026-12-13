@@ -1,0 +1,17 @@
+{
+  "schema": "kinetics.telemetry/1",
+  "sessionId": "ses_example01",
+  "deviceId": "dev_example01",
+  "samples": [
+    {
+      "seq": 0, "t": "2026-12-13T16:00:00.250Z", "lat": 21.3069, "lon": -157.8583, "x": null, "y": null,
+      "hAcc": 4.5, "speed": 3.2, "speedAcc": 0.4, "heading": 87.5, "headingAcc": 12, "hr": null, "battery": 0.82,
+      "source": { "position": "ios.corelocation", "hr": null }, "synthetic": false
+    },
+    {
+      "seq": 1, "t": "2026-12-13T16:00:01.250Z", "lat": 21.30692, "lon": -157.85827, "x": null, "y": null,
+      "hAcc": 4.7, "speed": null, "speedAcc": null, "heading": null, "headingAcc": null, "hr": 142, "battery": null,
+      "source": { "position": "ios.corelocation", "hr": "ble.hrs" }, "synthetic": false
+    }
+  ]
+}

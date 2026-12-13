@@ -1,0 +1,166 @@
+import Foundation
+import Testing
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+@testable import KineticsCore
+
+/// The Swift client against a running Kinetics server: enrollment by invitation and by session code (with the
+/// coach's approval), telemetry, duplicates, and the stops a device must obey. Runs only when
+/// `KINETICS_LIVE_SERVER` (the API's address) and `KINETICS_LIVE_TOKEN` (a coach API token) are set; see
+/// `ios/KineticsCore/scripts/live-contract.sh`. The coach's side is plain HTTP here, as the web app would do it.
+/// The session is an adult developer test at an arbitrary point (open water off Honolulu), not anyone's location.
+enum Live {
+    static let env = ProcessInfo.processInfo.environment
+    static let configured = env["KINETICS_LIVE_SERVER"] != nil && env["KINETICS_LIVE_TOKEN"] != nil
+}
+
+@Suite(.enabled(if: Live.configured), .serialized)
+struct LiveServerTests {
+    let base = URL(string: Live.env["KINETICS_LIVE_SERVER"] ?? "http://127.0.0.1:4000")!
+    let token = Live.env["KINETICS_LIVE_TOKEN"] ?? ""
+    var client: KineticsClient { KineticsClient(server: ServerAddress(base)!) }
+
+    /// A coach's request with the API token.
+    func coach(_ method: String, _ path: String, _ body: [String: Any]? = nil) async throws -> (Int, [String: Any]) {
+        var req = URLRequest(url: base.appendingPathComponent(path))
+        req.httpMethod = method
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        if let body {
+            req.httpBody = try JSONSerialization.data(withJSONObject: body)
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        let (data, res) = try await URLSession.shared.data(for: req)
+        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        return ((res as! HTTPURLResponse).statusCode, json)
+    }
+
+    func newSession() async throws -> String {
+        let (status, s) = try await coach("POST", "v1/sessions", [
+            "name": "iOS core contract test \(Int(Date().timeIntervalSince1970))", "synthetic": false,
+            "purpose": "developer_test", "adultDeveloperConsent": true,
+            "field": ["originLat": 21.26, "originLon": -157.91, "bearingDeg": 0],
+        ])
+        #expect(status == 201)
+        return try #require(s["id"] as? String)
+    }
+
+    let device = EnrollingDevice(clientKind: .ios_app, clientLabel: "iPhone · Kinetics app (contract test)",
+                                 capabilities: .init(position: true, speed: true, heading: true, hr: false, battery: true),
+                                 expectedIntervalS: 1)
+
+    func fixes(from seq: Int, count: Int) throws -> [Sample] {
+        let start = Date().addingTimeInterval(-Double(count))
+        return try (0..<count).map { i in
+            let fix = LocationFix(timestamp: start.addingTimeInterval(Double(i)), latitude: 21.26 + Double(i) * 0.00001,
+                                  longitude: -157.91, horizontalAccuracy: 5, speed: 1.2, speedAccuracy: 0.3,
+                                  course: 0, courseAccuracy: 15)
+            return try FixMapping.sample(from: fix, seq: seq + i, previous: nil, battery: 0.9).get()
+        }
+    }
+
+    @Test func invitationThenTelemetryThenRemoval() async throws {
+        let session = try await newSession()
+        let (s1, created) = try await coach("POST", "v1/sessions/\(session)/enrollments",
+                                           ["kind": "invite", "ttlMinutes": 5, "participant": ["label": "Swift tester", "marker": "S"]])
+        #expect(s1 == 201)
+        let code = try #require(created["code"] as? String)
+        let path = try #require(created["path"] as? String)
+        // The QR link the coach's screen shows parses back to this server and code.
+        #expect(path == "/enroll#" + EnrollmentCode.format(code))
+        let link = try #require(EnrollmentCode.parseLink(base.absoluteString + path))
+        #expect(link.code == EnrollmentCode.normalize(code))
+
+        let lookup = try await client.lookup(code: link.code)
+        #expect(lookup.kind == .invite && lookup.mode == .participants && !lookup.synthetic)
+        #expect(lookup.invitee?.label == "Swift tester")
+        #expect(lookup.disclosure.version == Contract.disclosureVersion)
+
+        // A stale disclosure version is refused: the person must have read the current text.
+        await #expect(throws: APIError(status: 409, code: "disclosure_changed")) {
+            try await client.claim(ClaimRequest(code: code, disclosureVersion: "2000-01-01", adultSelfTest: true, device: device))
+        }
+        guard case .enrolled(let cred) = try await client.claim(
+            ClaimRequest(code: code, disclosureVersion: lookup.disclosure.version, adultSelfTest: true, device: device)
+        ) else { Issue.record("not enrolled"); return }
+        #expect(cred.sessionId == session && cred.label == "Swift tester" && !cred.synthetic)
+        #expect(cred.credential.hasPrefix("kd_"))
+        let expiry = try #require(cred.expiry)
+        #expect(expiry > Date())
+        // A used invitation cannot be claimed again.
+        await #expect(throws: APIError.self) {
+            try await client.claim(ClaimRequest(code: code, disclosureVersion: lookup.disclosure.version, adultSelfTest: true, device: device))
+        }
+
+        var gate = RecordingGate(credentialExpiry: expiry)
+        let started = gate.start(now: Date())
+        #expect(started)
+        let samples = try fixes(from: 0, count: 5)
+        for batch in BatchPlanner.batches(sessionId: session, deviceId: cred.deviceId, samples: samples, maxPerBatch: 3) {
+            let outcome = gate.apply(await client.send(batch, credential: cred.credential))
+            #expect(outcome == .accepted(accepted: batch.samples.count, duplicates: 0))
+        }
+        // Resending is safe: the server deduplicates by seq.
+        let again = TelemetryBatch(sessionId: session, deviceId: cred.deviceId, samples: samples)
+        #expect(await client.send(again, credential: cred.credential) == .accepted(accepted: 0, duplicates: 5))
+        // Another credential, or none that is valid: refused.
+        #expect(await client.send(again, credential: "kd_notarealcredential000000000000") == .stop(.credentialRefused))
+
+        // The server stored what the app sent, unknowns as null.
+        let (st, traj) = try await coach("GET", "v1/sessions/\(session)/trajectory")
+        #expect(st == 200)
+        let dev = try #require((traj["devices"] as? [[String: Any]])?.first)
+        let stored = try #require(dev["samples"] as? [[String: Any]])
+        #expect(stored.count == 5)
+        #expect(stored.first?["hAcc"] as? Double == 5)
+        #expect(stored.first?["synthetic"] as? Bool == false)
+
+        // The coach removes the device: its next batch is refused and the gate stops recording.
+        let (sr, _) = try await coach("POST", "v1/sessions/\(session)/devices/\(cred.deviceId)/revoke", [:])
+        #expect(sr == 200)
+        let next = TelemetryBatch(sessionId: session, deviceId: cred.deviceId, samples: try fixes(from: 5, count: 1))
+        gate.apply(await client.send(next, credential: cred.credential))
+        #expect(gate.state == .stopped(.credentialRefused))
+        let mayRecord = gate.mayRecord(now: Date())
+        #expect(!mayRecord)
+    }
+
+    @Test func sessionCodeWaitsForTheCoachThenEndsWithTheSession() async throws {
+        let session = try await newSession()
+        let (s1, created) = try await coach("POST", "v1/sessions/\(session)/enrollments", ["kind": "session_code", "ttlMinutes": 5])
+        #expect(s1 == 201)
+        let code = try #require(created["code"] as? String)
+        #expect(EnrollmentCode.normalize(code).count == EnrollmentCode.sessionCodeLength)
+
+        let lookup = try await client.lookup(code: EnrollmentCode.format(code).lowercased())
+        #expect(lookup.kind == .session_code)
+        let outcome = try await client.claim(ClaimRequest(code: code, disclosureVersion: lookup.disclosure.version, adultSelfTest: true,
+                                                          participant: .init(label: "Swift code tester", marker: "C"), device: device))
+        guard case .pending(let pollToken?, let match, _) = outcome else { Issue.record("not pending: \(outcome)"); return }
+        #expect(match.count == 4 && match.allSatisfy(\.isNumber))
+        // Nothing is issued before the coach approves.
+        guard case .pending(nil, match, _) = try await client.poll(token: pollToken) else { Issue.record("not pending"); return }
+
+        // The coach sees the same number and approves.
+        let (sv, view) = try await coach("GET", "v1/sessions/\(session)/enrollment")
+        #expect(sv == 200)
+        let request = try #require((view["requests"] as? [[String: Any]])?.first { $0["matchCode"] as? String == match })
+        let requestId = try #require(request["id"] as? String)
+        let (sa, _) = try await coach("POST", "v1/sessions/\(session)/enrollment-requests/\(requestId)/approve", [:])
+        #expect(sa == 200)
+
+        guard case .enrolled(let cred) = try await client.poll(token: pollToken) else { Issue.record("not enrolled"); return }
+        #expect(cred.label == "Swift code tester" && cred.marker == "C")
+        // The credential is handed out once.
+        #expect(try await client.poll(token: pollToken) == .collected)
+
+        let batch = TelemetryBatch(sessionId: session, deviceId: cred.deviceId, samples: try fixes(from: 0, count: 2))
+        #expect(await client.send(batch, credential: cred.credential) == .accepted(accepted: 2, duplicates: 0))
+        // The coach ends the session: the device must stop.
+        let (se, _) = try await coach("POST", "v1/sessions/\(session)/end", [:])
+        #expect(se == 200)
+        let after = TelemetryBatch(sessionId: session, deviceId: cred.deviceId, samples: try fixes(from: 2, count: 1))
+        let ended = await client.send(after, credential: cred.credential)
+        #expect(ended == .stop(.sessionEnded) || ended == .stop(.credentialRefused))
+    }
+}

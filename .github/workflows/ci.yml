@@ -47,6 +47,65 @@ jobs:
       - name: End-to-end tests
         run: pnpm test:e2e
 
+  # The platform-independent Swift core of the iPhone app (P08-M01, D-045): unit tests, then the Swift client
+  # against this repository's API. Linux only: the app itself needs Xcode on macOS and is not built here.
+  ios-core:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: kinetics
+          POSTGRES_PASSWORD: kinetics
+          POSTGRES_DB: kinetics_ios
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U kinetics"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+    env:
+      SWIFT_VERSION: "6.4.3"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cache the Swift toolchain
+        id: swift-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/swift
+          key: swift-${{ env.SWIFT_VERSION }}-ubuntu24.04
+      - name: Install the Swift toolchain (swift.org)
+        if: steps.swift-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/swift
+          curl -fsSL "https://download.swift.org/swift-${SWIFT_VERSION}-release/ubuntu2404/swift-${SWIFT_VERSION}-RELEASE/swift-${SWIFT_VERSION}-RELEASE-ubuntu24.04.tar.gz" | tar xz -C ~/swift --strip-components=1
+      - run: echo "$HOME/swift/usr/bin" >> "$GITHUB_PATH"
+      - run: swift --version
+      - name: Swift unit and contract tests
+        working-directory: ios/KineticsCore
+        run: swift test
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Swift client against the API
+        env:
+          DATABASE_URL: postgres://kinetics:kinetics@localhost:5432/kinetics_ios
+          KINETICS_SETUP_CODE: CI-IOS-CONTRACT-0001
+          KINETICS_SCRYPT_LOG_N: "14"
+          PORT: "4000"
+          HOST: 127.0.0.1
+          LOG_LEVEL: warn
+        run: |
+          (cd apps/server && npx tsx src/index.ts > ../../server.log 2>&1 &)
+          timeout 60 bash -c 'until curl -sf 127.0.0.1:4000/health >/dev/null; do sleep 1; done'
+          KINETICS_API=http://127.0.0.1:4000 ios/KineticsCore/scripts/live-contract.sh
+      - name: Server log on failure
+        if: failure()
+        run: cat server.log || true
+
   docker:
     runs-on: ubuntu-latest
     timeout-minutes: 20

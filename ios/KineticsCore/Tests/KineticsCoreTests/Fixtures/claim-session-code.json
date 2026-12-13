@@ -1,0 +1,14 @@
+{
+  "code": "ABCDEF",
+  "identityConfirmed": true,
+  "disclosureVersion": "2026-12-13",
+  "disclosureAcknowledged": true,
+  "adultSelfTest": true,
+  "participant": { "label": "Dev tester", "marker": "D" },
+  "device": {
+    "clientKind": "ios_app",
+    "clientLabel": "iPhone · Kinetics app",
+    "capabilities": { "position": true, "speed": true, "heading": true, "hr": true, "battery": true },
+    "expectedIntervalS": 1
+  }
+}

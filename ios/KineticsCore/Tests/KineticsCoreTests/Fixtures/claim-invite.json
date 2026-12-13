@@ -1,0 +1,13 @@
+{
+  "code": "ABCDEFGH",
+  "identityConfirmed": true,
+  "disclosureVersion": "2026-12-13",
+  "disclosureAcknowledged": true,
+  "adultSelfTest": false,
+  "device": {
+    "clientKind": "ios_app",
+    "clientLabel": "iPhone · Kinetics app",
+    "capabilities": { "position": true, "speed": true, "heading": true, "hr": false, "battery": true },
+    "expectedIntervalS": 1
+  }
+}

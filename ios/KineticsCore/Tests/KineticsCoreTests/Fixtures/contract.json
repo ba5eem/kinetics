@@ -1,0 +1,9 @@
+{
+  "comment": "Pinned by both sides: ios/KineticsCore (ContractTests.swift) and packages/telemetry (ios-contract.test.ts). Change both together.",
+  "telemetrySchemaID": "kinetics.telemetry/1",
+  "maxSamplesPerBatch": 500,
+  "disclosureVersion": "2026-12-13",
+  "codeAlphabet": "23456789ABCDEFGHJKMNPQRSTUVWXYZ",
+  "inviteLength": 8,
+  "sessionCodeLength": 6
+}
