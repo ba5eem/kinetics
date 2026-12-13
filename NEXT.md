@@ -2,7 +2,7 @@
 
 _Last updated: 2026-12-13_
 
-## Owner approval pending: **NO** — P08-M02 (iOS application design) is authorized and in progress.
+## Owner approval pending: **YES** — P08-M02 (iOS application design): three concepts presented; waiting for the owner's preferred direction. Do not build production iOS UI or start P08-M03.
 
 ## Milestones
 - **INIT, P00-M01, P01-M01–M04, P02-M01–M03, P03-M01–M04, P04-M01–M03, P05-M01:** approved and completed (owner, 2026-12-11).
@@ -25,11 +25,31 @@ _Last updated: 2026-12-13_
 - **P07-M03 — Field configuration:** authorized 2026-12-12 ("Approved. Continue", after the P07-M02 report recommended P07-M03). Approved 2026-12-13 ("Approved, continue"; D-043 Accepted).
 - **P07-M04 — Secure enrollment:** authorized 2026-12-13 ("Approved, continue", after the P07-M03 report recommended P07-M04). Approved 2026-12-13 ("Approved, continue"; D-044 Accepted).
 - **P08-M01 — iOS architecture:** authorized 2026-12-13 ("Approved, continue", after the P07-M04 report recommended P08-M01). Approved 2026-12-13 ("Approved, continue"; D-045 Accepted).
-- **P08-M02 — iOS application design:** authorized 2026-12-13 ("Approved, continue", after the P08-M01 report recommended P08-M02). Status: **In progress**.
+- **P08-M02 — iOS application design:** authorized 2026-12-13 ("Approved, continue", after the P08-M01 report recommended P08-M02). Status: **Awaiting owner approval** (direction choice; D-046 Proposed).
 
 ## Exact next task
-- P08-M02: design research for the athlete app (Apple Human Interface Guidelines on onboarding, permission requests, privacy, recording indicators, Live Activities, accessibility; comparable recording and check-in apps); three substantially different functional concepts of the whole workflow (open → scan or type code → confirm identity → disclosure → permissions → join → record → end → finish syncing), previewed at iPhone sizes with screenshots; strengths and weaknesses; ask the owner's preferred direction and STOP. Production UI waits for explicit design approval (CLAUDE.md design process).
+- Wait for the owner's preferred direction for the athlete app (A · Guided steps, B · Session pass, C · Glance, or the recommended A with C's recording state and B's pass card). Then refine the concepts per feedback in `/athlete-app/*` and `docs/design/athlete-app-concepts.md`, add the "waiting for GPS" state, and ask for explicit design approval. Record the decision in D-046. Production iOS UI (P08-M03) waits for that approval.
 - Real student data stays prohibited until the owner explicitly authorizes it.
+
+## Record: P08-M02 (2026-12-13, direction pending)
+
+### What was produced (`docs/design/athlete-app-concepts.md`, `docs/ios/athlete-design-research.md`, D-046 Proposed)
+- Design research: 44 sources checked 2026-12-13 (Apple HIG onboarding, privacy and pre-permission screens, location, Live Activities, workouts, accessibility, alerts, Wallet passes, App Clips; Bluetooth numeric comparison; Zoom and TeamSnap joins; WCAG 2.2; ICO children's code as a benchmark). Twelve lessons, unconfirmed items listed.
+- Three working previews of the whole workflow in a simulated iPhone, in the coaching web app at `/athlete-app/guided`, `/athlete-app/pass`, `/athlete-app/glance`, with preview controls for the coach and the world (code kinds, network, strap, approve/decline, end session, remove phone, location off, pass expiry, Lock Screen, +1 minute). Shared flow state machine `apps/web/src/lib/athlete-flow.ts`. Synthetic data, labelled; no camera, location or network used.
+- Screenshots: `docs/screenshots/p08-m02-a-guided.webp`, `p08-m02-b-pass.webp`, `p08-m02-c-glance.webp`, `p08-m02-recording-themes.webp`, `p08-m02-preview-page.webp` (Docker stack).
+- Found: today's server refuses readings after a session ends (409), so readings still on an offline phone at the end would be lost; a server change is proposed for P08-M04 (not built).
+
+### Test results (2026-12-13, this cloud container)
+- `apps/web` unit tests: 268 passed (incl. 9 new flow tests). `pnpm -r lint`, `pnpm -r typecheck`: pass.
+- `e2e/tests/athlete-app.spec.ts`: 7 of 7 passed. `e2e/tests/a11y.spec.ts` with the three new concept screens (`A11Y_ONLY=app`, 3 themes × 5 form factors): 0 problems.
+- Full e2e suite: running at commit time; result recorded in the next commit.
+- Docker: images rebuilt, `docker compose up` started the stack on a fresh volume; screenshots taken from it; stack stopped with `down -v`.
+
+### Limitations (P08-M02)
+- The concepts are web previews of an iPhone app, not SwiftUI: nothing was built with Xcode or run on an iPhone. Haptics, Dynamic Type at 200%, VoiceOver order and the real system prompts and Lock Screen are not shown.
+- Missing from all concepts: a "waiting for GPS" state; Bluetooth strap pairing (P08-M05).
+- Uploading after the session ends needs the server change above.
+- The QR route (in-app scanning vs a Universal Link) is still open (D-045).
 
 ## Record: P08-M01 (2026-12-13, approved 2026-12-13)
 

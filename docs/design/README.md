@@ -53,6 +53,8 @@ The replay uses the same field as Live. The P06-M01 replay (timeline, range, dri
 |---|---|---|---|
 | ![](screens/D-Join.png) | ![](screens/D-Join-hc.png) | ![](screens/D-Recording.png) | ![](screens/D-Recording-dark.png) |
 
+P08-M02 designs the whole athlete-app workflow from these two screens: research and three working concepts (Guided steps, Session pass, Glance) are in [`athlete-app-concepts.md`](athlete-app-concepts.md) (direction pending the owner's choice).
+
 ---
 
 ## 3. Layout rules

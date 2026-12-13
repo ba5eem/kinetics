@@ -1,0 +1,101 @@
+import { describe, expect, it } from "vitest";
+import { DRAIN_PER_SECOND, clock, flowReducer, initialFlow, joinStepIndex, sharesNothingYet, type FlowAction, type FlowState } from "./athlete-flow";
+
+const run = (st: FlowState, ...actions: FlowAction[]) => actions.reduce(flowReducer, st);
+const toJoined = (st: FlowState) =>
+  run(st, { t: "type" }, { t: "codeRead" }, { t: "confirmIdentity" }, { t: "agree" }, { t: "askPermission" }, { t: "answer", answer: "precise" });
+
+describe("athlete app flow (P08-M02 preview)", () => {
+  it("an invitation joins without approval, in the order of the workflow", () => {
+    const seen: string[] = [];
+    let st = initialFlow("invite");
+    for (const a of [
+      { t: "scan" },
+      { t: "codeRead" },
+      { t: "confirmIdentity" },
+      { t: "agree" },
+      { t: "askPermission" },
+      { t: "answer", answer: "precise" },
+      { t: "startRecording" },
+    ] as FlowAction[]) {
+      st = flowReducer(st, a);
+      seen.push(st.step.s === "permissions" ? `permissions:${st.step.stage}` : st.step.s);
+    }
+    expect(seen).toEqual(["scan", "identity", "disclosure", "permissions:explain", "permissions:prompt", "joined", "recording"]);
+  });
+
+  it("a session code waits for the coach's approval or refusal", () => {
+    const waiting = toJoined(initialFlow("session"));
+    expect(waiting.step.s).toBe("waiting");
+    expect(sharesNothingYet(waiting)).toBe(true);
+    expect(flowReducer(waiting, { t: "coachApproves" }).step.s).toBe("joined");
+    const declined = flowReducer(waiting, { t: "coachDeclines" });
+    expect(declined.step.s).toBe("declined");
+    expect(flowReducer(declined, { t: "back" }).step.s).toBe("start");
+  });
+
+  it("wrong, expired and used codes stop before anything is shown or shared", () => {
+    for (const code of ["wrong", "expired", "used"] as const) {
+      const st = run(initialFlow(code), { t: "type" }, { t: "codeRead" });
+      expect(st.step).toEqual({ s: "codeProblem", reason: code });
+      expect(flowReducer(st, { t: "confirmIdentity" })).toBe(st);
+    }
+  });
+
+  it("approximate or denied location does not join; fixing it in Settings does", () => {
+    const asked = run(initialFlow("invite"), { t: "type" }, { t: "codeRead" }, { t: "confirmIdentity" }, { t: "agree" }, { t: "askPermission" });
+    for (const answer of ["approximate", "denied"] as const) {
+      const st = flowReducer(asked, { t: "answer", answer });
+      expect(st.step).toEqual({ s: "permissions", stage: answer });
+      expect(flowReducer(st, { t: "startRecording" })).toBe(st);
+      expect(flowReducer(st, { t: "fixedInSettings" }).step.s).toBe("joined");
+    }
+  });
+
+  it("not me / do not agree goes back to the start, sharing nothing", () => {
+    const id = run(initialFlow(), { t: "scan" }, { t: "codeRead" });
+    expect(flowReducer(id, { t: "notMe" }).step.s).toBe("start");
+    expect(flowReducer(flowReducer(id, { t: "confirmIdentity" }), { t: "decline" }).step.s).toBe("start");
+  });
+
+  it("records one reading a second; offline readings wait on the phone and go when back online", () => {
+    let st = run(toJoined(initialFlow()), { t: "startRecording" }, { t: "tick", seconds: 10 });
+    expect(st).toMatchObject({ elapsed: 10, recorded: 10, sent: 10, queued: 0 });
+    st = run(st, { t: "setOnline", on: false }, { t: "tick", seconds: 30 });
+    expect(st).toMatchObject({ elapsed: 40, recorded: 40, sent: 10, queued: 30 });
+    st = run(st, { t: "setOnline", on: true }, { t: "tick", seconds: 1 });
+    expect(st).toMatchObject({ recorded: 41, sent: 41, queued: 0 });
+  });
+
+  it("after a stop, what is left uploads, then the flow is done with the stop reason", () => {
+    let st = run(toJoined(initialFlow()), { t: "startRecording" }, { t: "setOnline", on: false }, { t: "tick", seconds: 600 });
+    st = flowReducer(st, { t: "stop", reason: "sessionEnded" });
+    expect(st.step).toEqual({ s: "stopped", reason: "sessionEnded" });
+    st = flowReducer(st, { t: "tick", seconds: 1 });
+    expect(st.queued).toBe(600); // still offline: nothing drains
+    st = run(st, { t: "setOnline", on: true }, { t: "tick", seconds: 1 });
+    expect(st.queued).toBe(600 - DRAIN_PER_SECOND);
+    st = flowReducer(st, { t: "tick", seconds: 2 });
+    expect(st.step).toEqual({ s: "done", reason: "sessionEnded" });
+    expect(st).toMatchObject({ recorded: 600, sent: 600, queued: 0, discarded: 0 });
+    expect(flowReducer(st, { t: "tick", seconds: 5 })).toBe(st); // stopped means stopped
+  });
+
+  it("a removed device deletes what it could not upload; leaving early deletes the rest too", () => {
+    const rec = run(toJoined(initialFlow()), { t: "startRecording" }, { t: "setOnline", on: false }, { t: "tick", seconds: 20 });
+    const removed = flowReducer(rec, { t: "stop", reason: "credentialRefused" });
+    expect(removed.step).toEqual({ s: "done", reason: "credentialRefused" });
+    expect(removed).toMatchObject({ queued: 0, discarded: 20, sent: 0 });
+    const left = run(rec, { t: "stop", reason: "stoppedByPerson" }, { t: "finish" });
+    expect(left).toMatchObject({ step: { s: "done", reason: "stoppedByPerson" }, discarded: 20, queued: 0 });
+  });
+
+  it("the step indicator and clock", () => {
+    expect(joinStepIndex({ s: "type" })).toBe(0);
+    expect(joinStepIndex({ s: "permissions", stage: "denied" })).toBe(3);
+    expect(joinStepIndex({ s: "recording" })).toBeNull();
+    expect(clock(0)).toBe("0:00");
+    expect(clock(605)).toBe("10:05");
+    expect(clock(3725)).toBe("1:02:05");
+  });
+});

@@ -244,6 +244,38 @@ test("accessibility and layout at every form factor (axe, 44 px targets, no side
     { id: "field", path: `/fields/${vnField.id}`, themed: false, ready: async (p) => { await expect(p.getByTestId("residuals")).toHaveCount(1, { timeout: 20_000 }); await expect(p.getByTestId("corner-key")).toBeVisible(); } },
     { id: "lab", path: "/lab", themed: false, ready: async (p) => { await expect(p.getByRole("heading", { name: "Simulation Lab" })).toBeVisible(); } },
     { id: "account", path: "/account", themed: false, ready: async (p) => { await expect(p.getByTestId("password-form")).toBeVisible({ timeout: 20_000 }); } },
+    // P08-M02: the athlete-app concepts, each walked to a screen that holds most of its parts.
+    { id: "app-guided", path: "/athlete-app/guided", themed: true, ready: async (p) => {
+      const ph = p.locator('[data-testid="aa-phone"]:visible');
+      await ph.getByTestId("aa-start-scan").click();
+      await ph.getByTestId("aa-simulate-scan").click();
+      await ph.getByTestId("aa-confirm-identity").click();
+      await expect(ph.getByTestId("aa-disclosure")).toBeVisible();
+      await p.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    } },
+    { id: "app-pass", path: "/athlete-app/pass", themed: true, ready: async (p) => {
+      const ph = p.locator('[data-testid="aa-phone"]:visible');
+      await ph.getByTestId("aa-start-type").click();
+      await ph.getByTestId("aa-code-continue").click();
+      await expect(ph.getByTestId("aa-pass")).toBeVisible();
+      await p.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    } },
+    { id: "app-glance", path: "/athlete-app/glance", themed: true, ready: async (p) => {
+      const ph = p.locator('[data-testid="aa-phone"]:visible');
+      await ph.getByTestId("aa-start-scan").click();
+      await ph.getByTestId("aa-simulate-scan").click();
+      await ph.getByTestId("aa-confirm-identity").click();
+      await ph.getByTestId("aa-next-card").click();
+      await ph.getByTestId("aa-next-card").click();
+      await ph.getByTestId("aa-agree").click();
+      await ph.getByTestId("aa-perm-continue").click();
+      await ph.getByTestId("aa-ios-prompt").getByRole("button", { name: "Allow While Using App" }).click();
+      await ph.getByTestId("aa-start-recording").click();
+      await p.locator('[data-testid="aa-controls"]:visible').getByRole("radio", { name: "Offline" }).click();
+      await p.locator('[data-testid="aa-plus-minute"]:visible').click();
+      await expect(ph.getByTestId("aa-state")).toContainText("on phone");
+      await p.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    } },
     { id: "admin", path: "/admin", themed: false, ready: async (p) => { await expect(p.getByTestId("audit-row").first()).toBeVisible({ timeout: 20_000 }); await expect(p.getByTestId("token-row").first()).toBeVisible(); } },
   ];
 
