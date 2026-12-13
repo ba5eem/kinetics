@@ -2,7 +2,7 @@
 
 _Last updated: 2026-12-13_
 
-## Owner approval pending: **NO** — P08-M05 (Bluetooth sensor integration) is authorized and in progress.
+## Owner approval pending: **YES** — P08-M05 (Bluetooth sensor integration) is complete and awaits the owner's approval. Nothing new is to be implemented until then.
 
 ## Milestones
 - **INIT, P00-M01, P01-M01–M04, P02-M01–M03, P03-M01–M04, P04-M01–M03, P05-M01:** approved and completed (owner, 2026-12-11).
@@ -28,11 +28,33 @@ _Last updated: 2026-12-13_
 - **P08-M02 — iOS application design:** authorized 2026-12-13 ("Approved, continue", after the P08-M01 report recommended P08-M02). Direction chosen 2026-12-13 ("Go with your recommendation, continue"). Approved 2026-12-13 ("Approved, continue"; D-046 Accepted).
 - **P08-M03 — Native telemetry recording:** authorized 2026-12-13 ("Approved, continue", after the P08-M02 report recommended P08-M03). Approved 2026-12-13 ("Approved. Continue"; D-047 Accepted).
 - **P08-M04 — Offline synchronization:** authorized 2026-12-13 ("Approved. Continue", after the P08-M03 report recommended P08-M04). Approved 2026-12-13 ("Approved, continue"; D-048 Accepted).
-- **P08-M05 — Bluetooth sensor integration:** authorized 2026-12-13 ("Approved, continue", after the P08-M04 report recommended P08-M05). Status: **In progress**.
+- **P08-M05 — Bluetooth sensor integration:** authorized 2026-12-13 ("Approved, continue", after the P08-M04 report recommended P08-M05). Status: **Awaiting owner approval** (D-049 Proposed).
 
 ## Exact next task
-- P08-M05: Bluetooth SIG Heart Rate Service in KineticsCore (measurement parsing, body location, battery, capability detection, connection and reconnection rules; Linux-tested), Core Bluetooth adapter in the app (permission on demand, discovery, connect, notifications, reconnection, state restoration), a clearly labelled simulated strap for Simulator builds, strap screen and live bpm in the recording UI, readings attached to samples with `source.hr`; verify on Linux, against the API, and in the iOS Simulator CI.
+- Wait for the owner's decision on P08-M05. If approved: mark D-049 Accepted and P08-M05 approved in ROADMAP.md, and start the milestone the owner authorizes (recommended: P08-M06, affordable hardware research — research only, no purchases without approval).
 - Real student data stays prohibited until the owner explicitly authorizes it.
+
+## Record: P08-M05 (2026-12-13, awaiting approval)
+
+### What was produced (D-049, `docs/ios/bluetooth-research.md`, `docs/ios/architecture.md` §15, `ios/KineticsAthlete/README.md`)
+- **Research:** Bluetooth SIG assigned numbers, Heart Rate Service 1.0, GATT supplement entries, Battery Service; Apple Core Bluetooth (background, scanning, connect without timeout, retrieval, state restoration and relaunch conditions, permission key and authorization), Simulator hardware support, App Review 1.4.1/2.5.4/5.1.x. Checked 2026-12-13; open points listed (byte order not stated in the parts read, energy unit kJ vs J).
+- **KineticsCore `HeartRate.swift`:** `GATT`, `HeartRateMeasurement`, `BodySensorLocation`, `BatteryLevel`, `HeartRateStrap` (events in, commands out), `StrapText`, `SimulatedStrap`. `RecordingSession.fix(_:now:hr:)`.
+- **App:** `CoreBluetoothStrapRadio` (state restoration, `bluetooth-central`), `SimulatedStrapRadio`, `StrapController`, strap screen and heart-rate row on the pass and recording screen; Bluetooth permission only when the strap screen opens; strap connected only during a session; enrollment declares `hr: true`.
+- **CI UI test:** finds and connects the simulated strap, checks bpm and body location on screen, heart rate on the server with `source.hr = simulated.hrs`, a gap then readings again after the strap is lost for 4 s, and the strap reconnecting after the app is ended and reopened.
+- Screenshot: `docs/screenshots/p08-m05-simulator-strap.webp` (search, connected, recording with heart rate, continued after reopening).
+
+### Test results (2026-12-13)
+- This container, `swift test` in `ios/KineticsCore`: **all passed** (14 new heart-rate tests: format, short values, usable readings, battery and location, simulated strap bytes, discovery, capability detection, a device without the service, freshness and contact, reconnection and backoff, Bluetooth off or not allowed, forgetting, samples carrying heart rate, no link outside a session).
+- This container, `live-contract.sh` against a running API: **5 of 5 passed**, including the new test: heart rate stored with `ble.hrs`, null for a no-contact notification and for a stale strap.
+- GitHub run 49101386680, `ios-app`: **passed** (3 unit tests; UI test 1 of 1, 134 s, with the strap steps above).
+- Earlier `ios-app` runs in this milestone failed on real defects found by the Apple compiler and the test: an overlapping access in `HeartRateStrap.tick` (Linux's compiler did not flag it), a Swift 6 data-race error in the Core Bluetooth delegate, and a UI test check made before the strap's details were shown. All fixed; the run above passed.
+- Server and web code are unchanged in this milestone.
+
+### Limitations (P08-M05)
+- **No real strap and no physical iPhone.** Strap compatibility, range, connection time, reconnection on a field, background delivery with the screen locked, and battery effect are unmeasured. The Core Bluetooth adapter is compiled and driven by tested rules, but has not talked to hardware.
+- RR intervals, energy expended and strap battery are not stored or sent (shown on the phone only).
+- One strap per phone. The coach sees "no reading" rather than "no sensor" for an iPhone without a strap.
+- Heart rate is not a medical measurement and no medical judgement is made.
 
 ## Record: P08-M04 (2026-12-13, approved 2026-12-13)
 

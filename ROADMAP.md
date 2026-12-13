@@ -42,7 +42,7 @@ Statuses: Not started · Authorized · Researching · In progress · Testing · 
 | P08-M02 | iOS application design | Approved and completed | Owner, 2026-12-13 |
 | P08-M03 | Native telemetry recording | Approved and completed | Owner, 2026-12-13 |
 | P08-M04 | Offline synchronization | Approved and completed | Owner, 2026-12-13 |
-| P08-M05 | Bluetooth sensor integration | In progress | Authorized by owner, 2026-12-13 |
+| P08-M05 | Bluetooth sensor integration | Awaiting owner approval | Authorized by owner, 2026-12-13 |
 | P08-M06 | Affordable hardware research | Not started | — |
 | P08-M07 | Apple Watch integration | Not started | — |
 | P09-M01 | Session reports | Not started | — |
@@ -393,7 +393,12 @@ Inspect available Xcode and Apple development environments before implementation
 - STOP.
 
 ### P08-M05 — Bluetooth sensor integration
-- **Status:** In progress (authorized by the owner 2026-12-13: "Approved, continue", after the P08-M04 report recommended P08-M05)
+- **Status:** Awaiting owner approval (authorized by the owner 2026-12-13: "Approved, continue", after the P08-M04 report recommended P08-M05). Built:
+  - the Bluetooth SIG Heart Rate Service in KineticsCore (Linux-tested): measurement decoding (8/16-bit, contact, energy, RR), body location, battery, capability detection, discovery, connection, reconnection with backoff, stale and no-contact readings as unknown, no link outside a session;
+  - the app's Core Bluetooth adapter (state restoration, background mode), the strap screen and a heart-rate row; heart rate added to each reading with `source.hr`;
+  - a simulated strap for the iOS Simulator (no Bluetooth there), labelled synthetic, used by the CI UI test (connect, heart rate on the server, reconnection after a drop, reconnection after the app is reopened).
+
+  No real strap or iPhone used. Decisions in D-049 (Proposed).
 - **Requirements:** Prioritize documented Bluetooth GATT Heart Rate Service. Device discovery, connection, capability detection, live readings, reconnection, battery information where supported.
 - STOP.
 

@@ -92,9 +92,11 @@ struct StrapRow: View {
                 Image(systemName: "chevron.right").foregroundStyle(.tertiary)
             }
             .frame(minHeight: 44)
-            .overlay(alignment: .bottom) { Divider() }
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        // A drawn line: a Divider inside a button's label is laid out vertically.
+        .overlay(alignment: .bottom) { Rectangle().fill(Palette.border).frame(height: 0.5) }
         .accessibilityIdentifier("row-heart-rate")
         .accessibilityHint("Opens the heart-rate strap screen")
     }
