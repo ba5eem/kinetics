@@ -47,7 +47,7 @@ _Last updated: 2026-12-13_
 - `packages/telemetry`: 24 passed (incl. 4 iOS contract tests). `apps/web`: 259 passed. `pnpm -r lint`, `pnpm -r typecheck`: pass.
 - `e2e/tests/a11y.spec.ts` after the contrast change (fresh database): 4 of 4 passed. The CI failure was intermittent and had not reproduced locally before the change either, so CI is the check.
 - Docker: the repaired CI smoke steps run locally against freshly built images (setup, coach token, simulator `--count 3`: "66 taken, 66 accepted"; web responds); stack stopped with `down -v`.
-- CI on GitHub for the first P08-M01 commit: `ios-core` and `docker` passed; `test` failed once in `playbook.spec.ts` (the loading flash above, also seen in earlier CI runs). After the fix, `playbook.spec.ts` and `accounts.spec.ts` passed locally; see the PR for the final run.
+- CI on GitHub for the first P08-M01 commit: `ios-core` and `docker` passed; `test` failed once in `playbook.spec.ts` (the loading flash above, also seen in earlier CI runs). After the fix, `playbook.spec.ts` and `accounts.spec.ts` passed locally, and CI on commit 846e4ed passed all three jobs (`test` incl. the full e2e suite, `docker`, `ios-core`) — the first fully green CI run since P07-M01.
 
 ### Limitations (P08-M01)
 - No iOS build, Simulator run or device test: no Xcode available. The Swift package has not been compiled by an Apple toolchain.
