@@ -187,6 +187,9 @@ jobs:
           name: watch-app-simulator
           path: |
             ios/KineticsAthlete/build/watch-screenshots
+            ios/KineticsAthlete/build/watch-workout-screenshots
+            ios/KineticsAthlete/build/watch-workout.log
+            ios/KineticsAthlete/build/watch-workout-status.txt
             ios/KineticsAthlete/build/watch-xcodebuild.log
             ios/KineticsAthlete/build/watch-app.log
           if-no-files-found: warn

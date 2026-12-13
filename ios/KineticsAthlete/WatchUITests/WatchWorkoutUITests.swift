@@ -4,6 +4,19 @@ import XCTest
 /// mirroring to the iPhone does not run in the Simulator (Apple), so the iPhone end is not part of this test, and the
 /// heart-rate values the Simulator gives, if any, are synthetic.
 final class WatchWorkoutUITests: XCTestCase {
+    /// Required in CI: the watch app opens and says what it does.
+    func testTheAppOpensWithItsWords() throws {
+        let app = XCUIApplication()
+        app.launch()
+        let status = app.staticTexts["watch-status"]
+        XCTAssertTrue(status.waitForExistence(timeout: 60))
+        XCTAssertEqual(status.label, "Start from Kinetics on your iPhone")
+        XCTAssertTrue(app.buttons["watch-start"].exists)
+        attach(app, "w0-open")
+    }
+
+    /// Run in CI but reported separately (scripts/ci-watch.sh): it depends on the Simulator showing HealthKit's
+    /// permission sheet, which it did in some runs and not in others.
     func testAWorkoutStartsMeasuresAndStops() throws {
         let app = XCUIApplication()
         app.launch()
@@ -19,7 +32,7 @@ final class WatchWorkoutUITests: XCTestCase {
         let stop = app.buttons["watch-stop"]
         // The sheet is shown by the system (Carousel), not by this app (seen in CI).
         let carousel = XCUIApplication(bundleIdentifier: "com.apple.Carousel")
-        let deadline = Date().addingTimeInterval(150)
+        let deadline = Date().addingTimeInterval(240)
         var tapped: [String] = []
         while !stop.exists && Date() < deadline {
             if let label = tapPermission(in: carousel) {
