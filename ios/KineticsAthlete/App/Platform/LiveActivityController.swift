@@ -1,4 +1,4 @@
-import ActivityKit
+@preconcurrency import ActivityKit
 import Foundation
 import KineticsCore
 
@@ -22,6 +22,8 @@ final class LiveActivityController {
         guard let activity, content != last || isAging else { return }
         last = content
         lastUpdate = Date()
+        // Activity is not marked Sendable. Only this one call uses the copy; this type never mutates the activity.
+        nonisolated(unsafe) let activity = activity
         Task {
             await activity.update(ActivityContent(state: content, staleDate: RecordingActivityContent.staleDate(after: Date())))
         }
@@ -30,6 +32,7 @@ final class LiveActivityController {
     func end(_ content: RecordingActivityContent) {
         guard let activity else { return }
         self.activity = nil
+        nonisolated(unsafe) let activity = activity
         Task { await activity.end(ActivityContent(state: content, staleDate: nil), dismissalPolicy: .after(Date().addingTimeInterval(60))) }
     }
 
