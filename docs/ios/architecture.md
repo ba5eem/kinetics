@@ -83,7 +83,7 @@ Decision (D-045): **When In Use authorization + `CLBackgroundActivitySession` + 
 
 - Data is minimal: no names beyond the label the server returned, no contacts, no photos, no health records.
 - Queued samples are deleted once the server acknowledged them (`accepted` + `duplicates` cover the batch) and, in any case, when the person leaves the session; a storage limit and the full retry policy are P08-M04.
-- **No HealthKit** in the first version: live heart rate comes from a Bluetooth strap (P08-M05); Apple Watch is researched in P08-M07. HealthKit data may not be stored in iCloud or used for marketing (5.1.3) [S45].
+- **HealthKit only for the Apple Watch workout** (P08-M07, §16): live heart rate comes from a Bluetooth strap (P08-M05) or a Kinetics watch workout mirrored to the iPhone; the Health store is never queried. HealthKit data may not be stored in iCloud or used for marketing (5.1.3) [S45].
 
 ## 7. Device identity (impersonation)
 
@@ -179,3 +179,12 @@ Relevant guidelines (October 16, 2026) [S45], and how the design meets them:
 - Verified on Linux, against the live API, and in the iOS Simulator with the simulated strap. **No real strap or iPhone has been used.**
 
 ![Simulator (synthetic data): strap search, strap connected, recording with heart rate, recording continued after the app was reopened](../screenshots/p08-m05-simulator-strap.webp)
+
+## 16. Built in P08-M07 (D-051)
+
+- `ios/KineticsCore/Sources/KineticsCore/WatchHeartRate.swift`: `WatchMessage` (versioned JSON between watch and iPhone), `WatchWorkout` (the watch's rules: what is sent, when it ends), `WatchHeartRate` (the iPhone's rules: chosen, in a session, starting, live, ended, failed; freshness), `HeartRateSources.pick` (strap first), `WatchText`. Tested on Linux, and against the API (watch heart rate stored with `watch.hk`; the strap wins when both have a value).
+- Watch app `ios/KineticsAthlete/Watch`: `WorkoutManager` runs an HKWorkoutSession with a live builder (`americanFootball`, outdoor), mirrors it to the iPhone and sends each new heart-rate value; `WorkoutView` shows the value, the state in words and Stop. Background mode `workout-processing`; HealthKit entitlement; companion of the iPhone app.
+- iPhone: `WatchController` sets the mirroring handler at launch, learns from WatchConnectivity whether a watch is paired and the app installed, launches the watch workout with `startWatchApp` in a session, and stops it outside one. The heart-rate screen has an Apple Watch section; the row shows the value with "· watch".
+- CI: job `watch-app` builds the watch app and runs its UI test in the watchOS Simulator (a real workout session there); job `ios-app` builds the iPhone app with the watch app embedded and checks the Apple Watch section's words when no watch is paired.
+- Research: `docs/ios/watch-research.md`.
+- **Not verified:** workout mirroring does not run in the Simulator, and no iPhone or Apple Watch has been used. The watch–iPhone link has never carried a value.

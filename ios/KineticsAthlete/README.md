@@ -40,6 +40,13 @@ Live Activity, and the adapters to Apple's frameworks.
   rate goes into each reading (unknown when stale or without skin contact, never 0); the strap is connected only
   during a session. The Simulator has no Bluetooth, so it offers a simulated strap labelled synthetic.
 
+- **Apple Watch (P08-M07, optional, not yet device-tested):** the Kinetics watch app (target KineticsWatch, built
+  with the iPhone app) measures heart rate in a Football workout and sends it to the iPhone over HealthKit workout
+  mirroring. Choose **Use my Apple Watch** on the heart-rate screen; in a session the iPhone starts the watch
+  workout, and stops it when the session ends. A strap's value is used when both have one. The watch saves the
+  workout in the athlete's Health app; Kinetics does not read Health data. Mirroring does not run in the Simulator,
+  and no watch has been used, so the iPhone–watch link is **unverified**.
+
 ## Run it
 You need a Mac with Xcode 26 and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
 
@@ -52,7 +59,7 @@ open KineticsAthlete.xcodeproj
 - **Simulator:** choose an iPhone simulator and Run. The Simulator's location is simulated, so the app records
   only into a **synthetic** session and labels every reading synthetic. Use Features › Location (or
   `xcrun simctl location`) to move. `scripts/ui-test-fixture.sh` prepares such a session on a throwaway server.
-- **iPhone:** select the KineticsAthlete and KineticsWidgets targets, set your Team under Signing & Capabilities
+- **iPhone:** select the KineticsAthlete, KineticsWidgets and KineticsWatch targets, set your Team under Signing & Capabilities
   (a free Apple ID works for your own device; change the bundle identifier if Xcode asks), connect the iPhone and
   Run. A real phone records only into a real (non-synthetic) session; until real-student-data work is approved,
   that means an adult developer testing on themselves (`purpose: developer_test`). The school's server must be

@@ -23,7 +23,7 @@ final class WatchWorkoutUITests: XCTestCase {
             if let label = tapPermission(in: app) {
                 tapped.append(label)
             }
-            _ = stop.waitForExistence(timeout: 2)
+            _ = stop.waitForExistence(timeout: 4)
         }
         print("permission buttons tapped: \(tapped)")
         if !stop.exists {
@@ -44,35 +44,32 @@ final class WatchWorkoutUITests: XCTestCase {
         attach(app, "w4-stopped")
     }
 
-    /// HealthKit's sheet on watchOS (seen in CI): "Review", then pages with an "All Requested Data Below" switch and a
-    /// button further down. Elements are identified as UIA.Health.WatchAuthSheet.*; anything else found is logged.
+    /// HealthKit's sheet on watchOS, as seen in CI: a "Review" button, then pages with an "All Requested Data Below"
+    /// switch and a button further down. Its elements are identified UIA.Health.WatchAuthSheet.*. Queries are kept
+    /// few and by identifier, because broad queries time out while the sheet is shown.
     private func tapPermission(in app: XCUIApplication) -> String? {
-        let sheet = NSPredicate(format: "identifier BEGINSWITH 'UIA.Health.WatchAuthSheet'")
-        let switches = app.switches.matching(sheet).allElementsBoundByIndex
-        for s in switches where s.exists && (s.value as? String) == "0" {
-            if !s.isHittable { app.swipeUp() }
-            if s.isHittable {
-                s.tap()
-                return s.identifier
+        let review = app.buttons["UIA.Health.WatchAuthSheet.ReviewButton"]
+        if review.exists {
+            review.tap()
+            return "review"
+        }
+        let all = app.switches["UIA.Health.WatchAuthSheet.SwitchOutlet"].firstMatch
+        if all.exists {
+            if (all.value as? String) == "0" {
+                if !all.isHittable { app.swipeUp() }
+                all.tap()
+                return "switch"
             }
-        }
-        let buttons = app.buttons.matching(sheet).allElementsBoundByIndex.filter { $0.exists }
-        if !buttons.isEmpty { print("sheet buttons: \(buttons.map { "\($0.identifier) '\($0.label)' hittable=\($0.isHittable)" })") }
-        if let b = buttons.first(where: { $0.isHittable }) {
-            let id = b.identifier
-            b.tap()
-            return id
-        }
-        if !switches.isEmpty || !buttons.isEmpty {
+            let sheet = NSPredicate(format: "identifier BEGINSWITH 'UIA.Health.WatchAuthSheet' AND NOT (identifier CONTAINS 'Review')")
+            let button = app.buttons.matching(sheet).firstMatch
+            if button.exists {
+                print("sheet button: \(button.identifier) '\(button.label)'")
+                if !button.isHittable { app.swipeUp() }
+                button.tap()
+                return button.identifier
+            }
             app.swipeUp()
             return "swipe"
-        }
-        for label in ["Allow", "Next", "Review", "Done", "OK"] {
-            let b = app.buttons[label]
-            if b.exists && b.isHittable {
-                b.tap()
-                return label
-            }
         }
         return nil
     }
