@@ -511,7 +511,7 @@ Owner approvals are recorded only when given explicitly.
 
 
 ## D-045 — P08-M01 iPhone app architecture: Swift core tested on Linux, When-In-Use background sessions, Secure Enclave device keys
-- **Date:** 2026-12-13 · **Status:** Proposed, awaiting owner approval with P08-M01. Details: `docs/ios/architecture.md`; platform facts with sources: `docs/ios/research.md` (checked 2026-12-13).
+- **Date:** 2026-12-13 · **Status:** Accepted. Approved by the owner with P08-M01, 2026-12-13: "Approved, continue". Details: `docs/ios/architecture.md`; platform facts with sources: `docs/ios/research.md` (checked 2026-12-13).
 - **No Xcode is available** to this project's cloud sessions (Linux; the owner's Mac is not offered to cloud sessions). So the app is split: **`ios/KineticsCore`, a Foundation-only Swift package** (wire format, enrollment codes and QR links, Core Location value mapping, recording stop rules, batch planning, HTTPS client) is built and tested on Linux in CI with the swift.org toolchain (6.4.3), including against this repository's API; the **app target** (SwiftUI and Apple frameworks behind small adapters) is thin and is built with Xcode from P08-M03. No iOS build is claimed.
   - Alternative: write the whole app now and leave it untested. Rejected: unbuilt code is not working functionality.
   - Alternative: keep the iPhone on the web `/enroll` page. Rejected for real use: browsers stop location in the background (P01-M04).

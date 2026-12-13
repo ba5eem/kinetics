@@ -2,7 +2,7 @@
 
 _Last updated: 2026-12-13_
 
-## Owner approval pending: **YES** — P08-M01 (iOS architecture) is complete and awaiting the owner's approval. Do not start P08-M02 until the owner approves.
+## Owner approval pending: **NO** — P08-M02 (iOS application design) is authorized and in progress.
 
 ## Milestones
 - **INIT, P00-M01, P01-M01–M04, P02-M01–M03, P03-M01–M04, P04-M01–M03, P05-M01:** approved and completed (owner, 2026-12-11).
@@ -24,14 +24,14 @@ _Last updated: 2026-12-13_
 - **P07-M02 — Teams and sessions:** authorized 2026-12-12 ("Approved. Continue", after the P07-M01 report recommended P07-M02). Approved 2026-12-12 ("Approved. Continue"; D-042 Accepted).
 - **P07-M03 — Field configuration:** authorized 2026-12-12 ("Approved. Continue", after the P07-M02 report recommended P07-M03). Approved 2026-12-13 ("Approved, continue"; D-043 Accepted).
 - **P07-M04 — Secure enrollment:** authorized 2026-12-13 ("Approved, continue", after the P07-M03 report recommended P07-M04). Approved 2026-12-13 ("Approved, continue"; D-044 Accepted).
-- **P08-M01 — iOS architecture:** authorized 2026-12-13 ("Approved, continue", after the P07-M04 report recommended P08-M01). Status: **Awaiting owner approval** (D-045 Proposed).
+- **P08-M01 — iOS architecture:** authorized 2026-12-13 ("Approved, continue", after the P07-M04 report recommended P08-M01). Approved 2026-12-13 ("Approved, continue"; D-045 Accepted).
+- **P08-M02 — iOS application design:** authorized 2026-12-13 ("Approved, continue", after the P08-M01 report recommended P08-M02). Status: **In progress**.
 
 ## Exact next task
-- Wait for the owner's decision on P08-M01. If approved: mark P08-M01 "Approved and completed" in ROADMAP.md, D-045 Accepted, and start only the milestone the owner authorizes (recommended: P08-M02 iOS application design — research, three functional concepts with previews, the owner's choice; design approval is required before production UI). If revisions are requested: make them within P08-M01.
-- Owner decisions that later iOS milestones depend on (not needed for P08-M02): access to a Mac with Xcode for builds (the owner's Mac is not offered to cloud sessions); an Apple Developer Program account (costs money or needs a fee waiver); a demo server for App Review (public deployment).
+- P08-M02: design research for the athlete app (Apple Human Interface Guidelines on onboarding, permission requests, privacy, recording indicators, Live Activities, accessibility; comparable recording and check-in apps); three substantially different functional concepts of the whole workflow (open → scan or type code → confirm identity → disclosure → permissions → join → record → end → finish syncing), previewed at iPhone sizes with screenshots; strengths and weaknesses; ask the owner's preferred direction and STOP. Production UI waits for explicit design approval (CLAUDE.md design process).
 - Real student data stays prohibited until the owner explicitly authorizes it.
 
-## Record: P08-M01 (2026-12-13, awaiting approval)
+## Record: P08-M01 (2026-12-13, approved 2026-12-13)
 
 ### What was produced (`docs/ios/architecture.md`, `docs/ios/research.md`, D-045)
 - Tooling inspection: this environment is Linux (no Xcode, iOS SDK or Simulator); the owner's Mac appears in Remote Control but is not offered to cloud sessions; Swift 6.4.3 for Linux installed from swift.org.
