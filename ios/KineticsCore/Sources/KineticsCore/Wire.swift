@@ -118,6 +118,11 @@ public struct TelemetryBatch: Codable, Equatable, Sendable {
 public struct IngestResponse: Codable, Equatable, Sendable {
     public var accepted: Int
     public var duplicates: Int
+    /// P08-M04: true when the session had already ended. Only samples measured before the end were taken; the
+    /// device stops recording and may finish uploading what it measured before the end.
+    public var sessionEnded: Bool?
+    /// With `sessionEnded`: samples measured after the end, refused and not stored.
+    public var afterEnd: Int?
 }
 
 // MARK: - Enrollment (P07-M04, docs/enrollment.md)

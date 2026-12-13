@@ -172,14 +172,26 @@ describe("ingestion → persistence → retrieval", () => {
     expect((await ingest(id, [sample(0, 1, 1, { synthetic: false })])).statusCode).toBe(422);
   });
 
-  it("stops accepting telemetry when the session ends", async () => {
+  it("stops accepting telemetry measured after the session ends, but takes late uploads of what came before (P08-M04)", async () => {
     const id = await newSession();
     expect((await ingest(id, [sample(0)])).statusCode).toBe(202);
+    const live = await ingest(id, [sample(1)]);
+    expect(live.json()).toEqual({ accepted: 1, duplicates: 0 }); // no sessionEnded while running
     const e = await app.inject({ method: "POST", url: `/v1/sessions/${id}/end`, headers: auth });
     expect(e.statusCode).toBe(200);
-    const r = await ingest(id, [sample(1)]);
+    const later = (seq: number) => sample(seq, 50, 20, { t: new Date(Date.now() + 60_000).toISOString() });
+    // Only measured after the end: refused, nothing stored.
+    const r = await ingest(id, [later(10)]);
     expect(r.statusCode).toBe(409);
     expect(r.json().error).toBe("session_ended");
+    // A phone that was offline uploads what it measured before the end (plus one reading after it, refused).
+    const late = await ingest(id, [sample(1), sample(2), sample(3), later(11)]);
+    expect(late.statusCode).toBe(202);
+    expect(late.json()).toEqual({ accepted: 2, duplicates: 1, sessionEnded: true, afterEnd: 1 });
+    const t = (await app.inject({ method: "GET", url: `/v1/sessions/${id}/trajectory?deviceId=dev-1` })).json() as TrajectoryResponse;
+    expect(t.devices[0]!.samples.map((s) => s.seq)).toEqual([0, 1, 2, 3]);
+    // Resending is still safe after the end.
+    expect((await ingest(id, [sample(2)])).json()).toEqual({ accepted: 0, duplicates: 1, sessionEnded: true, afterEnd: 0 });
   });
 
   it("lists sessions and returns 404 for unknown ones", async () => {

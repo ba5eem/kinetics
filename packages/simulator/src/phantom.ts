@@ -414,6 +414,8 @@ export async function runPhantomDevice(o: PhantomOptions): Promise<PhantomResult
         result.samplesAccepted += r.accepted;
         result.duplicates += r.duplicates;
         o.onEvent?.({ deviceId: spec.deviceId, seq, kind: "sent" });
+        // P08-M04: the session ended; only what was measured before the end was stored. Nothing more will be.
+        if (r.sessionEnded) stop = true;
       } catch (e) {
         const status = e instanceof ApiError ? e.status : 0;
         const msg = e instanceof Error ? e.message : String(e);

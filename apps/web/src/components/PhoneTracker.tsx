@@ -79,6 +79,8 @@ export function PhoneTracker({
     if (items.length === 0) return;
     sending.current = true;
     let status: number | null = null;
+    let ended = false;
+    let refused = 0;
     try {
       const res = await fetch("/v1/telemetry", {
         method: "POST",
@@ -88,16 +90,22 @@ export function PhoneTracker({
         cache: "no-store",
       });
       status = res.status;
+      // P08-M04: a 202 after the end took only what was measured before it; stop recording now.
+      if (status === 202) {
+        const body = (await res.json().catch(() => ({}))) as { sessionEnded?: boolean; afterEnd?: number };
+        ended = body.sessionEnded === true;
+        refused = ended ? Math.min(items.length, Math.max(0, body.afterEnd ?? 0)) : 0;
+      }
     } catch {
       status = null;
     }
     sending.current = false;
     if (status === 202) {
       outbox.current.ack(items.length);
-      setStats((st) => ({ ...st, sent: st.sent + items.length, queued: outbox.current.size, lastSentAt: Date.now(), failing: false }));
-      return;
+      setStats((st) => ({ ...st, sent: st.sent + items.length - refused, queued: outbox.current.size, lastSentAt: Date.now(), failing: false }));
+      if (!ended) return;
     }
-    const outcome = classifySendFailure(status);
+    const outcome = ended ? "stop-session" : classifySendFailure(status);
     if (outcome === "drop") {
       outbox.current.ack(items.length);
       setStats((st) => ({ ...st, rejected: st.rejected + items.length, queued: outbox.current.size }));

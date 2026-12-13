@@ -415,7 +415,10 @@ describe("device credentials", () => {
     });
     expect(d.statusCode).toBe(409);
     expect((await call("POST", `/v1/sessions/${f.sessionId}/end`, f.a.coach)).statusCode).toBe(200);
-    expect((await call("POST", "/v1/telemetry", fresh, batch(f.sessionId, "dev-1", 13))).statusCode).toBe(409);
+    // Measured after the end: refused. (Measured before the end, a late upload is still taken: api.test.ts.)
+    const afterEnd = batch(f.sessionId, "dev-1", 13);
+    afterEnd.samples[0]!.t = new Date(Date.now() + 60_000).toISOString();
+    expect((await call("POST", "/v1/telemetry", fresh, afterEnd)).statusCode).toBe(409);
     expect((await call("POST", `/v1/sessions/${f.sessionId}/devices/dev-1/credential`, f.a.coach)).statusCode).toBe(409);
     const authorized = await audit(f.a.orgId, "device.authorize");
     expect(authorized.length).toBeGreaterThanOrEqual(2);

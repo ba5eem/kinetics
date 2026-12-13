@@ -228,25 +228,34 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     }
     const session = await repo.getSession(pool, batch.sessionId);
     if (!session) return reply.code(404).send({ error: "session_not_found" });
-    // Tracking happens only during an authorised session; it ends when the session ends.
-    if (session.endedAt) return reply.code(409).send({ error: "session_ended" });
+    // Tracking happens only during an authorised session; it ends when the session ends. After the end, a device
+    // may still upload what it measured *before* the end (P08-M04: a phone that was offline when the coach ended
+    // the session), for as long as its credential lasts; anything measured after the end is refused.
+    let samples = batch.samples;
+    let afterEnd = 0;
+    if (session.endedAt) {
+      const end = Date.parse(session.endedAt);
+      samples = batch.samples.filter((s) => Date.parse(s.t) <= end);
+      afterEnd = batch.samples.length - samples.length;
+      if (samples.length === 0) return reply.code(409).send({ error: "session_ended" });
+    }
     const device = await repo.getDevice(pool, batch.sessionId, batch.deviceId);
     if (!device) return reply.code(404).send({ error: "device_not_registered" });
     // Synthetic and real data never mix within a session.
-    if (batch.samples.some((s) => s.synthetic !== session.synthetic)) {
+    if (samples.some((s) => s.synthetic !== session.synthetic)) {
       return reply.code(422).send({ error: "synthetic_mismatch" });
     }
 
     const receivedAt = now();
     // Device clocks may drift, but a sample far in the future would pin "newest" forever.
-    const futureSeqs = batch.samples
+    const futureSeqs = samples
       .filter((s) => Date.parse(s.t) - receivedAt.getTime() > MAX_CLOCK_AHEAD_MS)
       .map((s) => s.seq);
     if (futureSeqs.length > 0) {
       return reply.code(422).send({ error: "sample_time_in_future", seqs: futureSeqs.slice(0, 20) });
     }
 
-    const rows: repo.SampleRow[] = batch.samples.map((s) => {
+    const rows: repo.SampleRow[] = samples.map((s) => {
       let xy: { x: number; y: number } | null = null;
       let positionInput: repo.SampleRow["positionInput"] = null;
       if (s.lat !== null && s.lon !== null) {
@@ -284,9 +293,12 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
         lat: r.lat, lon: r.lon, positionInput: r.positionInput, x: r.x, y: r.y, hAcc: r.hAcc, speed: r.speed,
         heading: r.heading, hr: r.hr, hrSource: r.hr === null ? null : r.source.hr, battery: r.battery, synthetic: r.synthetic,
       }));
-    hub.publish(batch.sessionId, batch.deviceId, device.expectedIntervalS, stored, counters);
+    // A late upload goes to storage (replay, reports); the live view of an ended session is not updated.
+    if (!session.endedAt) hub.publish(batch.sessionId, batch.deviceId, device.expectedIntervalS, stored, counters);
 
-    const res: IngestResponse = { accepted: inserted.size, duplicates: rows.length - inserted.size };
+    const res: IngestResponse = session.endedAt
+      ? { accepted: inserted.size, duplicates: rows.length - inserted.size, sessionEnded: true, afterEnd }
+      : { accepted: inserted.size, duplicates: rows.length - inserted.size };
     return reply.code(202).send(res);
   });
 

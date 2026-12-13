@@ -140,6 +140,13 @@ export interface ReplayResponse {
 export interface IngestResponse {
   accepted: number;
   duplicates: number;
+  /**
+   * P08-M04: present (true) when the session had already ended. Only samples measured at or before the end were
+   * considered; the device must stop recording and may finish uploading what it measured before the end.
+   */
+  sessionEnded?: true;
+  /** With `sessionEnded`: samples in the batch measured after the end, refused and not stored. */
+  afterEnd?: number;
 }
 
 export interface LiveDeviceState extends SessionDevice {

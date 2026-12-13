@@ -156,10 +156,12 @@ struct LiveServerTests {
 
         let batch = TelemetryBatch(sessionId: session, deviceId: cred.deviceId, samples: try fixes(from: 0, count: 2))
         #expect(await client.send(batch, credential: cred.credential) == .accepted(accepted: 2, duplicates: 0))
-        // The coach ends the session: the device must stop.
+        // The coach ends the session: the device must stop. A reading measured after the end is refused.
         let (se, _) = try await coach("POST", "v1/sessions/\(session)/end", [:])
         #expect(se == 200)
-        let after = TelemetryBatch(sessionId: session, deviceId: cred.deviceId, samples: try fixes(from: 2, count: 1))
+        let fix = LocationFix(timestamp: Date().addingTimeInterval(2), latitude: 21.26, longitude: -157.91, horizontalAccuracy: 5)
+        let late = try FixMapping.sample(from: fix, seq: 2, previous: nil, battery: 0.9).get()
+        let after = TelemetryBatch(sessionId: session, deviceId: cred.deviceId, samples: [late])
         let ended = await client.send(after, credential: cred.credential)
         #expect(ended == .stop(.sessionEnded) || ended == .stop(.credentialRefused))
     }
@@ -204,13 +206,81 @@ struct LiveServerTests {
 
         let (se, _) = try await coach("POST", "v1/sessions/\(session)/end", [:])
         #expect(se == 200)
-        let after = t0.addingTimeInterval(7)
-        await recording.fix(LocationFix(timestamp: after, latitude: 21.26, longitude: -157.91, horizontalAccuracy: 6), now: after)
+        // P08-M04: a reading measured before the end still uploads; one measured after it is refused.
+        let before = t0.addingTimeInterval(7)
+        await recording.fix(LocationFix(timestamp: before, latitude: 21.26, longitude: -157.91, horizontalAccuracy: 6), now: before)
         let end = t0.addingTimeInterval(9)
         await recording.pump(now: { end })
         let phase = await recording.status.phase
-        #expect(phase == .stopped(.sessionEnded) || phase == .stopped(.credentialRefused))
-        #expect(await recording.status.discarded == 1)
+        #expect(phase == .stopped(.sessionEnded))
+        #expect(await recording.status.sent == 6)
+        #expect(await recording.status.discarded == 0)
         #expect(await recording.status.queued == 0)
+        #expect(await recording.fix(LocationFix(timestamp: end, latitude: 21.26, longitude: -157.91, horizontalAccuracy: 6),
+                                    now: end) == .notRecording)
+    }
+
+    /// P08-M04: offline recording kept on disk, the app ended, the coach ending the session meanwhile, then the
+    /// next launch restoring from disk: the readings from before the end upload once (no duplicate, no reused
+    /// sequence number), those measured after it are refused and counted, and the files are erased.
+    @Test func restoredRecordingUploadsWhatCameBeforeTheEnd() async throws {
+        let session = try await newSession()
+        let (s1, created) = try await coach("POST", "v1/sessions/\(session)/enrollments",
+                                           ["kind": "invite", "ttlMinutes": 5, "participant": ["label": "Swift offline", "marker": "O"]])
+        #expect(s1 == 201)
+        let code = try #require(created["code"] as? String)
+        let lookup = try await client.lookup(code: code)
+        guard case .enrolled(let cred) = try await client.claim(
+            ClaimRequest(code: code, disclosureVersion: lookup.disclosure.version, adultSelfTest: true, device: device)
+        ) else { Issue.record("not enrolled"); return }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("kinetics-live-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let first = RecordingSession(engine: try #require(RecordingEngine(credential: cred)), client: client,
+                                     credential: cred.credential, journal: RecordingJournal(directory: dir))
+        let t0 = Date().addingTimeInterval(-30)
+        func fix(_ at: Date, _ i: Int) -> LocationFix {
+            LocationFix(timestamp: at, latitude: 21.26 + Double(i) * 0.00001, longitude: -157.91, horizontalAccuracy: 5,
+                        speed: 1.2, speedAccuracy: 0.3, course: 0, courseAccuracy: 15)
+        }
+        _ = await first.start(now: t0)
+        // Online for three readings, then offline for twenty.
+        for i in 0..<3 { await first.fix(fix(t0.addingTimeInterval(Double(i)), i), now: t0.addingTimeInterval(Double(i))) }
+        let t3 = t0.addingTimeInterval(3)
+        await first.pump(now: { t3 })
+        #expect(await first.status.sent == 3)
+        await first.setOnline(false)
+        for i in 3..<23 { await first.fix(fix(t0.addingTimeInterval(Double(i)), i), now: t0.addingTimeInterval(Double(i))) }
+        #expect(await first.status.queued == 20)
+        // The app is ended. The coach ends the session; three more readings were measured after that.
+        let (se, ended) = try await coach("POST", "v1/sessions/\(session)/end", [:])
+        #expect(se == 200)
+        let endedAt = try #require((ended["endedAt"] as? String).flatMap(WireTime.parse))
+        let journal = RecordingJournal(directory: dir)
+        var e = try #require(try journal.load())
+        var engine = RecordingEngine(restoring: e.snapshot, queue: e.queue, now: endedAt)
+        for i in 0..<3 {
+            let at = endedAt.addingTimeInterval(Double(i + 1))
+            #expect(engine.ingest(fix(at, 23 + i), now: at) == .recorded(seq: 23 + i))
+        }
+        try journal.persist(engine.takeChanges(), snapshot: engine.snapshot, pending: engine.pending)
+        e = try #require(try journal.load())
+        #expect(e.queue.map(\.seq) == Array(3..<26))
+
+        // The next launch, online.
+        let (second, unreadable) = try #require(try RecordingSession.restore(
+            from: RecordingJournal(directory: dir), client: client, credential: cred.credential, now: endedAt.addingTimeInterval(5)))
+        #expect(unreadable == 0)
+        let later = endedAt.addingTimeInterval(5)
+        await second.pump(now: { later })
+        let status = await second.status
+        #expect(status.phase == .stopped(.sessionEnded))
+        #expect(status.sent == 23 && status.discarded == 3 && status.queued == 0)
+        await second.eraseIfDone()
+        #expect(!FileManager.default.fileExists(atPath: dir.path))
+
+        let (st, traj) = try await coach("GET", "v1/sessions/\(session)/trajectory")
+        #expect(st == 200)
+        let stored = try #require(((traj["devices"] as? [[String: Any]])?.first?["samples"]) as? [[String: Any]])
+        #expect(stored.compactMap { $0["seq"] as? Int } == Array(0..<23))
     }
 }

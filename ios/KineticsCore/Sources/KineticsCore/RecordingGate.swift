@@ -1,7 +1,7 @@
 import Foundation
 
 /// Why recording stopped. The app shows the reason on screen and stops Core Location and Bluetooth at once.
-public enum StopReason: String, Equatable, Sendable {
+public enum StopReason: String, Equatable, Codable, Sendable {
     /// The person tapped Stop.
     case stoppedByPerson
     /// The coach ended the session (`409 session_ended`), or the session is unknown (`404`).
@@ -21,6 +21,9 @@ public enum StopReason: String, Equatable, Sendable {
 /// What to do with a batch after the server answered.
 public enum SendOutcome: Equatable, Sendable {
     case accepted(accepted: Int, duplicates: Int)
+    /// P08-M04: the session had ended; the server stored what was measured before the end (`accepted` +
+    /// `duplicates`) and refused `afterEnd` samples measured after it. Stop recording; keep uploading.
+    case acceptedSessionEnded(accepted: Int, duplicates: Int, afterEnd: Int)
     /// Network error, 5xx, 429 or a proxy problem: keep the samples and try again later.
     case retry
     case stop(StopReason)
@@ -34,6 +37,9 @@ public enum SendClassifier {
         switch status {
         case 202:
             if let body, let r = try? JSONDecoder().decode(IngestResponse.self, from: body) {
+                if r.sessionEnded == true {
+                    return .acceptedSessionEnded(accepted: r.accepted, duplicates: r.duplicates, afterEnd: r.afterEnd ?? 0)
+                }
                 return .accepted(accepted: r.accepted, duplicates: r.duplicates)
             }
             return .accepted(accepted: 0, duplicates: 0)
@@ -81,6 +87,7 @@ public struct RecordingGate: Equatable, Sendable {
     @discardableResult
     public mutating func apply(_ outcome: SendOutcome) -> SendOutcome {
         if case .stop(let reason) = outcome { stop(reason) }
+        if case .acceptedSessionEnded = outcome { stop(.sessionEnded) }
         return outcome
     }
 

@@ -4,7 +4,7 @@ import { telemetryBatchSchema, type TelemetryBatch } from "@kinetics/telemetry";
 import { buildRoster, joinSyntheticSession, registerRoster, runPhantomDevice, runPhantomSquad, type ApiTarget, type PhantomSpec } from "./phantom";
 
 /** A minimal in-memory stand-in for POST /v1/telemetry: validates with the real schema and dedupes by seq. */
-function fakeServer(opts: { failStatus?: (call: number) => number | null } = {}) {
+function fakeServer(opts: { failStatus?: (call: number) => number | null; endedFromCall?: number } = {}) {
   const stored = new Map<string, TelemetryBatch["samples"]>();
   const arrivals: Array<{ deviceId: string; seq: number }> = [];
   let calls = 0;
@@ -27,7 +27,8 @@ function fakeServer(opts: { failStatus?: (call: number) => number | null } = {})
       accepted++;
     }
     stored.set(parsed.data.deviceId, list);
-    return new Response(JSON.stringify({ accepted, duplicates: parsed.data.samples.length - accepted }), { status: 202 });
+    const ended = opts.endedFromCall !== undefined && calls >= opts.endedFromCall ? { sessionEnded: true, afterEnd: 0 } : {};
+    return new Response(JSON.stringify({ accepted, duplicates: parsed.data.samples.length - accepted, ...ended }), { status: 202 });
   }) as typeof fetch;
   return { fetchImpl, stored, arrivals, calls: () => calls, rejected: () => rejected };
 }
@@ -144,6 +145,13 @@ describe("runPhantomDevice faults (through the real wire schema)", () => {
     const server = fakeServer({ failStatus: (n) => (n >= 3 ? 409 : null) });
     const r = await run(roster[0]!, server, 10);
     expect(r.samplesTaken).toBe(3);
+  });
+
+  it("stops when a 202 says the session ended (P08-M04)", async () => {
+    const server = fakeServer({ endedFromCall: 3 });
+    const r = await run(roster[0]!, server, 10);
+    expect(server.calls()).toBe(3);
+    expect(r.samplesAccepted).toBe(3);
   });
 
   it("runs a whole squad concurrently", async () => {

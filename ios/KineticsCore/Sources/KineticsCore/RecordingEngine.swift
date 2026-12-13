@@ -17,9 +17,10 @@ public struct RecordingEngine: Sendable {
         public var maxPerBatch: Int = 100
         /// Without an accepted fix for this long, the app says it is waiting for GPS instead of recording.
         public var gpsStaleAfter: TimeInterval = 10
-        /// Samples kept on the phone while they cannot be sent. Memory only in P08-M03 (P08-M04 adds a store).
-        /// When full, the oldest are dropped and counted as discarded, never hidden.
-        public var maxQueued: Int = 3_600
+        /// Samples kept on the phone while they cannot be sent: 12 hours at one per second (about 13 MB in the
+        /// journal, measured in the tests), the longest a device credential can last by default. When full, the
+        /// oldest are dropped and counted as discarded, never hidden.
+        public var maxQueued: Int = 43_200
         /// Longest wait between retries after network or server trouble.
         public var maxBackoff: TimeInterval = 60
         /// The app runs in the iOS Simulator: its simulated locations are recorded, labelled synthetic, and only
@@ -62,6 +63,8 @@ public struct RecordingEngine: Sendable {
         public var lastSentAt: Date?
         /// The latest accepted horizontal accuracy, metres.
         public var accuracy: Double?
+        /// The session ended and the server takes what was measured before the end: uploading continues.
+        public var finishingAfterEnd = false
 
         public init(phase: Phase) { self.phase = phase }
     }
@@ -76,6 +79,9 @@ public struct RecordingEngine: Sendable {
 
     private var queue: [Sample] = []
     private var nextSeq = 0
+    /// The server said the session ended but takes what was measured before it (P08-M04).
+    private var lateUpload = false
+    private var changes: [QueueChange] = []
     private var lastAcceptedFix: Date?
     private var inFlight: [Int] = []
     private var nextSendAt: Date?
@@ -95,6 +101,53 @@ public struct RecordingEngine: Sendable {
         self.init(sessionId: credential.sessionId, deviceId: credential.deviceId, credentialExpiry: expiry,
                   synthetic: credential.synthetic, startingSeq: startingSeq, config: config)
     }
+
+    /// Continues a recording after the app was ended (P08-M04), from what `RecordingJournal` kept: the queue, the
+    /// next sequence number and how it stopped. A recording that had not stopped starts again at `now` (the gate
+    /// still checks the credential's expiry); one that had stopped only finishes uploading, if it may.
+    public init(restoring saved: RecordingSnapshot, queue restored: [Sample], now: Date, config: Config = Config()) {
+        self.init(sessionId: saved.sessionId, deviceId: saved.deviceId, credentialExpiry: saved.credentialExpiry,
+                  synthetic: saved.synthetic, startingSeq: max(saved.nextSeq, (restored.map(\.seq).max() ?? -1) + 1),
+                  config: config)
+        queue = restored.sorted { $0.seq < $1.seq }
+        lateUpload = saved.lateUpload
+        status.recorded = saved.recorded
+        status.sent = saved.sent
+        status.discarded = saved.discarded
+        status.queued = queue.count
+        status.startedAt = saved.startedAt
+        status.finishingAfterEnd = saved.lateUpload
+        if let reason = saved.stopReason {
+            _ = gate.start(now: min(now, saved.credentialExpiry.addingTimeInterval(-1)))
+            gate.stop(reason)
+            syncStopped()
+        } else if saved.startedAt != nil {
+            if canRecordHere, gate.start(now: now) {
+                status.phase = .waitingForGPS
+                nextSendAt = now
+            } else {
+                syncStopped()
+            }
+        }
+    }
+
+    /// What `RecordingJournal` keeps besides the queue.
+    public var snapshot: RecordingSnapshot {
+        let stopReason: StopReason? = if case .stopped(let r) = gate.state { r } else { nil }
+        return RecordingSnapshot(sessionId: sessionId, deviceId: deviceId, synthetic: synthetic,
+                                 credentialExpiry: gate.credentialExpiry, nextSeq: nextSeq, startedAt: status.startedAt,
+                                 stopReason: stopReason, lateUpload: lateUpload, recorded: status.recorded,
+                                 sent: status.sent, discarded: status.discarded)
+    }
+
+    /// Queue changes since the last call, for `RecordingJournal`.
+    public mutating func takeChanges() -> [QueueChange] {
+        defer { changes.removeAll() }
+        return changes
+    }
+
+    /// The samples waiting on this phone, oldest first.
+    public var pending: [Sample] { queue }
 
     // MARK: - Person and system events
 
@@ -125,6 +178,9 @@ public struct RecordingEngine: Sendable {
         status.discarded += queue.count
         queue.removeAll(); inFlight.removeAll()
         status.queued = 0
+        lateUpload = false
+        status.finishingAfterEnd = false
+        changes.append(.cleared)
     }
 
     public mutating func setOnline(_ online: Bool, now: Date) {
@@ -170,12 +226,14 @@ public struct RecordingEngine: Sendable {
             status.accuracy = sample.hAcc
             status.recorded += 1
             queue.append(sample)
+            changes.append(.appended(sample))
             if queue.count > config.maxQueued {
                 let drop = queue.count - config.maxQueued
-                let dropped = Set(queue.prefix(drop).map(\.seq))
+                let dropped = queue.prefix(drop).map(\.seq)
                 queue.removeFirst(drop)
                 inFlight.removeAll { dropped.contains($0) }
                 status.discarded += drop
+                changes.append(.removed(dropped))
             }
             status.queued = queue.count
             status.phase = .recording
@@ -215,16 +273,35 @@ public struct RecordingEngine: Sendable {
             let before = queue.count
             queue.removeAll { sentSeqs.contains($0.seq) }
             status.sent += before - queue.count
+            changes.append(.removed(sentSeqs.sorted()))
             status.lastSentAt = now
             status.holding = false
             failures = 0
             nextSendAt = now.addingTimeInterval(config.sendInterval)
+        case .acceptedSessionEnded(_, _, let afterEnd):
+            // Stored: what was measured before the end. Refused: `afterEnd` samples measured after it.
+            let before = queue.count
+            queue.removeAll { sentSeqs.contains($0.seq) }
+            let removed = before - queue.count
+            let refused = min(afterEnd, removed)
+            status.sent += removed - refused
+            status.discarded += refused
+            changes.append(.removed(sentSeqs.sorted()))
+            status.lastSentAt = now
+            status.holding = false
+            failures = 0
+            lateUpload = true
+            status.finishingAfterEnd = true
+            nextSendAt = now
+            syncStopped()
         case .retry:
             failures += 1
             status.holding = true
             let wait = min(config.maxBackoff, config.sendInterval * pow(2, Double(failures - 1)))
             nextSendAt = now.addingTimeInterval(wait)
-        case .stop:
+        case .stop(let reason):
+            // After a late upload, `session_ended` means the rest was measured after the end: discard it.
+            if reason == .sessionEnded { lateUpload = false; status.finishingAfterEnd = false }
             syncStopped()
         }
         status.queued = queue.count
@@ -243,7 +320,7 @@ public struct RecordingEngine: Sendable {
         switch gate.state {
         case .ready: false
         case .recording: true
-        case .stopped(let r): r == .stoppedByPerson || r == .permissionWithdrawn
+        case .stopped(let r): r == .stoppedByPerson || r == .permissionWithdrawn || (r == .sessionEnded && lateUpload)
         }
     }
 
@@ -266,11 +343,35 @@ public struct RecordingEngine: Sendable {
         status.phase = .stopped(reason)
         if !mayStillSend {
             // The server will refuse these: the session ended or the credential is no longer valid.
+            if !queue.isEmpty { changes.append(.cleared) }
             status.discarded += queue.count
             queue.removeAll(); inFlight.removeAll()
             status.queued = 0
         }
     }
+}
+
+/// A change to the queue, for the journal on disk.
+public enum QueueChange: Equatable, Sendable {
+    case appended(Sample)
+    /// Sent (acknowledged by the server) or dropped: no longer waiting.
+    case removed([Int])
+    case cleared
+}
+
+/// What is kept on disk besides the queue, to continue after the app was ended.
+public struct RecordingSnapshot: Codable, Equatable, Sendable {
+    public var sessionId: String
+    public var deviceId: String
+    public var synthetic: Bool
+    public var credentialExpiry: Date
+    public var nextSeq: Int
+    public var startedAt: Date?
+    public var stopReason: StopReason?
+    public var lateUpload: Bool
+    public var recorded: Int
+    public var sent: Int
+    public var discarded: Int
 }
 
 /// The words for the recording band, in the same order of importance as the approved design (D-046 §7):
@@ -321,6 +422,13 @@ public enum RecordingText {
         }
     }
 
+    /// Upload progress while stopped and finishing (P08-M04): "Uploading 120 of 400 readings".
+    public static func upload(_ s: RecordingEngine.Status) -> String {
+        let total = s.sent + s.queued
+        if s.queued == 0 { return "All \(total) readings uploaded" }
+        return "Uploading \(s.sent) of \(total) readings"
+    }
+
     /// Plain words about the connection, for the status rows and VoiceOver.
     public static func connection(_ s: RecordingEngine.Status) -> String {
         if !s.online { return s.queued > 0 ? "Offline · \(s.queued) on phone" : "Offline" }
@@ -358,21 +466,52 @@ public actor RecordingSession {
     public private(set) var engine: RecordingEngine
     let client: KineticsClient
     let credential: String
+    let journal: RecordingJournal?
+    /// The last error writing the journal, shown rather than hidden (for example, the phone's storage is full).
+    public private(set) var storageProblem: String?
 
-    public init(engine: RecordingEngine, client: KineticsClient, credential: String) {
-        self.engine = engine; self.client = client; self.credential = credential
+    public init(engine: RecordingEngine, client: KineticsClient, credential: String, journal: RecordingJournal? = nil) {
+        self.engine = engine; self.client = client; self.credential = credential; self.journal = journal
     }
 
     public var status: RecordingEngine.Status { engine.status }
 
-    public func start(now: Date = Date()) -> Bool { engine.start(now: now) }
+    /// Continues the recording kept in `journal`, or nil when there is none. `unreadableLines` counts readings
+    /// that a crash cut short on disk and that are lost.
+    public static func restore(from journal: RecordingJournal, client: KineticsClient, credential: String,
+                               now: Date = Date(), config: RecordingEngine.Config = .init()) throws
+        -> (session: RecordingSession, unreadableLines: Int)? {
+        guard let loaded = try journal.load() else { return nil }
+        let engine = RecordingEngine(restoring: loaded.snapshot, queue: loaded.queue, now: now, config: config)
+        let session = RecordingSession(engine: engine, client: client, credential: credential, journal: journal)
+        return (session, loaded.unreadableLines)
+    }
+
+    public func start(now: Date = Date()) -> Bool { defer { persist() }; return engine.start(now: now) }
     @discardableResult
-    public func fix(_ fix: LocationFix, now: Date = Date()) -> RecordingEngine.FixResult { engine.ingest(fix, now: now) }
-    public func tick(now: Date = Date()) { engine.tick(now: now) }
+    public func fix(_ fix: LocationFix, now: Date = Date()) -> RecordingEngine.FixResult {
+        defer { persist() }
+        return engine.ingest(fix, now: now)
+    }
+    public func tick(now: Date = Date()) { engine.tick(now: now); persist() }
     public func setOnline(_ online: Bool, now: Date = Date()) { engine.setOnline(online, now: now) }
     public func setBattery(_ level: Double?) { engine.setBattery(level) }
-    public func stop(_ reason: StopReason) { engine.stop(reason) }
-    public func finish() { engine.finish() }
+    public func stop(_ reason: StopReason) { engine.stop(reason); persist() }
+
+    /// The person left: discard what is left and erase the recording from this phone.
+    public func finish() {
+        engine.finish()
+        _ = engine.takeChanges()
+        journal?.erase()
+    }
+
+    /// Nothing more will be sent (stopped and empty, or stopped for a reason the server refuses): erase the files.
+    public func eraseIfDone() {
+        if !engine.isRecording && (engine.pending.isEmpty || !engine.mayStillSend) {
+            _ = engine.takeChanges()
+            journal?.erase()
+        }
+    }
 
     /// Sends every batch that is due, one at a time, until none is. Returns the number of requests made.
     @discardableResult
@@ -382,9 +521,20 @@ public actor RecordingSession {
             requests += 1
             let outcome = await client.send(batch, credential: credential)
             engine.handle(outcome, now: now())
+            persist()
             if case .retry = outcome { break }
             if requests >= 50 { break } // never spin; the next tick continues
         }
         return requests
+    }
+
+    private func persist() {
+        guard let journal else { return }
+        do {
+            try journal.persist(engine.takeChanges(), snapshot: engine.snapshot, pending: engine.pending)
+            storageProblem = nil
+        } catch {
+            storageProblem = "Could not save readings on this phone: \(error.localizedDescription)"
+        }
     }
 }
