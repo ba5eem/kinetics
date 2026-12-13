@@ -9,12 +9,24 @@ final class LiveActivityController {
     private var activity: Activity<RecordingActivityAttributes>?
     private var last: RecordingActivityContent?
 
+    /// Whether the Lock Screen shows the recording, in words for the status rows.
+    private(set) var shown = "Not started"
+
     func start(_ attributes: RecordingActivityAttributes, _ content: RecordingActivityContent) {
-        guard activity == nil, ActivityAuthorizationInfo().areActivitiesEnabled else { return }
-        activity = try? Activity.request(
-            attributes: attributes,
-            content: ActivityContent(state: content, staleDate: RecordingActivityContent.staleDate(after: Date()))
-        )
+        guard activity == nil else { return }
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else {
+            shown = "Off in Settings"
+            return
+        }
+        do {
+            activity = try Activity.request(
+                attributes: attributes,
+                content: ActivityContent(state: content, staleDate: RecordingActivityContent.staleDate(after: Date()))
+            )
+            shown = "Shown"
+        } catch {
+            shown = "Not available (\(error.localizedDescription))"
+        }
         last = content
     }
 
@@ -32,6 +44,7 @@ final class LiveActivityController {
     func end(_ content: RecordingActivityContent) {
         guard let current = activity else { return }
         activity = nil
+        shown = "Ended"
         nonisolated(unsafe) let target = current
         Task { await target.end(ActivityContent(state: content, staleDate: nil), dismissalPolicy: ActivityUIDismissalPolicy.after(Date().addingTimeInterval(60))) }
     }

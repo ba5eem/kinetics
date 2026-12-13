@@ -41,6 +41,8 @@ struct RecordingView: View {
                     if s.discarded > 0 { StatusRow(label: "Not sent", value: Format.readings(s.discarded)) }
                     StatusRow(label: "Battery", value: s.battery.map { "\(Int(($0 * 100).rounded())) %" } ?? "Unknown")
                     if !rejected(s).isEmpty { StatusRow(label: "Positions not used", value: rejected(s)) }
+                    StatusRow(label: "Lock Screen", value: model.lockScreen)
+                        .accessibilityIdentifier("row-lockscreen")
                     StatusRow(label: "Session", value: model.sessionName)
                 }
                 .padding(.horizontal, 16)

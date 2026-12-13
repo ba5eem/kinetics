@@ -59,6 +59,8 @@ final class AppModel {
     private let recorder = LocationRecorder()
     private let device = DeviceStatus()
     private let activity = LiveActivityController()
+    /// Whether the Lock Screen Live Activity is shown (or why not).
+    var lockScreen: String { activity.shown }
     private var session: RecordingSession?
     private var pollTask: Task<Void, Never>?
     private var ticker: Task<Void, Never>?
