@@ -40,8 +40,8 @@ Statuses: Not started · Authorized · Researching · In progress · Testing · 
 | P07-M04 | Secure enrollment | Approved and completed | Owner, 2026-12-13 |
 | P08-M01 | iOS architecture | Approved and completed | Owner, 2026-12-13 |
 | P08-M02 | iOS application design | Approved and completed | Owner, 2026-12-13 |
-| P08-M03 | Native telemetry recording | Awaiting owner approval | Authorized by owner, 2026-12-13 |
-| P08-M04 | Offline synchronization | Not started | — |
+| P08-M03 | Native telemetry recording | Approved and completed | Owner, 2026-12-13 |
+| P08-M04 | Offline synchronization | In progress | Authorized by owner, 2026-12-13 |
 | P08-M05 | Bluetooth sensor integration | Not started | — |
 | P08-M06 | Affordable hardware research | Not started | — |
 | P08-M07 | Apple Watch integration | Not started | — |
@@ -372,7 +372,7 @@ Inspect available Xcode and Apple development environments before implementation
 - STOP — wait for explicit design approval.
 
 ### P08-M03 — Native telemetry recording
-- **Status:** Awaiting owner approval (authorized by the owner 2026-12-13: "Approved, continue", after the P08-M02 report recommended P08-M03). Built:
+- **Status:** Approved and completed (owner, 2026-12-13: "Approved. Continue"; D-047 Accepted). (Authorized by the owner 2026-12-13: "Approved, continue", after the P08-M02 report recommended P08-M03.) Built:
   - the recording engine in KineticsCore (Linux-tested);
   - the SwiftUI app `ios/KineticsAthlete`, with Core Location background recording and the Live Activity;
   - the CI job `ios-app`, which builds the app with Xcode and runs unit and UI tests in the iOS Simulator against the real API (passed).
@@ -382,6 +382,7 @@ Inspect available Xcode and Apple development environments before implementation
 - STOP.
 
 ### P08-M04 — Offline synchronization
+- **Status:** In progress (authorized by the owner 2026-12-13: "Approved. Continue", after the P08-M03 report recommended P08-M04)
 - **Requirements:** Persistent local recording, data protection, batched uploads, retry logic, duplicate prevention, synchronization progress, storage limits, recovery after interruption.
 - STOP.
 

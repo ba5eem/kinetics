@@ -2,7 +2,7 @@
 
 _Last updated: 2026-12-13_
 
-## Owner approval pending: **YES** — P08-M03 (native telemetry recording) awaits the owner's approval. Do not start another milestone.
+## Owner approval pending: **NO** — P08-M04 (offline synchronization) is authorized and in progress.
 
 ## Milestones
 - **INIT, P00-M01, P01-M01–M04, P02-M01–M03, P03-M01–M04, P04-M01–M03, P05-M01:** approved and completed (owner, 2026-12-11).
@@ -26,17 +26,14 @@ _Last updated: 2026-12-13_
 - **P07-M04 — Secure enrollment:** authorized 2026-12-13 ("Approved, continue", after the P07-M03 report recommended P07-M04). Approved 2026-12-13 ("Approved, continue"; D-044 Accepted).
 - **P08-M01 — iOS architecture:** authorized 2026-12-13 ("Approved, continue", after the P07-M04 report recommended P08-M01). Approved 2026-12-13 ("Approved, continue"; D-045 Accepted).
 - **P08-M02 — iOS application design:** authorized 2026-12-13 ("Approved, continue", after the P08-M01 report recommended P08-M02). Direction chosen 2026-12-13 ("Go with your recommendation, continue"). Approved 2026-12-13 ("Approved, continue"; D-046 Accepted).
-- **P08-M03 — Native telemetry recording:** authorized 2026-12-13 ("Approved, continue", after the P08-M02 report recommended P08-M03). Status: **Awaiting owner approval** (D-047 Proposed).
+- **P08-M03 — Native telemetry recording:** authorized 2026-12-13 ("Approved, continue", after the P08-M02 report recommended P08-M03). Approved 2026-12-13 ("Approved. Continue"; D-047 Accepted).
+- **P08-M04 — Offline synchronization:** authorized 2026-12-13 ("Approved. Continue", after the P08-M03 report recommended P08-M04). Status: **In progress**.
 
 ## Exact next task
-- Wait for the owner's decision on P08-M03. Recommended next milestone: **P08-M04 — Offline synchronization**:
-  - a persistent queue;
-  - relaunch after iOS ends the app;
-  - a server change so readings recorded before a session ended can still be uploaded.
+- P08-M04: a persistent sample store in KineticsCore (file journal, Linux-tested), recovery after the app is ended (automatic resume of an authorized recording, upload of what is left), a server change so readings recorded before a session ended can be uploaded afterwards (never readings after the end), upload progress, storage limits; verify on Linux, against the API, and in the iOS Simulator on GitHub's macOS runners.
 - Real student data stays prohibited until the owner explicitly authorizes it.
-- Physical-iPhone testing needs the owner's Mac and iPhone (`ios/KineticsAthlete/README.md`).
 
-## Record: P08-M03 (2026-12-13, awaiting approval)
+## Record: P08-M03 (2026-12-13, approved 2026-12-13)
 
 ### What was produced (D-047, `ios/KineticsAthlete/README.md`, `docs/ios/architecture.md` §13)
 - **KineticsCore** `RecordingEngine`, `RecordingText`, `RecordingActivityContent`, `RecordingSession`:

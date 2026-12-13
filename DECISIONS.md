@@ -537,7 +537,7 @@ Owner approvals are recorded only when given explicitly.
 - **Refinement after the choice:** adds a "waiting for GPS" state: nothing is recorded until the phone has a usable position, and the recording band and Lock Screen say so.
 
 ## D-047 — P08-M03 native recording: a tested engine in KineticsCore, a thin SwiftUI app, and Simulator tests on GitHub's macOS runners
-- **Date:** 2026-12-13 · **Status:** Proposed (owner approval of P08-M03 pending). Details: `ios/KineticsAthlete/README.md`, `docs/ios/architecture.md` §13.
+- **Date:** 2026-12-13 · **Status:** Accepted. Approved by the owner with P08-M03, 2026-12-13: "Approved. Continue". Details: `ios/KineticsAthlete/README.md`, `docs/ios/architecture.md` §13.
 - **The rules live in `RecordingEngine` (KineticsCore), not in the app.** It is a value type with explicit time, so every rule is tested on Linux:
   - It waits for GPS: nothing is recorded until a usable fix arrives. After 10 s without a fix it says "Position lost".
   - **Sampling, transmission and display are separate.** At most one sample per second is kept: Core Location's fitness updates are thinned, and only accepted samples get a `seq`. A batch is sent every 2 s, or sooner while catching up, with at most 100 samples per request. Only one request is in flight at a time. Retries back off from 2 s to 60 s.
