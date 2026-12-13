@@ -144,7 +144,9 @@ jobs:
           LOG_LEVEL: warn
         run: |
           (cd apps/server && nohup npx tsx src/index.ts > ../../server.log 2>&1 &)
-          timeout 90 bash -c 'until curl -sf http://localhost:4000/health >/dev/null; do sleep 1; done'
+          # macOS has no timeout(1)
+          for i in $(seq 90); do curl -sf http://localhost:4000/health > /dev/null && break; sleep 1; done
+          curl -fsS http://localhost:4000/health
       - name: Synthetic session for the UI test
         run: |
           KINETICS_API=http://localhost:4000 ios/KineticsAthlete/scripts/ui-test-fixture.sh > "$RUNNER_TEMP/fixture.env"
