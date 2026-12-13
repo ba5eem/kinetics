@@ -24,6 +24,7 @@ final class WorkoutManager: NSObject {
     static let simulator = false
     #endif
 
+    var link: String { WatchText.watchLink(workout) }
     var status: String { running ? WatchText.watchStatus(workout) : problem ?? WatchText.watchStatus(workout) }
     /// A problem shown beside a running workout (for example, the iPhone could not be reached).
     var note: String? { running ? problem : nil }
@@ -95,7 +96,11 @@ final class WorkoutManager: NSObject {
         guard let session else { return }
         let data = message.encoded()
         Task {
-            do { try await session.sendToRemoteWorkoutSession(data: data) } catch {
+            do {
+                try await session.sendToRemoteWorkoutSession(data: data)
+                workout.sendResult(ok: true)
+            } catch {
+                workout.sendResult(ok: false)
                 log.error("send failed: \(error.localizedDescription)")
             }
         }

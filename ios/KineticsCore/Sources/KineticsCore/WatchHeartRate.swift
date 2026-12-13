@@ -109,12 +109,19 @@ public struct WatchWorkout: Sendable {
     public private(set) var lastSentAt: Date?
     public private(set) var sent = 0
     public private(set) var lastBPM: Double?
+    /// Whether the last message reached the iPhone (nil before the first try). The watch says so, rather than
+    /// "sending" to an iPhone that is out of reach.
+    public private(set) var phoneReachable: Bool?
 
     public init(config: Config = Config()) { self.config = config }
+
+    /// The result of sending a message to the iPhone.
+    public mutating func sendResult(ok: Bool) { phoneReachable = ok }
 
     /// HealthKit started the workout.
     public mutating func started(now: Date, simulated: Bool) -> [Action] {
         phase = .running(since: now)
+        phoneReachable = nil
         return [.send(.started(at: now, simulated: simulated))]
     }
 
@@ -408,6 +415,16 @@ public enum WatchText {
             if let r = w.reading(now: now) { return "\(Int(r.bpm.rounded())) bpm" }
             if let got = w.lastReceived { return "No reading for \(Int(now.timeIntervalSince(got))) s" }
             return "Waiting for a reading…"
+        }
+    }
+
+    /// The watch's title line: whether values reach the iPhone.
+    public static func watchLink(_ w: WatchWorkout) -> String {
+        guard case .running = w.phase else { return "Kinetics" }
+        switch w.phoneReachable {
+        case .none: return "Connecting to iPhone…"
+        case .some(true): return "Sending to iPhone"
+        case .some(false): return "iPhone not reachable"
         }
     }
 

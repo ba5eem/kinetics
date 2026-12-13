@@ -8,7 +8,7 @@ struct WorkoutView: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            Label(manager.running ? "Sending to iPhone" : "Kinetics", systemImage: manager.running ? "heart.fill" : "heart")
+            Label(manager.link, systemImage: !manager.running ? "heart" : manager.workout.phoneReachable == false ? "iphone.slash" : "heart.fill")
                 .font(.footnote)
                 .accessibilityIdentifier("watch-title")
             Text(manager.status)

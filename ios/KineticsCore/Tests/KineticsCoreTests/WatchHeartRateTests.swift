@@ -40,6 +40,19 @@ import Testing
         #expect(WatchText.watchStatus(w) == "125 bpm")
     }
 
+    @Test func theWatchSaysWhetherValuesReachTheIPhone() {
+        var w = WatchWorkout()
+        #expect(WatchText.watchLink(w) == "Kinetics")
+        _ = w.started(now: t0, simulated: true)
+        #expect(WatchText.watchLink(w) == "Connecting to iPhone…")
+        w.sendResult(ok: false)
+        #expect(WatchText.watchLink(w) == "iPhone not reachable")
+        w.sendResult(ok: true)
+        #expect(WatchText.watchLink(w) == "Sending to iPhone")
+        _ = w.ended(.athlete)
+        #expect(WatchText.watchLink(w) == "Kinetics")
+    }
+
     @Test func endsWhenThePhoneAsksTheAthleteStopsOrItRunsTooLong() {
         var w = WatchWorkout()
         _ = w.started(now: t0, simulated: false)
