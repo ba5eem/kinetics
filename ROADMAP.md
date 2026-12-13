@@ -44,7 +44,7 @@ Statuses: Not started · Authorized · Researching · In progress · Testing · 
 | P08-M04 | Offline synchronization | Approved and completed | Owner, 2026-12-13 |
 | P08-M05 | Bluetooth sensor integration | Approved and completed | Owner, 2026-12-13 |
 | P08-M06 | Affordable hardware research | Approved and completed | Owner, 2026-12-13 |
-| P08-M07 | Apple Watch integration | In progress | Authorized by owner, 2026-12-13 |
+| P08-M07 | Apple Watch integration | Awaiting owner approval | Authorized by owner, 2026-12-13 |
 | P09-M01 | Session reports | Not started | — |
 | P09-M02 | Longitudinal development | Not started | — |
 | P09-M03 | Data portability | Not started | — |
@@ -408,7 +408,12 @@ Inspect available Xcode and Apple development environments before implementation
 - STOP.
 
 ### P08-M07 — Apple Watch integration
-- **Status:** In progress (authorized by the owner 2026-12-13: "Approved. Continue", after the P08-M06 report recommended P08-M07).
+- **Status:** Awaiting owner approval (authorized by the owner 2026-12-13: "Approved. Continue", after the P08-M06 report recommended P08-M07). Built (D-051 Proposed, `docs/ios/watch-research.md`):
+  - research separating historical Health data (synced, not real time) from live workout data;
+  - a Kinetics Apple Watch app running a HealthKit workout session that sends each new heart-rate value to the iPhone over workout mirroring; the iPhone starts it in a session and stops it outside one; strap preferred when both have a value; rules in KineticsCore (Linux-tested, and against the API);
+  - CI: the watch app built and its workout run in the watchOS Simulator (synthetic heart rate shown); the iPhone app built with the watch app embedded.
+
+  **Unverified:** the watch–iPhone link (mirroring does not run in the Simulator; no iPhone or Apple Watch used).
 - **Requirements:** Research watchOS, HealthKit, WatchConnectivity and supported live sensor capabilities. Distinguish historical health access from live telemetry. Implement supported integrations where tools and hardware permit. Clearly identify unverified functionality. No Wear OS or Android.
 - STOP.
 

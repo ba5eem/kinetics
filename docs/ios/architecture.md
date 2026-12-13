@@ -188,3 +188,5 @@ Relevant guidelines (October 16, 2026) [S45], and how the design meets them:
 - CI: job `watch-app` builds the watch app and runs its UI test in the watchOS Simulator (a real workout session there); job `ios-app` builds the iPhone app with the watch app embedded and checks the Apple Watch section's words when no watch is paired.
 - Research: `docs/ios/watch-research.md`.
 - **Not verified:** workout mirroring does not run in the Simulator, and no iPhone or Apple Watch has been used. The watch–iPhone link has never carried a value.
+
+![Simulator (synthetic data): the iPhone's heart-rate screen with no watch paired; the watch app measuring, showing a value, and stopped](../screenshots/p08-m07-simulator-watch.webp)

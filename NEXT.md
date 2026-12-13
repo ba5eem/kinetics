@@ -2,7 +2,7 @@
 
 _Last updated: 2026-12-13_
 
-## Owner approval pending: **NO** — P08-M07 (Apple Watch integration) is authorized and in progress.
+## Owner approval pending: **YES** — P08-M07 (Apple Watch integration) is complete and awaits the owner's approval. Nothing new is to be implemented until then.
 
 ## Milestones
 - **INIT, P00-M01, P01-M01–M04, P02-M01–M03, P03-M01–M04, P04-M01–M03, P05-M01:** approved and completed (owner, 2026-12-11).
@@ -30,11 +30,33 @@ _Last updated: 2026-12-13_
 - **P08-M04 — Offline synchronization:** authorized 2026-12-13 ("Approved. Continue", after the P08-M03 report recommended P08-M04). Approved 2026-12-13 ("Approved, continue"; D-048 Accepted).
 - **P08-M05 — Bluetooth sensor integration:** authorized 2026-12-13 ("Approved, continue", after the P08-M04 report recommended P08-M05). Approved 2026-12-13 ("Approved. Continue"; D-049 Accepted).
 - **P08-M06 — Affordable hardware research:** authorized 2026-12-13 ("Approved. Continue", after the P08-M05 report recommended P08-M06). Approved 2026-12-13 ("Approved. Continue"; D-050 Accepted). The test-strap purchase has **not** been approved.
-- **P08-M07 — Apple Watch integration:** authorized 2026-12-13 ("Approved. Continue", after the P08-M06 report recommended P08-M07). Status: **In progress**.
+- **P08-M07 — Apple Watch integration:** authorized 2026-12-13 ("Approved. Continue", after the P08-M06 report recommended P08-M07). Status: **Awaiting owner approval** (D-051 Proposed).
 
 ## Exact next task
-- P08-M07: research watchOS, HealthKit, WatchConnectivity and live sensor capabilities (historical health access vs live telemetry); implement supported integrations where tools permit (watchOS target built and tested in CI Simulator); clearly mark unverified functionality; report and STOP.
+- Wait for the owner's decision on P08-M07. If approved: mark D-051 Accepted and P08-M07 approved in ROADMAP.md, and start the milestone the owner authorizes (recommended: P09-M01, session reports). Physical-device testing (iPhone, strap, Apple Watch) remains open and needs hardware; buying any needs approval.
 - Real student data stays prohibited until the owner explicitly authorizes it.
+
+## Record: P08-M07 (2026-12-13, awaiting approval)
+
+### What was produced (D-051, `docs/ios/watch-research.md`, `docs/ios/architecture.md` §16, `ios/KineticsAthlete/README.md`)
+- **Research** (Apple documentation, WWDC23, Developer Forums staff answers, App Review Guidelines, Apple support; checked 2026-12-13; three key forum quotes re-read independently): live heart rate needs a workout session on the watch; Health-store data reaches the iPhone by sync that is not real time; mirroring vs WatchConnectivity; HealthKit sharing rules; mirroring not supported in simulators (Apple DTS, 2024).
+- **KineticsCore `WatchHeartRate.swift`:** `WatchMessage`, `WatchWorkout`, `WatchHeartRate`, `HeartRateSources.pick`, `WatchText`.
+- **Watch app** (target KineticsWatch): HKWorkoutSession + live builder (Football, outdoor), mirroring, a value sent per new sample, Stop, 4-hour limit, says whether values reach the iPhone; saves the workout to the athlete's Health app.
+- **iPhone app:** `WatchController` (mirroring handler at launch, pairing state from WatchConnectivity, `startWatchApp` in a session, stop outside one), an Apple Watch section on the heart-rate screen, the row showing "· watch".
+- Screenshot: `docs/screenshots/p08-m07-simulator-watch.webp`.
+
+### Test results (2026-12-13)
+- This container, `swift test` in `ios/KineticsCore`: **80 tests in 15 suites passed** (13 new watch tests: messages, damaged messages, the watch's sending and ending rules, reachability words, starting only when chosen in a session with a usable watch, failure and retry, freshness and clock limits, synthetic labelling, no workout outside a session, ending without restarting by itself, strap preference).
+- This container, `live-contract.sh` against a running API: **6 of 6 passed**, including the new test: watch heart rate stored with `watch.hk`, the strap's value used when both have one, none when neither is current.
+- GitHub run 49136781407 (final code): all jobs **passed** (`test`, `docker`, `ios-core`, `ios-app`, `watch-app`). `watch-app`: the watch app opened in the watchOS Simulator (required test); the reported workout test answered HealthKit's permission sheet, ran a real workout session, showed a heart-rate value the Simulator generated (60 bpm, synthetic) and stopped; the watch said "iPhone not reachable". Sending to the iPhone failed there with "Remote device is unreachable" (no paired iPhone; mirroring is not supported in simulators). `ios-app`: unit tests and the UI test passed with the watch app embedded; the Apple Watch section showed "No Apple Watch paired with this iPhone".
+- Earlier runs in this milestone: four `watch-app` failures while learning how the watchOS Simulator shows HealthKit's sheet (in the system process; sometimes not at all), and one `ios-app` launch timeout (Simulator, passed on the next run). Because the sheet did not appear in some runs, the workout test is run and reported separately rather than required (`scripts/ci-watch.sh`).
+
+### Limitations (P08-M07)
+- **The iPhone–watch link has never carried a value:** mirroring does not run in the Simulator, and no iPhone or Apple Watch has been used.
+- While the iPhone app is suspended, Apple may deliver mirrored data minutes late; such values are not attached to later readings, so heart rate may be missing. The recording iPhone app normally runs in the background with location, but this is unmeasured.
+- Watch heart rate is about every 5 s (Apple staff guidance, not a specification) and degrades with irregular movement; it is not a medical measurement. Never for contact drills.
+- The workout is saved in the athlete's Health app (Apple's expectation for workout apps). An App Store release would need a privacy policy and owner approval.
+- The Simulator workout test depends on the Simulator showing HealthKit's sheet and is not required in CI.
 
 ## Record: P08-M06 (2026-12-13, approved)
 - **Produced:** `docs/hardware.md` (D-050). Heart-rate sensors: Polar H10, H9, Verity Sense; Garmin HRM 200; Wahoo TRACKR, TICKR FIT; CooSpo H6, H808S, HW807; Scosche Rhythm+ 2.0; Decathlon belt; Wahoo TICKR (2020) and Magene H64 (unknown). Positioning: Garmin GLO 2, Bad Elf Flex Mini, Dual XGPS160, Bad Elf GPS Pro+; STATSports, Catapult One, Polar Team Pro, PlayerData, Hudl Titan, Kinexon; SparkFun boards and RTK Facet, ArduSimple kit, Emlid Reach RX. Five accuracy studies; NFHS and one state association's equipment rules.
