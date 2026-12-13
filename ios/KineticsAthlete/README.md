@@ -25,6 +25,14 @@ Live Activity, and the adapters to Apple's frameworks.
   (when moving), battery level; unknown values are sent as null, never 0. Approximate, simulated (on a device),
   invalid and out-of-order positions are not recorded and are counted on screen. At most one reading per second;
   a batch every 2 seconds.
+- **Offline and interruptions (P08-M04):** every reading is written to this phone as it is taken
+  (`Application Support/Recording`, excluded from backups, encrypted until the first unlock after a restart).
+  Up to 12 hours of readings (about 11 MB) wait while offline; the screen shows the space used. If the app is
+  ended while recording, opening it again continues the recording by itself ("Continued after the app was
+  closed") with no reading resent or renumbered; a stopped recording finishes its upload ("Uploading X of Y
+  readings"). If the coach ended the session while the phone was offline, readings measured before the end are
+  still uploaded; those measured after it are not stored and are counted. The files are erased when the upload is
+  done or the person leaves.
 
 ## Run it
 You need a Mac with Xcode 26 and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
@@ -49,13 +57,13 @@ open KineticsAthlete.xcodeproj
   `scripts/live-contract.sh` against a running API.
 - This app, in the iOS Simulator: `scripts/ci-simulator.sh` (used by the CI job `ios-app` on GitHub's macOS
   runners): unit tests of the adapters, and a UI test that joins a synthetic session on a real local API, records
-  a simulated route, keeps recording with the app in the background, and stops when the coach ends the session.
+  a simulated route, keeps recording with the app in the background, continues by itself after the app is ended
+  and opened again, and stops when the coach ends the session.
   Screenshots are exported to `build/screenshots`.
 
 ## Not yet (later milestones)
-- Readings are kept in memory only: if iOS closes the app, the pass stays in the Keychain and the app offers to
-  continue, but readings not yet sent are lost and recording does not restart by itself (P08-M04: persistent
-  queue, relaunch, upload after the session ends).
+- Whether iOS relaunches the app by itself after ending it during a background recording is not verified; the
+  recording continues when the app is next opened.
 - Heart-rate straps (P08-M05), Apple Watch (P08-M07), signed telemetry with a Secure Enclave key (D-045).
 - **Not tested on a physical iPhone yet.** Recording with the screen locked, battery use and accuracy on a field
   must be measured on a device before any claim.

@@ -582,3 +582,29 @@ Owner approvals are recorded only when given explicitly.
   - Readings waiting when the session ends are refused by the server and counted as not sent (P08-M04 proposal).
   - Signed telemetry (Secure Enclave key) and a stationary marker are not built.
   - Heart rate is P08-M05.
+
+## D-048 — P08-M04 offline synchronization: a journal file on the phone, recovery after the app is ended, and late upload of readings measured before a session ended
+- **Date:** 2026-12-13 · **Status:** Proposed (awaiting owner approval with P08-M04). Details: `docs/ios/architecture.md` §14, `ios/KineticsAthlete/README.md`.
+- **Persistent local recording: `RecordingJournal` (KineticsCore), two files, not SQLite.**
+  - `state.json`: counters, next `seq`, stop reason, credential expiry. Replaced atomically (write, then rename).
+  - `queue.jsonl`: one line per change, appended: `{"a":sample}` when recorded, `{"r":[seq…]}` when sent or dropped. Replaying the lines gives exactly the readings still waiting. When removal lines outnumber waiting readings (and at least 600 have accumulated), the file is rewritten with only the waiting readings.
+  - A line cut short by a crash is skipped and counted ("N readings could not be read back"), never fatal. The next `seq` is the larger of the saved one and the highest `seq` in the file, so no number is reused even if the snapshot was not written.
+  - `RecordingSession` writes after every change (recorded, sent, dropped, stopped), so at most the reading being written is lost.
+  - Measured on Linux: 250 bytes per reading on disk.
+  - Alternative: SQLite (D-045 §6 planned it). Rejected for now: Foundation only keeps the whole store tested on Linux, no WAL side files (which `completeUnlessOpen` would forbid while locked), no dependency, and the access pattern is append-and-replay. Revisit if queries over stored readings are ever needed on the phone.
+- **Data protection.** The files are in `Application Support/Recording`, excluded from backups, written with `completeUntilFirstUserAuthentication` (encrypted until the first unlock after a restart; then readable while locked, which background recording needs). They are erased when the upload is done, when the person leaves, on Reset, and when a recording stops for a reason the server would refuse. The pass stays in the Keychain (`AfterFirstUnlockThisDeviceOnly`) until the upload is done, so an interrupted upload can finish.
+- **Storage limit.** At most 43,200 readings wait on the phone (12 hours at 1 Hz, the maximum credential lifetime): about 11 MB. Beyond that the oldest are dropped and counted as "Not sent". The recording screen shows the space used ("Kept on phone") and any write failure.
+- **Recovery after interruption.** When the app starts with a valid pass and a journal for the same session and device:
+  - a recording that had not stopped continues by itself (Core Location, the background session and the Live Activity start again), with a visible note "Continued after the app was closed" and the Stop control;
+  - one that had stopped only finishes its upload;
+  - one whose credential expired meanwhile is stopped and its readings discarded and counted.
+  - Not claimed: that iOS relaunches the app by itself after it was ended. The app continues when it is next opened; background relaunch is unverified.
+- **Batched uploads, retry, duplicates** (from P08-M03, kept): batches of at most 100, one in flight, backoff 2–60 s, oldest first; the server's `(device, seq)` key makes a resend after an unanswered request a counted duplicate.
+- **Late upload after the session ended (server change).**
+  - Before: any batch after the end got 409 and the phone discarded everything waiting, including readings measured during the session while offline.
+  - Now: after the end, `POST /v1/telemetry` stores the samples whose device time is at or before `endedAt` and answers 202 with `sessionEnded: true` and `afterEnd` (the number refused). If none are left, 409 `session_ended` as before. Nothing is published to the live stream after the end.
+  - The phone stops recording at once on the first such answer, uploads the rest, and counts readings measured after the end as not sent. The band says "Your coach ended the session" with "Those measured before the end are still uploaded".
+  - Limitation: the cutoff trusts the device clock (as every sample time does); the existing 10-minute future-time check still applies. Tracking still ends when the session ends: nothing measured after the end is stored.
+  - The web phone tracker and phantom devices stop on the new 202 as they did on 409.
+- **Synchronization progress.** "Uploading X of Y readings" / "All N readings uploaded" (`RecordingText.upload`) while finishing, besides the connection row and the Live Activity.
+- **Verification.** Linux (`swift test`), the live API (`live-contract.sh`, including restore from disk and late upload), server and simulator vitest, and the iOS Simulator on GitHub's macOS runners, where the UI test ends the app mid-recording, opens it again and checks new readings arrive in sequence. Not on a physical device.

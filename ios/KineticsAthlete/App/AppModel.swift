@@ -1,11 +1,15 @@
 import Foundation
 import Observation
+import os
 import UIKit
 import KineticsCore
 
 /// The athlete app's flow (approved design D-046, refined direction; the same steps as
 /// `apps/web/src/lib/athlete-flow.ts`). Network and recording rules live in KineticsCore; this type connects them
 /// to the screens and to the iPhone's frameworks.
+/// Diagnostics only: states and counts, never a position, name, code or credential.
+let log = Logger(subsystem: "org.cyclebyte.kinetics.athlete", category: "recording")
+
 @Observable
 final class AppModel {
     enum PermissionStage: Equatable { case explain, approximate, denied }
@@ -85,6 +89,7 @@ final class AppModel {
         if let saved = CredentialStore.load(), let expiry = saved.credential.expiry, expiry > Date() {
             join = saved
             server = ServerAddress(saved.server)
+            log.info("launch with a pass")
             if !restoreRecording(saved) {
                 interrupted = true
                 step = .joined
@@ -116,6 +121,7 @@ final class AppModel {
             storageProblem = "\(Format.readings(loaded.unreadableLines)) could not be read back after the app closed and are lost."
         }
         resumed = true
+        log.info("restored: recording=\(engine.isRecording) waiting=\(loaded.queue.count) unreadable=\(loaded.unreadableLines)")
         begin(engine, journal: journal, join: saved, server: server)
         return true
     }
@@ -386,8 +392,14 @@ final class AppModel {
         }
     }
 
+    private var ticks = 0
+
     private func tick() async {
         guard let session else { return }
+        ticks += 1
+        if ticks % 10 == 0 {
+            log.info("tick \(self.ticks) phase=\(String(describing: self.status.phase)) recorded=\(self.status.recorded) sent=\(self.status.sent) queued=\(self.status.queued)")
+        }
         await session.setBattery(device.battery)
         await session.tick()
         await session.pump()
@@ -442,6 +454,7 @@ final class AppModel {
 
     private func finishRecording() {
         guard step == .recording else { return }
+        log.info("finished: phase=\(String(describing: self.status.phase))")
         ticker?.cancel(); ticker = nil
         stopEverything()
         CredentialStore.clear()

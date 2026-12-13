@@ -78,7 +78,7 @@ Decision (D-045): **When In Use authorization + `CLBackgroundActivitySession` + 
 | Data | Where | Protection |
 |---|---|---|
 | Device credential | Keychain | `AfterFirstUnlockThisDeviceOnly` [S62] |
-| Queued samples, `seq` counter, session/device ids | One SQLite file in Application Support, excluded from backup | Default class `completeUntilFirstUserAuthentication`: writable while locked after the first unlock [S55–S61]. Not `completeUnlessOpen`: SQLite's WAL side files are reopened, which that class forbids while locked (inference; no Apple statement found). |
+| Queued samples, `seq` counter, session/device ids | A journal (`state.json` + `queue.jsonl`, §14) in Application Support, excluded from backup. Planned as SQLite; built as a journal (D-048) | Default class `completeUntilFirstUserAuthentication`: writable while locked after the first unlock [S55–S61]. Not `completeUnlessOpen`: SQLite's WAL side files are reopened, which that class forbids while locked (inference; no Apple statement found). |
 | Server address | UserDefaults | Not secret |
 
 - Data is minimal: no names beyond the label the server returned, no contacts, no photos, no health records.
@@ -158,3 +158,13 @@ Relevant guidelines (October 16, 2026) [S45], and how the design meets them:
 ![The app in the iOS Simulator: code, identity, disclosure, location, joined](../screenshots/p08-m03-simulator-join.webp)
 
 ![Recording, the app in the background, and the receipt after the coach ended the session](../screenshots/p08-m03-simulator-recording.webp)
+
+## 14. Built in P08-M04 (D-048)
+
+- `RecordingJournal` (KineticsCore): `state.json` (atomic) and `queue.jsonl` (append-only, replayed on load, compacted when removals dominate, torn lines skipped and counted). Written after every change by `RecordingSession`; `RecordingEngine(restoring:)` continues from it without reusing a `seq`. About 250 bytes per reading (measured on Linux).
+- Storage limit: 43,200 waiting readings (12 h at 1 Hz), about 11 MB; the oldest are dropped and counted beyond it.
+- `RecordingStorage` (app): `Application Support/Recording`, excluded from backup, `completeUntilFirstUserAuthentication`; erased when done, on leave and on reset.
+- On launch, a valid pass plus a journal for it continues the recording by itself, or finishes the upload. Background relaunch by iOS after termination is not claimed.
+- Server: after a session ends, a batch is stored up to `endedAt` (202 `sessionEnded`, `afterEnd`); readings measured after the end are refused. The phone stops recording at once and uploads the rest.
+- Upload progress (`RecordingText.upload`), space used and write problems are on the recording screen.
+- Verified on Linux, against the live API, and in the iOS Simulator (end the app mid-recording, open it again). **Not verified on a device.**
