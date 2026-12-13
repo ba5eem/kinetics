@@ -77,7 +77,9 @@ final class RecordingFlowUITests: XCTestCase {
         let strapStatus = app.descendants(matching: .any)["strap-status"]
         XCTAssertTrue(strapStatus.waitForExistence(timeout: 10))
         XCTAssertTrue(waitUntil(15) { strapStatus.label.contains("bpm") }, "no heart rate from the strap: \(strapStatus.label)")
-        XCTAssertTrue(app.descendants(matching: .any)["strap-details"].label.contains("chest"))
+        let details = app.descendants(matching: .any)["strap-details"]
+        XCTAssertTrue(waitUntil(10) { details.exists && details.label.contains("chest") },
+                      "strap details: \(details.exists ? details.label : "missing") · status: \(strapStatus.label)")
         shot(app, "05b-strap-connected")
         tap(app.buttons["strap-done"])
         XCTAssertTrue(start.waitForExistence(timeout: 5))
