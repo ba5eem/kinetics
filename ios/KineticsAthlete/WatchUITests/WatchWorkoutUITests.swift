@@ -17,10 +17,10 @@ final class WatchWorkoutUITests: XCTestCase {
         // HealthKit asks for permission the first time. Its sheet is not part of this app's elements on every
         // version, so try the app and the system, and record what was there.
         let stop = app.buttons["watch-stop"]
-        let deadline = Date().addingTimeInterval(90)
+        let deadline = Date().addingTimeInterval(150)
         var tapped: [String] = []
         while !stop.exists && Date() < deadline {
-            if let label = tapPermission(in: app) ?? tapPermission(in: XCUIApplication(bundleIdentifier: "com.apple.Carousel")) {
+            if let label = tapPermission(in: app) {
                 tapped.append(label)
             }
             _ = stop.waitForExistence(timeout: 2)
@@ -28,7 +28,6 @@ final class WatchWorkoutUITests: XCTestCase {
         print("permission buttons tapped: \(tapped)")
         if !stop.exists {
             print(app.debugDescription)
-            print(XCUIApplication(bundleIdentifier: "com.apple.Carousel").debugDescription)
         }
         attach(app, "w2-after-start")
         XCTAssertTrue(stop.exists, "the workout did not start: \(status.label)")
@@ -45,14 +44,34 @@ final class WatchWorkoutUITests: XCTestCase {
         attach(app, "w4-stopped")
     }
 
+    /// HealthKit's sheet on watchOS (seen in CI): "Review", then pages with an "All Requested Data Below" switch and a
+    /// button further down. Elements are identified as UIA.Health.WatchAuthSheet.*; anything else found is logged.
     private func tapPermission(in app: XCUIApplication) -> String? {
-        for label in ["Turn On All", "All Categories On", "Allow", "Next", "Review", "Continue", "Done", "OK"] {
-            for query in [app.buttons, app.switches] {
-                let element = query[label]
-                if element.exists && element.isHittable {
-                    element.tap()
-                    return label
-                }
+        let sheet = NSPredicate(format: "identifier BEGINSWITH 'UIA.Health.WatchAuthSheet'")
+        let switches = app.switches.matching(sheet).allElementsBoundByIndex
+        for s in switches where s.exists && (s.value as? String) == "0" {
+            if !s.isHittable { app.swipeUp() }
+            if s.isHittable {
+                s.tap()
+                return s.identifier
+            }
+        }
+        let buttons = app.buttons.matching(sheet).allElementsBoundByIndex.filter { $0.exists }
+        if !buttons.isEmpty { print("sheet buttons: \(buttons.map { "\($0.identifier) '\($0.label)' hittable=\($0.isHittable)" })") }
+        if let b = buttons.first(where: { $0.isHittable }) {
+            let id = b.identifier
+            b.tap()
+            return id
+        }
+        if !switches.isEmpty || !buttons.isEmpty {
+            app.swipeUp()
+            return "swipe"
+        }
+        for label in ["Allow", "Next", "Review", "Done", "OK"] {
+            let b = app.buttons[label]
+            if b.exists && b.isHittable {
+                b.tap()
+                return label
             }
         }
         return nil
