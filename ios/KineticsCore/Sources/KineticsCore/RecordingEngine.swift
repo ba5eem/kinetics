@@ -62,6 +62,8 @@ public struct RecordingEngine: Sendable {
         public var lastSentAt: Date?
         /// The latest accepted horizontal accuracy, metres.
         public var accuracy: Double?
+
+        public init(phase: Phase) { self.phase = phase }
     }
 
     public let sessionId: String
