@@ -2,7 +2,7 @@
 
 _Last updated: 2026-12-13_
 
-## Owner approval pending: **NO** — P08-M03 (native telemetry recording) is authorized and in progress.
+## Owner approval pending: **YES** — P08-M03 (native telemetry recording) awaits the owner's approval. Do not start another milestone.
 
 ## Milestones
 - **INIT, P00-M01, P01-M01–M04, P02-M01–M03, P03-M01–M04, P04-M01–M03, P05-M01:** approved and completed (owner, 2026-12-11).
@@ -26,11 +26,63 @@ _Last updated: 2026-12-13_
 - **P07-M04 — Secure enrollment:** authorized 2026-12-13 ("Approved, continue", after the P07-M03 report recommended P07-M04). Approved 2026-12-13 ("Approved, continue"; D-044 Accepted).
 - **P08-M01 — iOS architecture:** authorized 2026-12-13 ("Approved, continue", after the P07-M04 report recommended P08-M01). Approved 2026-12-13 ("Approved, continue"; D-045 Accepted).
 - **P08-M02 — iOS application design:** authorized 2026-12-13 ("Approved, continue", after the P08-M01 report recommended P08-M02). Direction chosen 2026-12-13 ("Go with your recommendation, continue"). Approved 2026-12-13 ("Approved, continue"; D-046 Accepted).
-- **P08-M03 — Native telemetry recording:** authorized 2026-12-13 ("Approved, continue", after the P08-M02 report recommended P08-M03). Status: **In progress**.
+- **P08-M03 — Native telemetry recording:** authorized 2026-12-13 ("Approved, continue", after the P08-M02 report recommended P08-M03). Status: **Awaiting owner approval** (D-047 Proposed).
 
 ## Exact next task
-- P08-M03: build the SwiftUI athlete app (approved design D-046) on KineticsCore with Core Location background recording; verify what can be verified without a Mac: Linux tests for the recording engine, and an Xcode build plus iOS Simulator tests on GitHub's macOS runners (public repository: no cost). Physical-device testing needs the owner's Mac and iPhone.
+- Wait for the owner's decision on P08-M03. Recommended next milestone: **P08-M04 — Offline synchronization**:
+  - a persistent queue;
+  - relaunch after iOS ends the app;
+  - a server change so readings recorded before a session ended can still be uploaded.
 - Real student data stays prohibited until the owner explicitly authorizes it.
+- Physical-iPhone testing needs the owner's Mac and iPhone (`ios/KineticsAthlete/README.md`).
+
+## Record: P08-M03 (2026-12-13, awaiting approval)
+
+### What was produced (D-047, `ios/KineticsAthlete/README.md`, `docs/ios/architecture.md` §13)
+- **KineticsCore** `RecordingEngine`, `RecordingText`, `RecordingActivityContent`, `RecordingSession`:
+  - waits for GPS; at most one reading per second; a batch every 2 s;
+  - retry backoff; an in-memory queue with counted drops;
+  - stop rules, including credential expiry offline;
+  - continues `seq` across restarts;
+  - the Simulator records only synthetic samples into synthetic sessions; a phone never records into one.
+- **iPhone app** `ios/KineticsAthlete`, built with XcodeGen from `project.yml`, using the approved D-046 refined design:
+  - join by QR (VisionKit) or typed code;
+  - pass card; disclosure; While-Using location permission;
+  - background recording with `CLBackgroundActivitySession`;
+  - the recording band and status rows (accuracy, connection, recorded/sent/not sent, battery, Lock Screen state);
+  - Stop sharing with confirmation;
+  - a receipt that gives the stop reason;
+  - a Lock Screen / Dynamic Island Live Activity (no position, heart rate or name);
+  - the pass in the Keychain.
+- **CI job `ios-app`** (GitHub `macos-26`, Xcode 26.6, iPhone 17 Pro simulator, iOS 26.5). It builds the app, runs the API and PostgreSQL on the runner, creates a synthetic session, plays a route, and runs the unit and UI tests. Screenshots are in the job's artifact and in `docs/screenshots/p08-m03-simulator-join.webp` and `-recording.webp`.
+
+### Test results (2026-12-13)
+- This container (Linux, Swift 6.4.3), `swift test` in `ios/KineticsCore`: **41 tests in 9 suites passed**. The live-server suite is skipped there without a server; it was run separately (next item). New tests:
+  - 16 recording-engine tests;
+  - 2 `RecordingSession` tests with a fake server.
+- This container, against a running API (`scripts/live-contract.sh`): **3 of 3 passed**, including the new recording-session test (thinning, sending, stored battery and heading, stop and discard when the coach ends the session).
+- GitHub Actions run 49072481045, job `ios-app`, **passed**:
+  - 2 of 2 app unit tests: Core Location → fixes with unknowns kept; Keychain save, update and clear.
+  - **1 of 1 UI test** (106 s): typed code → identity → disclosure → system location prompt (While Using) → joined → Start → readings on the server → app in the background, where the server count kept growing (more than 5 readings in about 20 s) → coach ends the session → the app stops with "Your coach ended the session".
+  - The same run's `ios-core` and `docker` jobs passed.
+- Earlier runs failed until fixed:
+  - `timeout(1)` is missing on macOS;
+  - internal initializers needed to be public;
+  - Swift 6 data-race errors with ActivityKit;
+  - a variable redeclaration.
+- The web and server code are unchanged in this milestone; their suites were not re-run.
+
+### Limitations (P08-M03)
+- **No physical iPhone test.** Recording with the screen locked, GPS accuracy on a field, battery use and VisionKit scanning are unmeasured. Simulator background execution is not proof for a device.
+- The Live Activity request succeeded in the Simulator, but the activity was not visible in the background screenshot. The Lock Screen appearance is unverified.
+- The queue is in memory. If iOS ends the app, unsent readings are lost and recording does not restart by itself; the app offers to continue (P08-M04).
+- Readings still on the phone when the session ends are refused by the server and shown as not sent: 3 in the UI test run (P08-M04 server change).
+- Not built:
+  - signed telemetry with a Secure Enclave key;
+  - a stationary marker;
+  - an AVFoundation scanner fallback;
+  - App Store items (need owner approval).
+- The bundle identifier `org.cyclebyte.kinetics.athlete` is a placeholder; anyone signing must use one they control.
 
 ## Record: P08-M02 (2026-12-13, approved 2026-12-13)
 

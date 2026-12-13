@@ -137,3 +137,24 @@ Relevant guidelines (October 16, 2026) [S45], and how the design meets them:
 - Self-hosted servers need publicly trusted HTTPS for phones; this raises the bar for self-hosting.
 - Device-key binding (§7) and the stationary marker (§5) need server and wire changes, not yet made.
 - The Swift package's Apple-platform build is unverified; the Linux toolchain was downloaded over HTTPS without checking its signature.
+
+## 13. Built in P08-M03 (D-047)
+
+- `ios/KineticsCore/Sources/KineticsCore/RecordingEngine.swift`:
+  - `RecordingEngine` holds the rules: waiting for GPS, thinning to 1 Hz, batches every 2 s, retry backoff, the in-memory queue (3,600 samples), stops, and simulator/synthetic separation.
+  - `RecordingText` holds the words on screen, the same as `STOP_TEXT` in the web preview.
+  - `RecordingActivityContent` is the Live Activity payload.
+  - `RecordingSession` is an actor that drives the engine with the client.
+- `ios/KineticsAthlete` (see its README): the SwiftUI app and the widget extension (Live Activity), plus these adapters:
+  - `LocationRecorder`: `liveUpdates(.fitness)`, `CLServiceSession`, `CLBackgroundActivitySession`.
+  - `LocationPermission`
+  - `CredentialStore` (Keychain)
+  - `DeviceStatus` (`NWPathMonitor`, battery)
+  - `LiveActivityController`
+  - `CodeScanner` (VisionKit)
+- §3's `SampleQueue` (SQLite) is **not built**: the queue is in memory until P08-M04. §5's relaunch after termination is also not built: the pass and `seq` are kept, and the app offers to continue from the foreground.
+- Verified in the iOS Simulator on GitHub's macOS runners (CI job `ios-app`). **Not verified on a device.**
+
+![The app in the iOS Simulator: code, identity, disclosure, location, joined](../screenshots/p08-m03-simulator-join.webp)
+
+![Recording, the app in the background, and the receipt after the coach ended the session](../screenshots/p08-m03-simulator-recording.webp)

@@ -40,7 +40,7 @@ Statuses: Not started · Authorized · Researching · In progress · Testing · 
 | P07-M04 | Secure enrollment | Approved and completed | Owner, 2026-12-13 |
 | P08-M01 | iOS architecture | Approved and completed | Owner, 2026-12-13 |
 | P08-M02 | iOS application design | Approved and completed | Owner, 2026-12-13 |
-| P08-M03 | Native telemetry recording | In progress | Authorized by owner, 2026-12-13 |
+| P08-M03 | Native telemetry recording | Awaiting owner approval | Authorized by owner, 2026-12-13 |
 | P08-M04 | Offline synchronization | Not started | — |
 | P08-M05 | Bluetooth sensor integration | Not started | — |
 | P08-M06 | Affordable hardware research | Not started | — |
@@ -372,7 +372,12 @@ Inspect available Xcode and Apple development environments before implementation
 - STOP — wait for explicit design approval.
 
 ### P08-M03 — Native telemetry recording
-- **Status:** In progress (authorized by the owner 2026-12-13: "Approved, continue", after the P08-M02 report recommended P08-M03)
+- **Status:** Awaiting owner approval (authorized by the owner 2026-12-13: "Approved, continue", after the P08-M02 report recommended P08-M03). Built:
+  - the recording engine in KineticsCore (Linux-tested);
+  - the SwiftUI app `ios/KineticsAthlete`, with Core Location background recording and the Live Activity;
+  - the CI job `ios-app`, which builds the app with Xcode and runs unit and UI tests in the iOS Simulator against the real API (passed).
+
+  Not tested on a physical iPhone. Decisions in D-047 (Proposed).
 - **Requirements:** Supported iPhone location, speed, heading, accuracy, battery and connection measurements. Authorized background and screen-locked recording where platform permits. Visible recording indicator and accessible stop control. Tracking ends outside authorized sessions.
 - STOP.
 
