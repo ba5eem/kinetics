@@ -691,3 +691,84 @@ import Testing
         #expect(started && after == .recorded(seq: 0))
     }
 }
+
+/// #174: a phone with readings waiting on it reaches each terminal outcome without a silent success, an endless
+/// retry or continued recording. The server's boundary is unchanged: what was measured after the end is refused.
+@Suite struct TerminalOutcomeTests {
+    let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+
+    enum Ending: String, CaseIterable, Sendable {
+        case personStopsWhileOpen, closedPartlyAfterEnd, closedAllAfterEnd, revoked, leavesWithPending
+    }
+
+    func at(_ s: Double) -> Date { t0.addingTimeInterval(s) }
+
+    /// Recorded offline, then the network returns and the first two attempts fail (no answer).
+    func offlineWithPending() -> RecordingEngine {
+        var c = RecordingEngine.Config(); c.maxPerBatch = 3
+        var e = RecordingEngine(sessionId: "s1", deviceId: "d1", credentialExpiry: at(3 * 3600), config: c)
+        _ = e.start(now: t0)
+        e.setOnline(false, now: t0)
+        for s in 0..<6 {
+            e.ingest(LocationFix(timestamp: at(Double(s)), latitude: 21.26, longitude: -157.91, horizontalAccuracy: 5),
+                     now: at(Double(s)))
+        }
+        e.setOnline(true, now: at(6))
+        for attempt in 0..<2 {
+            let now = at(6 + Double(attempt) * 10)
+            #expect(e.nextBatch(now: now) != nil)
+            e.handle(.retry, now: now)
+            #expect(e.nextBatch(now: now) == nil) // backoff, not a tight loop
+        }
+        #expect(e.isRecording && e.status.queued == 6 && e.status.sent == 0)
+        return e
+    }
+
+    func accounted(_ e: RecordingEngine) -> Bool {
+        e.status.recorded == e.status.sent + e.status.queued + e.status.discarded + e.status.unconfirmed
+    }
+
+    @Test(arguments: Ending.allCases)
+    func everyEndingIsFinalHonestAndBounded(_ ending: Ending) {
+        var e = offlineWithPending()
+        let now = at(40)
+        switch ending {
+        case .personStopsWhileOpen:
+            e.stop(.stoppedByPerson, now: now)
+            // The session is still open: what was measured is still delivered.
+            while let batch = e.nextBatch(now: now) {
+                e.handle(.accepted(accepted: batch.samples.count, duplicates: 0), now: now)
+            }
+            #expect(e.status.sent == 6 && e.status.discarded == 0)
+        case .closedPartlyAfterEnd:
+            // The coach ended the session at 2.5 s: the first batch is stored, the rest was measured after the end.
+            _ = e.nextBatch(now: now)
+            e.handle(.acceptedSessionEnded(accepted: 3, duplicates: 0, afterEnd: 0), now: now)
+            #expect(!e.isRecording && e.status.phase == .stopped(.sessionEnded) && e.status.finishingAfterEnd)
+            _ = e.nextBatch(now: now)
+            e.handle(.stop(.sessionEnded), now: now) // 409: nothing of this batch can be stored
+            #expect(e.status.sent == 3 && e.status.discarded == 3)
+        case .closedAllAfterEnd:
+            _ = e.nextBatch(now: now)
+            e.handle(.stop(.sessionEnded), now: now)
+            #expect(e.status.phase == .stopped(.sessionEnded) && e.status.sent == 0 && e.status.discarded == 6)
+        case .revoked:
+            _ = e.nextBatch(now: now)
+            e.handle(.stop(.credentialRefused), now: now)
+            #expect(e.status.phase == .stopped(.credentialRefused) && e.status.discarded == 6)
+        case .leavesWithPending:
+            e.finish()
+            #expect(e.status.discarded == 6 && e.status.sent == 0)
+        }
+        // Final: not recording, nothing left to send, no retry scheduled, nothing new accepted, every reading counted.
+        #expect(!e.isRecording && e.status.queued == 0 && !e.status.finishingAfterEnd)
+        #expect(e.ingest(LocationFix(timestamp: at(41), latitude: 21.26, longitude: -157.91, horizontalAccuracy: 5),
+                         now: at(41)) == .notRecording)
+        e.tick(now: at(4 * 3600))
+        #expect(e.nextBatch(now: at(4 * 3600)) == nil && e.nextDeadline == nil)
+        #expect(e.status.recorded == 6 && accounted(e))
+        // Never a silent success: "All … uploaded" only when every reading was delivered.
+        let words = RecordingText.upload(e.status)
+        #expect(words.contains("not sent") == (e.status.discarded > 0), "\(ending): \(words)")
+    }
+}
