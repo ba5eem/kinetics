@@ -49,14 +49,25 @@ struct LiveServerTests {
                                  capabilities: .init(position: true, speed: true, heading: true, hr: false, battery: true),
                                  expectedIntervalS: 1)
 
-    func fixes(from seq: Int, count: Int) throws -> [Sample] {
-        let start = Date().addingTimeInterval(-Double(count))
+    /// `count` fixes one second apart, measured after `startedAt` (the person's Start) and before now. When a
+    /// `gate` is given, each fix must be admitted by it, as the app's engine requires (#169).
+    func fixes(from seq: Int, count: Int, after startedAt: Date, gate: inout RecordingGate) throws -> [Sample] {
+        let now = Date()
         return try (0..<count).map { i in
-            let fix = LocationFix(timestamp: start.addingTimeInterval(Double(i)), latitude: 21.26 + Double(i) * 0.00001,
+            let fix = LocationFix(timestamp: startedAt.addingTimeInterval(0.5 + Double(i)), latitude: 21.26 + Double(i) * 0.00001,
                                   longitude: -157.91, horizontalAccuracy: 5, speed: 1.2, speedAccuracy: 0.3,
                                   course: 0, courseAccuracy: 15)
+            #expect(gate.admit(measuredAt: fix.timestamp, now: now, maxAge: 60) == .admitted)
             return try FixMapping.sample(from: fix, seq: seq + i, previous: nil, battery: 0.9).get()
         }
+    }
+
+    /// A gate started `ago` seconds before now (the person's Start), for fixes measured since.
+    func startedGate(_ expiry: Date, ago: TimeInterval) -> (RecordingGate, Date) {
+        var gate = RecordingGate(credentialExpiry: expiry)
+        let startedAt = Date().addingTimeInterval(-ago)
+        _ = gate.start(now: startedAt)
+        return (gate, startedAt)
     }
 
     @Test func invitationThenTelemetryThenRemoval() async throws {
@@ -92,10 +103,13 @@ struct LiveServerTests {
             try await client.claim(ClaimRequest(code: code, disclosureVersion: lookup.disclosure.version, adultSelfTest: true, device: device))
         }
 
-        var gate = RecordingGate(credentialExpiry: expiry)
-        let started = gate.start(now: Date())
-        #expect(started)
-        let samples = try fixes(from: 0, count: 5)
+        var (gate, startedAt) = startedGate(expiry, ago: 10)
+        #expect(gate.isRecording)
+        // A cached position from before Start is refused even though it arrives after Start (#169).
+        #expect(gate.admit(measuredAt: startedAt.addingTimeInterval(-1), now: Date(), maxAge: 60) == .beforeStart)
+        // P08-R01 (#204): the device can ask whether its session is running without sending a reading.
+        #expect(await client.checkSession(credential: cred.credential) == .active)
+        let samples = try fixes(from: 0, count: 5, after: startedAt, gate: &gate)
         for batch in BatchPlanner.batches(sessionId: session, deviceId: cred.deviceId, samples: samples, maxPerBatch: 3) {
             let outcome = gate.apply(await client.send(batch, credential: cred.credential))
             #expect(outcome == .accepted(accepted: batch.samples.count, duplicates: 0))
@@ -118,7 +132,9 @@ struct LiveServerTests {
         // The coach removes the device: its next batch is refused and the gate stops recording.
         let (sr, _) = try await coach("POST", "v1/sessions/\(session)/devices/\(cred.deviceId)/revoke", [:])
         #expect(sr == 200)
-        let next = TelemetryBatch(sessionId: session, deviceId: cred.deviceId, samples: try fixes(from: 5, count: 1))
+        #expect(await client.checkSession(credential: cred.credential) == .stop(.credentialRefused))
+        let next = TelemetryBatch(sessionId: session, deviceId: cred.deviceId,
+                                  samples: try fixes(from: 5, count: 1, after: startedAt.addingTimeInterval(5), gate: &gate))
         gate.apply(await client.send(next, credential: cred.credential))
         #expect(gate.state == .stopped(.credentialRefused))
         let mayRecord = gate.mayRecord(now: Date())
@@ -154,11 +170,14 @@ struct LiveServerTests {
         // The credential is handed out once.
         #expect(try await client.poll(token: pollToken) == .collected)
 
-        let batch = TelemetryBatch(sessionId: session, deviceId: cred.deviceId, samples: try fixes(from: 0, count: 2))
+        var (gate, startedAt) = startedGate(try #require(cred.expiry), ago: 5)
+        let batch = TelemetryBatch(sessionId: session, deviceId: cred.deviceId, samples: try fixes(from: 0, count: 2, after: startedAt, gate: &gate))
         #expect(await client.send(batch, credential: cred.credential) == .accepted(accepted: 2, duplicates: 0))
         // The coach ends the session: the device must stop. A reading measured after the end is refused.
         let (se, _) = try await coach("POST", "v1/sessions/\(session)/end", [:])
         #expect(se == 200)
+        // P08-R01 (#204): a phone with nothing to send learns of the end from the session check.
+        #expect(await client.checkSession(credential: cred.credential) == .stop(.sessionEnded))
         let fix = LocationFix(timestamp: Date().addingTimeInterval(2), latitude: 21.26, longitude: -157.91, horizontalAccuracy: 5)
         let late = try FixMapping.sample(from: fix, seq: 2, previous: nil, battery: 0.9).get()
         let after = TelemetryBatch(sessionId: session, deviceId: cred.deviceId, samples: [late])

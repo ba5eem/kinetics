@@ -72,9 +72,24 @@ public struct KineticsClient: Sendable {
         req.setValue("Bearer \(credential)", forHTTPHeaderField: "Authorization")
         do {
             let (status, data) = try await transport.send(req)
-            return SendClassifier.classify(status: status, body: data)
+            return SendClassifier.classify(status: status, body: data, submitted: batch.samples.count)
         } catch {
             return .retry
+        }
+    }
+
+    /// Asks whether this device may still record in its session, without sending a reading (#204): the coach may
+    /// have ended the session or removed the device while the phone had nothing to send. Never throws.
+    public func checkSession(credential: String) async -> SessionCheck {
+        var req = URLRequest(url: server.url("v1/device/session"), timeoutInterval: 20)
+        req.httpMethod = "GET"
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue("Bearer \(credential)", forHTTPHeaderField: "Authorization")
+        do {
+            let (status, data) = try await transport.send(req)
+            return SessionCheck.classify(status: status, body: data)
+        } catch {
+            return .unknown
         }
     }
 
@@ -104,4 +119,36 @@ public struct KineticsClient: Sendable {
         }
         do { return try JSONDecoder().decode(R.self, from: data) } catch { throw APIError(status: status, code: "unexpected_response") }
     }
+}
+
+/// The answer to `KineticsClient.checkSession` (`GET /v1/device/session`, docs/ios/architecture.md §6).
+public enum SessionCheck: Equatable, Sendable {
+    /// The session is running and this device's credential is accepted.
+    case active
+    /// The session ended (`409 session_ended`) or is gone, or the device was removed (`404` with
+    /// `session_not_found` / `device_not_registered`), or the credential was refused (`401`/`403`).
+    case stop(StopReason)
+    /// No answer, or one that does not say (offline, timeout, 5xx, an older server without this route).
+    case unknown
+
+    public static func classify(status: Int?, body: Data?) -> SessionCheck {
+        guard let status else { return .unknown }
+        let code = body.flatMap { try? JSONDecoder().decode(APIErrorBody.self, from: $0) }?.error
+        switch status {
+        case 200:
+            struct Active: Decodable { var state: String }
+            guard let body, let a = try? JSONDecoder().decode(Active.self, from: body), a.state == "active" else { return .unknown }
+            return .active
+        case 401, 403: return .stop(.credentialRefused)
+        // Only the server's own codes stop recording: a plain 404 from an older server (no such route) does not.
+        case 404 where code == "session_not_found" || code == "device_not_registered": return .stop(.sessionEnded)
+        case 409 where code == "session_ended": return .stop(.sessionEnded)
+        default: return .unknown
+        }
+    }
+
+    /// Whether Start may go ahead after this answer. Unknown (offline) may: the local expiry still applies, the
+    /// server refuses anything measured after the end, and the next reachable check or batch stops recording. A
+    /// known end or removal may not.
+    public var mayStart: Bool { if case .stop = self { false } else { true } }
 }

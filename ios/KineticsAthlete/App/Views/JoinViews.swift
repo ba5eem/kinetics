@@ -22,6 +22,7 @@ struct RootView: View {
             case .joined: JoinedView()
             case .recording: RecordingView()
             case .done: DoneView()
+            case .storageUnavailable(let text): StorageProblemView(text: text)
             }
         }
         .onChange(of: scenePhase) { _, phase in
@@ -234,7 +235,8 @@ struct DisclosureView: View {
             } actions: {
                 BigButton("Continue", enabled: model.disclosureReady) { model.continueToPermissions() }
                     .accessibilityIdentifier("disclosure-continue")
-                BigButton("Back", kind: .secondary) { model.step = .identity }
+                BigButton("Back", kind: .secondary) { model.backToIdentity() }
+                    .accessibilityIdentifier("disclosure-back")
             }
         }
     }
@@ -327,14 +329,42 @@ struct JoinedView: View {
             } else {
                 Text("The iOS Simulator records only into synthetic demonstration sessions.")
             }
+            if let problem = model.error {
+                Label(problem, systemImage: "exclamationmark.triangle")
+                    .accessibilityIdentifier("start-problem")
+            }
             SafetyNote()
         } actions: {
             if model.canRecordHere {
-                BigButton("Start recording") { model.startRecording() }
-                    .accessibilityIdentifier("start-recording")
+                BigButton(model.starting ? "Checking the session…" : "Start recording", enabled: !model.starting) {
+                    model.startRecording()
+                }
+                .accessibilityIdentifier("start-recording")
             }
             BigButton("Leave the session", kind: .secondary) { model.reset() }
         }
         .sheet(isPresented: $strapShown) { StrapView() }
+    }
+}
+
+/// The pass or the recording kept on this phone exists but cannot be opened now (#224): nothing is erased by
+/// itself. Try again (for example after unlocking the phone), or remove it deliberately.
+struct StorageProblemView: View {
+    @Environment(AppModel.self) private var model
+    let text: String
+
+    var body: some View {
+        Screen(title: "Recording kept on this phone") {
+            Label(text, systemImage: "lock")
+                .accessibilityIdentifier("storage-unavailable")
+            Text("Tracking is off. Kinetics is not using your location.")
+            Text("Removing it deletes the readings that were not sent yet, and this phone's pass for the session.")
+                .foregroundStyle(.secondary)
+        } actions: {
+            BigButton("Try again") { model.retryStorage() }
+                .accessibilityIdentifier("storage-retry")
+            BigButton("Remove it from this phone", kind: .secondary) { model.discardKeptRecording() }
+                .accessibilityIdentifier("storage-discard")
+        }
     }
 }

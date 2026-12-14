@@ -65,7 +65,7 @@ A claim must name the current version (409 `disclosure_changed` otherwise), and 
 | A device sending as another device | Server-assigned device ids; per-device credentials; telemetry checks session and device (since P07-M01) | `security.test.ts` |
 | Tracking after the session or after consent ends | Credentials stop at session end, removal, withdrawal or expiry | credential tests |
 | Codes leaking through logs, referrers or history | Code in the URL fragment; removed from the address; no-referrer; nothing secret in the audit | audit test |
-| A fake code page (phishing) or a code from another organization ("QRLJacking" in reverse [E2], [E3]) | The device shows the organization and session before anything is shared and tells the person to stop if they do not recognise them. A device credential can only send telemetry to one session; it cannot read anything. | — |
+| A fake code page (phishing) or a code from another organization ("QRLJacking" in reverse [E2], [E3]) | The device shows the organization and session before anything is shared and tells the person to stop if they do not recognise them. A device credential can only send telemetry to one session and ask whether that session is still running (`GET /v1/device/session`, P08-R01); it cannot read anything else. | — |
 | Another organization approving, revoking or reading enrollments | Owner checks on every route; 404 not 403 | cross-organization sweep in `security.test.ts` |
 
 ## 7. API

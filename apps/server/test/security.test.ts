@@ -296,7 +296,8 @@ describe("organization isolation and roles, route by route", () => {
     const open = routes.filter((r) => r.access === "public").map((r) => `${r.method} ${r.url}`);
     expect(open.sort()).toEqual(["GET /health", "GET /v1/auth/status", "HEAD /health", "HEAD /v1/auth/status", "POST /v1/auth/setup", "POST /v1/auth/signin", "POST /v1/auth/signout",
       "POST /v1/enroll/claim", "POST /v1/enroll/lookup", "POST /v1/enroll/poll"]);
-    expect(routes.filter((r) => r.access === "device").map((r) => r.url)).toEqual(["/v1/telemetry"]);
+    expect(routes.filter((r) => r.access === "device").map((r) => `${r.method} ${r.url}`).sort())
+      .toEqual(["GET /v1/device/session", "HEAD /v1/device/session", "POST /v1/telemetry"]);
   });
 
   it("refuses every non-public route without credentials", async () => {
@@ -394,6 +395,12 @@ describe("device credentials", () => {
       schema: TELEMETRY_SCHEMA_ID, sessionId, deviceId, samples: [{ seq, t: new Date(Date.UTC(2026, 0, 11, 15, 0, 10)).toISOString(), x: 10, y: 10, synthetic: true }],
     });
     expect((await call("POST", "/v1/telemetry", cred, batch(f.sessionId))).statusCode).toBe(202);
+    // P08-R01 (#204): the device may ask about its own session, and only that.
+    const status = await call("GET", "/v1/device/session", cred);
+    expect(status.statusCode).toBe(200);
+    expect(status.json()).toEqual({ sessionId: f.sessionId, deviceId: "dev-1", state: "active" });
+    expect((await call("GET", "/v1/device/session", f.a.admin)).statusCode).toBe(403);
+    expect((await call("GET", "/v1/device/session", {})).statusCode).toBe(401);
     expect((await call("POST", "/v1/telemetry", cred, batch(f.sessionId, "dev-2"))).statusCode).toBe(403);
     const other = (await call("POST", "/v1/sessions", f.a.coach, { name: "Other", synthetic: true, field: SYNTHETIC_DEMO_FIELD })).json().id as string;
     expect((await call("POST", "/v1/telemetry", cred, batch(other))).statusCode).toBe(403);
@@ -405,6 +412,7 @@ describe("device credentials", () => {
     const re = await call("POST", `/v1/sessions/${f.sessionId}/devices/dev-1/credential`, f.a.coach);
     expect(re.statusCode).toBe(201);
     expect((await call("POST", "/v1/telemetry", cred, batch(f.sessionId, "dev-1", 11))).statusCode).toBe(401);
+    expect((await call("GET", "/v1/device/session", cred)).statusCode).toBe(401);
     const fresh = { authorization: `Bearer ${re.json().credential}` };
     expect((await call("POST", "/v1/telemetry", fresh, batch(f.sessionId, "dev-1", 12))).statusCode).toBe(202);
     // Tracking ends with the session.
@@ -419,6 +427,9 @@ describe("device credentials", () => {
     const afterEnd = batch(f.sessionId, "dev-1", 13);
     afterEnd.samples[0]!.t = new Date(Date.now() + 60_000).toISOString();
     expect((await call("POST", "/v1/telemetry", fresh, afterEnd)).statusCode).toBe(409);
+    const ended = await call("GET", "/v1/device/session", fresh);
+    expect(ended.statusCode).toBe(409);
+    expect(ended.json()).toEqual({ error: "session_ended" });
     expect((await call("POST", `/v1/sessions/${f.sessionId}/devices/dev-1/credential`, f.a.coach)).statusCode).toBe(409);
     const authorized = await audit(f.a.orgId, "device.authorize");
     expect(authorized.length).toBeGreaterThanOrEqual(2);

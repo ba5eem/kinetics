@@ -16,6 +16,10 @@ public enum StopReason: String, Equatable, Codable, Sendable {
     case rejectedByServer
     /// Location permission was withdrawn or reduced in Settings.
     case permissionWithdrawn
+    /// After the app was ended, this phone could not confirm that the recording was still meant to continue (its
+    /// two records of the recording disagree, or one could not be written). It does not start again by itself;
+    /// what was measured before is still uploaded (#170, #222).
+    case recoveryUncertain
 }
 
 /// What to do with a batch after the server answered.
@@ -26,23 +30,30 @@ public enum SendOutcome: Equatable, Sendable {
     case acceptedSessionEnded(accepted: Int, duplicates: Int, afterEnd: Int)
     /// Network error, 5xx, 429 or a proxy problem: keep the samples and try again later.
     case retry
+    /// HTTP 202, but the acknowledgment is missing, malformed, or its counts do not cover exactly the samples
+    /// sent. Nothing is confirmed: keep the samples (same sequence numbers) and try again later (#172).
+    case unconfirmed
     case stop(StopReason)
 }
 
 public enum SendClassifier {
     /// Mirrors `classifySendFailure` in `apps/web/src/lib/publisher.ts`, so the app and the web publisher react
-    /// to the server alike. `status` nil means no HTTP answer (offline, timeout, TLS failure).
-    public static func classify(status: Int?, body: Data?) -> SendOutcome {
+    /// to the server alike. `status` nil means no HTTP answer (offline, timeout, TLS failure). `submitted` is the
+    /// number of samples in the batch: a 202 confirms them only when its counts are non-negative and add up to
+    /// exactly that number (`accepted + duplicates`, plus `afterEnd` once the session ended), never otherwise.
+    public static func classify(status: Int?, body: Data?, submitted: Int) -> SendOutcome {
         guard let status else { return .retry }
         switch status {
         case 202:
-            if let body, let r = try? JSONDecoder().decode(IngestResponse.self, from: body) {
-                if r.sessionEnded == true {
-                    return .acceptedSessionEnded(accepted: r.accepted, duplicates: r.duplicates, afterEnd: r.afterEnd ?? 0)
-                }
-                return .accepted(accepted: r.accepted, duplicates: r.duplicates)
+            guard submitted > 0, let body, let r = try? JSONDecoder().decode(IngestResponse.self, from: body),
+                  r.accepted >= 0, r.duplicates >= 0 else { return .unconfirmed }
+            if r.sessionEnded == true {
+                guard let afterEnd = r.afterEnd, afterEnd >= 0,
+                      r.accepted + r.duplicates + afterEnd == submitted else { return .unconfirmed }
+                return .acceptedSessionEnded(accepted: r.accepted, duplicates: r.duplicates, afterEnd: afterEnd)
             }
-            return .accepted(accepted: 0, duplicates: 0)
+            guard r.afterEnd == nil || r.afterEnd == 0, r.accepted + r.duplicates == submitted else { return .unconfirmed }
+            return .accepted(accepted: r.accepted, duplicates: r.duplicates)
         case 400, 413, 422: return .stop(.rejectedByServer)
         case 401, 403: return .stop(.credentialRefused)
         case 404, 409: return .stop(.sessionEnded)
@@ -55,6 +66,10 @@ public enum SendClassifier {
 /// first stop condition; once stopped it never restarts with the same credential (a new enrollment is needed).
 /// This is the app-side half of "tracking ends when the session ends"; the server refuses data after the end
 /// regardless (D-041, D-044).
+///
+/// A gate is a value: a copy is not the recording. The one owner is `RecordingSession`, which writes the state to
+/// `DurableRecordingState` before it records and when it stops, so a stopped recording cannot be resumed by a copy
+/// or by rebuilding a gate after the app was ended (#170; see `RecordingRestoration`).
 public struct RecordingGate: Equatable, Sendable {
     public enum State: Equatable, Sendable {
         case ready
@@ -62,10 +77,27 @@ public struct RecordingGate: Equatable, Sendable {
         case stopped(StopReason)
     }
 
+    /// Whether a measurement may be kept, and if not, why.
+    public enum Admission: Equatable, Sendable {
+        case admitted
+        /// Not started, stopped, or the credential has expired on this device's clock.
+        case notRecording
+        /// Measured before Start (a cached position delivered late).
+        case beforeStart
+        /// Measured more than the allowed age before it was delivered.
+        case stale
+    }
+
     public private(set) var state: State = .ready
     public let credentialExpiry: Date
 
     public init(credentialExpiry: Date) { self.credentialExpiry = credentialExpiry }
+
+    /// A gate for a recording that already stopped for `reason` (restored from storage): it never starts again.
+    public init(credentialExpiry: Date, stopped reason: StopReason) {
+        self.credentialExpiry = credentialExpiry
+        state = .stopped(reason)
+    }
 
     /// The person tapped Start. Refused (returns false) after a stop or when the credential has expired.
     public mutating func start(now: Date) -> Bool {
@@ -75,12 +107,30 @@ public struct RecordingGate: Equatable, Sendable {
         return true
     }
 
-    /// May a fix measured at `now` be recorded? Checks the clock first, so an expired credential stops
-    /// recording even while the device is offline and hears nothing from the server.
+    /// Whether `start(now:)` would succeed, without changing anything.
+    public func canStart(now: Date) -> Bool {
+        guard case .ready = state else { return false }
+        return now < credentialExpiry
+    }
+
+    /// Is the gate open at `now` (the current clock, not a measurement's time)? Checks the clock first, so an
+    /// expired credential stops recording even while the device is offline and hears nothing from the server.
     public mutating func mayRecord(now: Date) -> Bool {
         guard case .recording = state else { return false }
         if now >= credentialExpiry { state = .stopped(.credentialExpired); return false }
         return true
+    }
+
+    /// May a measurement taken at `measuredAt` and delivered at `now` be kept? The gate must be open at `now`, and
+    /// the measurement must lie inside the authorized interval: at or after Start (the exact Start instant is
+    /// inside), before the credential's expiry, and at most `maxAge` seconds older than `now`. Core Location can
+    /// deliver a cached position first; that is refused here and never queued (#169).
+    public mutating func admit(measuredAt: Date, now: Date, maxAge: TimeInterval) -> Admission {
+        guard mayRecord(now: now), case .recording(let since) = state else { return .notRecording }
+        if measuredAt < since { return .beforeStart }
+        if measuredAt >= credentialExpiry { return .notRecording }
+        if now.timeIntervalSince(measuredAt) > maxAge { return .stale }
+        return .admitted
     }
 
     /// Applies the server's answer to a batch. Returns the outcome for the uploader.
@@ -97,6 +147,71 @@ public struct RecordingGate: Equatable, Sendable {
     }
 
     public var isRecording: Bool { if case .recording = state { true } else { false } }
+
+    /// When recording started, while recording.
+    public var since: Date? { if case .recording(let d) = state { d } else { nil } }
+
+    /// The reason recording stopped, if it did.
+    public var stopReason: StopReason? { if case .stopped(let r) = state { r } else { nil } }
+}
+
+/// What must survive the app being ended, kept apart from the recording files (on iOS in the Keychain item with
+/// the credential, so it is bound to this enrollment and erased with it). `RecordingSession` writes it **before**
+/// recording starts and **when** recording stops, so (#170, #206):
+/// - a recording that stopped for any reason is never resumed by a relaunch or a rebuilt gate;
+/// - no sequence number below `reservedSeq` is ever given to a new reading, and no reading at or above it is sent
+///   before the reservation is saved, so a reading can never reuse a number that already reached the server.
+public struct DurableRecordingState: Codable, Equatable, Sendable {
+    public enum Recording: Codable, Equatable, Sendable {
+        /// Joined, never started.
+        case notStarted
+        /// Started at `since` and not known to have stopped: if the app was ended, this was an interruption.
+        case active(since: Date)
+        /// Stopped for good for this enrollment (a terminal decision).
+        case stopped(StopReason)
+    }
+
+    public var recording: Recording
+    /// Exclusive bound: every sequence number below it may already have been sent.
+    public var reservedSeq: Int
+
+    public init(recording: Recording = .notStarted, reservedSeq: Int = 0) {
+        self.recording = recording; self.reservedSeq = max(0, reservedSeq)
+    }
+
+    public var isStopped: Bool { if case .stopped = recording { true } else { false } }
+}
+
+/// Writes `DurableRecordingState` (the app: the Keychain; tests: a fake). Must throw when the write did not happen.
+public protocol DurableStateStore: Sendable {
+    func save(_ state: DurableRecordingState) throws
+}
+
+/// The restoration contract after the app was ended (#170, #222). A recording continues by itself only when both
+/// independent records say it was active (the journal's snapshot and `DurableRecordingState`); either one saying
+/// it stopped wins, with its reason; any disagreement or doubt means it does not record again by itself.
+public enum RecordingRestoration {
+    public enum Decision: Equatable, Sendable {
+        /// Continue recording (an interrupted active recording).
+        case resume
+        /// Do not record; finish uploading what is kept, if the reason allows. The reason to show.
+        case stopped(StopReason)
+        /// Never started: nothing to continue.
+        case notStarted
+    }
+
+    /// `snapshotStop`: the journal's stop reason (nil: it was recording); `snapshotStarted`: whether the journal
+    /// records a Start. `durable`: the separate record.
+    public static func decide(snapshotStarted: Bool, snapshotStop: StopReason?,
+                              durable: DurableRecordingState.Recording) -> Decision {
+        if case .stopped(let r) = durable { return .stopped(r) }
+        if let r = snapshotStop { return .stopped(r) }
+        switch durable {
+        case .active: return snapshotStarted ? .resume : .notStarted
+        case .notStarted: return snapshotStarted ? .stopped(.recoveryUncertain) : .notStarted
+        case .stopped(let r): return .stopped(r)
+        }
+    }
 }
 
 /// Splits queued samples into requests the server accepts: at most `Contract.maxSamplesPerBatch`, in seq order.

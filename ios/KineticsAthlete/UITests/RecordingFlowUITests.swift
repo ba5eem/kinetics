@@ -52,6 +52,16 @@ final class RecordingFlowUITests: XCTestCase {
         XCTAssertTrue(agree.waitForExistence(timeout: 5))
         switchOn(agree)
         shot(app, "03-disclosure")
+        // P08-R01 (#205): Back to "Is this you?" clears the agreement, so it is never carried over to whoever is
+        // chosen next; joining needs it to be given again.
+        tap(app.buttons["disclosure-back"])
+        XCTAssertTrue(isMe.waitForExistence(timeout: 5))
+        tap(app.buttons["identity-continue"])
+        XCTAssertTrue(agree.waitForExistence(timeout: 5))
+        XCTAssertEqual(agree.value as? String, "0", "the agreement survived going Back")
+        XCTAssertFalse(app.buttons["disclosure-continue"].isEnabled, "joining was possible without agreeing again")
+        switchOn(agree)
+        XCTAssertTrue(app.buttons["disclosure-continue"].isEnabled)
         tap(app.buttons["disclosure-continue"])
 
         // Location: the app's explanation, then the system's prompt (While Using the App).
