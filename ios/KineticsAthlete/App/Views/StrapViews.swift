@@ -53,8 +53,10 @@ struct StrapView: View {
                 } else {
                     Section("Straps nearby") {
                         // Said from the actual search: scanning, waiting for Bluetooth, off, not allowed, or not
-                        // in a session (#247); never "Searching…" when no scan runs.
-                        if strap.strap.nearby.isEmpty || strap.strap.searchState != .scanning {
+                        // in a session (#247); never "Searching…" when no scan runs. Shown also while straps are
+                        // listed: after "Stop using this strap" the search restarts with the remembered rows still
+                        // here, and the person must see that it is searching again (UI walk, #247 CI follow-up).
+                        Group {
                             Label(StrapText.searchLabel(strap.strap),
                                   systemImage: strap.strap.searchState == .scanning ? "dot.radiowaves.left.and.right" : "exclamationmark.triangle")
                                 .accessibilityIdentifier("strap-searching")
