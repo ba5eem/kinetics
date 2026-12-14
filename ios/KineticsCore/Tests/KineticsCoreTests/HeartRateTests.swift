@@ -89,7 +89,7 @@ extension HeartRateStrap.Command {
         return s
     }
 
-    @Test func searchesOnlyWhenBluetoothIsOnAndListsByStrength() {
+    @Test func searchesOnlyWhenBluetoothIsOnAndKeepsTheListInDiscoveryOrder() {
         var s = HeartRateStrap()
         #expect(s.search(now: t0).isEmpty) // radio not known yet
         #expect(s.handle(.radio(.poweredOn), now: t0) == [.startScan])

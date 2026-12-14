@@ -19,7 +19,8 @@ import XCTest
 ///
 /// Simulator-only test switches read by the app (never compiled into a device build): `KINETICS_SIM_OFFLINE=1`
 /// (no network for that launch), `KINETICS_SIM_FIX_DELAY` (positions ignored for that many seconds after Start),
-/// `KINETICS_SIM_STRAP_DROP_AFTER` (the simulated strap goes out of range once).
+/// `KINETICS_SIM_STRAP_DROP_AFTER` (the simulated strap goes out of range once), `KINETICS_SIM_BLUETOOTH=off`
+/// (the simulated Bluetooth reports itself switched off).
 ///
 /// Each phase is marked (`KINETICS-PHASE …` in the log and an activity in the result bundle), so a failure names
 /// the phase it happened in (#237). The app is never brought back with `activate()` from the background: that
@@ -63,11 +64,23 @@ final class RecordingFlowUITests: XCTestCase {
         tap(app.buttons["row-heart-rate"])
         let simStrap = app.buttons["strap-simulated-strap"]
         XCTAssertTrue(simStrap.waitForExistence(timeout: 15), "the simulated strap was not found")
+        // Each row is read with a tag that tells equal names apart (#248).
+        XCTAssertTrue(simStrap.label.contains("tag"), "the strap row has no tag: \(simStrap.label)")
         shot(app, "05a-strap-search")
-        simStrap.tap()
+        chooseStrap(app, simStrap)
         let strapStatus = app.descendants(matching: .any)["strap-status"]
         XCTAssertTrue(strapStatus.waitForExistence(timeout: 10))
         XCTAssertTrue(waitUntil(15) { strapStatus.label.contains("bpm") }, "no heart rate from the strap: \(strapStatus.label)")
+        // Stop using it and choose again inside the same sheet (#247): the search starts by itself and says so
+        // only while it runs; the strap is found again and chosen again.
+        tap(app.buttons["strap-forget"])
+        let searchingLabel = app.descendants(matching: .any)["strap-searching"]
+        XCTAssertTrue(searchingLabel.waitForExistence(timeout: 5), "no search state after forgetting the strap")
+        XCTAssertTrue(searchingLabel.label.hasPrefix("Searching"), "search label: \(searchingLabel.label)")
+        XCTAssertTrue(simStrap.waitForExistence(timeout: 15), "the strap was not found again in the same sheet")
+        chooseStrap(app, simStrap)
+        XCTAssertTrue(waitUntil(15) { strapStatus.exists && strapStatus.label.contains("bpm") },
+                      "no heart rate after choosing the strap again: \(strapStatus.exists ? strapStatus.label : "missing")")
         let details = app.descendants(matching: .any)["strap-details"]
         XCTAssertTrue(waitUntil(10) { details.exists && details.label.contains("chest") },
                       "strap details: \(details.exists ? details.label : "missing") · status: \(strapStatus.label)")
@@ -158,6 +171,19 @@ final class RecordingFlowUITests: XCTestCase {
         let newOnes = all.filter { $0.t > onlineLaunch.addingTimeInterval(1) }
         XCTAssertGreaterThan(newOnes.map(\.seq).min() ?? 0, pendingSeqs.max() ?? .max, "a new reading reused or preceded a waiting one")
         XCTAssertEqual(all.map(\.seq).count, Set(all.map(\.seq)).count)
+        // The remembered strap reconnected in the newly launched app (#249): at least one reading measured after
+        // this launch, numbered after everything sent or kept before it, carries heart rate from the simulated
+        // strap. GPS-only readings do not satisfy this, nor do readings from before the relaunch. The wait allows
+        // for the reconnection (and the simulated strap's one drop, 25 s after it connects).
+        let boundary = max(lastSentSeq, pendingSeqs.max() ?? lastSentSeq)
+        var fresh: [Stored] = []
+        let freshHR = waitUntil(60) {
+            fresh = ((try? self.samples(sessionId)) ?? []).filter { $0.seq > boundary && $0.t > onlineLaunch }
+            return fresh.contains { $0.hr != nil && $0.hrSource == "simulated.hrs" }
+        }
+        XCTAssertTrue(freshHR, "no heart rate after the relaunch: \(fresh.count) new readings, hr \(fresh.map(\.hr)), sources \(Set(fresh.map { $0.hrSource ?? "none" }))")
+        XCTAssertTrue(fresh.allSatisfy { $0.hr == nil || $0.hrSource == "simulated.hrs" },
+                      "a post-relaunch heart rate had another source: \(Set(fresh.compactMap(\.hrSource)))")
         XCTAssertTrue(app.descendants(matching: .any)["row-storage"].exists)
         shot(app, "09-resumed")
 
@@ -181,6 +207,8 @@ final class RecordingFlowUITests: XCTestCase {
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
         app.launchEnvironment["KINETICS_SIM_OFFLINE"] = "1"
         app.launchEnvironment["KINETICS_SIM_FIX_DELAY"] = "15"
+        // The simulated Bluetooth reports itself switched off (#247).
+        app.launchEnvironment["KINETICS_SIM_BLUETOOTH"] = "off"
         phase("launch")
         app.launch()
 
@@ -188,6 +216,20 @@ final class RecordingFlowUITests: XCTestCase {
         join(app, code: code, expectedName: "Sim Stopper", checkBack: false)
         let start = app.buttons["start-recording"]
         XCTAssertTrue(start.waitForExistence(timeout: 20), "did not join")
+
+        phase("bluetooth off")
+        // With Bluetooth off the heart-rate screen says so, and never claims to be searching (#247).
+        let heartRate = app.buttons["row-heart-rate"]
+        if heartRate.exists, !heartRate.isHittable { app.swipeUp() }
+        tap(heartRate)
+        let off = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Bluetooth is off")).firstMatch
+        XCTAssertTrue(off.waitForExistence(timeout: 10), "the strap screen did not say Bluetooth is off")
+        XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Searching")).firstMatch.exists,
+                       "the strap screen said Searching with Bluetooth off")
+        shot(app, "09b-bluetooth-off")
+        tap(app.buttons["strap-done"])
+        XCTAssertTrue(start.waitForExistence(timeout: 5))
+        if !start.isHittable { app.swipeDown() }
         start.tap()
 
         phase("stop while waiting for GPS")
@@ -256,16 +298,15 @@ final class RecordingFlowUITests: XCTestCase {
     private func join(_ app: XCUIApplication, code: String, expectedName: String, checkBack: Bool) {
         tap(app.buttons["type-code"])
         let server = app.textFields["server"]
-        server.tap()
-        if let current = server.value as? String, !current.isEmpty, current != server.placeholderValue {
-            server.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count))
-        }
-        server.typeText(api)
+        replaceText(of: server, with: api)
         let codeField = app.textFields["code"]
         codeField.tap()
         codeField.typeText(code)
         shot(app, "01-code")
-        tap(app.buttons["next"])
+        let next = app.buttons["next"]
+        XCTAssertTrue(waitUntil(5) { next.isEnabled },
+                      "Next is disabled: server field \(String(describing: server.value)), code field \(String(describing: codeField.value))")
+        tap(next)
 
         // Is this you?
         let isMe = app.switches["is-me"]
@@ -304,7 +345,37 @@ final class RecordingFlowUITests: XCTestCase {
         }
     }
 
+    /// Taps a strap row and confirms it in the question that follows (#248).
+    private func chooseStrap(_ app: XCUIApplication, _ row: XCUIElement) {
+        row.tap()
+        let use = app.buttons["Use this strap"]
+        XCTAssertTrue(use.waitForExistence(timeout: 5), "no confirmation before connecting the strap")
+        use.tap()
+    }
+
     // MARK: - Helpers
+
+    /// Replaces a text field's whole value (#217 CI follow-up). The app remembers the server address, so the second
+    /// walk finds it filled in; a tap puts the cursor where it lands (mid-text at large text sizes), and deleting
+    /// from there left part of the old address in front of the new one, so Next stayed disabled. The cursor is
+    /// moved to the end and the remainder deleted until the field is empty, then the value is typed and checked.
+    private func replaceText(of field: XCUIElement, with text: String, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "missing \(field)", file: file, line: line)
+        func current() -> String {
+            let v = field.value as? String ?? ""
+            return v == field.placeholderValue ? "" : v
+        }
+        if current() == text { return }
+        field.tap()
+        for _ in 0..<4 where !current().isEmpty {
+            // The end of the text: the far right of the field puts the cursor after the last character.
+            field.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap()
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current().count + 2))
+        }
+        XCTAssertEqual(current(), "", "the field could not be cleared", file: file, line: line)
+        field.typeText(text)
+        XCTAssertEqual(current(), text, "the field holds something else than what was typed", file: file, line: line)
+    }
 
     private func required(_ name: String) throws -> String {
         guard let value = env[name], !value.isEmpty else { throw FixtureMissing(name: name) }

@@ -9,8 +9,16 @@ import Foundation
 /// batch every `sendInterval` (more often only while catching up); the screen renders on its own schedule.
 public struct RecordingEngine: Sendable {
     public struct Config: Equatable, Sendable {
-        /// At most one sample per this many seconds (the device's declared `expectedIntervalS`).
+        /// At most one sample per this many seconds (the device's declared `expectedIntervalS`), on a schedule
+        /// (#218): each accepted fix fills one slot of a grid `minSampleInterval` apart, and the next slot opens
+        /// `sampleTimingTolerance` early. Early arrivals therefore cannot accumulate: over any span of T seconds at
+        /// most ⌊(T + 2 × tolerance) / interval⌋ + 1 samples are kept, so the queue's 43,200 readings cover at least
+        /// 43,199 seconds (12 h). After a gap (a fix later than its slot by more than the tolerance) the grid
+        /// starts again from that fix.
         public var minSampleInterval: TimeInterval = 1
+        /// How early a fix may arrive for its slot and still be taken: Core Location's one-second updates jitter by
+        /// a few milliseconds, so a 1 Hz stream is kept whole instead of thinned to every other fix.
+        public var sampleTimingTolerance: TimeInterval = 0.05
         /// A batch every this many seconds while recording.
         public var sendInterval: TimeInterval = 2
         /// Samples per request; the server accepts up to `Contract.maxSamplesPerBatch`.
@@ -108,6 +116,8 @@ public struct RecordingEngine: Sendable {
     private var lateUpload = false
     private var changes: [QueueChange] = []
     private var lastAcceptedFix: Date?
+    /// The next sampling slot (#218); nil: one interval after the last accepted fix (a new grid).
+    private var nextSlot: Date?
     private var inFlight: [Int] = []
     private var nextSendAt: Date?
     private var failures = 0
@@ -312,8 +322,10 @@ public struct RecordingEngine: Sendable {
         case .stale: return reject(.stale, now: now)
         case .future: return reject(.future, now: now)
         }
-        if let last = lastAcceptedFix, fix.timestamp > last,
-           fix.timestamp.timeIntervalSince(last) < config.minSampleInterval - 0.05 {
+        // The sampling schedule (#218): a fix earlier than its slot (minus the tolerance) is thinned.
+        let slot = nextSlot ?? lastAcceptedFix?.addingTimeInterval(config.minSampleInterval)
+        if let last = lastAcceptedFix, let slot, fix.timestamp > last,
+           fix.timestamp < slot.addingTimeInterval(-config.sampleTimingTolerance) {
             return .thinned
         }
         switch FixMapping.sample(from: fix, seq: nextSeq, previous: lastAcceptedFix, battery: status.battery, hr: hr,
@@ -328,6 +340,14 @@ public struct RecordingEngine: Sendable {
             let seq = nextSeq
             nextSeq += 1
             lastAcceptedFix = fix.timestamp
+            // This fix fills its slot when it is within the tolerance of it; otherwise (the first fix, or one after
+            // a gap) the grid starts again from it. Never from the slot of an early fix plus a full interval of
+            // its own time, so early arrivals do not add up.
+            if let slot, abs(fix.timestamp.timeIntervalSince(slot)) <= config.sampleTimingTolerance {
+                nextSlot = slot.addingTimeInterval(config.minSampleInterval)
+            } else {
+                nextSlot = fix.timestamp.addingTimeInterval(config.minSampleInterval)
+            }
             // Freshness follows the measurement, not the delivery: a delayed fix is kept (it is inside the
             // authorized interval and not too old) but does not make GPS look live again (#210).
             status.lastFixAt = max(status.lastFixAt ?? fix.timestamp, fix.timestamp)

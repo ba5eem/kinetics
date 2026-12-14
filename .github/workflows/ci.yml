@@ -90,6 +90,10 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # The TypeScript half of the contract (the same fixtures through the server's zod schemas) also runs here, so
+      # this job alone verifies both implementations; the full TypeScript suite runs in the "test" job (#185).
+      - name: Contract fixtures through the server's schemas
+        run: pnpm --filter @kinetics/telemetry exec vitest run src/ios-contract.test.ts
       - name: Swift client against the API
         env:
           DATABASE_URL: postgres://kinetics:kinetics@localhost:5432/kinetics_ios

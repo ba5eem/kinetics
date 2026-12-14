@@ -241,6 +241,43 @@ public enum RecordingRestoration {
     }
 }
 
+/// A launch that found a valid pass and no recording to continue (#220): the joined screen says which of the two
+/// it was, from the durable record alone, and never starts a sensor by itself. Joining saves the pass before Start,
+/// so a pass alone does not mean recording happened. A recording that was waiting for its first fix has a journal
+/// and is continued by `RecoveredRecording` instead ("Continued after the app was closed").
+public enum JoinedLaunch: Equatable, Sendable {
+    /// Joined; Start was never tapped. Nothing was recorded.
+    case neverStarted
+    /// Start was tapped (the durable record says so) but this phone kept no recording to continue: it cannot know
+    /// whether anything was measured before it was closed, and says only what it knows.
+    case startedNothingKept
+
+    /// nil for a recording that stopped for good (that pass is cleared, not shown as joined).
+    public init?(durable: DurableRecordingState.Recording) {
+        switch durable {
+        case .notStarted: self = .neverStarted
+        case .active: self = .startedNothingKept
+        case .stopped: return nil
+        }
+    }
+
+    public var title: String {
+        switch self {
+        case .neverStarted: "You're in"
+        case .startedNothingKept: "Recording was interrupted"
+        }
+    }
+
+    /// The explanation for an interruption; nil when there is none (the usual joined text applies).
+    public var interruptionText: String? {
+        switch self {
+        case .neverStarted: nil
+        case .startedNothingKept:
+            "Kinetics was closed after you tapped Start, and this phone kept no readings from then. Nothing is recorded until you tap Start again, in the same session."
+        }
+    }
+}
+
 /// A queue that cannot be planned into requests (#177): reported before anything is sent, never resolved by sort
 /// order.
 public enum BatchPlanError: Error, Equatable, Sendable {

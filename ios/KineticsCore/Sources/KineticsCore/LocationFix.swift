@@ -85,12 +85,17 @@ public enum FixMapping {
         var heading = (speed ?? 0) > 0 ? valid(fix.course, max: 360) : nil
         if heading == 360 { heading = 0 }
         let headingAcc = heading == nil ? nil : valid(fix.courseAccuracy, max: 360)
-        let bpm = hr.flatMap { (20...260).contains($0.bpm) ? $0 : nil }
+        // A heart rate goes with a label the server accepts (#184): a label with nothing usable left drops the heart
+        // rate too, so a reading is never sent without its provenance and never invalidates the batch.
+        let bpm = hr.flatMap { r -> (bpm: Double, source: String)? in
+            guard (20...260).contains(r.bpm), let label = SampleSource.label(r.source) else { return nil }
+            return (r.bpm, label)
+        }
         return .success(Sample(
             seq: seq, t: fix.timestamp, lat: fix.latitude, lon: fix.longitude, hAcc: fix.horizontalAccuracy,
             speed: speed, speedAcc: speedAcc, heading: heading, headingAcc: headingAcc,
             hr: bpm?.bpm, battery: battery.flatMap { (0...1).contains($0) ? $0 : nil },
-            source: SampleSource(position: positionSource, hr: bpm.map { String($0.source.prefix(64)) }),
+            source: SampleSource(position: positionSource, hr: bpm?.source),
             synthetic: simulatorBuild
         ))
     }
