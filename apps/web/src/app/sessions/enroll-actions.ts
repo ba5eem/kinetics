@@ -58,7 +58,13 @@ export async function recordConsent(athleteId: string, input: RecordConsentInput
   return send(`/v1/roster-athletes/${athleteId}/consents`, input);
 }
 
-export async function withdrawConsent(consentId: string): Promise<EnrollResult<{ credentialsRevoked: number; withdrawnRecords: string[] }>> {
+/**
+ * Withdraws consent. "athlete" (default): every open record of the athlete, and their devices stop. "scheduled_record"
+ * (audit #162): only this entry, which has not taken effect yet; no device stops.
+ */
+export async function withdrawConsent(
+  consentId: string, scope: "athlete" | "scheduled_record" = "athlete",
+): Promise<EnrollResult<{ credentialsRevoked: number; withdrawnRecords: string[] }>> {
   if (!ID_RE.test(consentId)) return bad();
-  return send(`/v1/consents/${consentId}/withdraw`);
+  return send(`/v1/consents/${consentId}/withdraw`, { scope });
 }

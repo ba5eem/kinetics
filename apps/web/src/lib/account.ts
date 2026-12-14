@@ -21,6 +21,9 @@ export const ROLE_TEXT: Record<Role, { name: string; can: string }> = {
   admin: { name: "Administrator", can: "everything a coach can, and manages accounts, API tokens and reads the access audit" },
 };
 
+/** Longest setup code the server accepts (apps/server/src/auth/crypto.ts SETUP_CODE_MAX; audit #91). */
+export const SETUP_CODE_MAX = 40;
+
 /** Where to go after signing in: only a path on this site, never another origin. */
 export function safeNext(next: string | null | undefined): string {
   if (!next || !next.startsWith("/") || next.startsWith("//") || next.startsWith("/\\")) return "/";
@@ -35,12 +38,24 @@ export function safeNext(next: string | null | undefined): string {
 export const NO_ANSWER = "Kinetics did not answer (check the connection), so it is not known whether the change was saved.";
 
 /** Messages for the API's sign-in and account errors. */
-export function authErrorText(status: number, data: { error?: string; message?: string; retryAfterS?: number } | null): string {
+/** "about 5 minutes", "1 minute", "45 seconds": the time left in a pause, rounded up. */
+export function waitText(seconds: number): string {
+  if (seconds < 60) return seconds === 1 ? "1 second" : `${Math.max(1, Math.ceil(seconds))} seconds`;
+  const m = Math.ceil(seconds / 60);
+  return m === 1 ? "1 minute" : `${m} minutes`;
+}
+
+export function authErrorText(status: number, data: { error?: string; message?: string; retryAfterS?: number; scope?: "username" | "setup" } | null): string {
   switch (data?.error) {
     case "invalid_credentials":
       return "The username or password is not right.";
     case "too_many_attempts":
-      return `Too many failed attempts for this username. Wait ${Math.round((data.retryAfterS ?? 900) / 60)} minutes and try again, or ask an administrator.`;
+      // The pause lasts until the oldest counted failure leaves the 15-minute window (audit #92). It applies to a
+      // username whether or not an account has it, or, for setup, to the whole install.
+      if (data.scope === "setup") {
+        return `Too many wrong setup codes were tried on this server. Setup is paused for everyone; try again in ${data.retryAfterS ? waitText(data.retryAfterS) : "a few minutes"}.`;
+      }
+      return `Too many failed sign-in attempts with this username. Try again in ${data.retryAfterS ? waitText(data.retryAfterS) : "a few minutes"}, or ask an administrator.`;
     case "weak_password":
       return data.message ?? "Choose a longer password.";
     case "invalid_setup_code":
@@ -79,8 +94,11 @@ export const AUDIT_ACTIONS: Record<string, string> = {
   "device.authorize": "Device authorized for a session",
   "session.create": "Session started",
   "session.end": "Session ended",
-  "session.export": "Session exported",
-  "athlete.history_read": "Athlete history viewed",
+  // Audit #94: what the server can establish. An export is started, then sent completely (or not, "failed");
+  // a history read means the server computed and returned it, not that a person looked at it.
+  "session.export": "Session export started",
+  "session.export_end": "Session export finished sending",
+  "athlete.history_read": "Athlete history returned",
   "playbook.collection_delete": "Playbook collection deleted",
   "playbook.play_delete": "Play deleted",
   "play_rep.delete": "Rep deleted",
@@ -95,7 +113,7 @@ export const AUDIT_FILTERS: { value: string; label: string }[] = [
   { value: "token.", label: "API tokens" },
   { value: "device.", label: "Device authorizations" },
   { value: "session.", label: "Sessions and exports" },
-  { value: "athlete.", label: "Athlete history views" },
+  { value: "athlete.", label: "Athlete history reads" },
   { value: "access.", label: "Refused requests" },
 ];
 
@@ -134,4 +152,44 @@ export function tokensFromLostCreation<T extends { id: string; name: string }>(n
     if (t.name === name) out.push(t);
   }
   return out;
+}
+
+/** A token as the inventory lists it (GET /v1/admin/tokens), with what the server would allow now (audit #101). */
+export interface TokenStatusInput {
+  role: Role;
+  effectiveRole: Role;
+  ownerDisabled: boolean;
+  expiresAt: string | null;
+  revokedAt: string | null;
+  state: "active" | "expired" | "revoked";
+}
+export type TokenEffective = "active" | "expired" | "revoked" | "owner_disabled";
+
+/**
+ * The state a request with this token would meet at `serverNowMs` (the server's clock, estimated from the page's
+ * `serverTime`). Same rule as the server: revoked wins, then expiry (`expiresAt <= now` is expired), then a disabled
+ * owner. The role is the configured one capped at the owner's current role.
+ */
+export function tokenStatus(t: TokenStatusInput, serverNowMs: number): { state: TokenEffective; text: string; usable: boolean; roleText: string } {
+  const state: TokenEffective =
+    t.revokedAt !== null || t.state === "revoked" ? "revoked"
+    : t.state === "expired" || (t.expiresAt !== null && Date.parse(t.expiresAt) <= serverNowMs) ? "expired"
+    : t.ownerDisabled ? "owner_disabled"
+    : "active";
+  const text = { active: "✓ Active", expired: "⊘ Expired", revoked: "⊘ Revoked", owner_disabled: "⊘ Not working: owner disabled" }[state];
+  const roleText = t.effectiveRole === t.role
+    ? ROLE_TEXT[t.role].name
+    : `${ROLE_TEXT[t.effectiveRole].name} (set as ${ROLE_TEXT[t.role].name.toLowerCase()}; limited to the owner's current role)`;
+  return { state, text, usable: state === "active", roleText };
+}
+
+/** Milliseconds (server clock) until the next listed token expires, or null when none will. */
+export function nextTokenExpiry(tokens: readonly TokenStatusInput[], serverNowMs: number): number | null {
+  let best: number | null = null;
+  for (const t of tokens) {
+    if (t.revokedAt !== null || t.state !== "active" || t.expiresAt === null) continue;
+    const at = Date.parse(t.expiresAt);
+    if (at > serverNowMs && (best === null || at < best)) best = at;
+  }
+  return best === null ? null : best - serverNowMs;
 }

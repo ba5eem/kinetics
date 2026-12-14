@@ -192,6 +192,13 @@ What comes from where:
 - Tested in the flow model: no readings while searching.
 - The rule for "usable" is KineticsCore's `FixMapping`, which refuses approximate, invalid or simulated fixes. Whether to also wait for a minimum accuracy is a P08-M03 question, to be measured on devices.
 
+**What the coach sees before approval** (audit #198, 2026-12-14). A session-code join request already reaches the coach: the chosen name and number, a short description of the phone and the match number (`EnrollmentRequest`). So the copy separates *the coach seeing the request* from *tracking*:
+- The review ("Who are you?" / "Review your pass") names the school, the team when there is one, the session and the chosen athlete. For a session code it adds, before anything is sent: "When you join, your coach gets a join request with the name and number you choose, a short description of this phone and a 4-digit number to compare. No location is recorded or sent until your coach approves and you press Start recording."
+- Waiting says the coach can see the request now, and that no location is recorded or sent until approval and Start. It no longer says "Nothing is shared".
+- Declined says the coach saw the request and did not approve it, and that no location was recorded or sent. Cancel withdraws the request.
+- The texts live in one place (`JOIN_REQUEST_TEXT` in `apps/web/src/lib/athlete-flow.ts`) and are shared by all four previews. The SwiftUI app should use the same wording.
+- Screenshots above predate this change.
+
 Recording states, in priority order. Each has a glyph and words, and the band's colour changes with it:
 1. **! Waiting for GPS** (warning colours).
 2. **! Recording · on phone**, with the count of readings kept (warning colours).

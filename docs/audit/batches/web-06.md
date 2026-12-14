@@ -1,0 +1,45 @@
+# Audit batch web-06 (P08-R01)
+
+Fourteen Medium findings: the athlete-app design preview (#189–#197), the phone recorder and enrollment pages
+(#161, #163, #165, #236) and the session list (#278, one server change). Checked 2026-12-14 on top of `94381e0`.
+Unit tests (`apps/web`, `apps/server` with a local PostgreSQL) and the full `pnpm test` were run here. The Playwright
+tests added below were run here against a private stack (its own database and ports, desktop Chrome
+`/usr/bin/google-chrome`, a scratch config that is not committed), together with the existing specs that touch the
+changed screens; CI still has to confirm them with the committed configuration. No Docker change was needed.
+
+| Issue | Severity | Outcome | What was done | Tests |
+|---|---|---|---|---|
+| #161 | Medium | fixed | The recorder checks for the Geolocation API before Start (no Start, a reason, nothing called); a refused permission clears the watch and wake lock (also a lock granted after the refusal), shows "Not recording: location is not allowed" and offers Try again on the same page, with guidance that reloading loses the one-time join; "Recording" only once a fix arrived ("Waiting for a location fix" before). | e2e `phone-tracker.spec.ts` (no API, no page errors, no telemetry; denied → nothing sent → allowed → Try again → first fix sent) |
+| #163 | Medium | fixed | `SnapshotGate`: only the newest snapshot is applied, never one from a read started before the last change finished; snapshots are tagged with their session; a refresh on becoming visible; a failed refresh is shown apart from action errors ("may be out of date", time of the last good read) and cleared by the next success. | `enrollment.test.ts` (3 new: delayed pre-cancel read before/after the fresh one, out-of-order reads, reads during a change); e2e `enroll-refresh.spec.ts` (held pre-cancel snapshot delivered after Cancel code; 503 then recovery) |
+| #165 | Medium | fixed | Coach enrollment page and the phone's enrollment page wrap long words (`overflow-wrap:anywhere`, inherited; `min-w-0` on flex children); tables keep their own scroll regions. | e2e `enroll-refresh.spec.ts` at 390 and 768 px: 120-character session name and 60-character participant name, coach page (code, request, device), phone review, waiting and joined screens |
+| #189 | Medium | fixed | The confirmed athlete (`who`) lives in the flow state, set by `confirmIdentity` (a session code needs a roster name; an invitation is always its athlete) and cleared with each new attempt. Locking is independent of the recording: a stop, removal, expiry or the end of the upload while locked keeps the Lock Screen, which then says only "Tracking is off"; the receipt shows after Unlock. | `athlete-flow.test.ts` (2 new); e2e `athlete-app.spec.ts` (#189, refined and pass: three lock cycles, removal while locked, invitation ended while locked, new session clean) |
+| #190 | Medium | fixed | A stop with an empty queue goes straight to Done, online or not; only unsent readings wait for a connection. | `athlete-flow.test.ts` (3 new); e2e (#190: no fix offline, all acknowledged then offline, non-empty offline queue) |
+| #191 | Medium | fixed | `passExpires` (the "Pass runs out" control, now also while uploading): uploading ends at expiry, online or not; what is still on the phone is counted as `lapsed` ("Not sent before the pass ran out (deleted)"), never as sent; the first stop reason is kept and "Uploading ended: the pass ran out" is added. Removal (`discarded`), expiry (`lapsed`) and normal stops stay distinct; every reading is accounted for once. | `athlete-flow.test.ts` (4 new: before stop, mid-drain, after the queue emptied, the three distinct); e2e (#191) |
+| #192 | Medium | fixed | `typedCodeProblem` uses the shared `normalizeCode`/`codeShapeOk` rules and accepts only the chosen case's own synthetic code and the one simulated server (scheme, case and trailing slash ignored); anything else is refused with a reason, by button and Enter, in the form and in the reducer. The typed address is never contacted. | `athlete-flow.test.ts` (3 new); e2e (#192: malformed 6/7/8/9-character and invalid-character codes, the session code in the invitation case and back, another server) |
+| #193 | Medium | fixed | Offline, the lookup and the join request go to a `noConnection` step (nothing shown or sent; Try again counts tries; Don't join). A coach's answer while the phone is offline is held (`coachDecision`) and reaches the phone only when it reconnects; the waiting screen says so; one answer per request; Cancel works offline. | `athlete-flow.test.ts` (4 new); e2e (#193: offline scan, retry, approval while offline, cancel while offline) |
+| #194 | Medium | fixed | One `recordingStatus` (searching, lost, holding, sending, starting) drives every concept's recording screen and Lock Screen: without a position nothing says Recording, "Sent to your coach" or "Location precise"; the Refined Lock Screen shows both "Nothing recorded until GPS is back" and the backlog. | `athlete-flow.test.ts` (1 new); e2e (#194, all four concepts: initial search, fix, offline backlog with loss) |
+| #195 | Medium | fixed | The receipt separates "Session time" from "Recorded" (readings and time with GPS, or "Nothing (no GPS position)") and lists uploaded, deleted and lapsed readings; the timer's accessible name says "not recording: waiting for GPS" while searching. | `athlete-flow.test.ts` (1 new, no fix and mixed); e2e (#190/#195 receipt rows and timer name) |
+| #196 | Medium | fixed | The phone's scroll area is a size container; `fitNum` sizes the match number, timers and marker to its inner width; pass fields and Lock Screen activities wrap (shrinkable grid tracks, `min-w-0`); the step bar's labels wrap at 320 px. | e2e (#196, all four concepts × 320/390 px × dark/outdoor: match view, joined, 1:00:00, Lock Screen, receipt; measures text inside the phone and clipped elements) |
+| #197 | Medium | fixed | `useModal`: while the stop sheet or the location prompt is open the rest of the page is inert, Tab/Shift+Tab cycle inside, focus returns to the opener; Escape is "Keep recording" on the stop sheet and does nothing on the location prompt (never grants or refuses). The Phone also moves focus to the heading when the location stage changes. | e2e (#197: stop sheet in all four concepts — cycle, inert controls, Escape, Keep recording, Stop; location prompt — cycle, Escape, Don't Allow) |
+| #236 | Medium | fixed | `sendResult` splits a 202 into sent and refused (`afterEnd + beforeStart`, bounded), and refused readings are counted as rejected. An ended session stops location collection at once and the queue keeps draining batch by batch after recording stopped (also after the person's Stop or a refused permission); a terminal 401/403/404/409 counts that batch as rejected and resolves the rest of the queue as "not sent" (`Outbox.discardAll`), so taken = sent + queued + rejected + not sent + lost. | `publisher.test.ts` (3 new); e2e `phone-tracker.spec.ts` (mixed final batch, 130 readings drained after the end, 240 readings with a terminal 409) |
+| #278 | Medium | fixed | `GET /v1/sessions?state=all|active|ended&limit=&after=` returns `{ sessions, next }` ordered by (start time, id) descending with an opaque cursor (validated; strict query). The start page has "In progress" (every active session, whatever its age) and "Ended, newest first" (Show older sessions, loading, end-of-list and retry states); each session appears once. | `api.test.ts` (3 new: 0/20/21 sessions with the old active one, ending it; equal start times at page sizes 1–20 and another organization; invalid cursor/state/limit); e2e `sessions-list.spec.ts` |
+
+## Decisions taken in this batch (conservative options)
+
+- #192: the typed route accepts only the selected case's own synthetic code and the single simulated server, and
+  says so, rather than resolving other codes; no typed address is ever contacted.
+- #191: at the pass's expiry the remaining readings are deleted and counted (as `docs/ios/architecture.md` §6 says
+  for "Pass expired on the phone's clock"), never reported as uploaded.
+- #193: a coach's answer given while the phone is offline is applied only when the phone reconnects; one answer per
+  request (a second coach control is disabled with the reason).
+- #197: Escape does nothing on the simulated location prompt (a system alert needs an explicit answer).
+- #236: after the person's Stop the queue keeps being sent while the page is open (previously one attempt, then
+  silently stranded); after a terminal refusal nothing more is sent and the rest is reported as "not sent".
+- #278: in progress and ended are two disjoint lists, so no session is shown twice; the list response keeps
+  `sessions` (first page, 20 newest) for existing callers and adds `next`.
+
+## Not verified here
+
+- The Playwright tests ran only against a private local stack with a scratch configuration (desktop Chrome); CI
+  must confirm them with `e2e/playwright.config.ts`. No physical iPhone was used (#161 behaviour of Safari's
+  permission prompt is not verified).

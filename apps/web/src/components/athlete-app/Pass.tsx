@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { DEMO, INVITEE, STOP_TEXT, clock, joinedAs, recordingStatus, timerLabel } from "@/lib/athlete-flow";
+import { DEMO, INVITEE, JOIN_REQUEST_TEXT, STOP_TEXT, clock, joinedAs, recordingStatus, timerLabel } from "@/lib/athlete-flow";
 import {
   Btn,
   CODE_PROBLEM,
@@ -9,6 +9,7 @@ import {
   ConfirmSheet,
   DisclosureText,
   IosLocationPrompt,
+  JoinRequestNote,
   NoConnection,
   PermissionProblem,
   ROSTER,
@@ -55,6 +56,7 @@ export function PassCard(p: { state: PassState; name?: string; marker?: string; 
       <div className="px-4 py-3 flex items-start gap-3" style={{ background: "var(--subtle)" }}>
         <span className="flex-1 min-w-0 flex flex-col [overflow-wrap:anywhere]">
           <span className="text-[13px] font-semibold uppercase tracking-wider muted">{DEMO.organization}</span>
+          {DEMO.team && <span className="text-[13px]" data-testid="aa-team">{DEMO.team}</span>}
           <span className="text-[15px] font-semibold">{DEMO.session}</span>
         </span>
         <span className="text-[13px] font-bold text-right max-w-[45%]" data-testid="aa-state" style={{ color: live ? "var(--up)" : p.state === "noFix" ? "var(--warn-fg)" : "var(--text)" }}>
@@ -231,24 +233,26 @@ export function Pass({ st, dispatch }: ScreenProps) {
               I agree to share this during this session. Not sure? Ask your coach or a parent first.
             </label>
           </section>
+          {st.code === "session" && <JoinRequestNote />}
           <p className="text-sm muted">Next, iPhone asks about location: choose While Using the App and keep Precise on. Kinetics never asks for Always.</p>
         </Body>
       );
     }
     case "waiting":
       return (
-        <Body title="Show your coach this number" actions={<Btn kind="secondary" onClick={() => dispatch({ t: "restart" })} tip="Cancel: do not join; nothing is shared">Cancel</Btn>}>
+        <Body title="Show your coach this number" actions={<Btn kind="secondary" onClick={() => dispatch({ t: "restart" })} tip={JOIN_REQUEST_TEXT.cancelTip}>Cancel</Btn>}>
           <PassCard state="pending" name={me?.label} marker={me?.marker}>
             <p className="leading-none font-bold num text-center tracking-[0.12em] py-3 whitespace-nowrap" style={{ fontSize: fitNum(DEMO.matchCode, 80, 72, 0.12) }} data-testid="aa-match" aria-label={`Number ${DEMO.matchCode.split("").join(" ")}`}>{DEMO.matchCode}</p>
             <WaitingConnection st={st} />
             <p className="text-[15px]" aria-live="polite">Your coach checks that their screen shows the same number and approves. You don’t type it anywhere.</p>
           </PassCard>
+          <p className="text-[15px]" data-testid="aa-waiting-note">{JOIN_REQUEST_TEXT.waiting(me?.label ?? "the name you chose")} {JOIN_REQUEST_TEXT.expires}</p>
         </Body>
       );
     case "declined":
       return (
         <Body title="Pass not approved" actions={<Btn onClick={() => dispatch({ t: "back" })} tip="Remove the pass and start again">Start again</Btn>}>
-          <p role="alert" className="text-[17px]">Your coach didn’t approve this phone. Nothing was shared.</p>
+          <p role="alert" className="text-[17px]">{JOIN_REQUEST_TEXT.declined}</p>
         </Body>
       );
     case "joined":

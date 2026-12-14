@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   DEMO,
   DRAIN_PER_SECOND,
+  JOIN_REQUEST_TEXT,
   clock,
   flowReducer,
   initialFlow,
@@ -337,5 +338,37 @@ describe("recording status and the receipt (#194, #195)", () => {
     const mixed = run(rec(true), { t: "tick", seconds: 20 }, { t: "setGps", on: false }, { t: "tick", seconds: 30 }, { t: "setGps", on: true }, { t: "setOnline", on: false }, { t: "tick", seconds: 10 }, { t: "stop", reason: "credentialRefused" });
     expect(mixed).toMatchObject({ elapsed: 60, recorded: 30, sent: 20, discarded: 10 });
     balanced(mixed);
+  });
+});
+
+describe("join request copy (audit #198)", () => {
+  const all = [JOIN_REQUEST_TEXT.review, JOIN_REQUEST_TEXT.waiting("Jordan Lee"), JOIN_REQUEST_TEXT.waitingShort, JOIN_REQUEST_TEXT.cancelTip, JOIN_REQUEST_TEXT.declined];
+
+  it("never says nothing is shared once a request can reach the coach", () => {
+    for (const t of all) expect(t.toLowerCase()).not.toContain("nothing is shared");
+    for (const t of all) expect(t.toLowerCase()).not.toContain("nothing was shared");
+  });
+
+  it("says what the coach receives before the request is sent and while it waits", () => {
+    expect(JOIN_REQUEST_TEXT.review).toMatch(/name and number you choose/);
+    expect(JOIN_REQUEST_TEXT.review).toMatch(/description of this phone/);
+    expect(JOIN_REQUEST_TEXT.review).toMatch(/4-digit number/);
+    expect(JOIN_REQUEST_TEXT.waiting("Jordan Lee")).toContain("Jordan Lee");
+    expect(JOIN_REQUEST_TEXT.waiting("Jordan Lee")).toMatch(/can see this join request now/);
+  });
+
+  it("keeps tracking separate: no location until approval and Start", () => {
+    expect(JOIN_REQUEST_TEXT.review).toMatch(/until your coach approves and you press Start recording/);
+    expect(JOIN_REQUEST_TEXT.waiting("x")).toMatch(/until your coach approves and you press Start recording/);
+    expect(JOIN_REQUEST_TEXT.declined).toMatch(/saw the join request/);
+    expect(JOIN_REQUEST_TEXT.declined).toMatch(/No location was recorded or sent/);
+  });
+
+  it("waiting, approval and decline record and send nothing before Start", () => {
+    const waiting = toJoined(initialFlow("session"));
+    expect(waiting.step.s).toBe("waiting");
+    for (const st of [waiting, flowReducer(waiting, { t: "coachApproves" }), flowReducer(waiting, { t: "coachDeclines" })]) {
+      expect(st).toMatchObject({ recorded: 0, sent: 0, queued: 0 });
+    }
   });
 });

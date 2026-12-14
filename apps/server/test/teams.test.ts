@@ -202,7 +202,9 @@ describe("practices and games", () => {
     expect(sheet.roster).toHaveLength(5);
     expect(sheet.notes.map((n) => [n.athleteId, n.body])).toEqual([[a!.athleteId, "Good release on the out route."], [null, "Wind from the north."]]);
     expect(sheet.notes[0]!.author).toMatch(/^token: /);
-    expect(sheet.drills.map((d) => [d.label, d.end === null])).toEqual([["7-on-7", false], ["Team", true]]);
+    // Audit #123: the session has ended, so the last drill ended with it (not "ongoing"), as in the metrics windows.
+    expect(sheet.drills.map((d) => [d.label, d.end === null, d.endedBy])).toEqual([["7-on-7", false, "drill_end"], ["Team", false, "session_end"]]);
+    expect(sheet.drills[1]!.end).toBe(sheet.session.endedAt);
     expect(sheet.devices[roster.find((e) => e.deviceId === "phantom-01")!.athleteId]).toEqual(["phantom-01"]);
     expect((await call("DELETE", `/v1/sessions/${practice}/notes/${note.json().id}`, org.coach)).statusCode).toBe(204);
     expect((await call("DELETE", `/v1/sessions/${practice}/notes/${note.json().id}`, org.coach)).statusCode).toBe(404);
@@ -216,9 +218,11 @@ describe("practices and games", () => {
     expect((await call("POST", `/v1/sessions/${game}/substitutions`, org.coach, {})).statusCode).toBe(400);
     expect((await call("POST", `/v1/sessions/${game}/substitutions`, org.coach, { inAthleteId: a!.athleteId, outAthleteId: a!.athleteId })).statusCode).toBe(400);
     expect((await call("POST", `/v1/sessions/${game}/substitutions`, org.coach, { inAthleteId: a!.athleteId, t: new Date(Date.now() + 3_600_000).toISOString() })).json().error).toBe("time_in_future");
-    const s = await call("POST", `/v1/sessions/${game}/substitutions`, org.coach, { inAthleteId: a!.athleteId, outAthleteId: b!.athleteId, t: "2026-09-04T19:30:00Z" });
+    // Within the game (it started moments ago; audit #113 refuses times outside it, see teams-records.test.ts).
+    const inGame = new Date(Math.floor(Date.now() / 1000) * 1000).toISOString();
+    const s = await call("POST", `/v1/sessions/${game}/substitutions`, org.coach, { inAthleteId: a!.athleteId, outAthleteId: b!.athleteId, t: inGame });
     expect(s.statusCode).toBe(201);
-    expect(s.json()).toMatchObject({ t: "2026-09-04T19:30:00.000Z", inAthleteId: a!.athleteId, outAthleteId: b!.athleteId });
+    expect(s.json()).toMatchObject({ t: inGame, inAthleteId: a!.athleteId, outAthleteId: b!.athleteId });
     expect((await call("GET", `/v1/sessions/${game}/sheet`, org.viewer)).json().substitutions).toHaveLength(1);
     expect((await call("DELETE", `/v1/sessions/${game}/substitutions/${s.json().id}`, org.coach)).statusCode).toBe(204);
   });

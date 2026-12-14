@@ -109,7 +109,7 @@ No validated definition from GNSS heading at the rates available was found in th
 
 ### Heart-rate statistics — `hr.mean`, `hr.max`, `hr.min` v0
 - **Formula:** readings outside 30–240 bpm are dropped; HR is linearly interpolated between consecutive readings within a heart-rate gap rule (`max(2 s, 3 × median reading interval)`); mean is time-weighted over the window; max and min are over readings in the window. **Units:** bpm.
-- **Sensors:** HR strap or watch [S6][S18][S19]. Null with `no_hr_sensor` if the device cannot report HR, `no_hr_data` if it reported none in the window. Flag `partial_coverage` below 90 % HR coverage; `simulated_hr` / `test_signal_hr` follow the reading's source.
+- **Sensors:** HR strap or watch [S6][S18][S19]. Null with `no_hr_sensor` if the device cannot report HR, `no_hr_data` if it reported none in the window. Flag `partial_coverage` below 90 % HR coverage; `simulated_hr` / `test_signal_hr` follow the reading's provenance, decided by the one policy live, replay, individual and team reports share (`hrProvenance` in `@kinetics/telemetry`, P08-R01 audit #273): the phantom test signal is `test-signal`; a reading from a sample flagged synthetic, or whose source starts with `synthetic.` or `simulated.` (e.g. the iOS Simulator's strap `simulated.hrs`), is simulated; anything else is measured. Stored source strings are never rewritten.
 - **Limitations:** contact loss produces dropouts and artefacts; not a medical measurement.
 - **Tests:** time-weighted mean with irregular readings; artefacts dropped; no sensor; no readings; simulated flag.
 

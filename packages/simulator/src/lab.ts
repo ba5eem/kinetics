@@ -60,6 +60,11 @@ export interface LabRunSpec {
   failures: LabFailure[];
   /** The drawn play, copied in when the run is made: required for the "play" scenario, absent otherwise. */
   play?: { id: string; name: string; version: number; document: PlayDoc } | null;
+  /**
+   * Audit #272: the run's lineage, shared by the run and its reproductions. It scopes the athlete ids of athletes that
+   * are not team members with an id, so two unrelated runs never share an athlete. Absent in runs made before it.
+   */
+  lineage?: string;
 }
 
 /** Lab limits (inputs only). */
@@ -115,6 +120,7 @@ export function validateLabSpec(s: LabRunSpec): string[] {
   if (!PROFILES[s.device.profile]) e.push(`unknown device profile ${s.device.profile}`);
   if (s.team) e.push(...validateTeam(s.team));
   if (s.team && s.athletes !== null) e.push("the squad size comes from the team: leave athletes empty");
+  if (s.lineage !== undefined && !/^[A-Za-z0-9_-]{1,40}$/.test(s.lineage)) e.push("lineage must be 1–40 letters, digits, \"_\" or \"-\"");
   if (s.athletes !== null && FIXED_SQUAD.includes(s.scenario)) e.push(`the ${s.scenario} squad is fixed: leave athletes empty`);
   if (s.scenario === "play") {
     if (!s.play) e.push("the play scenario needs a play from the playbook");
@@ -183,6 +189,7 @@ export function buildLabRoster(spec: LabRunSpec, field: FieldCalibration, teamNa
     profile, seed: spec.seed, scenario: spec.scenario, minutes: spec.minutes, ...(spec.team ? { cast: spec.team } : {}),
     ...(spec.play ? { play: spec.play.document } : {}),
     ...(teamName ? { teamName } : {}),
+    ...(spec.lineage ? { athleteScope: spec.lineage } : {}),
   });
   applyLabFailures(roster, spec.failures);
   const durationS = roster[0]?.scenarioEndS ?? spec.minutes * 60;

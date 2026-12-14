@@ -45,6 +45,8 @@ export interface ScenarioAthlete {
   position: Position;
   /** Jersey number, when the athlete comes from a virtual team (P03-M04). */
   number?: number;
+  /** The team member's stable id, when the athlete comes from a team whose members have one (audit #272). */
+  memberId?: string;
   /** True when the scenario needed a position the team does not have and generated this athlete. */
   filler?: boolean;
   /** e.g. "Synthetic WR 2". */
@@ -111,7 +113,7 @@ function squad(positions: Position[], rand: Rand, cast?: TeamMember[]) {
   const athletes: ScenarioAthlete[] = positions.map((position, i) => {
     counts[position] = (counts[position] ?? 0) + 1;
     const m = members[i];
-    if (m) return { position, label: m.name, role: position, number: m.number };
+    if (m) return { position, label: m.name, role: position, number: m.number, ...(m.id !== undefined ? { memberId: m.id } : {}) };
     return { position, label: `Synthetic ${position} ${counts[position]}`, role: position, ...(cast ? { filler: true } : {}) };
   });
   // Draws happen whether or not a team member overrides them, so a team never shifts the random streams.

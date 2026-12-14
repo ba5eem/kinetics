@@ -129,6 +129,9 @@ export const createSessionSchema = z
   .refine((s) => (s.field === undefined) !== (s.fieldId === undefined), { message: "give field or fieldId, not both", path: ["field"] })
   .refine((s) => s.opponent === null || s.kind === "game", { message: "only a game has an opponent", path: ["opponent"] })
   .refine((s) => s.seasonId === null || s.kind !== "other", { message: "a season's session is a practice or a game", path: ["kind"] })
+  // Audit #118: a new practice or game belongs to a season (D-042). Sessions detached later by a team or season
+  // deletion keep their kind; that is a stored state, not something a request can create.
+  .refine((s) => s.kind === "other" || s.seasonId !== null, { message: "a practice or game needs a season", path: ["seasonId"] })
   .refine((s) => s.synthetic === (s.purpose === "synthetic_demo"), {
     message: "synthetic sessions have purpose synthetic_demo; real sessions must be developer_test (no athlete data before P07)",
     path: ["purpose"],

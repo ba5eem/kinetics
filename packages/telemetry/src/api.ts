@@ -239,11 +239,16 @@ export type HrProvenance = "synthetic" | "test-signal" | "measured";
 
 /**
  * How a heart-rate value was produced, for labelling. Anything from a synthetic
- * sample is never "measured", whatever its source says.
+ * sample is never "measured", whatever its source says; nor is a source the
+ * producer itself names as synthetic or simulated (`synthetic.*`, `simulated.*`,
+ * e.g. the iOS Simulator's strap `simulated.hrs`). The ONE policy for live,
+ * replay, individual and team reports (audit #273): the metrics use it too.
+ * The stored source string is never rewritten.
  */
 export function hrProvenance(s: Pick<StoredSample, "hr" | "hrSource" | "synthetic">): HrProvenance | null {
   if (s.hr === null) return null;
   if (s.hrSource === TEST_SIGNAL_HR_SOURCE) return "test-signal";
-  if (s.synthetic || (s.hrSource ?? "").startsWith("synthetic.")) return "synthetic";
+  const src = s.hrSource ?? "";
+  if (s.synthetic || src.startsWith("synthetic.") || src.startsWith("simulated.")) return "synthetic";
   return "measured";
 }

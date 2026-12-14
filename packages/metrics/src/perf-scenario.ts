@@ -68,6 +68,9 @@ export function parityScenario() {
   a[1200] = a[1210]!;
   a[1210] = swap;
   const b = gen({ hz: 1, durationS: 500, speed: (t) => (t < 100 ? 1 : 4), deviceSpeed: false, noiseM: 1, hAcc: 3, seed: 12, skip: (t) => t >= 250 && t < 256 });
+  // Heart rate from a measuring strap ("test-strap", samples not flagged synthetic): the reference was written when the
+  // metrics ignored the sample's synthetic flag (audit #273), so the parity data is the measured case it described.
+  for (const s of [...a, ...b]) s.synthetic = false;
   const devices = [deviceOf(1), deviceOf(2, { expectedIntervalS: 1, capabilities: { ...CAPS, hr: false } }), deviceOf(3)];
   const samples = new Map<string, StoredSample[]>([["d1", a], ["d2", b], ["d3", []]]);
   const windows = [

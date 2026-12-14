@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { DEMO, INVITEE, JOIN_STEPS, STOP_TEXT, clock, joinStepIndex, joinedAs, recordingStatus, timerLabel } from "@/lib/athlete-flow";
+import { DEMO, INVITEE, JOIN_REQUEST_TEXT, JOIN_STEPS, STOP_TEXT, clock, joinStepIndex, joinedAs, recordingStatus, timerLabel } from "@/lib/athlete-flow";
 import {
   Btn,
   CODE_PROBLEM,
@@ -9,6 +9,7 @@ import {
   ConfirmSheet,
   DisclosureText,
   IosLocationPrompt,
+  JoinRequestNote,
   NoConnection,
   PermissionProblem,
   ROSTER,
@@ -145,6 +146,7 @@ export function Guided({ st, dispatch }: ScreenProps) {
             <RosterPick value={who} onChange={setWho} />
           )}
           <SessionFacts />
+          {st.code === "session" && <JoinRequestNote />}
           <p className="text-sm muted">If you don’t recognise this school or session, stop and ask your coach.</p>
         </Screen>
       );
@@ -187,17 +189,17 @@ export function Guided({ st, dispatch }: ScreenProps) {
       );
     case "waiting":
       return (
-        <Screen title="Show your coach this number" step={at} actions={<Btn kind="secondary" onClick={() => dispatch({ t: "restart" })} tip="Cancel: do not join; nothing is shared">Cancel</Btn>}>
+        <Screen title="Show your coach this number" step={at} actions={<Btn kind="secondary" onClick={() => dispatch({ t: "restart" })} tip={JOIN_REQUEST_TEXT.cancelTip}>Cancel</Btn>}>
           <p className="leading-none font-bold num text-center tracking-[0.12em] py-6 whitespace-nowrap" style={{ fontSize: fitNum(DEMO.matchCode, 96, 40, 0.12) }} data-testid="aa-match" aria-label={`Number ${DEMO.matchCode.split("").join(" ")}`}>{DEMO.matchCode}</p>
           <WaitingConnection st={st} />
           <p className="text-[17px]" aria-live="polite">Waiting for your coach to approve {me?.label ?? "you"}… Your coach checks that their screen shows the same number. You don’t type it anywhere.</p>
-          <p className="text-[15px] muted">Nothing is shared until your coach approves. The request ends in 10 minutes.</p>
+          <p className="text-[15px]" data-testid="aa-waiting-note">{JOIN_REQUEST_TEXT.waiting(me?.label ?? "the name you chose")} {JOIN_REQUEST_TEXT.expires}</p>
         </Screen>
       );
     case "declined":
       return (
         <Screen title="Your coach didn’t approve this phone" actions={<Btn onClick={() => dispatch({ t: "back" })} tip="Start again from the beginning">Start again</Btn>}>
-          <p role="alert" className="text-[17px]">Nothing was shared. Talk to your coach if you think this was a mistake.</p>
+          <p role="alert" className="text-[17px]">{JOIN_REQUEST_TEXT.declined} Talk to your coach if you think this was a mistake.</p>
         </Screen>
       );
     case "joined":

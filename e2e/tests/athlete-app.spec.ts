@@ -87,6 +87,10 @@ for (const concept of CONCEPTS) {
     await expect(p.getByTestId("aa-code")).toHaveValue("H4T-9WM");
     await p.getByTestId("aa-code-continue").click();
     await p.getByText("Jordan Lee").click();
+    // #198: the review names the school, team and session and says what the coach receives before it is sent.
+    await expect(p.getByTestId("aa-team").first()).toHaveText("Varsity football (synthetic)");
+    await expect(p.getByTestId("aa-join-request-note")).toContainText("your coach gets a join request");
+    await expect(p.getByTestId("aa-join-request-note")).toContainText("No location is recorded or sent until your coach approves");
     if (concept === "pass") {
       await p.getByTestId("aa-confirm-box").check();
       await p.getByTestId("aa-agree-box").check();
@@ -105,7 +109,12 @@ for (const concept of CONCEPTS) {
     await expect(p.getByRole("alert")).toContainText("Precise location is off");
     await p.getByTestId("aa-fix-settings").click();
     await expect(p.getByTestId("aa-match")).toHaveText("3852");
+    // #198: waiting says the coach already sees the request; nothing is recorded or sent before Start.
+    await expect(p.getByTestId("aa-waiting-note")).toContainText(/sees? (your name|this join request)/);
+    await expect(p).not.toContainText("Nothing is shared");
+    await expect(controls).toContainText("recorded 0 · uploaded 0 · on phone 0");
     await controls.getByTestId("aa-coach-approve").click();
+    await expect(controls).toContainText("recorded 0 · uploaded 0 · on phone 0");
     await p.getByTestId("aa-start-recording").click();
     await page.locator('[data-testid="aa-plus-minute"]:visible').click();
 

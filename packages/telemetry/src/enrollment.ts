@@ -142,6 +142,28 @@ export const recordConsentSchema = z
   .refine((c) => c.expiresOn === null || c.expiresOn >= c.givenOn, { message: "expires before it was given", path: ["expiresOn"] });
 export type RecordConsentInput = z.input<typeof recordConsentSchema>;
 
+/**
+ * Audit #162: what `POST /v1/consents/:id/withdraw` withdraws. "athlete" (the default, audit #150): every open record
+ * of the athlete, and their devices stop. "scheduled_record": only this record, which must not have taken effect yet
+ * (a scheduled entry recorded in error); it backs no device permission, so no device is stopped.
+ */
+export const withdrawConsentSchema = z
+  .object({ scope: z.enum(["athlete", "scheduled_record"]).default("athlete") })
+  .strict();
+export type WithdrawConsentInput = z.input<typeof withdrawConsentSchema>;
+
+/** Audit #160: the codes or join requests of a session's enrollment history, newest first. */
+export const enrollmentHistoryQuerySchema = z
+  .object({
+    list: z.enum(["codes", "requests"]),
+    /** The `next` cursor of the previous page. */
+    after: z.string().max(100).optional(),
+    limit: z.coerce.number().int().min(1).max(200).default(50),
+  })
+  .strict();
+/** Audit #160: how many historical (no longer actionable) entries a summary carries; older ones are paged. */
+export const ENROLLMENT_HISTORY_PAGE = 50;
+
 // ── Responses ───────────────────────────────────────────────────────────────
 
 export interface ConsentRecord {
@@ -162,10 +184,18 @@ export interface ConsentRecord {
   synthetic: boolean;
   /** Not withdrawn or superseded, given on or before today and not expired (dates in UTC, audit #151). */
   current: boolean;
+  /**
+   * Audit #162: the record's state today (UTC dates). "scheduled": open, but its first day is still to come; "expired":
+   * its last day has passed. Only "current" records let an athlete's devices be enrolled.
+   */
+  state: ConsentState;
   /** Audit #151: the instant the last covered day ends (24:00 UTC of `expiresOn`), or null when open-ended. */
   endsAt: string | null;
 }
 
+export type ConsentState = "current" | "scheduled" | "expired" | "withdrawn" | "superseded";
+
+/** Audit #156: "expired" also covers codes left open when their session ended (`expiresAt` is then the end). */
 export type EnrollmentStatus = "open" | "used" | "expired" | "revoked";
 
 export interface Enrollment {
@@ -243,8 +273,35 @@ export interface EnrollmentRosterAthlete {
   schoolRef: string;
   positions: string[];
   synthetic: boolean;
+  /** The current consent record (the one that lets a device be enrolled), or null. */
   consent: ConsentRecord | null;
+  /** Audit #162: an open record that starts later (a renewal, or an entry dated in the future), or null. */
+  scheduledConsent: ConsentRecord | null;
+  /** Audit #162: without a current record, the latest expired or withdrawn one (what was on record), or null. */
+  pastConsent: ConsentRecord | null;
+  /** The athlete's device in this session that holds (or may still be given) a permission. */
   enrolledDeviceId: string | null;
+  /**
+   * Audit #154: the athlete's device in this session whose permission was removed or has expired. Inviting the
+   * athlete again enrolls a replacement device under the same athlete: earlier samples stay with them, and the
+   * replaced device never sends again.
+   */
+  removedDeviceId: string | null;
+}
+
+/** Audit #160: how much of a list's history a summary carries. */
+export interface EnrollmentHistoryInfo {
+  /** Historical entries in all (not counting active ones). */
+  total: number;
+  /** Cursor for `GET /v1/sessions/:id/enrollment/history`, or null when the summary holds them all. */
+  next: string | null;
+}
+
+/** `GET /v1/sessions/:id/enrollment/history`. */
+export interface EnrollmentHistoryPage<T> {
+  items: T[];
+  total: number;
+  next: string | null;
 }
 
 export interface SessionEnrollmentView {
@@ -256,8 +313,14 @@ export interface SessionEnrollmentView {
   mode: "roster" | "participants";
   disclosureVersion: string;
   credentialHours: number;
+  /**
+   * Audit #160: every open code, then the newest ENROLLMENT_HISTORY_PAGE others (newest first). Once the session has
+   * ended no code is open (audit #156).
+   */
   enrollments: Enrollment[];
+  /** Audit #160: every pending (unexpired) or approved join, then the newest ENROLLMENT_HISTORY_PAGE others. */
   requests: EnrollmentRequest[];
+  history: { codes: EnrollmentHistoryInfo; requests: EnrollmentHistoryInfo };
   devices: DeviceRegistration[];
   roster: EnrollmentRosterAthlete[];
 }
@@ -301,4 +364,5 @@ export interface PendingClaim {
 export type PollResult =
   | ClaimedCredential
   | { status: "pending"; expiresAt: string; matchCode: string }
-  | { status: "denied" | "expired" | "collected" | "cancelled" };
+  /** Audit #156: `reason` "session_ended" when the join ended because the coach ended the session. */
+  | { status: "denied" | "expired" | "collected" | "cancelled"; reason?: "session_ended" };

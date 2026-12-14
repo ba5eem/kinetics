@@ -119,7 +119,7 @@ The run page shows the simulated start time.
 
 ## 4. Export
 
-`GET /v1/sessions/:id/export?format=csv|json` needs a coach or administrator of the session's organization, because an export is a copy of data leaving the system; every export is recorded in the access audit (`session.export`). In the web app, **Export CSV** / **Export JSON** download from `/v1/sessions/<session>/export` with the coach's sign-in.
+`GET /v1/sessions/:id/export?format=csv|json` needs a coach or administrator of the session's organization, because an export is a copy of data leaving the system; every export is recorded in the access audit when it starts (`session.export`) and when it ends (`session.export_end`, `ok` or `failed`). In the web app, **Export CSV** / **Export JSON** download from `/v1/sessions/<session>/export` with the coach's sign-in.
 
 The export works for any session; a developer-test session is labelled `DEVELOPER-TEST`.
 

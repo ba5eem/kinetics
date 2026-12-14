@@ -118,7 +118,7 @@ export const createNoteSchema = z.object({ athleteId: id.nullable().default(null
 
 export const createSubstitutionSchema = z
   .object({
-    /** Moment on the session's data timeline (UTC). Omitted: the server's receive time. */
+    /** Moment on the session's data timeline (UTC), within the game (audit #113). Omitted: the server's receive time, only while the game runs. */
     t: z.iso.datetime({ offset: true }).optional(),
     inAthleteId: id.nullable().default(null),
     outAthleteId: id.nullable().default(null),
@@ -197,7 +197,19 @@ export interface SeasonDetail {
   team: Team;
   season: Season;
   roster: RosterEntry[];
+  /** The newest practices and games (one page; audit #119). */
   sessions: SeasonSession[];
+  /** Every practice and game of the season. */
+  sessionsTotal: number;
+  /** Cursor for GET /v1/seasons/:id/sessions?after= (null when `sessions` holds them all). */
+  sessionsNext: string | null;
+}
+
+/** GET /v1/seasons/:id/sessions: a further page of a season's practices and games (audit #119). */
+export interface SeasonSessionsPage {
+  sessions: SeasonSession[];
+  next: string | null;
+  total: number;
 }
 
 export interface SessionNote {
@@ -220,7 +232,10 @@ export interface Substitution {
 export interface SheetDrill {
   label: string;
   start: string;
+  /** Effective end, as the metrics windows use it; null only while the session runs and this drill is open (audit #123). */
   end: string | null;
+  /** What ended it: an explicit drill end, the next drill's start, the session's end; null while open. */
+  endedBy: "drill_end" | "next_drill" | "session_end" | null;
 }
 
 /** Everything recorded about one session of a season: the record a coach keeps (GET /v1/sessions/:id/sheet). */

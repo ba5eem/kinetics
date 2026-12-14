@@ -7,19 +7,10 @@ import { addNote, addParticipant, addSubstitution, deleteNote, deleteSubstitutio
 import { CoachOnly, useCanEdit } from "@/components/account/CoachOnly";
 import { getJson } from "@/lib/api";
 import { fmtTime } from "@/lib/format";
-import { ATTENDANCE, KIND_LABEL, attendanceSummary, rosterLabels } from "@/lib/teams";
+import { ATTENDANCE, KIND_LABEL, attendanceSummary, rosterLabels, substitutionInstant, substitutionTimeText } from "@/lib/teams";
 import { Card, ErrorText, Field, fieldStyle, inputCls, primaryCls, secondaryCls } from "../lab/ui";
 import { SyntheticChip } from "../SyntheticChip";
 import { TeamsHeader } from "./shared";
-
-/** "19:30:05" on the session's start date (browser time zone) → ISO UTC; null if blank or not a time. */
-function timeOnSessionDay(startedAt: string, hms: string): string | null {
-  const m = /^(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(hms.trim());
-  if (!m) return null;
-  const d = new Date(startedAt);
-  d.setHours(Number(m[1]), Number(m[2]), Number(m[3] ?? 0), 0);
-  return d.toISOString();
-}
 
 /** A copy of `m` without `key`. */
 function without<T>(m: Record<string, T>, key: string): Record<string, T> {
@@ -34,6 +25,9 @@ function missingChoice(id: string, choices: readonly { athleteId: string }[]): b
 }
 
 /** P07-M02: the record a coach keeps for one practice or game: attendance, notes, substitutions and drills. */
+/** The clock when a substitution is submitted (read in the submit handler, never during render). */
+const submitTime = (): number => Date.now();
+
 export function SessionSheetView({ sessionId }: { sessionId: string }) {
   const canEdit = useCanEdit();
   const [sheet, setSheet] = useState<SessionSheet | null>(null);
@@ -175,7 +169,11 @@ export function SessionSheetView({ sessionId }: { sessionId: string }) {
 
       <Card title="Attendance" id="sheet-attendance">
         {!season ? (
-          <p className="text-sm">This session does not belong to a season, so it has no roster. Start practices and games from a season to record attendance.</p>
+          <p className="text-sm" data-testid="no-season">
+            {session.kind === "other"
+              ? "This session does not belong to a season, so it has no roster. Start practices and games from a season to record attendance."
+              : `This ${KIND_LABEL[session.kind].toLowerCase()} no longer belongs to a season: its team or season was deleted, so it has no roster and attendance cannot be recorded. What was recorded before is kept.`}
+          </p>
         ) : (
           <>
             {goneProblems.map(([id, p]) => (
@@ -289,7 +287,7 @@ export function SessionSheetView({ sessionId }: { sessionId: string }) {
           <ul className="flex flex-col divide-y">
             {sheet.substitutions.map((s) => (
               <li key={s.id} data-testid="sub-item" className="flex flex-wrap items-center gap-3 py-2">
-                <span className="num">{fmtTime(s.t)}</span>
+                <span className="num">{substitutionTimeText(s.t, session.startedAt)}</span>
                 <span><span aria-hidden="true">▲</span> On: {nameOf(s.inAthleteId)}</span>
                 <span><span aria-hidden="true">▼</span> Off: {nameOf(s.outAthleteId)}</span>
                 <span className="text-xs" style={{ color: "var(--text-2)" }}>by {s.author}</span>
@@ -300,6 +298,10 @@ export function SessionSheetView({ sessionId }: { sessionId: string }) {
               </li>
             ))}
           </ul>
+          {/* Audit #118: a game whose season was deleted has no roster to choose from, so no form is offered. */}
+          {!season ? (
+            <p className="text-sm" data-testid="sub-unavailable">No roster: substitutions cannot be recorded for a game without a season. Recorded ones are kept above.</p>
+          ) : (
           <CoachOnly note="Recording substitutions needs the coach role.">
             <form
               className="flex flex-wrap items-end gap-3"
@@ -307,8 +309,13 @@ export function SessionSheetView({ sessionId }: { sessionId: string }) {
               onSubmit={(e) => {
                 e.preventDefault();
                 if (subInGone || subOutGone) return setError("Substitution: an athlete you chose is no longer available. Choose again.");
-                const t = sub.time.trim() ? timeOnSessionDay(session.startedAt, sub.time) : undefined;
-                if (t === null) return setError("Time: use hours and minutes, e.g. 19:30.");
+                // Audit #113: a typed time is placed within the game (the next day for a game past midnight);
+                // after the game a time is required, since "now" is not in it.
+                if (!sub.time.trim() && session.endedAt) return setError("This game has ended: give the time of the substitution, within the game.");
+                const placed = sub.time.trim() ? substitutionInstant(session.startedAt, session.endedAt, submitTime(), sub.time) : undefined;
+                if (placed === null) return setError("Time: use hours and minutes, e.g. 19:30.");
+                if (placed && !placed.ok) return setError(placed.error);
+                const t = placed?.t;
                 // #115: the fields are locked while it is sent; the form clears only if it still holds what was sent.
                 const sent = { ...sub };
                 act(async () => {
@@ -332,8 +339,8 @@ export function SessionSheetView({ sessionId }: { sessionId: string }) {
                   {active.map((e) => <option key={e.athleteId} value={e.athleteId}>{label(e)}</option>)}
                 </select>
               </Field>
-              <Field label="Time (optional)" htmlFor="sub-time" className="w-36" hint="blank = now">
-                <input id="sub-time" type="time" step={1} readOnly={pending} className={inputCls} style={fieldStyle} value={sub.time} onChange={(e) => setSub({ ...sub, time: e.target.value })} />
+              <Field label={session.endedAt ? "Time" : "Time (optional)"} htmlFor="sub-time" className="w-36" hint={session.endedAt ? "within the game" : "blank = now"}>
+                <input id="sub-time" type="time" step={1} required={!!session.endedAt} readOnly={pending} className={inputCls} style={fieldStyle} value={sub.time} onChange={(e) => setSub({ ...sub, time: e.target.value })} />
               </Field>
               {(subInGone || subOutGone) && (
                 <p role="alert" className="basis-full text-sm" data-testid="sub-gone">
@@ -345,6 +352,7 @@ export function SessionSheetView({ sessionId }: { sessionId: string }) {
               </button>
             </form>
           </CoachOnly>
+          )}
         </Card>
       )}
 
@@ -404,14 +412,14 @@ export function SessionSheetView({ sessionId }: { sessionId: string }) {
       </Card>
 
       <Card title={`Drills (${sheet.drills.length})`} id="sheet-drills">
-        <p className="text-xs" style={{ color: "var(--text-2)" }}>From the drills started and ended on the live session page.</p>
+        <p className="text-xs" style={{ color: "var(--text-2)" }}>From the drills started and ended on the live session page. A drill ends when the next one starts, when it is ended, or when the session ends: the same windows as the metrics.</p>
         {sheet.drills.length === 0 ? (
           <p className="text-sm">No drills recorded.</p>
         ) : (
           <ul className="flex flex-col gap-1">
             {sheet.drills.map((d, i) => (
               <li key={i} data-testid="drill-item" className="flex gap-3">
-                <span className="num w-44">{fmtTime(d.start)} – {d.end ? fmtTime(d.end) : "not ended"}</span>
+                <span className="num w-60">{fmtTime(d.start)} – {d.end ? `${fmtTime(d.end)}${d.endedBy === "session_end" ? " (session end)" : ""}` : "running"}</span>
                 <span>{d.label}</span>
               </li>
             ))}

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
-import { DEMO, DEMO_ROSTER, STOP_TEXT, clock, normalizeServer, scenarioCode, typedCodeProblem, type FlowAction, type FlowState } from "@/lib/athlete-flow";
+import { DEMO, DEMO_ROSTER, JOIN_REQUEST_TEXT, STOP_TEXT, clock, normalizeServer, scenarioCode, typedCodeProblem, type FlowAction, type FlowState } from "@/lib/athlete-flow";
 
 /* P08-M02: pieces shared by the three athlete-app concepts. Design previews in a simulated phone, not the iOS app. */
 
@@ -173,11 +173,26 @@ export function SessionFacts(p: { compact?: boolean }) {
     <dl className={`grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 [overflow-wrap:anywhere] ${p.compact ? "gap-y-0.5 text-sm" : "gap-y-1 text-[15px]"}`}>
       <dt className="muted">From</dt>
       <dd>{DEMO.organization}</dd>
+      {DEMO.team && (
+        <>
+          <dt className="muted">Team</dt>
+          <dd data-testid="aa-team">{DEMO.team}</dd>
+        </>
+      )}
       <dt className="muted">Session</dt>
       <dd>{DEMO.session}</dd>
       <dt className="muted">Server</dt>
       <dd className="num break-all">{DEMO.server}</dd>
     </dl>
+  );
+}
+
+/** Before a session-code join is sent: what the coach receives, and that tracking starts only after Start (#198). */
+export function JoinRequestNote(p: { className?: string }) {
+  return (
+    <p className={p.className ?? "text-sm"} data-testid="aa-join-request-note">
+      {JOIN_REQUEST_TEXT.review}
+    </p>
   );
 }
 

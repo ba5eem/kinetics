@@ -180,7 +180,8 @@ export async function registerDevice(pool: Pool | PoolClient, sessionId: string,
     return { device: toDevice(rows[0]!) };
   } catch (e) {
     const err = e as { code?: string; constraint?: string };
-    if (err.code === "23505") return { conflict: err.constraint === "session_device_athlete_unique" ? "athlete" : "device" };
+    // The athlete's current device (audit #154: a replaced device no longer counts; migration 015).
+    if (err.code === "23505") return { conflict: err.constraint === "session_device_athlete_current" || err.constraint === "session_device_athlete_unique" ? "athlete" : "device" };
     throw e;
   }
 }

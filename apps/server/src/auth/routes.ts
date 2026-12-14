@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool } from "pg";
 import { z } from "zod";
-import { hashPassword, passwordProblem, PASSWORD_MAX, sameString, verifyPassword, type ScryptParams } from "./crypto";
+import { hashPassword, passwordProblem, PASSWORD_MAX, sameString, SETUP_CODE_MAX, verifyPassword, type ScryptParams } from "./crypto";
 import { admin, memberOf, open, orgOf, SESSION_COOKIE, viaHttps, viewer } from "./access";
 import * as auth from "./repo";
 import { tx } from "../db";
@@ -16,7 +16,10 @@ export interface AuthConfig {
   scrypt: ScryptParams;
   /** First-run setup code; null disables setup over HTTP (use the CLI). */
   setupCode: string | null;
-  /** Failed sign-ins per username within the window before sign-in is refused for that username. */
+  /**
+   * Failed sign-ins per username (and failed setup codes, install-wide) within the window before further attempts
+   * are paused until the oldest of them leaves the window (audit #92).
+   */
   lockout: { max: number; windowS: number };
 }
 
@@ -31,7 +34,7 @@ const displayName = z.string().trim().min(1).max(80);
 const password = z.string().min(1).max(PASSWORD_MAX * 4);
 const role = z.enum(["admin", "coach", "viewer"]);
 
-const setupSchema = z.object({ code: z.string().trim().min(1).max(40), organizationName: z.string().trim().min(1).max(100), username, displayName, password }).strict();
+const setupSchema = z.object({ code: z.string().trim().min(1).max(SETUP_CODE_MAX), organizationName: z.string().trim().min(1).max(100), username, displayName, password }).strict();
 const signInSchema = z.object({ username: z.string().trim().toLowerCase().min(1).max(40), password }).strict();
 const changePasswordSchema = z.object({ current: password, next: password }).strict();
 const createAccountSchema = z.object({ username, displayName, role, password }).strict();
@@ -59,6 +62,8 @@ interface Ctx {
    * `key`, see auth.accessKeys) until their access has been re-checked after it (audit #269).
    */
   accessChange?: <T>(key: string, change: () => Promise<T>) => Promise<T | undefined>;
+  /** The clock sign-in and setup events are recorded with and the lockout is judged by (tests control it; audit #92). */
+  now?: () => Date;
 }
 
 export interface Me {
@@ -73,6 +78,9 @@ export interface Me {
 
 export function registerAuthRoutes(app: FastifyInstance, ctx: Ctx) {
   const { pool, config, parse } = ctx;
+  const now = ctx.now ?? (() => new Date());
+  const tooMany = (reply: FastifyReply, scope: "username" | "setup", retryAfterS: number) =>
+    reply.code(429).header("retry-after", String(retryAfterS)).send({ error: "too_many_attempts", scope, retryAfterS });
   /** A change after which the live subscriptions named by `key` are re-checked (audit #269). */
   const changing = async <T>(key: string, change: () => Promise<T>): Promise<T> =>
     ctx.accessChange ? ((await ctx.accessChange(key, change)) as T) : change();
@@ -107,9 +115,14 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: Ctx) {
     if (!body) return;
     if ((await auth.countAccounts(pool)) > 0) return reply.code(409).send({ error: "already_set_up" });
     if (!config.setupCode) return reply.code(403).send({ error: "setup_disabled" });
-    if ((await auth.recentFailedSetups(pool, 15 * 60)) >= 10) return reply.code(429).send({ error: "too_many_attempts" });
+    const at = now();
+    const wait = await auth.lockoutRemaining(pool, { action: "auth.setup", username: null, ...config.lockout, now: at });
+    if (wait !== null) {
+      await auth.audit(pool, { orgId: null, actor: null, action: "auth.setup", outcome: "denied", detail: { reason: "too_many_attempts" }, at });
+      return tooMany(reply, "setup", wait);
+    }
     if (!sameString(body.code.toUpperCase(), config.setupCode.toUpperCase())) {
-      await auth.audit(pool, { orgId: null, actor: null, action: "auth.setup", outcome: "failed", detail: { reason: "code" } });
+      await auth.audit(pool, { orgId: null, actor: null, action: "auth.setup", outcome: "failed", detail: { reason: "code" }, at });
       return reply.code(403).send({ error: "invalid_setup_code" });
     }
     const problem = passwordProblem(body.password, [body.username, body.organizationName]);
@@ -117,7 +130,7 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: Ctx) {
     const r = await auth.createOrganizationWithAdmin(
       pool,
       { orgName: body.organizationName, username: body.username, displayName: body.displayName, passwordHash: await hashPassword(body.password, config.scrypt), claimExisting: true },
-      (o) => ({ orgId: o.orgId, actor: null, label: body.username, action: "auth.setup", outcome: "ok", targetType: "account", targetId: o.account.id, ...(o.claimed ? { detail: { claimedExistingData: true } } : {}) }),
+      (o) => ({ orgId: o.orgId, actor: null, label: body.username, action: "auth.setup", outcome: "ok", at, targetType: "account", targetId: o.account.id, ...(o.claimed ? { detail: { claimedExistingData: true } } : {}) }),
     );
     if ("conflict" in r) return reply.code(409).send({ error: r.conflict === "username" ? "username_taken" : "already_set_up" });
     await signIn(req, reply, r.account.id);
@@ -127,13 +140,16 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: Ctx) {
   app.post("/v1/auth/signin", open, async (req, reply) => {
     const body = parse(signInSchema, req.body, reply);
     if (!body) return;
+    const at = now();
     const fail = async (outcome: "failed" | "denied", orgId: string | null, reason: string) => {
-      await auth.audit(pool, { orgId, actor: null, label: body.username, action: "auth.signin", outcome, targetType: "username", targetId: body.username, detail: { reason } });
+      await auth.audit(pool, { orgId, actor: null, label: body.username, action: "auth.signin", outcome, targetType: "username", targetId: body.username, detail: { reason }, at });
     };
-    if ((await auth.recentFailedSignIns(pool, body.username, config.lockout.windowS)) >= config.lockout.max) {
+    // The same pause for known and unknown usernames, so it tells nothing about which exist.
+    const wait = await auth.lockoutRemaining(pool, { action: "auth.signin", username: body.username, ...config.lockout, now: at });
+    if (wait !== null) {
       const a = await auth.findAccountForSignIn(pool, body.username);
       await fail("denied", a?.orgId ?? null, "too_many_attempts");
-      return reply.code(429).send({ error: "too_many_attempts", retryAfterS: config.lockout.windowS });
+      return tooMany(reply, "username", wait);
     }
     const account = await auth.findAccountForSignIn(pool, body.username);
     if (!account) {
@@ -147,7 +163,7 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: Ctx) {
       await fail("failed", account.orgId, ok ? "disabled" : "unknown_or_wrong");
       return reply.code(401).send({ error: "invalid_credentials" });
     }
-    await auth.audit(pool, { orgId: account.orgId, actor: null, label: account.username, action: "auth.signin", outcome: "ok", targetType: "username", targetId: account.username });
+    await auth.audit(pool, { orgId: account.orgId, actor: null, label: account.username, action: "auth.signin", outcome: "ok", targetType: "username", targetId: account.username, at });
     await signIn(req, reply, account.id);
     return { account: await me({ kind: "user", orgId: account.orgId, accountId: account.id, username: account.username, displayName: account.displayName, role: account.role, sessionHash: Buffer.alloc(0) }) };
   });
