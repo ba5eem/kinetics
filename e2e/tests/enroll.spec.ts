@@ -585,6 +585,7 @@ test("same-name athletes keep their numbers on the phone and the coach's approva
   await probe.page.goto("/enroll");
   await probe.page.getByLabel("Code from your coach").fill(code);
   await probe.page.getByRole("button", { name: "Continue" }).click();
+  await expect(probe.page.getByTestId("enroll-choice")).toHaveCount(6);
   const texts = (await probe.page.getByTestId("enroll-choice").allTextContents()).map((t) => t.trim());
   expect(texts).toEqual(expect.arrayContaining(["#23 Synthetic Twin", "#42 Synthetic Twin", "#7 Synthetic Pair (entry 1 of 2)", "#7 Synthetic Pair (entry 2 of 2)", "Synthetic Nonumber (entry 1 of 2)", "Synthetic Nonumber (entry 2 of 2)"]));
   await expect(probe.page.getByTestId("enroll-ambiguous")).toContainText("Ask your coach which entry is yours");

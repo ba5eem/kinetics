@@ -483,7 +483,7 @@ test("the longest valid values stay inside the page at every form factor: accoun
     { id: "acc_long2", username: long("v", 40), displayName: long("Other", 80), role: "viewer", disabled: true, createdAt: "2026-12-14T00:00:00Z" },
   ];
   const tokens = {
-    tokens: [{ id: "tok_long", name: long("Token", 80), role: "coach", hint: "abcd", account: { username: me.username }, createdAt: "2026-12-14T00:00:00Z", expiresAt: null, lastUsedAt: null, revokedAt: null, state: "active" }],
+    tokens: [{ id: "tok_long", name: long("Token", 80), role: "coach", effectiveRole: "coach", ownerDisabled: false, hint: "abcd", account: { username: me.username }, createdAt: "2026-12-14T00:00:00Z", expiresAt: null, lastUsedAt: null, revokedAt: null, state: "active" }],
     next: null,
     counts: { active: 1, expired: 0, revoked: 0 },
   };
