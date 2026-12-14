@@ -64,21 +64,32 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U kinetics"
           --health-interval 2s --health-timeout 3s --health-retries 30
-    env:
-      SWIFT_VERSION: "6.4.3"
     steps:
       - uses: actions/checkout@v4
-      - name: Cache the Swift toolchain
+      # The toolchain is verified before extraction (P08-R01, #183): pinned SHA-256 and swift.org's signature with
+      # the committed key (ios/KineticsCore/toolchain). The cache key is the hash of that pin and the installer, so
+      # a cache saved under an older pin or policy never matches; it is saved only after a verified install.
+      - name: Self-test the toolchain verification (disposable fixture)
+        run: ios/KineticsCore/scripts/test-install-swift.sh
+      - name: Restore the verified Swift toolchain
         id: swift-cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ~/swift
-          key: swift-${{ env.SWIFT_VERSION }}-ubuntu24.04
-      - name: Install the Swift toolchain (swift.org)
+          key: swift-verified-${{ hashFiles('ios/KineticsCore/toolchain/**', 'ios/KineticsCore/scripts/install-swift.sh') }}
+      - name: Install the Swift toolchain (swift.org, verified before extraction)
         if: steps.swift-cache.outputs.cache-hit != 'true'
+        run: ios/KineticsCore/scripts/install-swift.sh ~/swift
+      - name: Save the verified Swift toolchain
+        if: steps.swift-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/swift
+          key: ${{ steps.swift-cache.outputs.cache-primary-key }}
+      - name: Check the toolchain is the pinned, verified one
         run: |
-          mkdir -p ~/swift
-          curl -fsSL "https://download.swift.org/swift-${SWIFT_VERSION}-release/ubuntu2404/swift-${SWIFT_VERSION}-RELEASE/swift-${SWIFT_VERSION}-RELEASE-ubuntu24.04.tar.gz" | tar xz -C ~/swift --strip-components=1
+          source ios/KineticsCore/toolchain/swift-toolchain.env
+          test "$(cat ~/swift/.verified)" = "$SWIFT_SHA256"
       - run: echo "$HOME/swift/usr/bin" >> "$GITHUB_PATH"
       - run: swift --version
       - name: Swift unit and contract tests
@@ -90,6 +101,10 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # The TypeScript half of the contract (the same fixtures through the server's zod schemas) also runs here, so
+      # this job alone verifies both implementations; the full TypeScript suite runs in the "test" job (#185).
+      - name: Contract fixtures through the server's schemas
+        run: pnpm --filter @kinetics/telemetry exec vitest run src/ios-contract.test.ts
       - name: Swift client against the API
         env:
           DATABASE_URL: postgres://kinetics:kinetics@localhost:5432/kinetics_ios

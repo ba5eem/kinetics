@@ -241,6 +241,72 @@ public enum RecordingRestoration {
     }
 }
 
+/// How this app instance may take part in a session (#171), decided from the session's `synthetic` flag (from the
+/// lookup, then the credential) and whether this is a Simulator build. One rule for every step: permissions,
+/// Bluetooth, Start, restoration and the samples' label.
+public enum RecordingMode: Equatable, Sendable {
+    /// A real phone in a real session: real sensors, after the disclosure, the location permission and Start.
+    case physical
+    /// The iOS Simulator in a synthetic session: simulated location and strap, every sample labelled synthetic.
+    case simulated
+    /// A synthetic demonstration on a real phone (or a real session in the Simulator): the join is shown, but no
+    /// location or Bluetooth permission is asked, no sensor starts and nothing is recorded. A real measurement is
+    /// never relabelled synthetic, and a simulated one never enters a real session.
+    case demonstrationOnly
+
+    public init(sessionSynthetic: Bool, simulatorBuild: Bool) {
+        switch (sessionSynthetic, simulatorBuild) {
+        case (false, false): self = .physical
+        case (true, true): self = .simulated
+        default: self = .demonstrationOnly
+        }
+    }
+
+    /// Location, the strap and the watch may be used (in a session, after Start for location).
+    public var usesSensors: Bool { self != .demonstrationOnly }
+    /// The location permission is asked before joining.
+    public var asksLocationPermission: Bool { usesSensors }
+    /// Samples carry `synthetic: true`.
+    public var labelsSynthetic: Bool { self == .simulated }
+}
+
+/// A launch that found a valid pass and no recording to continue (#220): the joined screen says which of the two
+/// it was, from the durable record alone, and never starts a sensor by itself. Joining saves the pass before Start,
+/// so a pass alone does not mean recording happened. A recording that was waiting for its first fix has a journal
+/// and is continued by `RecoveredRecording` instead ("Continued after the app was closed").
+public enum JoinedLaunch: Equatable, Sendable {
+    /// Joined; Start was never tapped. Nothing was recorded.
+    case neverStarted
+    /// Start was tapped (the durable record says so) but this phone kept no recording to continue: it cannot know
+    /// whether anything was measured before it was closed, and says only what it knows.
+    case startedNothingKept
+
+    /// nil for a recording that stopped for good (that pass is cleared, not shown as joined).
+    public init?(durable: DurableRecordingState.Recording) {
+        switch durable {
+        case .notStarted: self = .neverStarted
+        case .active: self = .startedNothingKept
+        case .stopped: return nil
+        }
+    }
+
+    public var title: String {
+        switch self {
+        case .neverStarted: "You're in"
+        case .startedNothingKept: "Recording was interrupted"
+        }
+    }
+
+    /// The explanation for an interruption; nil when there is none (the usual joined text applies).
+    public var interruptionText: String? {
+        switch self {
+        case .neverStarted: nil
+        case .startedNothingKept:
+            "Kinetics was closed after you tapped Start, and this phone kept no readings from then. Nothing is recorded until you tap Start again, in the same session."
+        }
+    }
+}
+
 /// A queue that cannot be planned into requests (#177): reported before anything is sent, never resolved by sort
 /// order.
 public enum BatchPlanError: Error, Equatable, Sendable {

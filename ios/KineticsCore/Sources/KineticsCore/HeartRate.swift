@@ -82,8 +82,12 @@ public struct HeartRateMeasurement: Equatable, Sendable {
         }
         var rr: [Double] = []
         if flags & 0x10 != 0 {
+            // RR present means at least one complete interval (#252): a packet without one is truncated.
+            guard let first = u16() else { return .failure(.truncated) }
+            rr.append(Double(first) / 1024)
             while let v = u16() { rr.append(Double(v) / 1024) }
-            // A trailing odd byte is not an interval; it is ignored.
+            // Policy kept from D-049: a trailing odd byte after complete intervals is not an interval; it is
+            // ignored (padding), and the measurement stands.
         }
         return .success(HeartRateMeasurement(bpm: bpm, contact: contact, energyExpendedKJ: energy, rrIntervals: rr))
     }
@@ -144,6 +148,16 @@ public struct HeartRateStrap: Sendable {
         public var staleAfter: TimeInterval = 3
         /// A strap not heard from while searching for this long leaves the list.
         public var forgetDiscoveredAfter: TimeInterval = 15
+        /// While searching, the scan is restarted this often (#246). Core Bluetooth reports a peripheral once per
+        /// scan by default (and coalesces advertisements, more so in the background), so without a restart a strap
+        /// that stays nearby would expire from the list after `forgetDiscoveredAfter`. Several restarts fit in one
+        /// expiry interval, so an in-range strap is reported again well before it would leave the list; a strap
+        /// that is really gone is not, and leaves it. Driven by `tick` only (about once a second, foreground), never
+        /// by discovery events, so coalesced or repeated advertisements cannot start a scan loop.
+        public var scanRefreshInterval: TimeInterval = 5
+        /// A strap that was disconnected (forgotten, replaced, or not allowed outside a session) stays in
+        /// `peripheralsInUse` until Core Bluetooth reports the disconnection, or at most this long (#250).
+        public var releaseDisconnectedAfter: TimeInterval = 10
         /// After a failed connection attempt, wait this long (doubling, up to `maxRetry`) before trying again.
         public var firstRetry: TimeInterval = 2
         public var maxRetry: TimeInterval = 30
@@ -291,6 +305,18 @@ public struct HeartRateStrap: Sendable {
         public var lastSeen: Date
     }
 
+    /// What the strap screen can say about searching (#247): derived from the actual scan, not from an empty list.
+    public enum SearchState: Equatable, Sendable {
+        /// A scan is running.
+        case scanning
+        /// A search was asked for and starts when Bluetooth is on (its state is not known yet, or it is off).
+        case waitingForBluetooth(Radio)
+        /// No session allows Bluetooth now: nothing is searched for.
+        case notInSession
+        /// Not searching.
+        case idle
+    }
+
     public let config: Config
     public private(set) var radio: Radio = .unknown
     public private(set) var phase: Phase = .off
@@ -310,6 +336,15 @@ public struct HeartRateStrap: Sendable {
     private var retryAt: Date?
     private var retryWait: TimeInterval
     private var searching = false
+    /// When the running scan is next restarted (#246); nil: at the next tick.
+    private var nextScanRefresh: Date?
+    /// The app returned to the foreground at this time while searching (#246): a strap heard before is kept until
+    /// the restarted scan has had `forgetDiscoveredAfter` to report it again, so the list does not empty at once
+    /// after a background period in which no scan results could arrive.
+    private var searchResumedAt: Date?
+    /// Peripherals disconnected on purpose, until Core Bluetooth confirms it or `releaseDisconnectedAfter` passes
+    /// (the time is set at the next tick when it is not known) (#250).
+    private var disconnecting: [String: Date?] = [:]
     /// Not in a session: the remembered strap is kept but not connected (no Bluetooth link outside a session).
     public private(set) var paused: Bool
     /// Whether the app has said yet if a session allows Bluetooth (`pause`/`resume`). Restored links wait for it.
@@ -360,8 +395,10 @@ public struct HeartRateStrap: Sendable {
         guard !paused else { return [] }
         searching = true
         nearby.removeAll()
+        searchResumedAt = nil
         guard radio == .poweredOn else { return [] }
         if chosen == nil { phase = .searching }
+        nextScanRefresh = now.addingTimeInterval(config.scanRefreshInterval)
         return [.startScan]
     }
 
@@ -369,16 +406,69 @@ public struct HeartRateStrap: Sendable {
         guard searching else { return [] }
         searching = false
         nearby.removeAll()
+        nextScanRefresh = nil; searchResumedAt = nil
         if phase == .searching { phase = .off }
         return [.stopScan]
+    }
+
+    /// Whether a search is under way (asked for and not stopped), whatever the radio says.
+    public var isSearching: Bool { searching }
+
+    /// The search as the strap screen describes it (#247).
+    public var searchState: SearchState {
+        if paused { return .notInSession }
+        guard searching else { return .idle }
+        return radio == .poweredOn ? .scanning : .waitingForBluetooth(radio)
+    }
+
+    /// The app came back to the foreground (#246). While searching, the scan is restarted at once (results that
+    /// iOS held back or coalesced in the background are asked for again) and straps heard before stay listed until
+    /// the restarted scan had a full `forgetDiscoveredAfter` to report them. Nothing happens when not searching.
+    public mutating func foregrounded(now: Date) -> [Command] {
+        guard searching, !paused, radio == .poweredOn else { return [] }
+        searchResumedAt = now
+        nextScanRefresh = now.addingTimeInterval(config.scanRefreshInterval)
+        return [.stopScan, .startScan]
+    }
+
+    /// Whether `tick` has any work (#251): a search (refresh and expiry), straps still listed, a connection retry
+    /// waiting, a connected strap (setup supervision and the "No reading for N s" status), or a disconnection
+    /// still being confirmed. Outside a session, with nothing chosen and no search, or with a remembered strap
+    /// while paused, there is none, and the app runs no timer.
+    public var wantsTicks: Bool {
+        if !disconnecting.isEmpty { return true }
+        if paused { return false }
+        if searching || !nearby.isEmpty || retryAt != nil { return true }
+        if case .connected = phase { return true }
+        return false
+    }
+
+    /// The peripherals the adapter may still need (#250): the chosen strap, the straps listed while searching,
+    /// restored links not reconciled yet, and those being disconnected. The adapter releases every other
+    /// peripheral object and the discovery bookkeeping that goes with it.
+    public var peripheralsInUse: Set<String> {
+        var ids = Set(nearby.map(\.id))
+        if let id = chosen?.id { ids.insert(id) }
+        ids.formUnion(restoredLinks.map(\.id))
+        ids.formUnion(disconnecting.keys)
+        return ids
+    }
+
+    /// Records the disconnect commands in `commands` for peripherals other than the chosen strap (#250).
+    private mutating func noteDisconnects(_ commands: [Command]) {
+        for case .disconnect(let id) in commands where id != chosen?.id { disconnecting[id] = .some(nil) }
     }
 
     /// The person chose a strap from the list (or the app restored the remembered one). Outside a session the
     /// choice is remembered but nothing connects until `resume()` (#240).
     public mutating func choose(id: String, name: String?, now: Date) -> [Command] {
         var commands: [Command] = []
-        if let old = chosen?.id, old != id { commands.append(.disconnect(old)) }
-        if searching { searching = false; nearby.removeAll(); commands.append(.stopScan) }
+        if let old = chosen?.id, old != id { commands.append(.disconnect(old)); disconnecting[old] = .some(nil) }
+        if searching {
+            searching = false; nearby.removeAll(); nextScanRefresh = nil; searchResumedAt = nil
+            commands.append(.stopScan)
+        }
+        disconnecting[id] = nil
         chosen = (id, name)
         capabilities = Capabilities()
         last = nil; lastAt = nil; battery = nil; bodyLocation = nil
@@ -399,7 +489,9 @@ public struct HeartRateStrap: Sendable {
         last = nil; lastAt = nil; battery = nil; bodyLocation = nil
         retryAt = nil
         resetLink()
-        phase = radio == .poweredOn ? .off : .unavailable(radio)
+        // A search the strap screen keeps running is still one (#247); otherwise nothing is searched for.
+        phase = radio == .poweredOn ? (searching && !paused ? .searching : .off) : .unavailable(radio)
+        disconnecting[id] = .some(nil)
         return [.disconnect(id)]
     }
 
@@ -413,6 +505,7 @@ public struct HeartRateStrap: Sendable {
             nearby.removeAll()
             commands.append(.stopScan)
         }
+        nextScanRefresh = nil; searchResumedAt = nil
         restoredScan = false
         let wasPaused = paused
         paused = true
@@ -427,6 +520,7 @@ public struct HeartRateStrap: Sendable {
         let restoredChosen = restoredLinks.contains { $0.id == chosen?.id && $0.state != .disconnected }
         restoredLinks.removeAll()
         if let id = chosen?.id, !wasPaused || restoredChosen { commands.append(.disconnect(id)) }
+        noteDisconnects(commands)
         return commands
     }
 
@@ -483,18 +577,23 @@ public struct HeartRateStrap: Sendable {
                 nearby[i].name = name ?? nearby[i].name
                 nearby[i].lastSeen = now
             } else {
+                // Rows keep their place (#248): a new strap is added at the end and a stronger signal never moves
+                // a row under the person's finger.
                 nearby.append(Discovered(id: id, name: name, rssi: rssi, lastSeen: now))
             }
-            sortNearby()
             return []
         case .connected(let id):
-            guard id == chosen?.id, !paused, sessionKnown else { return [.disconnect(id)] }
+            guard id == chosen?.id, !paused, sessionKnown else {
+                if id != chosen?.id { disconnecting[id] = .some(nil) }
+                return [.disconnect(id)]
+            }
             // A duplicate didConnect for a connection already being set up or adopted: nothing new to start.
             if case .connected = phase, awaitingCharacteristics || discovered { ignored += 1; return [] }
             phase = .connected(ready: false)
             retryWait = config.firstRetry; retryAt = nil
             return startDiscovery(id, now: now)
         case .failedToConnect(let id):
+            disconnecting[id] = nil
             guard id == chosen?.id, !paused else { return [] }
             phase = .reconnecting
             retryAt = now.addingTimeInterval(retryWait)
@@ -609,6 +708,7 @@ public struct HeartRateStrap: Sendable {
             }
             return []
         case .disconnected(let id):
+            disconnecting[id] = nil
             guard id == chosen?.id, !paused else { return [] }
             last = nil; lastAt = nil
             resetLink()
@@ -623,12 +723,34 @@ public struct HeartRateStrap: Sendable {
     /// Call about once a second: retries a failed connection and drops straps no longer heard while searching.
     public mutating func tick(now: Date) -> [Command] {
         let forgetAfter = config.forgetDiscoveredAfter
-        nearby.removeAll { now.timeIntervalSince($0.lastSeen) > forgetAfter }
+        let resumed = searchResumedAt
+        nearby.removeAll { now.timeIntervalSince(max($0.lastSeen, resumed ?? $0.lastSeen)) > forgetAfter }
+        if let r = resumed, now.timeIntervalSince(r) > forgetAfter { searchResumedAt = nil }
+        // Disconnections not confirmed in time are released anyway (#250): the time starts at the first tick.
+        for (id, since) in disconnecting {
+            if let since {
+                if now.timeIntervalSince(since) >= config.releaseDisconnectedAfter { disconnecting[id] = nil }
+            } else {
+                disconnecting[id] = .some(now)
+            }
+        }
+        var commands: [Command] = []
+        // The bounded scan refresh (#246): from the clock only, at most once per `scanRefreshInterval`.
+        if searching, !paused, radio == .poweredOn {
+            if let next = nextScanRefresh {
+                if now >= next {
+                    commands += [.stopScan, .startScan]
+                    nextScanRefresh = now.addingTimeInterval(config.scanRefreshInterval)
+                }
+            } else {
+                nextScanRefresh = now.addingTimeInterval(config.scanRefreshInterval)
+            }
+        }
         if let at = retryAt, now >= at, let id = chosen?.id, phase == .reconnecting, radio == .poweredOn, !paused {
             retryAt = nil
-            return [.connect(id)]
+            return commands + [.connect(id)]
         }
-        return superviseSetup(now: now)
+        return commands + superviseSetup(now: now)
     }
 
     /// Bounded setup supervision on the current connection (#243, #244): a step that is not answered in time
@@ -732,6 +854,7 @@ public struct HeartRateStrap: Sendable {
         for link in links where link.id != eligibleID && link.state != .disconnected {
             commands.append(.disconnect(link.id))
         }
+        noteDisconnects(commands)
         guard let id = eligibleID else {
             // No session allows Bluetooth: every restored link, the chosen strap's included, was cancelled above.
             phase = searching ? .searching : .off
@@ -757,14 +880,36 @@ public struct HeartRateStrap: Sendable {
         return commands
     }
 
-    private mutating func sortNearby() {
-        nearby.sort { ($0.rssi ?? -999, $0.id) > ($1.rssi ?? -999, $1.id) }
-    }
-
     private static func text(_ bytes: [UInt8]) -> String? {
         let s = String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines.union(.controlCharacters))
         return s.isEmpty ? nil : String(s.prefix(40))
     }
+}
+
+/// The Bluetooth adapter's peripheral objects by identifier, bounded to what the rules still need (#250). Core
+/// Bluetooth needs a strong reference to a peripheral to connect to it, so the adapter keeps one per discovered or
+/// chosen strap; `retainOnly(_:)` with `HeartRateStrap.peripheralsInUse` releases the rest after expiry, a closed
+/// search, a forget or a confirmed disconnection. A remembered strap that was released is retrieved again by its
+/// identifier when it is next connected. Generic so the release can be tested without Core Bluetooth.
+public struct PeripheralCache<Peripheral: AnyObject> {
+    public private(set) var objects: [String: Peripheral] = [:]
+
+    public init() {}
+
+    public subscript(id: String) -> Peripheral? { objects[id] }
+
+    public mutating func keep(_ peripheral: Peripheral, id: String) { objects[id] = peripheral }
+
+    /// Releases every object whose identifier is not in `inUse`, and returns those identifiers (the adapter drops
+    /// their delegate and discovery bookkeeping too).
+    @discardableResult
+    public mutating func retainOnly(_ inUse: Set<String>) -> [String] {
+        let released = objects.keys.filter { !inUse.contains($0) }
+        for id in released { objects[id] = nil }
+        return released
+    }
+
+    public var count: Int { objects.count }
 }
 
 /// Recent heart-rate observations with the time each was observed, so a reading is matched to the time a
@@ -812,7 +957,10 @@ public struct HeartRateHistory: Equatable, Sendable {
 /// stopped for good, or a recording that is running. A stopped recording that is only uploading does not qualify.
 public enum SensorEligibility {
     /// `recording`: the recording engine's state when there is one (nil: joined, not started).
-    public static func allowed(passExpiry: Date?, passStopped: Bool, recording: Bool?, now: Date) -> Bool {
+    public static func allowed(passExpiry: Date?, passStopped: Bool, recording: Bool?, now: Date,
+                               mode: RecordingMode = .physical) -> Bool {
+        // A demonstration-only join never uses Bluetooth (#171).
+        guard mode.usesSensors else { return false }
         if let recording { return recording }
         guard let passExpiry, !passStopped else { return false }
         return now < passExpiry
@@ -899,6 +1047,90 @@ public enum StrapText {
     public static func name(_ name: String?) -> String {
         let n = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return n.isEmpty ? "Unnamed heart-rate sensor" : n
+    }
+
+    // MARK: Telling straps apart (#248)
+
+    /// Letters and digits that are not easily confused (no 0/O, 1/I).
+    static let tagAlphabet = Array("ABCDEFGHJKLMNPQRSTUVWXYZ23456789")
+
+    /// A short tag for a strap, derived on this phone from Core Bluetooth's identifier (FNV-1a hash, so the
+    /// identifier itself is never shown). Core Bluetooth's identifier is chosen by this iPhone, so the same strap
+    /// has a different tag on another phone; on this phone it stays the same across scans and launches, which is
+    /// how the chosen strap is recognized again. `length` characters (4 normally; more when two listed straps
+    /// would share a name and a tag). Shown on screen only: never sent with readings and never logged.
+    public static func tag(_ id: String, length: Int = 4) -> String {
+        var h: UInt64 = 0xcbf29ce484222325
+        for b in id.utf8 { h ^= UInt64(b); h = h &* 0x100000001b3 }
+        var out = ""
+        for _ in 0..<max(1, min(12, length)) {
+            out.append(tagAlphabet[Int(h & 31)])
+            h >>= 5
+        }
+        return out
+    }
+
+    /// The signal in words. Signal strength depends on the body, the pocket and the room, so it is only a hint.
+    public static func signal(_ rssi: Int?) -> String {
+        guard let r = rssi else { return "signal unknown" }
+        return r > -60 ? "strong signal" : r > -80 ? "medium signal" : "weak signal"
+    }
+
+    /// One row of the "Straps nearby" list.
+    public struct Row: Equatable, Sendable, Identifiable {
+        public var id: String
+        public var name: String
+        public var tag: String
+        public var signal: String
+        /// What VoiceOver reads: the name, the tag spelled out, and the signal.
+        public var spoken: String
+    }
+
+    /// The rows for the listed straps, in the list's (stable) order. Every row carries a tag; straps that share a
+    /// name and a tag get longer tags until they differ, so no two rows read the same, on screen or spoken.
+    public static func rows(_ nearby: [HeartRateStrap.Discovered]) -> [Row] {
+        var length: [String: Int] = [:]
+        for d in nearby { length[d.id] = 4 }
+        for _ in 0..<4 {
+            var seen: [String: [String]] = [:]
+            for d in nearby { seen[name(d.name) + "#" + tag(d.id, length: length[d.id]!), default: []].append(d.id) }
+            let clashes = seen.values.filter { $0.count > 1 }.flatMap { $0 }
+            if clashes.isEmpty { break }
+            for id in clashes { length[id] = min(12, length[id]! + 4) }
+        }
+        return nearby.map { d in
+            let t = tag(d.id, length: length[d.id]!)
+            return Row(id: d.id, name: name(d.name), tag: t, signal: signal(d.rssi),
+                       spoken: "\(name(d.name)), tag \(spelled(t)), \(signal(d.rssi))")
+        }
+    }
+
+    /// A tag spelled out for VoiceOver ("K 7 Q P").
+    public static func spelled(_ tag: String) -> String { tag.map(String.init).joined(separator: " ") }
+
+    /// The question asked before connecting a strap from the list, so a mistaken tap can be cancelled before any
+    /// heart rate is taken (#248).
+    public static func confirmation(_ row: Row) -> (title: String, message: String) {
+        ("Use \(row.name) · tag \(row.tag)?",
+         "Check that this is your strap: most chest straps switch on only while worn, so if others are listed, ask their owners to step away or take theirs off, and look for the tag again. This phone remembers your strap as tag \(row.tag). You can stop using it at any time.")
+    }
+
+    // MARK: Searching (#247)
+
+    /// What the "Straps nearby" section says while no strap is listed, from the actual search state.
+    public static func searchLabel(_ s: HeartRateStrap) -> String {
+        switch s.searchState {
+        case .scanning: "Searching… Wear the strap (moisten the contacts) so it switches on."
+        case .waitingForBluetooth(let r):
+            switch r {
+            case .poweredOff: "Bluetooth is off. Turn it on in Control Center or Settings to search for straps."
+            case .unauthorized: "Bluetooth is not allowed for Kinetics. Allow it in Settings to search for straps."
+            case .unsupported: "This phone has no Bluetooth LE, so it cannot search for straps."
+            case .unknown, .poweredOn: "Bluetooth is starting. The search begins when it is ready."
+            }
+        case .notInSession: "Straps can be searched for once you have joined a session."
+        case .idle: "Not searching."
+        }
     }
 }
 

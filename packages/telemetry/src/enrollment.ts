@@ -239,6 +239,9 @@ export interface EnrollmentRosterAthlete {
   athleteId: string;
   displayName: string;
   jersey: string | null;
+  /** Coach view only (#159): to tell same-name, same-number athletes apart in requests. Never sent to a joining device. */
+  schoolRef: string;
+  positions: string[];
   synthetic: boolean;
   consent: ConsentRecord | null;
   enrolledDeviceId: string | null;

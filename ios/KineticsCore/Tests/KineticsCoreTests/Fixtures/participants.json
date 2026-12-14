@@ -1,0 +1,91 @@
+{
+  "comment": "Participant name and marker (#219). Swift: ParticipantFields.problem (Batch05Tests.swift). TypeScript: the server's claimSchema (packages/telemetry/src/ios-contract.test.ts). zod 4.6 trims like JavaScript's trim() and counts Unicode code points.",
+  "valid": [
+    {
+      "name": "plain",
+      "label": "Pat",
+      "marker": "P"
+    },
+    {
+      "name": "atTheLimits",
+      "label": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "marker": "ABC"
+    },
+    {
+      "name": "trimmedToTheLimits",
+      "label": "  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\t",
+      "marker": " 12 "
+    },
+    {
+      "name": "precomposedAccents",
+      "label": "Élodie éééééééééééééééééééééééééééééééééééééééééééééééééé",
+      "marker": "ÉÉÉ"
+    },
+    {
+      "name": "oneAstralEach",
+      "label": "Pat 🏈",
+      "marker": "🏈🏈🏈"
+    },
+    {
+      "name": "nonLatin",
+      "label": "山田太郎",
+      "marker": "山田"
+    },
+    {
+      "name": "jsOnlyWhiteSpaceTrimmed",
+      "label": "﻿Pat　",
+      "marker": " P "
+    }
+  ],
+  "invalid": [
+    {
+      "name": "blankLabel",
+      "label": "   ",
+      "marker": "P",
+      "field": "label",
+      "problem": "blank"
+    },
+    {
+      "name": "blankMarker",
+      "label": "Pat",
+      "marker": "\t",
+      "field": "marker",
+      "problem": "blank"
+    },
+    {
+      "name": "labelOverByOne",
+      "label": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "marker": "P",
+      "field": "label",
+      "problem": "tooLong"
+    },
+    {
+      "name": "markerOverByOne",
+      "label": "Pat",
+      "marker": "ABCD",
+      "field": "marker",
+      "problem": "tooLong"
+    },
+    {
+      "name": "decomposedMarker",
+      "label": "Pat",
+      "marker": "éé",
+      "field": "marker",
+      "problem": "tooLong"
+    },
+    {
+      "name": "flagsMarker",
+      "label": "Pat",
+      "marker": "🇺🇸🇫🇷",
+      "field": "marker",
+      "problem": "tooLong"
+    },
+    {
+      "name": "nelIsNotTrimmed",
+      "label": "Pat",
+      "marker": "AB",
+      "field": "marker",
+      "problem": "tooLong"
+    }
+  ]
+}
