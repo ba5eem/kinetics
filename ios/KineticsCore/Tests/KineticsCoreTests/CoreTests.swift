@@ -333,3 +333,52 @@ import Testing
         #expect(fake.requests[0].value(forHTTPHeaderField: "Authorization") == "Bearer kd_x")
     }
 }
+
+/// #205: agreement belongs to the person it was given for.
+@Suite struct DisclosureConsentTests {
+    typealias ID = DisclosureConsent.Identity
+    let a = ID(code: "YR7F7S", disclosureVersion: "2026-12-01", athleteId: "ath-a")
+    let b = ID(code: "YR7F7S", disclosureVersion: "2026-12-01", athleteId: "ath-b")
+
+    @Test func switchingRosterEntriesRequiresFreshAgreement() {
+        var c = DisclosureConsent()
+        c.setAgreed(true, for: a)
+        #expect(c.isValid(for: a, needsAdultSelfTest: false))
+        #expect(!c.isValid(for: b, needsAdultSelfTest: false)) // A's answer never counts for B
+        c.identityChanged(to: b)
+        #expect(!c.agreed && !c.isValid(for: b, needsAdultSelfTest: false))
+        c.identityChanged(to: a) // and back: still cleared
+        #expect(!c.isValid(for: a, needsAdultSelfTest: false))
+        c.setAgreed(true, for: b)
+        #expect(c.isValid(for: b, needsAdultSelfTest: false))
+    }
+
+    @Test func editingANameOrMarkerClearsAgreementAndTheAdultConfirmation() {
+        let p = ID(code: "YR7F7S", disclosureVersion: "v", label: "Alex", marker: "7")
+        var c = DisclosureConsent()
+        c.setAgreed(true, for: p)
+        c.setAdultSelfTest(true, for: p)
+        #expect(c.isValid(for: p, needsAdultSelfTest: true))
+        c.identityChanged(to: ID(code: "YR7F7S", disclosureVersion: "v", label: " Alex ", marker: "7")) // same, trimmed
+        #expect(c.isValid(for: p, needsAdultSelfTest: true))
+        c.identityChanged(to: ID(code: "YR7F7S", disclosureVersion: "v", label: "Alex", marker: "8"))
+        #expect(!c.agreed && !c.adultSelfTest)
+        c.setAgreed(true, for: p)
+        #expect(!c.isValid(for: p, needsAdultSelfTest: true)) // the adult confirmation is needed again
+        c.setAdultSelfTest(true, for: p)
+        c.identityChanged(to: ID(code: "YR7F7S", disclosureVersion: "v", label: "Blake", marker: "7"))
+        #expect(!c.agreed && !c.adultSelfTest)
+    }
+
+    @Test func goingBackClearsAndSubmissionRechecksTheIdentity() {
+        let invitee = ID(code: "ABCDEFGH", disclosureVersion: "v", confirmedInvitee: true)
+        var c = DisclosureConsent()
+        c.setAgreed(true, for: invitee)
+        c.clear() // Back to the identity screen
+        #expect(!c.isValid(for: invitee, needsAdultSelfTest: false))
+        c.setAgreed(true, for: invitee)
+        #expect(!c.isValid(for: ID(code: "ABCDEFGH", disclosureVersion: "v", confirmedInvitee: false), needsAdultSelfTest: false))
+        #expect(!c.isValid(for: ID(code: "ABCDEFGH", disclosureVersion: "newer", confirmedInvitee: true), needsAdultSelfTest: false))
+        #expect(c.isValid(for: invitee, needsAdultSelfTest: false))
+    }
+}
