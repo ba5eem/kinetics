@@ -110,7 +110,7 @@ struct LiveServerTests {
         // P08-R01 (#204): the device can ask whether its session is running without sending a reading.
         #expect(await client.checkSession(credential: cred.credential) == .active)
         let samples = try fixes(from: 0, count: 5, after: startedAt, gate: &gate)
-        for batch in BatchPlanner.batches(sessionId: session, deviceId: cred.deviceId, samples: samples, maxPerBatch: 3) {
+        for batch in try BatchPlanner.batches(sessionId: session, deviceId: cred.deviceId, samples: samples, maxPerBatch: 3) {
             let outcome = gate.apply(await client.send(batch, credential: cred.credential))
             #expect(outcome == .accepted(accepted: batch.samples.count, duplicates: 0))
         }

@@ -247,7 +247,7 @@ final class AppModel {
             step = .codeProblem("That QR code is not a Kinetics join code. Ask your coach to show the session's code.")
             return
         }
-        serverText = link.server.absoluteString
+        serverText = link.server.base.absoluteString
         codeText = EnrollmentCode.format(link.code)
         Task { await lookUp() }
     }

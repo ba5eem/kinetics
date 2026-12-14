@@ -249,6 +249,10 @@ public struct RecordingEngine: Sendable {
     /// (#169). A refused fix is counted, never queued, and does not move the last accepted time.
     @discardableResult
     public mutating func ingest(_ fix: LocationFix, now: Date, hr: (bpm: Double, source: String)? = nil) -> FixResult {
+        // A time the wire cannot carry (not finite, outside years 0000–9999) is counted, never queued (#175).
+        if gate.isRecording, WireTime.format(fix.timestamp) == nil, gate.mayRecord(now: now) {
+            return reject(.invalidTime, now: now)
+        }
         switch gate.admit(measuredAt: fix.timestamp, now: now, maxAge: config.maxFixAge) {
         case .admitted: break
         case .notRecording: syncStopped(); return .notRecording

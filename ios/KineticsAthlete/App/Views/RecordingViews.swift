@@ -118,7 +118,8 @@ struct RecordingView: View {
         let words: [FixRejection: String] = [.reducedAccuracy: "approximate", .simulatedBySoftware: "simulated",
                                              .invalidCoordinate: "invalid", .accuracyOutOfRange: "too inaccurate",
                                              .notNewer: "out of order", .beforeStart: "from before Start",
-                                             .stale: "too old"]
+                                             .stale: "too old", .invalidTime: "with an invalid time",
+                                             .sequenceExhausted: "beyond the sequence limit"]
         return FixRejection.allCases.compactMap { r in s.rejected[r].map { "\($0) \(words[r] ?? r.rawValue)" } }
             .joined(separator: ", ")
     }
