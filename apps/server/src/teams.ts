@@ -23,6 +23,7 @@ import {
   type Season,
   type SeasonDetail,
   type SeasonSession,
+  type SessionEvent,
   type SessionNote,
   type SessionSheet,
   type SheetDrill,
@@ -33,6 +34,7 @@ import { coach, admin, memberOf, orgOf, ownedSession, viewer } from "./auth/acce
 import { audit, type Principal } from "./auth/repo";
 import { tx } from "./db";
 import * as repo from "./repo";
+import { windowsOf } from "@kinetics/metrics";
 
 /**
  * Teams, seasons, rosters, device assignments and session records (P07-M02, D-042, docs/teams.md).
@@ -162,6 +164,26 @@ async function deleteSeasonRecords(db: Db, seasonIds: string[]): Promise<{ sessi
   const att = await db.query("DELETE FROM attendance WHERE session_id = ANY($1::text[])", [ids]);
   await db.query("DELETE FROM session_participant WHERE session_id = ANY($1::text[])", [ids]);
   return { sessions: ids.length, attendance: att.rowCount ?? 0 };
+}
+
+/**
+ * The drills of a session record (audit #123), on the same timeline as the metrics windows (`windowsOf`): a drill
+ * ends at the next drill event, or at the session's end. `end` is null only while the session runs and the drill is
+ * still open; `endedBy` says what ended it, so the effective end of a finished session is never shown as an
+ * explicit drill end. One ordered pass.
+ */
+export function sheetDrills(session: { startedAt: string; endedAt: string | null }, events: readonly SessionEvent[]): SheetDrill[] {
+  const windows = new Map(windowsOf(session, events, Date.now()).filter((w) => w.kind === "drill").map((w) => [w.id, w]));
+  const ordered = events.filter((e) => e.kind === "drill_start" || e.kind === "drill_end").sort((a, b) => Date.parse(a.t) - Date.parse(b.t));
+  const out: SheetDrill[] = [];
+  ordered.forEach((e, i) => {
+    if (e.kind !== "drill_start") return;
+    const w = windows.get(e.id)!;
+    const next = ordered[i + 1];
+    const endedBy: SheetDrill["endedBy"] = next ? (next.kind === "drill_end" ? "drill_end" : "next_drill") : session.endedAt ? "session_end" : null;
+    out.push({ label: e.label ?? "Drill", start: e.t, end: w.open ? null : w.to, endedBy });
+  });
+  return out;
 }
 
 /** A field marker for a roster athlete without a jersey: up to three initials, letters only (jerseys are digits). */
@@ -664,17 +686,7 @@ export function registerTeamsRoutes(app: FastifyInstance, ctx: Ctx) {
       pool.query<{ athlete_id: string; device_id: string }>("SELECT athlete_id, device_id FROM session_device WHERE session_id = $1 ORDER BY device_id", [id]),
       repo.listEvents(pool, id),
     ]);
-    const drills: SheetDrill[] = [];
-    for (const e of events) {
-      if (e.kind === "drill_start") {
-        const open = drills.find((d) => d.end === null);
-        if (open) open.end = e.t;
-        drills.push({ label: e.label ?? "Drill", start: e.t, end: null });
-      } else if (e.kind === "drill_end") {
-        const open = drills.find((d) => d.end === null);
-        if (open) open.end = e.t;
-      }
-    }
+    const drills = sheetDrills({ startedAt: s.started_at.toISOString(), endedAt: s.ended_at?.toISOString() ?? null }, events);
     const devs: Record<string, string[]> = {};
     for (const d of devices.rows) (devs[d.athlete_id] ??= []).push(d.device_id);
     await log(req, "sheet.read", "session", id);

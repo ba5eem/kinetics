@@ -372,14 +372,14 @@ export function SessionSheetView({ sessionId }: { sessionId: string }) {
       </Card>
 
       <Card title={`Drills (${sheet.drills.length})`} id="sheet-drills">
-        <p className="text-xs" style={{ color: "var(--text-2)" }}>From the drills started and ended on the live session page.</p>
+        <p className="text-xs" style={{ color: "var(--text-2)" }}>From the drills started and ended on the live session page. A drill ends when the next one starts, when it is ended, or when the session ends: the same windows as the metrics.</p>
         {sheet.drills.length === 0 ? (
           <p className="text-sm">No drills recorded.</p>
         ) : (
           <ul className="flex flex-col gap-1">
             {sheet.drills.map((d, i) => (
               <li key={i} data-testid="drill-item" className="flex gap-3">
-                <span className="num w-44">{fmtTime(d.start)} – {d.end ? fmtTime(d.end) : "not ended"}</span>
+                <span className="num w-60">{fmtTime(d.start)} – {d.end ? `${fmtTime(d.end)}${d.endedBy === "session_end" ? " (session end)" : ""}` : "running"}</span>
                 <span>{d.label}</span>
               </li>
             ))}

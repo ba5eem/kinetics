@@ -202,7 +202,9 @@ describe("practices and games", () => {
     expect(sheet.roster).toHaveLength(5);
     expect(sheet.notes.map((n) => [n.athleteId, n.body])).toEqual([[a!.athleteId, "Good release on the out route."], [null, "Wind from the north."]]);
     expect(sheet.notes[0]!.author).toMatch(/^token: /);
-    expect(sheet.drills.map((d) => [d.label, d.end === null])).toEqual([["7-on-7", false], ["Team", true]]);
+    // Audit #123: the session has ended, so the last drill ended with it (not "ongoing"), as in the metrics windows.
+    expect(sheet.drills.map((d) => [d.label, d.end === null, d.endedBy])).toEqual([["7-on-7", false, "drill_end"], ["Team", false, "session_end"]]);
+    expect(sheet.drills[1]!.end).toBe(sheet.session.endedAt);
     expect(sheet.devices[roster.find((e) => e.deviceId === "phantom-01")!.athleteId]).toEqual(["phantom-01"]);
     expect((await call("DELETE", `/v1/sessions/${practice}/notes/${note.json().id}`, org.coach)).statusCode).toBe(204);
     expect((await call("DELETE", `/v1/sessions/${practice}/notes/${note.json().id}`, org.coach)).statusCode).toBe(404);

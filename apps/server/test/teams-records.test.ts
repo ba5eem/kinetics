@@ -135,3 +135,44 @@ describe("substitutions stay on the game's timeline (audit #113)", () => {
     expect(stored.every((t: string) => Date.parse(t) >= start - 300_000 && Date.parse(t) <= end + 300_000)).toBe(true);
   });
 });
+
+describe("drill ends on the session record match the metrics timeline (audit #123)", () => {
+  it("a long sequence of drills: explicit ends, consecutive starts, an open final drill while running, closed by the session end", async () => {
+    const s = await season();
+    const practice = (await call("POST", "/v1/sessions", org.coach, { name: "Drills", synthetic: true, field: SYNTHETIC_DEMO_FIELD, kind: "practice", seasonId: s })).json().id as string;
+    const t0 = Date.now() - 60 * 60_000;
+    await pool.query("UPDATE session SET started_at = $2 WHERE id = $1", [practice, new Date(t0 - 60_000)]);
+    const ev = (kind: string, minute: number, label?: string) =>
+      call("POST", `/v1/sessions/${practice}/events`, org.coach, { kind, t: new Date(t0 + minute * 60_000).toISOString(), ...(label ? { label } : {}) });
+    // 40 drills: every third ended explicitly, the others ended by the next start.
+    for (let i = 0; i < 40; i++) {
+      expect((await ev("drill_start", i, `Drill ${i}`)).statusCode).toBe(201);
+      if (i % 3 === 0 && i < 39) expect((await ev("drill_end", i + 0.5)).statusCode).toBe(201);
+    }
+    const compare = async () => {
+      const sheet = (await call("GET", `/v1/sessions/${practice}/sheet`, org.viewer)).json();
+      const metrics = (await call("GET", `/v1/sessions/${practice}/metrics`, org.viewer)).json();
+      const drillWindows = metrics.windows.filter((w: { kind: string }) => w.kind === "drill");
+      expect(sheet.drills).toHaveLength(40);
+      expect(drillWindows).toHaveLength(40);
+      sheet.drills.forEach((d: { label: string; start: string; end: string | null; endedBy: string | null }, i: number) => {
+        const w = drillWindows[i];
+        expect([d.label, d.start]).toEqual([w.label, w.from]);
+        expect(d.end).toBe(w.open ? null : w.to);
+      });
+      return sheet.drills as { end: string | null; endedBy: string | null }[];
+    };
+    const running = await compare();
+    expect(running.at(-1)).toEqual(expect.objectContaining({ end: null, endedBy: null }));
+    expect(running[0]!.endedBy).toBe("drill_end");
+    expect(running[1]!.endedBy).toBe("next_drill");
+    expect(running.slice(0, -1).every((d) => d.end !== null)).toBe(true);
+    // End without a drill_end: the last drill ends with the session, no event is invented.
+    expect((await call("POST", `/v1/sessions/${practice}/end`, org.coach)).statusCode).toBe(200);
+    const ended = await compare();
+    expect(ended.every((d) => d.end !== null)).toBe(true);
+    expect(ended.at(-1)!.endedBy).toBe("session_end");
+    const events = (await pool.query("SELECT count(*)::int AS n FROM session_event WHERE session_id = $1 AND kind = 'drill_end'", [practice])).rows[0].n;
+    expect(events).toBe(13);
+  });
+});

@@ -220,7 +220,10 @@ export interface Substitution {
 export interface SheetDrill {
   label: string;
   start: string;
+  /** Effective end, as the metrics windows use it; null only while the session runs and this drill is open (audit #123). */
   end: string | null;
+  /** What ended it: an explicit drill end, the next drill's start, the session's end; null while open. */
+  endedBy: "drill_end" | "next_drill" | "session_end" | null;
 }
 
 /** Everything recorded about one session of a season: the record a coach keeps (GET /v1/sessions/:id/sheet). */
