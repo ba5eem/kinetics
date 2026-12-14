@@ -11,7 +11,7 @@ import {
 import { createEnrollment, decideRequest, recordConsent, removeDevice, revokeEnrollment, withdrawConsent } from "@/app/sessions/enroll-actions";
 import { CoachOnly, useCanEdit } from "@/components/account/CoachOnly";
 import { getJson } from "@/lib/api";
-import { CREDENTIAL_LABEL, ENROLLMENT_STATUS_LABEL, METHOD_LABEL, timeLeft } from "@/lib/enrollment";
+import { CREDENTIAL_LABEL, ENROLLMENT_STATUS_LABEL, METHOD_LABEL, enrollmentLoadError, timeLeft } from "@/lib/enrollment";
 import { fmtTime } from "@/lib/format";
 import { Card, ErrorText, Field, fieldStyle, inputCls, primaryCls, secondaryCls } from "../lab/ui";
 import { SyntheticChip } from "../SyntheticChip";
@@ -120,10 +120,7 @@ export function EnrollmentView({ sessionId }: { sessionId: string }) {
   const load = useCallback(
     (signal?: AbortSignal) =>
       getJson<SessionEnrollmentView>(`/v1/sessions/${encodeURIComponent(sessionId)}/enrollment`, signal).then(setView, (e: Error) => {
-        if (!signal?.aborted) {
-          setError(e.message.startsWith("404") ? "This session does not exist, or belongs to another organization."
-            : e.message.startsWith("403") ? "Enrolling devices needs the coach role." : `Cannot load enrollment (${e.message}).`);
-        }
+        if (!signal?.aborted) setError(enrollmentLoadError(e.message));
       }),
     [sessionId],
   );
@@ -139,7 +136,14 @@ export function EnrollmentView({ sessionId }: { sessionId: string }) {
     return () => { ac.abort(); clearInterval(t); clearInterval(tick); clearTimeout(o); };
   }, [load]);
 
-  if (!view) return <main className="p-6">{error ? <ErrorText>{error}</ErrorText> : <p>Loading enrollment…</p>}</main>;
+  if (!view) {
+    return (
+      <main className="p-6 flex flex-col gap-3 items-start">
+        {error ? <ErrorText>{error}</ErrorText> : <p>Loading enrollment…</p>}
+        {error && <Link href={`/sessions/${encodeURIComponent(sessionId)}`} className="min-h-11 inline-flex items-center" data-tip="Back to the session: its live view">Back to the session</Link>}
+      </main>
+    );
+  }
 
   // #149: switching the consent form to another athlete never carries the draft over; a draft with input is
   // dropped only when the coach confirms, and not while it is being saved.

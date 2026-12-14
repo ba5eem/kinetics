@@ -14,11 +14,14 @@ import {
   matchesFilter,
   positionGroupsOf,
   positionsOf,
+  showsEnrollment,
   teamsOf,
   toggleCompare,
+  waitingHelp,
   type GroupFilter,
 } from "@/lib/live-view";
 import { useLiveSession } from "@/lib/use-live-session";
+import { useAccount } from "../account/AccountProvider";
 import { EndSessionButton } from "../EndSessionButton";
 import { HrDisclaimer, showsSimulatedHr } from "../HrProvenance";
 import { SyntheticChip } from "../SyntheticChip";
@@ -53,6 +56,8 @@ export function LiveView({ sessionId }: { sessionId: string }) {
   const [markRequest, setMarkRequest] = useState(0);
   const [size, saveSize, previewSize] = useFieldSize();
   const gridRef = useRef<HTMLDivElement>(null);
+  const role = useAccount().account?.role;
+  const waiting = waitingHelp(sessionId, role);
 
   const end = historyEnd(history);
   const teams = useMemo(() => teamsOf(list), [list]);
@@ -226,11 +231,18 @@ export function LiveView({ sessionId }: { sessionId: string }) {
       {live.error ? (
         <p role="alert" className="px-4">{live.error}</p>
       ) : list.length === 0 ? (
-        <div className="card mx-4 p-4 flex flex-col gap-3">
-          <p>
-            Waiting for devices. <Link href={`/sessions/${sessionId}/enroll`}>Invite athletes’ devices</Link> with a code, connect the phantom squad with this command, or start a run in the <Link href="/lab">Simulation Lab</Link>.
-          </p>
-          <CommandLine command={`docker compose run --rm simulator --session ${sessionId}`} label="Command that connects the phantom squad to this session" />
+        <div className="card mx-4 p-4 flex flex-col gap-3" data-testid="waiting-for-devices">
+          {waiting.kind === "coach" ? (
+            <>
+              <p>
+                Waiting for devices. <Link href={`/sessions/${sessionId}/enroll`}>Invite athletes’ devices</Link> with a code, connect the phantom squad with this command, or start a run in the <Link href="/lab">Simulation Lab</Link>.
+              </p>
+              <CommandLine command={waiting.command} label="Command that connects the phantom squad to this session" />
+              <p className="text-sm" style={{ color: "var(--text-2)" }} data-testid="simulator-token-note">{waiting.tokenNote}</p>
+            </>
+          ) : (
+            <p>Waiting for devices.{waiting.kind === "viewer" && <> {waiting.note}</>}</p>
+          )}
         </div>
       ) : (
         <div
@@ -358,7 +370,9 @@ export function LiveView({ sessionId }: { sessionId: string }) {
         <Link href={`/sessions/${sessionId}/observations?theme=${theme}`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }} data-tip="Observations: what fixed rules found in this session’s data, each with its measurements">Observations</Link>
         <Link href={`/sessions/${sessionId}/replay`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }} data-tip="Replay: play this session back from its stored data, with a timeline">Replay (stored data)</Link>
         <Link href={`/sessions/${sessionId}/sheet`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }} data-tip="Session record: attendance, notes, substitutions and drills for this practice or game">Session record</Link>
-        <Link href={`/sessions/${sessionId}/enroll`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }} data-tip="Devices and enrollment: invite athletes' devices with a QR code or code, approve joins, record consent and remove devices" data-testid="session-enroll-link">Devices and enrollment</Link>
+        {showsEnrollment(role) && (
+          <Link href={`/sessions/${sessionId}/enroll`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }} data-tip="Devices and enrollment: invite athletes' devices with a QR code or code, approve joins, record consent and remove devices" data-testid="session-enroll-link">Devices and enrollment</Link>
+        )}
         {session?.venueField && (
           <Link href={`/fields/${session.venueField.id}`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }} data-tip={`Field: ${session.venueField.venueName} · ${session.venueField.name}; where it lies and how it was calibrated (this session keeps the position it started with)`} data-testid="session-venue-field">
             Field: {session.venueField.venueName} · {session.venueField.name}
@@ -367,7 +381,7 @@ export function LiveView({ sessionId }: { sessionId: string }) {
         <Link href={`/sessions/${sessionId}/spatial?theme=${theme}`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }} data-tip="Spatial: heatmap, field regions, spacing over time and athletes' routes for this session">Spatial</Link>
         <Link href={`/sessions/${sessionId}/plays?theme=${theme}`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }} data-tip="Plays run: compare plays drawn in the playbook with this session's recorded movement">Plays run</Link>
         <Link href={`/sessions/${sessionId}/data`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }} data-tip="Device data table: every athlete's latest values as a table, with units and sources">Device data table</Link>
-        <Link href={`/concepts/${sessionId}/live?theme=${theme}`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }} data-tip="Design previews: the three design concepts from P02-M03 with this session's data">Design previews</Link>
+        <Link href={`/concepts/${sessionId}/live?theme=${theme}`} className="min-h-11 inline-flex items-center px-3 rounded-full no-underline" style={{ color: "var(--text-2)" }} data-tip="Design previews: the approved A + B design preview (P02-M03) and the three P02-M02 concepts, with this session's data">Design previews</Link>
       </nav>
     </div>
   );
