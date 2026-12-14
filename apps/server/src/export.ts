@@ -1,7 +1,8 @@
 import { Readable } from "node:stream";
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
 import { LAB_SYNTHETIC_NOTICE, type SessionDevice, type SessionEvent, type SessionSummary } from "@kinetics/telemetry";
-import type { RunRow } from "./lab/repo";
+import { getRunBySession, type RunRow } from "./lab/repo";
+import * as repo from "./repo";
 
 /**
  * P03-M04 — telemetry export (CSV or JSON), streamed in pages so a long session
@@ -10,7 +11,15 @@ import type { RunRow } from "./lab/repo";
  */
 
 export const EXPORT_FORMAT_ID = "kinetics.export/1";
-const PAGE = 20_000;
+/** Samples read per query. */
+export const EXPORT_PAGE = 20_000;
+
+export interface ExportOptions {
+  /** Samples per page (default EXPORT_PAGE); tests use a few. */
+  pageSize?: number;
+  /** Tests only (audit #7): awaited before reading each page after the first (its index, from 1). */
+  beforePage?: (index: number) => Promise<void>;
+}
 
 interface Row {
   device_id: string;
@@ -40,23 +49,25 @@ export const CSV_COLUMNS = [
   "hr_bpm", "hr_source", "battery_fraction", "late", "team", "playing_position",
 ] as const;
 
-async function* pages(pool: Pool, sessionId: string): AsyncGenerator<Row[]> {
+async function* pages(db: PoolClient, sessionId: string, o: ExportOptions): AsyncGenerator<Row[]> {
+  const size = o.pageSize ?? EXPORT_PAGE;
   let after: { device: string; seq: string } | null = null;
-  for (;;) {
-    const res: { rows: Row[] } = await pool.query<Row>(
+  for (let index = 0; ; index++) {
+    if (index > 0) await o.beforePage?.(index);
+    const res: { rows: Row[] } = await db.query<Row>(
       `SELECT device_id, seq, device_time, received_at, lat, lon, x_m, y_m, position_input, source->>'position' AS position_source,
               h_acc_m, speed_mps, heading_deg, hr_bpm, source->>'hr' AS hr_source, battery, synthetic, late
        FROM telemetry_sample
        WHERE session_id = $1 AND ($2::text IS NULL OR (device_id, seq) > ($2, $3::bigint))
        ORDER BY device_id, seq LIMIT $4`,
-      [sessionId, after?.device ?? null, after?.seq ?? null, PAGE],
+      [sessionId, after?.device ?? null, after?.seq ?? null, size],
     );
     const rows: Row[] = res.rows;
     if (rows.length === 0) return;
     yield rows;
     const last: Row = rows[rows.length - 1]!;
     after = { device: last.device_id, seq: last.seq };
-    if (rows.length < PAGE) return;
+    if (rows.length < size) return;
   }
 }
 
@@ -71,14 +82,84 @@ export function exportFilename(session: SessionSummary, format: "csv" | "json") 
   return `kinetics-${session.id}-${kind}.${format}`;
 }
 
-export function exportStream(
-  pool: Pool,
+/** What one export reads: the session and everything about it, at one moment. */
+export interface ExportSnapshot {
+  session: SessionSummary;
+  devices: SessionDevice[];
+  run: RunRow | null;
+  events: SessionEvent[];
+  /** Streams the samples of the same snapshot, then ends the transaction and releases the connection. */
+  stream(format: "csv" | "json"): Readable;
+  /** Ends the transaction and releases the connection without streaming (safe to call more than once). */
+  close(): Promise<void>;
+}
+
+/**
+ * Opens a consistent read of a session for export (audit #7): one REPEATABLE READ, READ ONLY transaction on one
+ * connection, so the metadata and every page of samples come from the same snapshot, even while a run records.
+ * Null when the session does not exist (the connection is released).
+ */
+export async function openExport(pool: Pool, sessionId: string, o: ExportOptions = {}): Promise<ExportSnapshot | null> {
+  const c = await pool.connect();
+  let open = true;
+  const close = async (ok = true) => {
+    if (!open) return;
+    open = false;
+    try {
+      await c.query(ok ? "COMMIT" : "ROLLBACK");
+      c.release();
+    } catch (e) {
+      c.release(e as Error);
+    }
+  };
+  try {
+    await c.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+    const session = await repo.getSession(c, sessionId);
+    if (!session) {
+      await close();
+      return null;
+    }
+    const [devices, run, events] = [await repo.listDevices(c, sessionId), await getRunBySession(c, sessionId), await repo.listEvents(c, sessionId)];
+    return {
+      session, devices, run, events, close: () => close(),
+      stream: (format) => {
+        const body = exportBody(c, format, session, devices, run, events, o);
+        // Ends the transaction however the stream ends: complete, failed, or the download aborted (destroying the
+        // stream returns the generator, which runs its finally once a page in progress is done).
+        let started = false;
+        async function* guarded() {
+          started = true;
+          let ok = false;
+          try {
+            yield* body;
+            ok = true;
+          } finally {
+            await close(ok);
+          }
+        }
+        const stream = Readable.from(guarded());
+        // Destroyed before it started (the client left at once): the generator never runs, so release here.
+        stream.on("close", () => {
+          if (!started) void close(false);
+        });
+        return stream;
+      },
+    };
+  } catch (e) {
+    await close(false);
+    throw e;
+  }
+}
+
+function exportBody(
+  db: PoolClient,
   format: "csv" | "json",
   session: SessionSummary,
   devices: SessionDevice[],
   run: RunRow | null,
   events: SessionEvent[],
-): Readable {
+  o: ExportOptions,
+): AsyncGenerator<string> {
   const byId = new Map(devices.map((d) => [d.deviceId, d]));
   const notice = session.synthetic
     ? run
@@ -87,7 +168,7 @@ export function exportStream(
     : "DEVELOPER TEST · REAL LOCATION: an adult developer testing on themselves (no athlete data before P07).";
   async function* csv() {
     yield `${CSV_COLUMNS.join(",")}\n`;
-    for await (const rows of pages(pool, session.id)) {
+    for await (const rows of pages(db, session.id, o)) {
       let out = "";
       for (const r of rows) {
         const d = byId.get(r.device_id);
@@ -117,7 +198,7 @@ export function exportStream(
     const s = JSON.stringify(head, null, 2);
     yield `${s.slice(0, -2)},\n  "samples": [`;
     let first = true;
-    for await (const rows of pages(pool, session.id)) {
+    for await (const rows of pages(db, session.id, o)) {
       let out = "";
       for (const r of rows) {
         out += `${first ? "\n" : ",\n"}    ${JSON.stringify({
@@ -132,5 +213,5 @@ export function exportStream(
     }
     yield "\n  ]\n}\n";
   }
-  return Readable.from(format === "csv" ? csv() : json());
+  return format === "csv" ? csv() : json();
 }

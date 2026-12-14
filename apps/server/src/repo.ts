@@ -165,7 +165,7 @@ export async function getDevice(pool: Pool | PoolClient, sessionId: string, devi
   return rows[0] ? toDevice(rows[0]) : null;
 }
 
-export async function listDevices(pool: Pool, sessionId: string): Promise<SessionDevice[]> {
+export async function listDevices(pool: Pool | PoolClient, sessionId: string): Promise<SessionDevice[]> {
   const { rows } = await pool.query<DeviceRow>(
     "SELECT * FROM session_device WHERE session_id = $1 ORDER BY registered_at, device_id",
     [sessionId],
@@ -503,7 +503,7 @@ export async function addEvent(pool: Pool, sessionId: string, e: CreateSessionEv
 }
 
 /** A session's events in timeline order (the most recent `limit`). */
-export async function listEvents(pool: Pool, sessionId: string, limit = 100_000): Promise<SessionEvent[]> {
+export async function listEvents(pool: Pool | PoolClient, sessionId: string, limit = 100_000): Promise<SessionEvent[]> {
   const { rows } = await pool.query<EventRow>(
     `SELECT * FROM (SELECT * FROM session_event WHERE session_id = $1 ORDER BY t DESC, id DESC LIMIT $2) e ORDER BY t, id`,
     [sessionId, limit],

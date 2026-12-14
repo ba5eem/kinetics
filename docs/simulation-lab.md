@@ -124,7 +124,7 @@ The run page shows the simulated start time.
 The export works for any session; a developer-test session is labelled `DEVELOPER-TEST`.
 
 **Every format:**
-- streams every stored sample, ordered by device and sequence number, in pages of 20,000 (no truncation);
+- streams every stored sample, ordered by device and sequence number, in pages of 20,000 (no truncation). Since P08-R01 (audit #7) the metadata (session, devices, events, run) and every page come from **one consistent snapshot** (a read-only, repeatable-read transaction on one connection), so an export taken while a run records is the recording as it was at one moment: samples or devices written while it streams are not in it, on either side of the paging cursor. The transaction ends and the connection is released when the download completes, fails or is aborted;
 - has a filename ending in `-SYNTHETIC.csv` / `.json` for synthetic sessions, and sends the header `x-kinetics-synthetic: true`;
 - leaves unknown values empty (CSV) or `null` (JSON), never 0.
 

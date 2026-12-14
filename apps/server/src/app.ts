@@ -21,9 +21,8 @@ import { installAccess, memberOf, open, orgOf, ownedSession, viewer, coach } fro
 import { OWASP_SCRYPT } from "./auth/crypto";
 import * as authRepo from "./auth/repo";
 import { DEFAULT_AUTH, registerAuthRoutes, type AuthConfig } from "./auth/routes";
-import { exportFilename, exportStream } from "./export";
+import { exportFilename, openExport, type ExportOptions } from "./export";
 import type { LabManager } from "./lab/manager";
-import { getRunBySession } from "./lab/repo";
 import { registerLabRoutes } from "./lab/routes";
 import { registerAthleteRoutes, sessionOnDataTimeline } from "./athletes";
 import { registerTeamRoutes } from "./team";
@@ -50,6 +49,8 @@ export interface AppDeps {
   lab?: LabManager;
   /** Enrollment settings (P07-M04); defaults in DEFAULT_ENROLLMENT. */
   enrollment?: Partial<EnrollmentConfig>;
+  /** Export paging (audit #7): tests use small pages and a hook between them. */
+  exportOptions?: ExportOptions;
   /** Tests only (audit #3): awaited between the live route's snapshot reads and sending the snapshot. */
   liveSnapshotGate?: (sessionId: string) => Promise<void>;
   /** How often live subscriptions re-check their access (ms, default 60 s; audit #269). */
@@ -492,15 +493,21 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     if (!id) return;
     const format = (req.query as { format?: string }).format ?? "csv";
     if (format !== "csv" && format !== "json") return reply.code(400).send({ error: "invalid_format" });
-    const session = await repo.getSession(pool, id);
-    if (!session) return reply.code(404).send({ error: "session_not_found" });
-    const [devices, run, events] = await Promise.all([repo.listDevices(pool, id), getRunBySession(pool, id), repo.listEvents(pool, id)]);
-    await authRepo.audit(pool, { orgId: orgOf(req), actor: req.principal, action: "session.export", outcome: "ok", targetType: "session", targetId: id, detail: { format, synthetic: session.synthetic } });
+    // One consistent snapshot of the session, its devices, events and every sample (audit #7).
+    const snap = await openExport(pool, id, deps.exportOptions);
+    if (!snap) return reply.code(404).send({ error: "session_not_found" });
+    const { session } = snap;
+    try {
+      await authRepo.audit(pool, { orgId: orgOf(req), actor: req.principal, action: "session.export", outcome: "ok", targetType: "session", targetId: id, detail: { format, synthetic: session.synthetic } });
+    } catch (e) {
+      await snap.close();
+      throw e;
+    }
     return reply
       .header("content-type", format === "csv" ? "text/csv; charset=utf-8" : "application/json; charset=utf-8")
       .header("content-disposition", `attachment; filename="${exportFilename(session, format)}"`)
       .header("x-kinetics-synthetic", String(session.synthetic))
-      .send(exportStream(pool, format, session, devices, run, events));
+      .send(snap.stream(format));
   });
 
   registerAuthRoutes(app, { pool, config: authConfig, parse, accessChange: (key, change) => hub.revalidate(key, change) });

@@ -92,7 +92,7 @@ export async function getRun(pool: Pool, id: string): Promise<RunRow | null> {
   return rows[0] ?? null;
 }
 
-export async function getRunBySession(pool: Pool, sessionId: string): Promise<RunRow | null> {
+export async function getRunBySession(pool: Pool | PoolClient, sessionId: string): Promise<RunRow | null> {
   const { rows } = await pool.query<RunRow>("SELECT * FROM lab_run WHERE session_id = $1", [sessionId]);
   return rows[0] ?? null;
 }
