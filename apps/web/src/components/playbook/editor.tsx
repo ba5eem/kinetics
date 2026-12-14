@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { playTiming, positionsAt, type PlayDoc, type PlayTiming, type StoredPlay } from "@kinetics/playbook";
 import { getJson } from "@/lib/api";
 import { fmtPlayTime } from "@/lib/playbook-edit";
@@ -26,13 +26,73 @@ export const playHref = (playId: string, view: PlayView = "field", theme?: Theme
   return `/playbook/plays/${playId}${qs ? `?${qs}` : ""}`;
 };
 
+/*
+ * #49: number inputs keep what is typed until they lose focus. Every Save (button or keyboard) first
+ * commits those typed values into the document, so what is saved is what is shown. A value that is not a
+ * number stays visible and stops the save with a message, never a "Saved" for a value that was not kept.
+ */
+const pendingInputs = new Set<() => string | null>();
+const pendingListeners = new Set<() => void>();
+const notifyPending = () => pendingListeners.forEach((l) => l());
+/** Registers a typed, not yet committed input; returns the unregister function. */
+export function registerPendingInput(commit: () => string | null): () => void {
+  pendingInputs.add(commit);
+  notifyPending();
+  return () => {
+    pendingInputs.delete(commit);
+    notifyPending();
+  };
+}
+/** Commits every typed value; the first problem (a value that is not a number), or null when all were kept. */
+export function commitPendingInputs(): string | null {
+  let problem: string | null = null;
+  for (const c of [...pendingInputs]) problem ??= c();
+  return problem;
+}
+/** How many inputs hold typed values not yet in the document. */
+export function usePendingInputs(): number {
+  return useSyncExternalStore(
+    (l) => {
+      pendingListeners.add(l);
+      return () => pendingListeners.delete(l);
+    },
+    () => pendingInputs.size,
+    () => 0,
+  );
+}
+
+/** #50: an unsaved play kept for this browser tab, with the stored version it was based on. */
+interface Draft {
+  base: StoredPlay;
+  doc: PlayDoc;
+}
+const draftKey = (playId: string) => `kinetics.play-draft.${playId}`;
+function readDraft(playId: string): Draft | null {
+  try {
+    const raw = sessionStorage.getItem(draftKey(playId));
+    const d = raw ? (JSON.parse(raw) as Draft) : null;
+    return d && d.base?.id === playId && d.doc ? d : null;
+  } catch {
+    return null;
+  }
+}
+function writeDraft(playId: string, d: Draft | null) {
+  try {
+    if (d) sessionStorage.setItem(draftKey(playId), JSON.stringify(d));
+    else sessionStorage.removeItem(draftKey(playId));
+  } catch {
+    // Storage unavailable (private mode, quota): the in-page draft and the leave prompt still protect it.
+  }
+}
+const same = (a: PlayDoc | null, b: PlayDoc | null) => JSON.stringify(a) === JSON.stringify(b);
+
 export interface PlayEditor {
   stored: StoredPlay | null;
   doc: PlayDoc | null;
   loadError: string | null;
   dirty: boolean;
   saving: boolean;
-  message: { tone: "ok" | "error"; text: string } | null;
+  message: { tone: "ok" | "error"; text: string; restored?: boolean } | null;
   conflict: StoredPlay | null;
   change: (fn: (d: PlayDoc) => PlayDoc, merge?: string) => void;
   undo: () => void;
@@ -42,6 +102,8 @@ export interface PlayEditor {
   save: () => Promise<void>;
   loadSaved: () => void;
   saveCopy: () => Promise<string | null>;
+  /** Drop the unsaved changes and show the saved play again (#50); `reload` fetches the latest saved version. */
+  discard: (reload?: boolean) => void;
 }
 
 const MAX_UNDO = 100;
@@ -56,21 +118,51 @@ export function usePlayEditor(playId: string): PlayEditor {
   const [message, setMessage] = useState<PlayEditor["message"]>(null);
   const [conflict, setConflict] = useState<StoredPlay | null>(null);
 
+  // The document and the stored play are also kept in refs, so a change or a save works from the latest ones.
+  const docRef = useRef<PlayDoc | null>(null);
+  const storedRef = useRef<StoredPlay | null>(null);
+  const mergeRef = useRef<string | null>(null);
+  const savingRef = useRef(false);
+  const show = (s: StoredPlay, d: PlayDoc) => {
+    storedRef.current = s;
+    docRef.current = d;
+    setStored(s);
+    setDoc(d);
+    setPast([]);
+    setFuture([]);
+    mergeRef.current = null;
+  };
+
   useEffect(() => {
     const ac = new AbortController();
     getJson<StoredPlay>(`/v1/playbook/plays/${encodeURIComponent(playId)}`, ac.signal).then(
       (s) => {
-        setStored(s);
-        setDoc(s.document);
-        setPast([]);
-        setFuture([]);
+        // #50: a page left with unsaved changes is kept hidden and shown again on Back; its draft, selection
+        // and undo history stay as they were (a save still checks the version it was based on).
+        const base = storedRef.current;
+        if (base?.id === s.id && docRef.current && !same(docRef.current, base.document)) return;
+        // A draft kept for this tab (the page itself was not kept): restore it on the version it was based on,
+        // so a save over a newer version is refused as a conflict, never silently overwriting it.
+        const draft = readDraft(playId);
+        if (draft && !same(draft.doc, draft.base.document)) {
+          show(draft.base, draft.doc);
+          setMessage({ tone: "ok", text: "Your unsaved changes to this play from earlier in this tab are restored. Save them, or discard them to see the saved play.", restored: true });
+          return;
+        }
+        show(s, s.document);
       },
       (e) => !ac.signal.aborted && setLoadError(`The play could not be loaded (${String(e)}).`),
     );
     return () => ac.abort();
   }, [playId]);
 
-  const dirty = !!doc && !!stored && JSON.stringify(doc) !== JSON.stringify(stored.document);
+  const dirty = !!doc && !!stored && !same(doc, stored.document);
+
+  // #50: keep the unsaved draft for this tab, so leaving the editor by any route can come back to it.
+  useEffect(() => {
+    if (!stored || !doc) return;
+    writeDraft(playId, dirty ? { base: stored, doc } : null);
+  }, [playId, stored, doc, dirty]);
 
   // Leaving with unsaved changes asks first.
   useEffect(() => {
@@ -80,12 +172,12 @@ export function usePlayEditor(playId: string): PlayEditor {
     return () => window.removeEventListener("beforeunload", h);
   }, [dirty]);
 
-  // The document is also kept in a ref so that a change is computed from the latest one, outside a state updater.
-  const docRef = useRef<PlayDoc | null>(null);
-  const mergeRef = useRef<string | null>(null);
   useEffect(() => {
     docRef.current = doc;
   }, [doc]);
+  useEffect(() => {
+    storedRef.current = stored;
+  }, [stored]);
   /** Apply a change. Changes with the same `merge` key in a row (one drag) are one undo step. */
   const change = useCallback((fn: (d: PlayDoc) => PlayDoc, merge?: string) => {
     const cur = docRef.current;
@@ -115,15 +207,43 @@ export function usePlayEditor(playId: string): PlayEditor {
   };
 
   const save = async () => {
-    if (!doc || !stored || saving) return;
+    if (savingRef.current) return;
+    // #49: typed values not yet committed (focus still in a number field) go into the document first.
+    const problem = commitPendingInputs();
+    if (problem) {
+      setMessage({ tone: "error", text: `Not saved. ${problem}` });
+      return;
+    }
+    // The document as it is now (a commit just above changes the ref at once, before React renders).
+    const submitted = docRef.current;
+    const base = storedRef.current;
+    if (!submitted || !base) return;
+    savingRef.current = true;
     setSaving(true);
-    const r = await savePlay(stored.id, doc, stored.version);
-    setSaving(false);
+    // Edits from here on are a new undo step, apart from what is being saved (#48).
+    mergeRef.current = null;
+    let r: Awaited<ReturnType<typeof savePlay>>;
+    try {
+      r = await savePlay(base.id, submitted, base.version);
+    } catch {
+      r = { ok: false, error: "No answer from the server, so it is not known whether the play was saved. Your changes are still here: save again." };
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
     if (r.ok) {
+      storedRef.current = r.data;
       setStored(r.data);
-      setDoc(r.data.document);
       setConflict(null);
-      setMessage({ tone: "ok", text: `Saved (version ${r.data.version}).` });
+      // #48: edits made while the save was in flight are newer than the response: keep them (and their undo
+      // history), unsaved. Only a document still as submitted takes the saved (normalized) form.
+      if (same(docRef.current, submitted)) {
+        docRef.current = r.data.document;
+        setDoc(r.data.document);
+        setMessage({ tone: "ok", text: `Saved (version ${r.data.version}).` });
+      } else {
+        setMessage({ tone: "ok", text: `Saved version ${r.data.version}. Changes you made while it was saving are not saved yet.` });
+      }
     } else {
       setConflict(r.conflict ?? null);
       setMessage({ tone: "error", text: r.error });
@@ -131,10 +251,7 @@ export function usePlayEditor(playId: string): PlayEditor {
   };
   const loadSaved = () => {
     if (!conflict) return;
-    setStored(conflict);
-    setDoc(conflict.document);
-    setPast([]);
-    setFuture([]);
+    show(conflict, conflict.document);
     setConflict(null);
     setMessage({ tone: "ok", text: `Loaded the saved version ${conflict.version}.` });
   };
@@ -148,7 +265,21 @@ export function usePlayEditor(playId: string): PlayEditor {
     return r.data.id;
   };
 
-  return { stored, doc, loadError, dirty, saving, message, conflict, change, undo, redo, canUndo: past.length > 0, canRedo: future.length > 0, save, loadSaved, saveCopy };
+  const discard = (reload = false) => {
+    const base = storedRef.current;
+    if (!base) return;
+    writeDraft(playId, null);
+    show(base, base.document);
+    setConflict(null);
+    setMessage(null);
+    if (reload)
+      getJson<StoredPlay>(`/v1/playbook/plays/${encodeURIComponent(playId)}`).then(
+        (s) => same(docRef.current, storedRef.current?.document ?? null) && show(s, s.document),
+        () => setMessage({ tone: "error", text: "The saved play could not be loaded again; showing the version your changes were based on." }),
+      );
+  };
+
+  return { stored, doc, loadError, dirty, saving, message, conflict, change, undo, redo, canUndo: past.length > 0, canRedo: future.length > 0, save, loadSaved, saveCopy, discard };
 }
 
 /** Keyboard shortcuts of the editor: Ctrl/⌘+S save, Ctrl/⌘+Z undo, Shift+Ctrl/⌘+Z or Ctrl+Y redo. */
@@ -306,17 +437,18 @@ export function PlaybookHeader(p: { ed: PlayEditor; view: PlayView; setView: (v:
   const { ed } = p;
   return (
     <header className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 pt-2.5 pb-2">
-      <Link href="/" className="min-h-11 inline-flex items-center font-bold text-[17px] no-underline" style={{ color: "var(--text)" }} data-tip="Kinetics: go to the start page">
+      <LeaveLink ed={ed} href="/" className="min-h-11 inline-flex items-center font-bold text-[17px] no-underline" style={{ color: "var(--text)" }} tip="Kinetics: go to the start page">
         Kinetics
-      </Link>
-      <Link
+      </LeaveLink>
+      <LeaveLink
+        ed={ed}
         href={ed.stored ? `/playbook/${ed.stored.collectionId}?theme=${p.theme}` : "/playbook"}
         className="min-h-11 inline-flex items-center text-[15px] no-underline"
         style={{ color: "var(--text-2)" }}
-        data-tip="Playbook: back to the plays of this collection"
+        tip="Playbook: back to the plays of this collection"
       >
         Playbook
-      </Link>
+      </LeaveLink>
       <h1 className="text-[17px] font-semibold" data-testid="play-title">
         {ed.doc?.name ?? "Loading play…"}
       </h1>
@@ -328,8 +460,34 @@ export function PlaybookHeader(p: { ed: PlayEditor; view: PlayView; setView: (v:
   );
 }
 
+/** The text of the leave prompt (#50); OK leaves and discards, Cancel stays with everything as it was. */
+export const LEAVE_PROMPT = "This play has unsaved changes. Leave and discard them?\n\nChoose Cancel to stay on the play and save it first.";
+
+/**
+ * A link out of the editor (#50). With unsaved changes (or a typed value not yet kept) it asks first:
+ * Cancel keeps the play, selection and undo history as they are; OK discards the changes and leaves.
+ */
+function LeaveLink(p: { ed: PlayEditor; href: string; className: string; style: CSSProperties; tip: string; children: ReactNode }) {
+  const pending = usePendingInputs();
+  const onClick = (e: MouseEvent<HTMLAnchorElement>) => {
+    if (!p.ed.dirty && pending === 0) return;
+    if (!window.confirm(LEAVE_PROMPT)) {
+      e.preventDefault();
+      return;
+    }
+    p.ed.discard();
+  };
+  return (
+    <Link href={p.href} className={p.className} style={p.style} data-tip={p.tip} onClick={onClick}>
+      {p.children}
+    </Link>
+  );
+}
+
 export function SaveControls({ ed }: { ed: PlayEditor }) {
   const canEdit = useCanEdit();
+  // #49: a typed value not yet in the document is an unsaved change too.
+  const pending = usePendingInputs();
   // While the account is still loading the role is unknown: say nothing rather than "view only" to a coach
   // (as CoachOnly does). The notice flashed on every load and sat next to the real controls in CI.
   const { status } = useAccount();
@@ -366,14 +524,14 @@ export function SaveControls({ ed }: { ed: PlayEditor }) {
         Redo
       </button>
       <span className="text-sm" aria-live="polite" data-testid="save-state">
-        {ed.saving ? "Saving…" : ed.dirty ? <span style={{ color: "var(--attn)" }}>● Unsaved changes</span> : ed.stored ? <span className="muted">✓ Saved</span> : null}
+        {ed.saving ? "Saving…" : ed.dirty || pending > 0 ? <span style={{ color: "var(--attn)" }}>● Unsaved changes</span> : ed.stored ? <span className="muted">✓ Saved</span> : null}
       </span>
       <button
         type="button"
         className="min-h-11 px-4 rounded-full text-sm font-semibold"
-        style={ed.dirty ? { background: "var(--accent)", color: "var(--on-accent)" } : { border: "var(--border-w) solid var(--border)", color: "var(--text-2)" }}
+        style={ed.dirty || pending > 0 ? { background: "var(--accent)", color: "var(--on-accent)" } : { border: "var(--border-w) solid var(--border)", color: "var(--text-2)" }}
         onClick={() => void ed.save()}
-        aria-disabled={!ed.dirty || undefined}
+        aria-disabled={(!ed.dirty && pending === 0) || undefined}
         data-testid="save"
         data-tip="Save the play (Ctrl+S or ⌘S)"
       >
@@ -393,6 +551,11 @@ export function EditorMessage({ ed, onCopy }: { ed: PlayEditor; onCopy: (id: str
       data-testid="editor-message"
     >
       <span>{ed.message.tone === "error" ? "⚠ " : "✓ "}{ed.message.text}</span>
+      {ed.message.restored && ed.dirty && (
+        <button type="button" className="min-h-11 px-3 rounded-full font-semibold" style={{ border: "var(--border-w) solid currentColor" }} onClick={() => ed.discard(true)} data-testid="discard-draft" data-tip="Discard: drop these unsaved changes and show the saved play">
+          Discard them
+        </button>
+      )}
       {ed.conflict && (
         <>
           <button type="button" className="min-h-11 px-3 rounded-full font-semibold" style={{ border: "var(--border-w) solid currentColor" }} onClick={ed.loadSaved} data-tip="Load the saved version: your unsaved changes are dropped">

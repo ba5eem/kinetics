@@ -2,10 +2,10 @@
 
 import { mpsToMph } from "@kinetics/field";
 import { PLAY_LIMITS, removePlayer, type PlayDoc } from "@kinetics/playbook";
-import { useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { actionText, actionsOf, assignmentOf, deleteAction, deleteNote, depthText, motionOf, routesFor, setAssignment, setMotion, splitText, updateAction, updateNote, updatePlayer } from "@/lib/playbook-edit";
 import { selectStyle } from "../team/parts";
-import type { PlayEditor } from "./editor";
+import { registerPendingInput, type PlayEditor } from "./editor";
 import type { Selection } from "./PlayDiagram";
 
 /* P06-M03: details of what is selected on the field. Every value can be typed or chosen: no drawing is needed to change it. */
@@ -14,7 +14,42 @@ const mphToMps = (v: number) => (v * 1609.344) / 3600;
 const inputStyle = { background: "var(--subtle)", border: "var(--border-w) solid var(--border)", color: "var(--text)" };
 
 export function NumberField(p: { label: string; value: number; step: number; min: number; max: number; unit: string; onChange: (v: number) => void; tip: string; testid?: string; ariaLabel?: string }) {
+  // What is typed, until it is committed (blur, Enter, or Save: #49); null shows the document's value.
   const [text, setText] = useState<string | null>(null);
+  const [invalid, setInvalid] = useState(false);
+  const errId = useId();
+  const shown = String(Math.round(p.value * 10) / 10);
+  const name = p.ariaLabel ?? p.label;
+  /** Puts a typed number into the document (within the limits); a value that is not a number stays, with a message. */
+  const commit = (): string | null => {
+    if (text === null) return null;
+    const v = Number(text);
+    if (text.trim() === "" || !Number.isFinite(v)) {
+      setInvalid(true);
+      return `${name}: enter a number from ${p.min} to ${p.max} ${p.unit} (Escape puts back ${shown} ${p.unit}).`;
+    }
+    p.onChange(Math.min(p.max, Math.max(p.min, v)));
+    setText(null);
+    setInvalid(false);
+    return null;
+  };
+  const commitRef = useRef(commit);
+  useEffect(() => {
+    commitRef.current = commit;
+  });
+  const pending = text !== null;
+  // While a typed value is not in the document, Save commits it first (and the status says "Unsaved").
+  useEffect(() => {
+    if (!pending) return;
+    let done = false;
+    const unregister = registerPendingInput(() => {
+      if (done) return null;
+      const problem = commitRef.current();
+      if (problem === null) done = true;
+      return problem;
+    });
+    return unregister;
+  }, [pending]);
   return (
     <label className="flex flex-col gap-1 text-xs">
       {p.label && <span className="muted">{p.label}</span>}
@@ -23,24 +58,36 @@ export function NumberField(p: { label: string; value: number; step: number; min
           type="number"
           inputMode="decimal"
           className="min-h-11 w-20 rounded-lg px-2 text-sm num"
-          style={inputStyle}
+          style={invalid ? { ...inputStyle, outline: "2px solid var(--attn)" } : inputStyle}
           step={p.step}
           min={p.min}
           max={p.max}
-          value={text ?? String(Math.round(p.value * 10) / 10)}
-          onChange={(e) => setText(e.target.value)}
-          onBlur={() => {
-            const v = Number(text);
-            if (text !== null && text.trim() !== "" && Number.isFinite(v)) p.onChange(Math.min(p.max, Math.max(p.min, v)));
-            setText(null);
+          value={text ?? shown}
+          onChange={(e) => {
+            setText(e.target.value);
+            setInvalid(false);
           }}
-          onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+          onBlur={() => void commit()}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+            else if (e.key === "Escape" && text !== null) {
+              setText(null);
+              setInvalid(false);
+            }
+          }}
           aria-label={p.ariaLabel}
+          aria-invalid={invalid || undefined}
+          aria-describedby={invalid ? errId : undefined}
           data-tip={p.tip}
           data-testid={p.testid}
         />
         <span className="muted">{p.unit}</span>
       </span>
+      {invalid && (
+        <span id={errId} className="text-xs font-semibold" style={{ color: "var(--attn)" }} data-testid="number-invalid">
+          ⚠ Not a number: enter {p.min} to {p.max} {p.unit}, or press Escape to put back {shown}.
+        </span>
+      )}
     </label>
   );
 }
