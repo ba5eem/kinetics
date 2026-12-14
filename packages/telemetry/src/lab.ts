@@ -5,6 +5,11 @@
  */
 
 export interface LabTeamMember {
+  /**
+   * Audit #272: the member's stable identity (assigned by the server when absent; send it back unchanged when
+   * editing). It survives renaming, renumbering and reordering and is the athlete id of runs cast from the team.
+   */
+  id?: string;
   number: number;
   name: string;
   position: string;
@@ -62,6 +67,8 @@ export interface LabRunSpec {
   failures: LabFailure[];
   /** For the "play" scenario only (absent in runs from before P06-M04). */
   play?: LabPlay | null;
+  /** Audit #272: shared by a run and its reproductions; scopes the athlete ids of non-member athletes. */
+  lineage?: string;
 }
 
 /** POST /v1/lab/runs */

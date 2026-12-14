@@ -8,6 +8,8 @@ The rule behind every part of this page: **an athlete is compared only with thei
 
 The opaque `athleteId` that a device is bound to in each session (`session_device.athlete_id`). It is the only link between sessions. Labels, markers, teams and positions are taken from each session as recorded then and can change between sessions. Real athlete records, consent and identity belong to P07. Until then this works on synthetic data only.
 
+**Synthetic athletes (P08-R01, audit #272).** A Simulation Lab team member has a stable id (`mbr_…`, assigned when the member is created, kept through renaming, renumbering and reordering, migration 016); runs cast from the team record that member as `syn-m-<id>`, so the same virtual player builds one history across runs, and two teams with the same numbers and positions never share one. Other Lab athletes (no team, a filler for a position the team lacks, or a team saved before ids existed) are scoped to the run's lineage: `syn-<lineage>-NN`, where a new run starts a lineage and its reproductions keep it (a run made before lineages gives its reproductions its own run id). Runs recorded before this fix keep the ids they stored (`syn-athlete-NN`), so their histories may still join unrelated synthetic squads; that cannot be corrected after the fact. The command-line phantom squad still uses `syn-athlete-NN`.
+
 ## History entries
 
 For each session the athlete took part in (newest first, at most 50), and each window of that session (the whole session and every drill), the P05-M01 metrics are computed on request from the stored samples of that athlete's device. Each entry carries:

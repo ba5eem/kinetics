@@ -281,6 +281,9 @@ export class LabManager {
     if (this.active.has(id)) throw new LabError(409, "run_active", "wait until the run ends (or stop it) before reproducing it");
     const spec: LabRunSpec = {
       ...row.spec,
+      // Audit #272: the reproduction keeps the original's lineage (so its athletes are the same); a run made before
+      // lineages existed gives its own id as the lineage, never the shared legacy `syn-athlete-NN` identities.
+      lineage: row.spec.lineage ?? row.id,
       failures: [...row.spec.failures, ...row.injections.map((i) => ({ device: i.device, kind: "outage" as const, atS: i.atS, durationS: i.durationS }))],
     };
     return this.start({

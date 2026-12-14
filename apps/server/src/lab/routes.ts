@@ -77,6 +77,8 @@ export function registerLabRoutes(app: FastifyInstance, ctx: Ctx) {
     throw e;
   };
   const teamProblems = (members: LabTeamMember[]) => validateTeam(members as TeamMember[]);
+  // Audit #272: every member keeps the id it was given; a new member gets one. It is the member's athlete identity.
+  const withIds = (members: LabTeamMember[]): LabTeamMember[] => members.map((m) => (m.id ? m : { id: repo.newMemberId(), ...m }));
 
   app.get("/v1/lab/catalog", viewer, async () => labCatalog());
 
@@ -92,7 +94,7 @@ export function registerLabRoutes(app: FastifyInstance, ctx: Ctx) {
   app.post("/v1/lab/teams", coach, async (req, reply) => {
     const body = parse(createTeamSchema, req.body, reply);
     if (!body) return;
-    const members: LabTeamMember[] = "generate" in body ? generateTeam(body.generate.seed) : body.members;
+    const members: LabTeamMember[] = withIds("generate" in body ? generateTeam(body.generate.seed) : body.members);
     const problems = teamProblems(members);
     if (problems.length) return reply.code(400).send({ error: "invalid_team", message: problems.join("; ") });
     return reply.code(201).send(await repo.createTeam(pool, orgOf(req), body.name, members));
@@ -103,9 +105,10 @@ export function registerLabRoutes(app: FastifyInstance, ctx: Ctx) {
     if (!id) return;
     const body = parse(teamSchema, req.body, reply);
     if (!body) return;
-    const problems = teamProblems(body.members);
+    const members = withIds(body.members);
+    const problems = teamProblems(members);
     if (problems.length) return reply.code(400).send({ error: "invalid_team", message: problems.join("; ") });
-    const team = await repo.updateTeam(pool, id, body.name, body.members);
+    const team = await repo.updateTeam(pool, id, body.name, members);
     return team ?? reply.code(404).send({ error: "team_not_found" });
   });
 
@@ -189,7 +192,10 @@ export function registerLabRoutes(app: FastifyInstance, ctx: Ctx) {
     const s = await specFor(req, body, reply);
     if (!s) return;
     try {
-      return reply.code(201).send(await lab.start({ name: body.name, spec: s.spec, team: s.team, rate: body.rate, actor: actor(req) }));
+      // Audit #272: a new run starts a lineage (its reproductions share it): athletes that are not team members with an
+      // id are scoped to it, so unrelated runs never share an athlete history.
+      const spec = { ...s.spec, lineage: repo.newLineageId() };
+      return reply.code(201).send(await lab.start({ name: body.name, spec, team: s.team, rate: body.rate, actor: actor(req) }));
     } catch (e) {
       return fail(reply, e);
     }

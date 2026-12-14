@@ -124,6 +124,8 @@ export const newSeed = () => Math.floor(Math.random() * 1_000_000);
 
 /** Team member fields as typed in the editor (blank characteristic = drawn from the distribution). */
 export interface MemberRow {
+  /** Audit #272: the member's stable id, kept through edits and reordering (absent for a new row; the server assigns it). */
+  id?: string;
   number: string;
   name: string;
   position: string;
@@ -137,6 +139,7 @@ export interface MemberRow {
 export const MEMBER_FIELDS = ["topSpeedMps", "accelMps2", "hrMaxBpm", "hrRestBpm", "vo2max"] as const;
 
 export const memberRow = (m: LabTeamMember): MemberRow => ({
+  ...(m.id !== undefined ? { id: m.id } : {}),
   number: String(m.number),
   name: m.name,
   position: m.position,
@@ -148,7 +151,10 @@ export function membersFromRows(rows: MemberRow[]): { members: LabTeamMember[] }
   const members = rows.map((r, i) => {
     const number = Number(r.number);
     if (r.number.trim() === "" || !Number.isInteger(number)) errors.push(`row ${i + 1}: number must be a whole number`);
-    const m: LabTeamMember = { number, name: r.name.trim(), position: r.position, topSpeedMps: null, accelMps2: null, hrMaxBpm: null, hrRestBpm: null, vo2max: null };
+    const m: LabTeamMember = {
+      ...(r.id !== undefined ? { id: r.id } : {}),
+      number, name: r.name.trim(), position: r.position, topSpeedMps: null, accelMps2: null, hrMaxBpm: null, hrRestBpm: null, vo2max: null,
+    };
     for (const k of MEMBER_FIELDS) {
       const v = blankToNull(r[k]);
       if (v !== null && !Number.isFinite(v)) errors.push(`row ${i + 1}: ${k} must be a number or blank`);
