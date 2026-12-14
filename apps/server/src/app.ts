@@ -34,7 +34,7 @@ import { registerPlaybookRoutes } from "./playbook";
 import { registerExecutionRoutes } from "./execution";
 import { bindToRoster, registerTeamsRoutes, seasonContext, syncOpenSessions } from "./teams";
 import { fieldForSession, registerFieldRoutes } from "./fields";
-import { DEFAULT_ENROLLMENT, recordCoachRegistration, registerEnrollmentRoutes, type EnrollmentConfig } from "./enrollment";
+import { consentLimit, DEFAULT_ENROLLMENT, recordCoachRegistration, registerEnrollmentRoutes, type EnrollmentConfig } from "./enrollment";
 import { LiveHub } from "./live-hub";
 import * as repo from "./repo";
 import { tx } from "./db";
@@ -97,9 +97,9 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   };
 
   /** Issues a device credential with its audit event, in the caller's transaction (audit #87). */
-  const authorizeDevice = async (c: PoolClient, req: FastifyRequest, sessionId: string, deviceId: string) => {
+  const authorizeDevice = async (c: PoolClient, req: FastifyRequest, sessionId: string, deviceId: string, notAfter: Date | null = null) => {
     const p = memberOf(req);
-    const issued = await authRepo.issueDeviceCredential(c, { orgId: p.orgId, sessionId, deviceId, issuedBy: authRepo.actorLabel(p), hours: enrollmentConfig.deviceCredentialHours });
+    const issued = await authRepo.issueDeviceCredential(c, { orgId: p.orgId, sessionId, deviceId, issuedBy: authRepo.actorLabel(p), hours: enrollmentConfig.deviceCredentialHours, notAfter });
     await authRepo.audit(c, { orgId: p.orgId, actor: p, action: "device.authorize", outcome: "ok", targetType: "device", targetId: `${sessionId}/${deviceId}` });
     return issued;
   };
@@ -203,8 +203,15 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     if (!session) return reply.code(404).send({ error: "session_not_found" });
     if (session.endedAt) return reply.code(409).send({ error: "session_ended" });
     if (!(await repo.getDevice(pool, id, deviceId))) return reply.code(404).send({ error: "device_not_registered" });
-    const { credential, expiresAt } = await tx(pool, (c) => authorizeDevice(c, req, id, deviceId));
-    return reply.code(201).send({ deviceId, credential, credentialExpiresAt: expiresAt });
+    // A device enrolled on the strength of consent gets a permission only while that consent lasts (audit #151):
+    // renewing it is a deliberate step, and never outlives the consent's last covered day.
+    const out = await tx(pool, async (c) => {
+      const limit = await consentLimit(c, id, deviceId);
+      if ("refused" in limit) return limit;
+      return authorizeDevice(c, req, id, deviceId, limit.notAfter);
+    });
+    if ("refused" in out) return reply.code(422).send({ error: out.refused });
+    return reply.code(201).send({ deviceId, credential: out.credential, credentialExpiresAt: out.expiresAt });
   });
 
   // Session events (P04-M01): marks and drills, on the session's data timeline.
