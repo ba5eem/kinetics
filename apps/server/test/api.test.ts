@@ -482,6 +482,37 @@ describe("advanced replay (P06-M01)", () => {
     expect(body).toMatchObject({ t0: null, rows: 0, truncated: false });
     expect(body.devices).toEqual([expect.objectContaining({ deviceId: "dev-1", dt: [] })]);
   });
+
+  it("honors explicit gzip exclusions and case-insensitive encoding headers (audit #31)", async () => {
+    const id = await newSession();
+    await ingest(id, Array.from({ length: 60 }, (_, i) => sample(1 + i, 40 + i / 3, 20)));
+
+    const noHeader = await app.inject({ method: "GET", url: `/v1/sessions/${id}/replay`, headers: auth });
+    expect(noHeader.statusCode).toBe(200);
+    expect(noHeader.headers["content-encoding"]).toBeUndefined();
+    expect(noHeader.headers.vary).toBe("accept-encoding");
+    const identity = noHeader.json() as ReplayResponse;
+
+    const excluded = await app.inject({
+      method: "GET",
+      url: `/v1/sessions/${id}/replay`,
+      headers: { ...auth, "accept-encoding": "gzip;q=0, identity" },
+    });
+    expect(excluded.statusCode).toBe(200);
+    expect(excluded.headers["content-encoding"]).toBeUndefined();
+    expect(excluded.headers.vary).toBe("accept-encoding");
+    expect(excluded.json()).toEqual(identity);
+
+    const mixedCase = await app.inject({
+      method: "GET",
+      url: `/v1/sessions/${id}/replay`,
+      headers: { ...auth, "accept-encoding": "deflate, GZIP" },
+    });
+    expect(mixedCase.statusCode).toBe(200);
+    expect(mixedCase.headers["content-encoding"]).toBe("gzip");
+    expect(mixedCase.headers.vary).toBe("accept-encoding");
+    expect(JSON.parse(gunzipSync(mixedCase.rawPayload).toString("utf8"))).toEqual(identity);
+  });
 });
 
 describe("spatial analytics (P06-M02)", () => {

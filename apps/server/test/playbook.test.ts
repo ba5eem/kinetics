@@ -350,3 +350,72 @@ describe("choosing a play from the whole playbook (audit #81)", () => {
     expect((await app.inject({ method: "GET", url: "/v1/playbook/plays", headers: {} })).statusCode).toBe(401);
   });
 });
+
+describe("collection timestamps and reorder existence (audit #64, #65)", () => {
+  it("refreshes source and destination collection updatedAt on move, and parent updatedAt on delete, but not on failed writes (audit #64)", async () => {
+    const a = await collection("Alpha");
+    const b = await collection("Beta");
+    const c = await collection("Gamma");
+    const p = (await post(`/v1/playbook/collections/${a.id}/plays`, { document: play("Slant") })).json() as StoredPlay;
+    // Set distinct preexisting timestamps in the past so any refresh is unmistakable.
+    await pool.query("UPDATE play_collection SET updated_at = '2026-01-01T00:00:00Z' WHERE id = $1", [a.id]);
+    await pool.query("UPDATE play_collection SET updated_at = '2026-01-02T00:00:00Z' WHERE id = $1", [b.id]);
+    await pool.query("UPDATE play_collection SET updated_at = '2026-01-03T00:00:00Z' WHERE id = $1", [c.id]);
+
+    // Failed move (missing destination) leaves timestamps intact.
+    expect((await post(`/v1/playbook/plays/${p.id}/move`, { collectionId: "pbk_missing" })).statusCode).toBe(404);
+    const afterFail = ((await app.inject({ method: "GET", url: "/v1/playbook", headers: auth })).json() as { collections: PlayCollection[] }).collections;
+    expect(afterFail.map((x) => x.id)).toEqual([c.id, b.id, a.id]);
+    expect(afterFail.find((x) => x.id === a.id)!.updatedAt).toBe("2026-01-01T00:00:00.000Z");
+
+    // Successful move updates both source (a) and destination (b); c stays untouched and moves to the bottom.
+    expect((await post(`/v1/playbook/plays/${p.id}/move`, { collectionId: b.id })).statusCode).toBe(200);
+    const afterMove = ((await app.inject({ method: "GET", url: "/v1/playbook", headers: auth })).json() as { collections: PlayCollection[] }).collections;
+    expect(afterMove.find((x) => x.id === a.id)!.updatedAt).not.toBe("2026-01-01T00:00:00.000Z");
+    expect(afterMove.find((x) => x.id === b.id)!.updatedAt).not.toBe("2026-01-02T00:00:00.000Z");
+    expect(afterMove.find((x) => x.id === c.id)!.updatedAt).toBe("2026-01-03T00:00:00.000Z");
+    expect(afterMove.at(-1)!.id).toBe(c.id);
+
+    // Reset b back into the past; failed delete (wrong version) must not refresh b.
+    await pool.query("UPDATE play_collection SET updated_at = '2026-01-02T00:00:00Z' WHERE id = $1", [b.id]);
+    expect((await app.inject({ method: "DELETE", url: `/v1/playbook/plays/${p.id}?collectionId=${b.id}&version=99`, headers: auth })).statusCode).toBe(409);
+    const afterBadDel = ((await app.inject({ method: "GET", url: `/v1/playbook/collections/${b.id}`, headers: auth })).json() as CollectionResponse).collection;
+    expect(afterBadDel.updatedAt).toBe("2026-01-02T00:00:00.000Z");
+
+    // Successful delete updates b's timestamp and decrements playCount.
+    expect((await app.inject({ method: "DELETE", url: `/v1/playbook/plays/${p.id}?collectionId=${b.id}&version=1`, headers: auth })).statusCode).toBe(204);
+    const afterDel = ((await app.inject({ method: "GET", url: `/v1/playbook/collections/${b.id}`, headers: auth })).json() as CollectionResponse).collection;
+    expect(afterDel.playCount).toBe(0);
+    expect(afterDel.updatedAt).not.toBe("2026-01-02T00:00:00.000Z");
+  });
+
+  it("returns 404 for empty or nonempty reorder of a missing collection, and handles existing empty collections and concurrent membership changes (audit #65)", async () => {
+    expect((await put("/v1/playbook/collections/pbk_missing/order", { playIds: [] })).statusCode).toBe(404);
+    expect((await put("/v1/playbook/collections/pbk_missing/order", { playIds: ["play_fake"] })).statusCode).toBe(404);
+
+    const empty = await collection("Empty");
+    const emptyRes = await put(`/v1/playbook/collections/${empty.id}/order`, { playIds: [] });
+    expect(emptyRes.statusCode).toBe(200);
+    expect(emptyRes.json()).toEqual({ plays: [] });
+
+    const col = await collection("Active");
+    const p1 = (await post(`/v1/playbook/collections/${col.id}/plays`, { document: play("One") })).json() as StoredPlay;
+    const p2 = (await post(`/v1/playbook/collections/${col.id}/plays`, { document: play("Two") })).json() as StoredPlay;
+    // Validation for duplicates, omissions, foreign IDs.
+    expect((await put(`/v1/playbook/collections/${col.id}/order`, { playIds: [p1.id, p1.id] })).statusCode).toBe(400);
+    expect((await put(`/v1/playbook/collections/${col.id}/order`, { playIds: [p1.id] })).statusCode).toBe(400);
+    expect((await put(`/v1/playbook/collections/${col.id}/order`, { playIds: [p1.id, "play_foreign"] })).statusCode).toBe(400);
+
+    // Concurrent reorder and create: either reorder runs first (200 with [p2, p1]) or create runs first (reorder gets 400 invalid_order); never inconsistent.
+    const [reorderRes, createRes] = await Promise.all([
+      put(`/v1/playbook/collections/${col.id}/order`, { playIds: [p2.id, p1.id] }),
+      post(`/v1/playbook/collections/${col.id}/plays`, { document: play("Three") }),
+    ]);
+    expect(createRes.statusCode).toBe(201);
+    expect([200, 400]).toContain(reorderRes.statusCode);
+    if (reorderRes.statusCode === 200) {
+      expect((reorderRes.json() as { plays: StoredPlay[] }).plays.map((x) => x.id)).toEqual([p2.id, p1.id]);
+    }
+  });
+});
+

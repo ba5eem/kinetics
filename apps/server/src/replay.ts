@@ -82,11 +82,38 @@ export function toColumns(rows: Row[], deviceOrder: string[]): { t0: number | nu
   return { t0, devices: [...byDevice.values()], hrSources: sources };
 }
 
+/**
+ * Whether the client accepts gzip according to RFC 9110 §12.5.3.
+ * Matches `gzip` / `x-gzip` case-insensitively and honors explicit `q=0` exclusions.
+ */
+export function acceptsGzip(header: string | string[] | undefined): boolean {
+  const raw = Array.isArray(header) ? header.join(",") : (header ?? "");
+  if (!raw.trim()) return false;
+  let gzipQ: number | null = null;
+  for (const part of raw.split(",")) {
+    const pieces = part.split(";").map((s) => s.trim()).filter(Boolean);
+    if (!pieces.length) continue;
+    const coding = pieces[0]!.toLowerCase();
+    if (coding !== "gzip" && coding !== "x-gzip") continue;
+    let q = 1;
+    for (const param of pieces.slice(1)) {
+      const m = /^q\s*=\s*(.+)$/i.exec(param);
+      if (m) {
+        const parsed = Number(m[1]!.trim());
+        if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 1) q = parsed;
+      }
+    }
+    if (q === 0) return false;
+    gzipQ = gzipQ === null ? q : Math.max(gzipQ, q);
+  }
+  return gzipQ !== null && gzipQ > 0;
+}
+
 /** Sends a JSON body, gzipped when the client accepts it and it is worth it (Node's zlib; no dependency). */
 export async function sendJson(req: FastifyRequest, reply: FastifyReply, res: unknown) {
   const body = JSON.stringify(res);
   void reply.header("content-type", "application/json; charset=utf-8").header("vary", "accept-encoding");
-  if (/\bgzip\b/.test(String(req.headers["accept-encoding"] ?? "")) && body.length > 1024) {
+  if (acceptsGzip(req.headers["accept-encoding"]) && body.length > 1024) {
     return reply.header("content-encoding", "gzip").send(await gzip(body, { level: 6 }));
   }
   return reply.send(body);

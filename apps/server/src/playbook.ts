@@ -246,17 +246,30 @@ export function registerPlaybookRoutes(app: FastifyInstance, ctx: Ctx) {
     if (!id) return;
     const body = parse(orderSchema, req.body, reply);
     if (!body) return;
-    const done = await tx(pool, async (c) => {
+    const out = await tx(pool, async (c) => {
+      const col = await c.query("SELECT id FROM play_collection WHERE id = $1 FOR UPDATE", [id]);
+      if (!col.rowCount) return "not_found" as const;
       const have = await c.query<{ id: string }>("SELECT id FROM play WHERE collection_id = $1 FOR UPDATE", [id]);
       const ids = new Set(have.rows.map((r) => r.id));
-      if (body.playIds.length !== ids.size || new Set(body.playIds).size !== ids.size || !body.playIds.every((p) => ids.has(p))) return false;
-      for (const [i, pid] of body.playIds.entries()) await c.query("UPDATE play SET position = $2 WHERE id = $1", [pid, i]);
+      if (body.playIds.length !== ids.size || new Set(body.playIds).size !== ids.size || !body.playIds.every((p) => ids.has(p))) {
+        return "invalid" as const;
+      }
+      if (body.playIds.length) {
+        await c.query(
+          `UPDATE play AS p
+           SET position = v.pos
+           FROM (SELECT pid, (ord - 1)::int AS pos FROM unnest($2::text[]) WITH ORDINALITY AS u(pid, ord)) AS v
+           WHERE p.id = v.pid AND p.collection_id = $1`,
+          [id, body.playIds],
+        );
+      }
       await c.query("UPDATE play_collection SET updated_at = now() WHERE id = $1", [id]);
-      return true;
+      const plays = await c.query<PlayRow>("SELECT * FROM play WHERE collection_id = $1 ORDER BY position, id", [id]);
+      return plays.rows.map(toPlay);
     });
-    if (!done) return reply.code(400).send({ error: "invalid_order", message: "playIds must list every play of the collection once." });
-    const plays = await pool.query<PlayRow>("SELECT * FROM play WHERE collection_id = $1 ORDER BY position, id", [id]);
-    return { plays: plays.rows.map(toPlay) };
+    if (out === "not_found") return reply.code(404).send({ error: "collection_not_found" });
+    if (out === "invalid") return reply.code(400).send({ error: "invalid_order", message: "playIds must list every play of the collection once." });
+    return { plays: out };
   });
 
   app.post("/v1/playbook/collections/:id/plays", collection("coach"), async (req, reply) => {
@@ -336,6 +349,7 @@ export function registerPlaybookRoutes(app: FastifyInstance, ctx: Ctx) {
         body.collectionId,
         n.rows[0]!.next ?? 0,
       ]);
+      await c.query("UPDATE play_collection SET updated_at = now() WHERE id = ANY($1::text[])", [[cur.rows[0].collection_id, body.collectionId]]);
       return toPlay(r.rows[0]!);
     });
     if (out === "full") return reply.code(409).send({ error: "collection_full", limit: L.playsPerCollection, message: `That collection already holds ${L.playsPerCollection} plays: move or delete one there first.` });
@@ -353,6 +367,7 @@ export function registerPlaybookRoutes(app: FastifyInstance, ctx: Ctx) {
     const out = await tx(pool, async (c) => {
       const r = await c.query<{ document: PlayDoc }>("DELETE FROM play WHERE id = $1 AND collection_id = $2 AND version = $3 RETURNING document", [id, q.collectionId, q.version]);
       if (r.rows[0]) {
+        await c.query("UPDATE play_collection SET updated_at = now() WHERE id = $1", [q.collectionId]);
         await audit(c, { orgId: orgOf(req), actor: req.principal, action: "playbook.play_delete", outcome: "ok", targetType: "play", targetId: id, detail: { name: r.rows[0].document.name } });
         return "deleted" as const;
       }
