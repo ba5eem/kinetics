@@ -11,6 +11,7 @@ import {
   gridUsed,
   parseSpatialQuery,
   rangeAlongText,
+  spacingMomentText,
   replayLinkOf,
   spatialLinkQuery,
   spatialQuery,
@@ -96,5 +97,20 @@ describe("route choices in the loaded window (#38)", () => {
   it("keys the loaded data by window or range, not by routes", () => {
     expect(windowKeyOf({ window: "d1", start: null, end: null })).toBe("window=d1");
     expect(windowKeyOf({ window: "session", start: 5, end: 9 })).toBe("start=5&end=9");
+  });
+});
+
+describe("spacing moment readout (P08-R01 #39)", () => {
+  const step = { n: 6, widthM: 30 * 0.9144, depthM: 12 * 0.9144, hullAreaM2: 100, nearestM: 8.14 * 0.9144, centroidX: 50 * 0.9144, centroidY: 20 };
+  it("gives every value at the chosen second, and marks the first and last snapshots", () => {
+    expect(spacingMomentText(step, 5, 40, 1000)).toBe("At 0:05: 6 athletes on the field · width 30 yd · depth 12 yd · nearest teammate 8.1 yd · centre left 40");
+    expect(spacingMomentText(step, 0, 40, 1000)).toMatch(/^At 0:00 \(first snapshot\): 6 athletes/);
+    expect(spacingMomentText(step, 39, 40, 1000)).toMatch(/^At 0:39 \(last snapshot\): 6 athletes/);
+    expect(spacingMomentText(step, 0, 1, 1000)).toMatch(/^At 0:00: /);
+  });
+  it("says a missing snapshot is missing, never a value", () => {
+    const t = spacingMomentText(null, 7, 40, 1000);
+    expect(t).toBe("At 0:07: no snapshot, too few athletes on the field (values not available).");
+    expect(t).not.toMatch(/\d+ yd/);
   });
 });

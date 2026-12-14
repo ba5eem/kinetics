@@ -1,7 +1,9 @@
+import type { Page } from "@playwright/test";
 import { apiTarget, expect, test, token } from "./auth";
 import { SYNTHETIC_DEMO_FIELD } from "@kinetics/field";
 import { gridLimit, groupGrid, groupRegions, groupSpacing, type SpatialResponse } from "@kinetics/metrics";
 import { buildRoster, createSyntheticSession, runPhantomSquad } from "@kinetics/simulator";
+import { spacingMomentText } from "../../apps/web/src/lib/spatial-view";
 import { API_PORT } from "../playwright.config";
 
 const API = `http://127.0.0.1:${API_PORT}`;
@@ -149,4 +151,100 @@ test("route choices without positions in a new drill are released, so the drill'
   await expect(page).not.toHaveURL(/routes=/);
   await toggle(4).click();
   await expect(page.getByTestId("route")).toHaveCount(1);
+});
+
+test("spacing charts: one moment read by keyboard, mouse and touch, in every theme; missing snapshots said (#39)", async ({ page, browser }) => {
+  test.setTimeout(120_000);
+  const roster = buildRoster(6, field, 5, "none");
+  const session = await createSyntheticSession(target, { field, hz: 5, name: "E2E spacing moment", roster });
+  await runPhantomSquad({ target, sessionId: session.id, roster, field, hz: 5, count: 150, startMs: Date.now() - 60_000, sleep: noSleep });
+  expect((await page.request.post(`${API}/v1/sessions/${session.id}/end`, { headers })).ok()).toBe(true);
+  // Seconds 10 to 14 have no positions for anyone (altered in the browser): those snapshots are missing.
+  const MISSING = [10, 11, 12, 13, 14];
+  const spatialApi = new RegExp(`/v1/sessions/${session.id}/spatial`);
+  let api: SpatialResponse | null = null;
+  const alter = async (p: Page) =>
+    p.route(spatialApi, async (route) => {
+      const res = await route.fetch();
+      const j = (await res.json()) as SpatialResponse;
+      for (const a of j.athletes) for (const k of MISSING) a.track[2 * k] = a.track[2 * k + 1] = null;
+      api = j;
+      await route.fulfill({ response: res, json: j });
+    });
+  const stepText = (i: number) => {
+    const sp = groupSpacing(api!.athletes, api!.params);
+    return spacingMomentText(sp.steps[i] ?? null, i, sp.steps.length, api!.params.stepS * 1000);
+  };
+  /** Screen x of snapshot i on the first chart (the charts' plot starts 48 px in and ends 16 px before the right edge). */
+  const xOf = async (p: Page, i: number) => {
+    const n = groupSpacing(api!.athletes, api!.params).steps.length;
+    const b = (await p.getByTestId("spacing-chart").first().locator("svg").boundingBox())!;
+    return { x: b.x + 48 + (i / (n - 1)) * (b.width - 64), y: b.y + b.height / 2 };
+  };
+  const readout = (p: Page) => p.getByTestId("spacing-hover");
+  const panelsAt = async (p: Page, i: number) => {
+    await expect(p.getByTestId("spacing-moment")).toHaveCount(4);
+    for (const m of await p.getByTestId("spacing-moment").all()) await expect(m).toHaveAttribute("data-i", String(i));
+  };
+
+  await alter(page);
+  for (const theme of ["light", "dark", "outdoor"]) {
+    await page.goto(`/sessions/${session.id}/spatial?theme=${theme}`);
+    await expect(page.getByTestId("spacing-chart")).toHaveCount(4);
+    const n = groupSpacing(api!.athletes, api!.params).steps.length;
+    expect(groupSpacing(api!.athletes, api!.params).steps[12]).toBeNull();
+    await expect(readout(page)).toContainText("Choose a moment");
+    // Keyboard: Home is the first snapshot, End the last, arrows step one second; the focus ring shows.
+    const slider = page.getByTestId("spacing-time");
+    await slider.focus();
+    await page.keyboard.press("Home");
+    expect(await slider.evaluate((el) => el.matches(":focus-visible") && getComputedStyle(el).outlineStyle !== "none")).toBe(true);
+    await expect(readout(page)).toHaveText(stepText(0));
+    await expect(slider).toHaveAttribute("aria-valuetext", stepText(0));
+    await page.keyboard.press("End");
+    await expect(readout(page)).toHaveText(stepText(n - 1));
+    await expect(readout(page)).toContainText("(last snapshot)");
+    await page.keyboard.press("Home");
+    for (let k = 0; k < 5; k++) await page.keyboard.press("ArrowRight");
+    const five = stepText(5);
+    expect(five).toMatch(/athletes on the field · width \d+ yd/);
+    await expect(readout(page)).toHaveText(five);
+    await expect(slider).toHaveAttribute("aria-valuetext", five);
+    await panelsAt(page, 5);
+    // A missing second, by keyboard: said as missing, no value.
+    for (let k = 5; k < 12; k++) await page.keyboard.press("ArrowRight");
+    await expect(readout(page)).toHaveText(stepText(12));
+    await expect(readout(page)).toHaveAttribute("data-state", "missing");
+    await expect(slider).toHaveAttribute("aria-valuetext", /no snapshot/);
+    // Mouse: a click chooses the same second as the keyboard; pointing previews, leaving returns to the choice.
+    const at5 = await xOf(page, 5);
+    await page.mouse.click(at5.x, at5.y);
+    await expect(readout(page)).toHaveText(five);
+    await panelsAt(page, 5);
+    const at12 = await xOf(page, 12);
+    await page.mouse.move(at12.x, at12.y);
+    await expect(readout(page)).toHaveAttribute("data-state", "missing");
+    await page.mouse.move(2, 2);
+    await expect(readout(page)).toHaveText(five);
+    await expect(slider).toHaveAttribute("aria-valuetext", five);
+  }
+
+  // Touch, on a phone: a tap chooses the moment and it stays after the finger lifts; vertical swipes still scroll.
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const phone = await ctx.newPage();
+  await alter(phone);
+  for (const theme of ["light", "dark", "outdoor"]) {
+    await phone.goto(`/sessions/${session.id}/spatial?theme=${theme}`);
+    const svg = phone.getByTestId("spacing-chart").first().locator("svg");
+    await svg.scrollIntoViewIfNeeded();
+    expect(await svg.evaluate((el) => getComputedStyle(el).touchAction)).toBe("pan-y");
+    const at5 = await xOf(phone, 5);
+    await phone.touchscreen.tap(at5.x, at5.y);
+    await expect(readout(phone)).toHaveText(stepText(5));
+    await phone.waitForTimeout(300);
+    await expect(readout(phone)).toHaveText(stepText(5));
+    await panelsAt(phone, 5);
+    await expect(phone.getByTestId("spacing-time")).toHaveAttribute("aria-valuetext", stepText(5));
+  }
+  await ctx.close();
 });
