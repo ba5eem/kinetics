@@ -11,9 +11,10 @@ import { gen } from "./test-helpers";
  * the same as live and replay (`hrProvenance`). The iOS Simulator's strap stores `simulated.hrs`.
  */
 const windows = [windowAt("session", "session", 0, 60)];
-const recording = (src: string, synthetic: boolean, n = 60) =>
+type Sample = ReturnType<typeof gen>[number] & { synthetic: boolean };
+const recording = (src: string, synthetic: boolean, n = 60): Sample[] =>
   gen({ hz: 1, durationS: n, speed: () => 2, hr: () => 130 }).map((s) => ({ ...s, hrSource: src, synthetic }));
-const entriesOf = (marker: number, samples: ReturnType<typeof recording>, synthetic: boolean) =>
+const entriesOf = (marker: number, samples: Sample[], synthetic: boolean) =>
   historyEntries({
     session: { ...SESSION, synthetic }, device: deviceOf(marker, { expectedIntervalS: 1, synthetic }), samples, windows,
     params: DEFAULT_PARAMS, hrMaxBpm: null, truncated: false,
