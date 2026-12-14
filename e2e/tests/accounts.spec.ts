@@ -2,7 +2,7 @@ import { type Browser, type Page } from "@playwright/test";
 import { SYNTHETIC_DEMO_FIELD } from "@kinetics/field";
 import { createSyntheticSession } from "@kinetics/simulator";
 import { API_PORT } from "../playwright.config";
-import { ADMIN, apiTarget, expect, test } from "./auth";
+import { ADMIN, apiTarget, expect, test, visibleTestIds } from "./auth";
 
 /**
  * P07-M01 in the browser: sign-in and sign-out, accounts and roles made by an administrator,
@@ -12,7 +12,8 @@ import { ADMIN, apiTarget, expect, test } from "./auth";
 
 async function signIn(browser: Browser, username: string, password: string, next = "/"): Promise<Page> {
   const ctx = await browser.newContext({ storageState: { cookies: [], origins: [] } });
-  const page = await ctx.newPage();
+  // Visible elements only, as for the suite's own page (Next.js keeps hidden copies of pages it has left).
+  const page = visibleTestIds(await ctx.newPage());
   await page.goto(next);
   await expect(page).toHaveURL(/\/signin/);
   await page.getByLabel("Username").fill(username);

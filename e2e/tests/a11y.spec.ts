@@ -69,7 +69,9 @@ async function measure(page: Page) {
 }
 
 test("accessibility and layout at every form factor (axe, 44 px targets, no sideways scroll, reduced motion)", async ({ browser, request }) => {
-  test.setTimeout(600_000);
+  // Every screen × theme × form factor with axe: the screens added in P07/P08 take it to about 10 min on a
+  // 4-core runner, right at the earlier 10 min budget. Nothing is skipped; the budget follows the work.
+  test.setTimeout(1_200_000);
   if (OUT) mkdirSync(join(OUT, "shots"), { recursive: true });
   const field = SYNTHETIC_DEMO_FIELD;
   // Two teams on watch-class devices (position, speed, simulated heart rate), live for the whole check.
@@ -126,7 +128,7 @@ test("accessibility and layout at every form factor (axe, 44 px targets, no side
   const exRep: PlayRep = await (
     await request.post(`${API}/v1/sessions/${exSession.id}/plays`, {
       headers: auth,
-      data: { playId: exPlay.id, label: "A11y rep", snapAt: exSnap.snapAt, spot: null, dir: null, assignments: exSnap.suggestion?.assignments ?? [] },
+      data: { playId: exPlay.id, playVersion: exFound.playVersion, label: "A11y rep", snapAt: exSnap.snapAt, spot: null, dir: null, assignments: exSnap.suggestion?.assignments ?? [] },
     })
   ).json();
   expect(exRep.id).toBeTruthy();

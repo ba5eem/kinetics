@@ -144,6 +144,8 @@ textarea:hover {
 /* P06-M03 playbook: a play card prints alone, in black on white. */
 @media print {
   .concept .print-hide { display: none !important; }
+  /* A hover or focus hint is not part of the paper. */
+  .hint { display: none !important; }
   .concept .play-card { break-inside: avoid; border: 1px solid #000; }
   /* #56/#57: the card's drawing holds the whole plan; a tall plan scales down to stay on the card's page
      (5.5 in: PRINT_DIAGRAM_IN in lib/play-card.ts). Long coaching notes start the next page. */

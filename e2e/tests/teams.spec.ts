@@ -102,7 +102,7 @@ test("teams, seasons, rosters, device assignments, practices, attendance, notes 
 
   // The start page names the team and season of each session.
   await page.goto("/");
-  await expect(page.getByTestId("session-team").filter({ hasText: "vs Synthetic Rivals" })).toContainText(`Game · ${teamName} · Fall 2026`);
+  await expect(page.getByTestId("session-team").filter({ hasText: teamName }).filter({ hasText: "vs Synthetic Rivals" })).toContainText(`Game · ${teamName} · Fall 2026`);
 });
 
 test("attendance shows only what the server acknowledged: removed athletes, refusals, a lost answer, a failed refresh (#108)", async ({ page }) => {
@@ -146,11 +146,15 @@ test("attendance shows only what the server acknowledged: removed athletes, refu
   await expect(summary).toHaveText(await apiSummary());
   await expect(summary).toContainText("Present 0");
 
-  // A refused clear: B is saved Present, then removed elsewhere; clearing it here is refused.
+  // A refused clear: B is saved Present here; elsewhere B's attendance is cleared and B is taken off the roster.
+  // With nothing recorded about B, the running session drops B (audit #106: someone with a record would stay a
+  // participant, and clearing would be accepted), so clearing it here from the stale page is refused.
   await row(b).getByText("Present", { exact: true }).click();
   await expect(row(b)).toHaveAttribute("data-saved", "present");
   await expect(summary).toHaveText(await apiSummary());
+  expect((await otherCoach(b, null)).ok()).toBe(true);
   await removeFromRoster(b);
+  await expect(row(b)).toHaveAttribute("data-saved", "present");
   await row(b).getByText("Not recorded", { exact: true }).click();
   await expect(page.getByTestId("attendance-gone-error")).toHaveCount(2);
   await expect(summary).toHaveText(await apiSummary());
@@ -540,7 +544,11 @@ test("a note or substitution whose athlete leaves the record is kept, shown as u
 
   // Marking D present refreshes the record.
   await page.locator(`[data-testid="attendance-row"][data-athlete="${stayD.athleteId}"]`).getByText("Present", { exact: true }).click();
-  await expect(page.getByTestId("attendance-row")).toHaveCount(3);
+  // Audit #106 (docs/teams.md): taking A off the roster while the game runs drops A from its record, since nothing
+  // was recorded about A; C's record is deleted; B (deactivated) and D stay.
+  await expect(page.getByTestId("attendance-row")).toHaveCount(2);
+  await expect(page.locator(`[data-testid="attendance-row"][data-athlete="${offB.athleteId}"]`)).toHaveCount(1);
+  await expect(page.locator(`[data-testid="attendance-row"][data-athlete="${onA.athleteId}"]`)).toHaveCount(0);
 
   // The note keeps its draft and its (unavailable) target: shown and stored selection agree, and it cannot be sent.
   const about = page.locator("#note-athlete");

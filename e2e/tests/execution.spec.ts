@@ -29,6 +29,10 @@ test("a lab run of a drawn play: find snaps, compare, adjust, delete", async ({ 
   await page.getByLabel("Play", { exact: true }).selectOption(play.id);
   await page.getByLabel("Length (minutes)", { exact: true }).fill("2");
   await page.getByLabel("Device profile", { exact: true }).selectOption("vest-gnss-10hz");
+  // The form's rate stays 1 Hz unless chosen. At 1 Hz the finder misses about a third of the snaps
+  // (docs/execution.md §6: it needs standing speeds through a full second before a start, #77), so a two-minute
+  // run with a random seed can show only one; at 5 Hz (between the validated 2 and 10 Hz) 10× is still allowed.
+  await page.getByLabel("Sampling rate", { exact: true }).selectOption("5");
   await expect(page.getByTestId("lab-preview")).toContainText("22 synthetic athletes");
   await page.getByLabel("Simulation speed", { exact: true }).selectOption("10");
   await page.getByRole("button", { name: "Start simulation" }).click();
@@ -62,7 +66,8 @@ test("a lab run of a drawn play: find snaps, compare, adjust, delete", async ({ 
   await page.locator('[data-testid="rep-window"]:visible').selectOption("session");
   await page.waitForTimeout(1_800);
   await expect(page.locator('[data-testid="snap-candidate"]:visible')).toHaveCount(0);
-  await expect(page.locator('[data-testid="rep-finder-status"]:visible')).toHaveText("");
+  // An empty status paragraph has no height, so it is never ":visible": read it inside the visible finder.
+  await expect(page.getByTestId("rep-finder").locator('[data-testid="rep-finder-status"]')).toBeEmpty();
   await page.unroute(slow);
   await page.locator('[data-testid="rep-window"]:visible').selectOption(drillWindow);
   await page.locator('[data-testid="find-snaps"]:visible').click();
@@ -229,7 +234,10 @@ test("a lab run of a drawn play: find snaps, compare, adjust, delete", async ({ 
   const slider = page.locator('[data-testid="rep-slider"]:visible');
   await slider.focus();
   await page.keyboard.press("End");
-  const rec = (k: string) => page.locator(`[data-testid="rep-recorded"][data-player="${ids[k]}"]:visible`);
+  // Inside the visible field: Playwright does not count every SVG group as visible (a trail group can have no box of
+  // its own), so ":visible" on the group itself can miss a drawn trail.
+  const field = page.getByTestId("rep-field");
+  const rec = (k: string) => field.locator(`[data-testid="rep-recorded"][data-player="${ids[k]}"]`);
   // No line or band crosses the 4.8 s silence: two runs, each with its own band.
   await expect(rec("gap").getByTestId("rep-segment")).toHaveCount(2);
   await expect(rec("gap").getByTestId("rep-segment").nth(0)).toHaveAttribute("data-to", "0.10");
@@ -252,7 +260,7 @@ test("a lab run of a drawn play: find snaps, compare, adjust, delete", async ({ 
   await expect(page.locator('[data-testid="rep-results"]:visible')).toContainText("No movement is drawn for this player, so no recorded path is shown");
   // Untracked players get no trail.
   for (const p of (await (await request.get(`${API}/v1/sessions/${sessionId}/plays/${repId}`)).json()).comparison.players.filter((x: { status: string }) => x.status === "untracked"))
-    await expect(page.locator(`[data-testid="rep-recorded"][data-player="${p.playerId}"]:visible`)).toHaveCount(0);
+    await expect(field.locator(`[data-testid="rep-recorded"][data-player="${p.playerId}"]`)).toHaveCount(0);
   await page.unrouteAll({ behavior: "wait" });
 
   // Delete asks first; the telemetry stays.

@@ -187,3 +187,12 @@ export function timelineTarget(selected: string | null, entries: readonly Pick<H
   const sessionId = slash < 0 ? selected : selected.slice(0, slash);
   return { sessionId: sessionId === "" ? null : sessionId, inHistory: false };
 }
+
+/**
+ * Whether the timeline section is drawn (#19). With history in view (a sensor group), always; without one (the
+ * loaded history page has no entries, e.g. every session was left out), only for a linked session outside the
+ * history, so that link still opens its timeline or says it is not available.
+ */
+export function timelineShown(group: string | null, target: { sessionId: string | null; inHistory: boolean }): boolean {
+  return group !== null || (!target.inHistory && target.sessionId !== null);
+}
