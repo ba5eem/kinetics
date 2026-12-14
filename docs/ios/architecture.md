@@ -1,6 +1,6 @@
 # Kinetics iPhone app — architecture (P08-M01)
 
-_Status: proposed with P08-M01 (D-045), 2026-12-13. Platform facts and their sources are in [`research.md`](research.md) (checked 2026-12-13); `[Sxx]` refers to its sources table._
+_Status: accepted (D-045, approved by the owner with P08-M01 on 2026-12-13: "Approved, continue"; ROADMAP P08-M01: Approved and completed). Written 2026-12-13; later milestones and the P08-R01 audit remediation add §13–§20. Platform facts and their sources are in [`research.md`](research.md) (checked 2026-12-13); `[Sxx]` refers to its sources table._
 
 This is the design of the native athlete app: what it does, how it is built, which Apple frameworks it uses and why, and what is still unknown. It is not a visual design (P08-M02) and not an implementation of recording (P08-M03), offline sync (P08-M04), Bluetooth (P08-M05) or Apple Watch (P08-M07). **Nothing here has been built for iOS or run on an iPhone**: this environment has no Xcode (§1).
 
@@ -48,7 +48,7 @@ The app target adapts Apple frameworks to the core through small protocols:
 | `CodeScanner` | VisionKit `DataScannerViewController`, AVFoundation fallback | `EnrollmentCode.parseLink` |
 | `URLSessionTransport` | URLSession (default session) | `KineticsClient` |
 
-Why this split: the wire format, the code rules, the mapping of sensor values and the stop rules are where bugs would corrupt data or keep tracking after it should stop; they are now tested on every push, including against the real API (§9). The framework adapters are small and depend on device behaviour that only a device can show.
+Why this split: the wire format, the code rules, the mapping of sensor values and the stop rules are where bugs would corrupt data or keep tracking after it should stop; they are tested by CI on every pull request and every push to `main` (the workflow's triggers), including against the real API (§9). The framework adapters are small and depend on device behaviour that only a device can show.
 
 ## 4. Enrollment on the phone
 
@@ -105,7 +105,8 @@ Decision (D-045): **bind credentials to a Secure Enclave key; do not depend on A
 - `swift test` in `ios/KineticsCore`: 20 unit tests — codes and QR links, HTTPS rule, UTC milliseconds, fix mapping (Core Location's negative "invalid" values become null, never 0; simulated, approximate, out-of-range and stale fixes refused), recording gate and server-answer handling (same rules as the web publisher), batch planning, client requests with a fake transport — and contract tests that encode the app's JSON and compare it with fixtures.
 - `packages/telemetry/src/ios-contract.test.ts`: the same fixtures through the server's own zod schemas, and the shared constants. A change on either side breaks one of the two.
 - `ios/KineticsCore/scripts/live-contract.sh`: the Swift client against a running API with a fresh database — invitation, lookup, stale-disclosure refusal, claim, single use, batches, duplicate resend, wrong credential, the stored trajectory, removal by the coach; session code, 4-digit match, approval, one-time credential, end of session. 2 tests.
-- CI job `ios-core` runs all three on Ubuntu 24.04 with the swift.org toolchain.
+- Who runs what (`.github/workflows/ci.yml`, on pull requests and pushes to `main`; #185): the CI job `ios-core` (Ubuntu 24.04, swift.org toolchain) runs `swift test` (Swift), the targeted TypeScript contract check `pnpm --filter @kinetics/telemetry exec vitest run src/ios-contract.test.ts` (the same fixtures through the server's schemas), and `live-contract.sh` (the live API). So `ios-core` alone verifies both implementations of the wire format. The separate `test` job also runs `ios-contract.test.ts`, as part of the whole TypeScript suite (`pnpm test`). The app targets are built only in the macOS jobs `ios-app` and `watch-app`.
+- The test counts in this section are those of P08-M01; later sections list what each milestone added.
 
 What these tests do **not** show: anything about Core Location, Core Bluetooth, the Keychain, background execution, battery, or that the package compiles for iOS (the code avoids Linux-only APIs and guards `FoundationNetworking`, but no Apple compiler has built it).
 
