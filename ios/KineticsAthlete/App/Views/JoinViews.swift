@@ -352,15 +352,14 @@ struct JoinedView: View {
     @State private var strapShown = false
 
     var body: some View {
-        Screen(title: model.interrupted ? "Recording was interrupted" : "You're in") {
+        Screen(title: model.joinedLaunch.title) {
             if model.isSynthetic { SyntheticNote() }
             PassCard(state: .joined, organization: model.organization, session: model.sessionName,
                      name: model.passName, marker: model.passMarker, server: model.serverHost,
                      validUntil: Format.time(model.join?.credential.expiresAt))
             if model.canRecordHere {
-                Text(model.interrupted
-                     ? "Kinetics was closed while recording. Nothing was recorded since then. Start again to continue the same session."
-                     : "Start when your coach says so, then lock the phone and put it in a secure pocket or armband. \(model.lockScreenPromise)")
+                Text(model.joinedLaunch.interruptionText
+                     ?? "Start when your coach says so, then lock the phone and put it in a secure pocket or armband. \(model.lockScreenPromise)")
                 if AppModel.simulatorBuild {
                     Label("Simulator: the location is simulated, and every reading is labelled synthetic.", systemImage: "flask")
                         .font(.footnote)

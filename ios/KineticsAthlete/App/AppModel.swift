@@ -98,8 +98,11 @@ final class AppModel {
     }
     private(set) var join: ActiveJoin?
     private(set) var status = RecordingEngine.Status(phase: .ready)
-    /// A recording on this phone was interrupted (the app was closed) and can be continued from the pass.
-    private(set) var interrupted = false
+    /// What the joined screen says after a launch (#220): joined and never started, or started and then closed
+    /// with nothing kept to continue.
+    private(set) var joinedLaunch = JoinedLaunch.neverStarted
+    /// A recording on this phone was interrupted (the app was closed after Start) and can be started again.
+    var interrupted: Bool { joinedLaunch == .startedNothingKept }
     /// The recording continued by itself from what was kept on this phone after the app was closed (P08-M04).
     private(set) var resumed = false
     /// What the screen says about that continuation, from the same counts as the loss notice (#235).
@@ -368,7 +371,8 @@ final class AppModel {
                 join = nil
                 step = .start
             } else {
-                interrupted = saved.durable.recording != .notStarted
+                // Joined and never started is not an interruption: the pass is saved before Start (#220).
+                joinedLaunch = JoinedLaunch(durable: saved.durable.recording) ?? .neverStarted
                 step = .joined
             }
             return
@@ -825,7 +829,7 @@ final class AppModel {
         self.session = session
         self.journal = journal
         storageErased = nil
-        interrupted = false
+        joinedLaunch = .neverStarted
         locationRecovery = LocationStreamRecovery()
         locationNotice = nil
         status = engine.status
@@ -1066,7 +1070,7 @@ final class AppModel {
         stopWaiting()
         claims.cancelAll()
         locationNotice = nil
-        interrupted = false
+        joinedLaunch = .neverStarted
         resumed = false
         resumedText = ""
         storageProblem = nil

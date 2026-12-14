@@ -174,3 +174,53 @@ import Testing
         if case .accepted = scan.receive([link]) {} else { Issue.record("a fresh scan did not accept") }
     }
 }
+
+/// #220: a pass saved at joining is not a recording; a recording that waited for its first fix is.
+@Suite struct JoinedLaunchTests {
+    let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+
+    func session(_ dir: URL, store: FakeStateStore) -> RecordingSession {
+        let engine = RecordingEngine(sessionId: "s1", deviceId: "d1", credentialExpiry: t0.addingTimeInterval(3600))
+        let client = KineticsClient(server: ServerAddress(URL(string: "https://kinetics.school.example")!)!,
+                                    transport: ScriptTransport([]))
+        return RecordingSession(engine: engine, client: client, credential: "kd_test", journal: RecordingJournal(directory: dir),
+                                durable: store.saved ?? .init(), store: store)
+    }
+
+    func tempDir() -> URL { FileManager.default.temporaryDirectory.appendingPathComponent("kinetics-b05-\(UUID().uuidString)") }
+
+    @Test func closingBeforeStartRestoresAJoinedNeverStartedPass() async throws {
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = FakeStateStore(DurableRecordingState()) // what joining saves with the pass
+        let s = session(dir, store: store)
+        await s.tick(now: t0.addingTimeInterval(5)) // "You're in" for a while; Start never tapped
+        // The app is closed and opened again: nothing to continue, nothing started by itself.
+        let durable = try #require(store.saved)
+        #expect(try RecoveredRecording.prepare(journal: RecordingJournal(directory: dir), sessionId: "s1", deviceId: "d1",
+                                              durable: durable, now: t0.addingTimeInterval(60)) == nil)
+        let launch = try #require(JoinedLaunch(durable: durable.recording))
+        #expect(launch == .neverStarted && launch.title == "You're in" && launch.interruptionText == nil)
+    }
+
+    @Test func aRecordingWaitingForItsFirstFixIsAnInterruptionAndIsContinuedNotRestarted() async throws {
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = FakeStateStore(DurableRecordingState())
+        let s = session(dir, store: store)
+        #expect(await s.start(now: t0))
+        #expect(await s.status.phase == .waitingForGPS) // no fix yet
+        let durable = try #require(store.saved)
+        guard case .active = durable.recording else { Issue.record("Start did not save the active state"); return }
+        // Closed while waiting for GPS: the journal records the Start, so this is continued (and said to be), not
+        // shown as a fresh join.
+        let r = try #require(try RecoveredRecording.prepare(journal: RecordingJournal(directory: dir), sessionId: "s1",
+                                                            deviceId: "d1", durable: durable, now: t0.addingTimeInterval(30)))
+        #expect(r.resumesRecording && r.restoredReadings == 0 && r.engine.status.recorded == 0)
+        #expect(r.engine.status.phase == .waitingForGPS)
+        // Without the journal (closed before it was written) it is still told apart from never started.
+        #expect(JoinedLaunch(durable: durable.recording) == .startedNothingKept)
+        #expect(JoinedLaunch.startedNothingKept.title == "Recording was interrupted")
+        #expect(JoinedLaunch(durable: .stopped(.stoppedByPerson)) == nil)
+    }
+}
