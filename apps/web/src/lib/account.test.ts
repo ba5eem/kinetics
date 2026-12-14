@@ -1,0 +1,119 @@
+import { describe, expect, it } from "vitest";
+import { appendPage, authErrorText, pagedFailed, pagedLoaded, pagedMore, pagedRetryFirst, pagedStart, roleAllows, safeNext, tokensFromLostCreation } from "./account";
+
+describe("account helpers (P07-M01)", () => {
+  it("orders roles viewer < coach < admin", () => {
+    expect(roleAllows("viewer", "coach")).toBe(false);
+    expect(roleAllows("coach", "coach")).toBe(true);
+    expect(roleAllows("admin", "coach")).toBe(true);
+    expect(roleAllows("coach", "admin")).toBe(false);
+    expect(roleAllows(null, "viewer")).toBe(false);
+  });
+  it("only returns to a path on this site after signing in", () => {
+    expect(safeNext("/sessions/ses_1?x=1")).toBe("/sessions/ses_1?x=1");
+    expect(safeNext("https://evil.example/")).toBe("/");
+    expect(safeNext("//evil.example/")).toBe("/");
+    expect(safeNext("/\\evil.example")).toBe("/");
+    expect(safeNext("/signin?next=/x")).toBe("/");
+    expect(safeNext(null)).toBe("/");
+  });
+  it("explains the API's sign-in errors", () => {
+    expect(authErrorText(401, { error: "invalid_credentials" })).toMatch(/not right/);
+    expect(authErrorText(429, { error: "too_many_attempts", retryAfterS: 900 })).toMatch(/15 minutes/);
+    expect(authErrorText(400, { error: "weak_password", message: "Use at least 15 characters." })).toBe("Use at least 15 characters.");
+    expect(authErrorText(500, null)).toMatch(/500/);
+  });
+});
+
+describe("administration helpers", () => {
+  it("names every audited action and formats details", async () => {
+    const { AUDIT_ACTIONS, auditDetail } = await import("./account");
+    expect(AUDIT_ACTIONS["athlete.history_read"]).toBe("Athlete history viewed");
+    expect(auditDetail({ username: "x", role: { from: "coach", to: "viewer" }, none: null })).toBe("username: x · role: coach → viewer");
+  });
+  it("makes 24-character temporary passwords in groups of four", async () => {
+    const { temporaryPassword } = await import("./account");
+    const p = temporaryPassword();
+    expect(p).toMatch(/^([2-9a-z]{4}-){5}[2-9a-z]{4}$/);
+    expect(temporaryPassword()).not.toBe(p);
+  });
+});
+
+const ev = (n: number) => ({ id: `e${n}` });
+const ids = (rows: { id: string }[] | null) => rows?.map((r) => r.id);
+
+describe("paged access audit (audit #93)", () => {
+  it("ignores an older filter's page that arrives after the filter changed", () => {
+    let s = pagedLoaded(pagedStart<{ id: string }>(""), "", "", { rows: [ev(1), ev(2)], next: "c2" });
+    s = pagedMore(s)!; // page 2 of "Everything" is in flight
+    expect(s.pending).toBe("c2");
+    s = pagedStart("account.");
+    // The late "Everything" page and a stale first page are both ignored.
+    s = pagedLoaded(s, "", "c2", { rows: [ev(3)], next: "c3" });
+    s = pagedLoaded(s, "", "", { rows: [ev(9)], next: null });
+    expect(s.rows).toBeNull();
+    expect(s.next).toBeNull();
+    s = pagedLoaded(s, "account.", "", { rows: [ev(5)], next: "k2" });
+    expect(ids(s.rows)).toEqual(["e5"]);
+    expect(s.next).toBe("k2"); // the cursor of the filter shown, not the late one
+  });
+
+  it("a repeated click on one cursor sends one request and never repeats rows", () => {
+    const rows = Array.from({ length: 50 }, (_, i) => ev(i));
+    let s = pagedLoaded(pagedStart<{ id: string }>(""), "", "", { rows, next: "c50" });
+    s = pagedMore(s)!;
+    expect(pagedMore(s)).toBeNull(); // second click while pending: nothing
+    s = pagedLoaded(s, "", "c50", { rows: [ev(49), ev(50)], next: null }); // exactly one more (51 events)
+    expect(s.rows).toHaveLength(51);
+    expect(ids(s.rows)!.slice(-2)).toEqual(["e49", "e50"]);
+    // The same answer delivered twice changes nothing.
+    expect(pagedLoaded(s, "", "c50", { rows: [ev(50)], next: null })).toBe(s);
+    expect(pagedMore(s)).toBeNull(); // last page: no more
+  });
+
+  it("an exact page then an empty last page", () => {
+    let s = pagedLoaded(pagedStart<{ id: string }>("token."), "token.", "", { rows: Array.from({ length: 50 }, (_, i) => ev(i)), next: "c" });
+    s = pagedLoaded(pagedMore(s)!, "token.", "c", { rows: [], next: null });
+    expect(s.rows).toHaveLength(50);
+    expect(s.next).toBeNull();
+    expect(s.pending).toBeNull();
+  });
+
+  it("a failure keeps the rows and the cursor for a retry; a late failure of another filter is ignored", () => {
+    let s = pagedLoaded(pagedStart<{ id: string }>(""), "", "", { rows: [ev(1)], next: "c" });
+    s = pagedFailed(pagedMore(s)!, "", "c", "Cannot load");
+    expect(s).toMatchObject({ error: "Cannot load", next: "c", pending: null });
+    expect(ids(s.rows)).toEqual(["e1"]);
+    s = pagedMore(s)!; // retry clears the error
+    expect(s.error).toBeNull();
+    s = pagedLoaded(s, "", "c", { rows: [ev(2)], next: null });
+    expect(ids(s.rows)).toEqual(["e1", "e2"]);
+
+    let f = pagedStart<{ id: string }>("auth.");
+    f = pagedFailed(f, "", "", "old filter failed");
+    expect(f.error).toBeNull();
+    f = pagedFailed(f, "auth.", "", "Cannot load");
+    expect(f.rows).toBeNull();
+    f = pagedRetryFirst(f)!;
+    expect(f).toMatchObject({ pending: "", error: null });
+    expect(pagedRetryFirst(f)).toBeNull();
+  });
+
+  it("appendPage keeps order and drops repeats", () => {
+    expect(ids(appendPage([ev(1), ev(2)], [ev(2), ev(3), ev(3)]))).toEqual(["e1", "e2", "e3"]);
+  });
+});
+
+describe("token creation with a lost answer (audit #96)", () => {
+  const t = (id: string, name: string) => ({ id, name });
+  it("finds a token of that name newer than every token shown before", () => {
+    const page = [t("n1", "Sim"), t("a", "Other"), t("old", "Sim")];
+    expect(tokensFromLostCreation(page, new Set(["a", "old"]), "Sim")).toEqual([t("n1", "Sim")]);
+    // Not created: nothing newer than what was shown.
+    expect(tokensFromLostCreation([t("a", "Other"), t("old", "Sim")], new Set(["a", "old"]), "Sim")).toEqual([]);
+    // No tokens before: everything with that name is new.
+    expect(tokensFromLostCreation([t("n1", "Sim")], new Set(), "Sim")).toEqual([t("n1", "Sim")]);
+    // The page showed only revoked tokens: cannot tell.
+    expect(tokensFromLostCreation(page, null, "Sim")).toBeNull();
+  });
+});

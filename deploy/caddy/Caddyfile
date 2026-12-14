@@ -1,0 +1,16 @@
+# Kinetics — optional HTTPS front door for phone testing (P01-M04, DECISIONS.md D-020).
+# Started only with `docker compose --profile https up`. Development use on a trusted
+# local network: Caddy issues certificates from its own local CA, which you install
+# on your test phone (docs/iphone-testing.md). Not a public deployment.
+{
+	local_certs
+	skip_install_trust
+	auto_https disable_redirects
+	# iOS sends no SNI when the address is an IP, so name the default certificate.
+	default_sni {$KINETICS_HTTPS_HOST}
+}
+
+{$KINETICS_HTTPS_HOST} {
+	tls internal
+	reverse_proxy web:3000
+}

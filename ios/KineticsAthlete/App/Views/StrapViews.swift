@@ -1,0 +1,150 @@
+import SwiftUI
+import KineticsCore
+
+/// The heart-rate strap screen (P08-M05, D-049): optional, opened from the pass or while recording. It follows the
+/// approved app design (D-046): plain rows, words for every state, one main action, 44-point targets.
+struct StrapView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let strap = model.strap
+        NavigationStack {
+            List {
+                Section {
+                    Text("A chest strap that uses the standard Bluetooth heart-rate service can add your heart rate to each reading this phone sends. It is optional.")
+                    Label("Outdoor, non-contact training only. A strap is not a medical device, and Kinetics makes no medical judgement.",
+                          systemImage: "exclamationmark.triangle.fill")
+                        .font(.subheadline)
+                    if AppModel.simulatorBuild {
+                        Label("Simulator: there is no Bluetooth here, so a simulated strap stands in. Its readings are labelled synthetic.",
+                              systemImage: "flask")
+                            .font(.footnote)
+                    }
+                }
+                if strap.hasStrap {
+                    Section("Your strap") {
+                        StatusRow(label: StrapText.name(strap.strap.chosenName), value: strap.status)
+                            .accessibilityIdentifier("strap-status")
+                        if !strap.details.isEmpty {
+                            Text(strap.details).font(.subheadline).foregroundStyle(.secondary)
+                                .accessibilityIdentifier("strap-details")
+                        }
+                        // Setup that failed, or a device without usable heart rate, ends with something to do (#243).
+                        ForEach(strap.actions, id: \.self) { action in
+                            Button(StrapText.actionTitle(action)) {
+                                switch action {
+                                case .retry: strap.retryCheck()
+                                case .chooseAnother: strap.chooseAnother()
+                                case .openSettings: model.openSettings()
+                                }
+                            }
+                            .frame(minHeight: 44)
+                            .accessibilityIdentifier("strap-action-\(action.rawValue)")
+                        }
+                        Button("Stop using this strap", role: .destructive) { strap.forget() }
+                            .frame(minHeight: 44)
+                            .accessibilityIdentifier("strap-forget")
+                    }
+                } else {
+                    Section("Straps nearby") {
+                        if case .unavailable = strap.strap.phase {
+                            Text(strap.status).accessibilityIdentifier("strap-status")
+                            if strap.strap.radio == .unauthorized {
+                                Button("Open Settings") { model.openSettings() }.frame(minHeight: 44)
+                            }
+                        } else if strap.strap.nearby.isEmpty {
+                            Label("Searching… Wear the strap (moisten the contacts) so it switches on.", systemImage: "dot.radiowaves.left.and.right")
+                                .accessibilityIdentifier("strap-searching")
+                        }
+                        ForEach(strap.strap.nearby) { d in
+                            Button { strap.choose(d) } label: {
+                                HStack {
+                                    Text(StrapText.name(d.name)).fontWeight(.semibold)
+                                    Spacer()
+                                    Text(signal(d.rssi)).foregroundStyle(.secondary)
+                                }
+                                .frame(minHeight: 44)
+                            }
+                            .accessibilityIdentifier("strap-\(d.id)")
+                            .accessibilityHint("Connects this strap")
+                        }
+                    }
+                }
+                WatchSection()
+            }
+            .navigationTitle("Heart rate")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }.accessibilityIdentifier("strap-done")
+                }
+            }
+        }
+        .onAppear { if !strap.hasStrap { strap.search() } }
+        .onDisappear { strap.stopSearching() }
+    }
+
+    private func signal(_ rssi: Int?) -> String {
+        guard let r = rssi else { return "signal unknown" }
+        return r > -60 ? "strong signal" : r > -80 ? "medium signal" : "weak signal"
+    }
+}
+
+/// The heart-rate row on the pass and the recording screen; opens the strap screen.
+struct StrapRow: View {
+    @Environment(AppModel.self) private var model
+    @Binding var showing: Bool
+
+    var body: some View {
+        Button { showing = true } label: {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Heart rate").foregroundStyle(.secondary)
+                Spacer()
+                Text(model.heartRateSummary)
+                    .fontWeight(.semibold).multilineTextAlignment(.trailing)
+                Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        // A drawn line: a Divider inside a button's label is laid out vertically.
+        .overlay(alignment: .bottom) { Rectangle().fill(Palette.border).frame(height: 0.5) }
+        .accessibilityIdentifier("row-heart-rate")
+        .accessibilityHint("Opens the heart-rate screen")
+    }
+}
+
+/// The Apple Watch part of the heart-rate screen (P08-M07, D-051). The watch measures heart rate during a workout
+/// it runs while the athlete is in a session; the iPhone uses it when no strap value is current.
+struct WatchSection: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let watch = model.watch
+        Section("Apple Watch") {
+            StatusRow(label: "Watch", value: watch.status)
+                .accessibilityIdentifier("watch-status")
+            if watch.canUse {
+                if watch.watch.wanted {
+                    switch watch.watch.phase {
+                    case .failed, .ended:
+                        Button("Start on the watch again") { watch.retry() }
+                            .frame(minHeight: 44).accessibilityIdentifier("watch-retry")
+                    default: EmptyView()
+                    }
+                    Button("Stop using the watch", role: .destructive) { watch.stopUsing() }
+                        .frame(minHeight: 44).accessibilityIdentifier("watch-stop-using")
+                } else {
+                    Text("While you are in a session, the Kinetics watch app measures your heart rate in a Football workout and sends it to this iPhone, which adds it to the readings it shares with your coach. A strap is used instead when both have a reading. The watch saves the workout in your Health app; Kinetics does not read your Health data.")
+                        .font(.subheadline)
+                    Button("Use my Apple Watch") { watch.use() }
+                        .frame(minHeight: 44).accessibilityIdentifier("watch-use")
+                }
+            }
+            Label("A watch measures every few seconds and is less steady during irregular movement. Never wear a watch in contact drills.",
+                  systemImage: "exclamationmark.triangle.fill")
+                .font(.footnote)
+        }
+    }
+}

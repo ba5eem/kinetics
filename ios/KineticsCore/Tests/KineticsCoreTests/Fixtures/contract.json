@@ -1,0 +1,20 @@
+{
+  "comment": "Pinned by both sides: ios/KineticsCore (ContractTests.swift) and packages/telemetry (ios-contract.test.ts). Change both together. `disclosure` is TRACKING_DISCLOSURE exactly: the app checks that it names every measurement the iPhone sends (#212).",
+  "telemetrySchemaID": "kinetics.telemetry/1",
+  "maxSamplesPerBatch": 500,
+  "disclosureVersion": "2026-12-14",
+  "codeAlphabet": "23456789ABCDEFGHJKMNPQRSTUVWXYZ",
+  "inviteLength": 8,
+  "sessionCodeLength": 6,
+  "disclosure": {
+    "version": "2026-12-14",
+    "title": "What this device will share",
+    "items": [
+      "While this session is running, this device sends its location (latitude, longitude, accuracy) and, if it measures them, speed, heading, heart rate and battery level to this organization's Kinetics server.",
+      "Asking to join sends the coach the name or roster entry you choose and a short description of this device (for example “iPhone · Kinetics app”) and what it can measure, so the coach can check the request. Location is shared only while recording, only during this session. It stops when the coach ends the session, when the coach removes this device, when its permission expires, or when you close the page or stop the app.",
+      "The coaches and staff of this organization can see this data during and after the session. Kinetics shows no advertising, sells no data and sends no data to Cyclebyte.",
+      "The organization decides how long the data is kept. Ask your coach or school to see, export or delete it.",
+      "Kinetics measures movement for coaching. It is not a medical device and does not diagnose or predict injuries."
+    ]
+  }
+}

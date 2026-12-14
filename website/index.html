@@ -1,0 +1,421 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kinetics by Cyclebyte — Engineering &amp; Architecture Showcase</title>
+  <meta name="description" content="Free, open-source, self-hosted sports intelligence platform for school and amateur teams. Interactive architecture, telemetry sandbox, API paths, and source code.">
+  <meta name="color-scheme" content="light dark">
+  <meta property="og:title" content="Kinetics by Cyclebyte — Under Development">
+  <meta property="og:description" content="Interactive architecture walkthrough, live telemetry sandbox, API map, and source code for Kinetics by Cyclebyte.">
+  <meta property="og:image" content="assets/play-execution-synthetic.webp">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="top wrap">
+    <a class="brand" href="#">
+      <span class="mark" aria-hidden="true"></span>
+      Kinetics <span class="by">by Cyclebyte</span>
+    </a>
+    <nav class="top-nav" aria-label="Primary">
+      <a class="nav-link" href="#architecture">Architecture</a>
+      <a class="nav-link" href="#sandbox">Interactive Field</a>
+      <a class="nav-link" href="#api">API &amp; Paths</a>
+      <a class="nav-link" href="#code">Code</a>
+      <a class="nav-link" href="#screens">Built So Far</a>
+      <span class="status-badge"><span class="dot" aria-hidden="true"></span>Under dev</span>
+      <a class="btn ghost" href="https://github.com/ba5eem/kinetics">GitHub</a>
+    </nav>
+  </header>
+
+  <main>
+    <!-- Hero -->
+    <section class="hero wrap">
+      <div class="hero-copy">
+        <p class="pill">Under development · free · open source · self-hosted</p>
+        <h1>Every athlete's movement, live — on a school budget.</h1>
+        <p class="lead">
+          Kinetics is an open-source sports intelligence platform built for high schools and amateur teams:
+          real-time SVG field coaching, deterministic fault-injecting simulation, session replay, digital playbooks,
+          planned-vs-executed route comparison, and a native Swift iOS/Apple Watch app — all self-hosted in one Docker stack.
+        </p>
+        <div class="actions">
+          <a class="btn primary" href="#sandbox">Try the Interactive Sandbox</a>
+          <a class="btn ghost" href="#architecture">Explore Architecture</a>
+          <a class="btn ghost" href="https://github.com/ba5eem/kinetics">Source on GitHub</a>
+        </div>
+        <p class="cmd-note">Run the full stack locally: <code>docker compose up --build</code></p>
+      </div>
+      <figure class="shot hero-shot">
+        <img src="assets/play-execution-synthetic.webp" width="2732" height="2000"
+             alt="Kinetics planned versus executed play overlay on an American football field, comparing drawn routes with recorded synthetic athlete paths and accuracy bands.">
+        <figcaption>
+          <span class="chip">SYNTHETIC</span>
+          Planned play overlaid on recorded movement trails and accuracy bands. Simulated athletes only — no real student data.
+        </figcaption>
+      </figure>
+    </section>
+
+    <!-- Status Notice -->
+    <section class="wrap notice-wrap" aria-label="Development status">
+      <div class="notice">
+        <div>
+          <p class="notice-kicker">Project status · paused at Phase 8</p>
+          <h2>Under active development — not yet ready for real athletes.</h2>
+        </div>
+        <p>
+          Built as a modular TypeScript + Swift monorepo (~45k LOC, ~13k lines of automated tests, Docker Compose, 5-job GitHub Actions CI including macOS Xcode builds).
+          Verified in Docker and Simulators; physical iPhone, Bluetooth chest strap, and Apple Watch field validation remain ahead before any real-world school pilot.
+        </p>
+      </div>
+    </section>
+
+    <!-- 1. System Architecture & Connections -->
+    <section class="wrap" id="architecture">
+      <div class="section-head">
+        <p class="kicker">01 · System Design &amp; Connections</p>
+        <h2>How the whole system connects</h2>
+        <p class="sub">Click any layer in the pipeline below to inspect its protocol, auth boundary, and the engineering tradeoffs behind it.</p>
+      </div>
+
+      <div class="arch-layout">
+        <div class="arch-flow" role="list" aria-label="System architecture pipeline">
+          <button type="button" class="arch-node is-active" data-arch="sources">
+            <span class="node-step">01 · Edge &amp; Sensors</span>
+            <strong>iOS App · BLE · Watch · Simulator</strong>
+            <span class="node-meta">SwiftUI · Core Location · Core Bluetooth · TS Phantom</span>
+          </button>
+
+          <div class="arch-arrow" aria-hidden="true">
+            <span>HTTP POST /v1/telemetry</span>
+            <small>Batched JSON · SI units · Bearer device credential</small>
+          </div>
+
+          <button type="button" class="arch-node" data-arch="proxy">
+            <span class="node-step">02 · Single-Origin Gateway</span>
+            <strong>Next.js Web Server &amp; Caddy HTTPS</strong>
+            <span class="node-meta">Forwards /v1/* HTTP &amp; WebSocket · Same-origin cookies</span>
+          </button>
+
+          <div class="arch-arrow" aria-hidden="true">
+            <span>Internal HTTP + WS upgrade</span>
+            <small>Origin-checked · HttpOnly SameSite=Lax session</small>
+          </div>
+
+          <button type="button" class="arch-node" data-arch="api">
+            <span class="node-step">03 · Modular Monolith API</span>
+            <strong>Fastify + Zod + RBAC</strong>
+            <span class="node-meta">Tenant isolation · Dedup · Clock-skew guard · Audit log</span>
+          </button>
+
+          <div class="arch-split">
+            <button type="button" class="arch-node" data-arch="db">
+              <span class="node-step">04a · Durable Storage</span>
+              <strong>PostgreSQL 16</strong>
+              <span class="node-meta">14 SQL migrations · Sessions, telemetry, playbooks, venues</span>
+            </button>
+
+            <button type="button" class="arch-node" data-arch="hub">
+              <span class="node-step">04b · Live Fan-Out</span>
+              <strong>In-Process LiveHub (WS)</strong>
+              <span class="node-meta">WS /v1/sessions/:id/live · Per-session pub/sub · Snapshot</span>
+            </button>
+          </div>
+
+          <div class="arch-arrow" aria-hidden="true">
+            <span>WebSocket frames + REST queries</span>
+            <small>60 fps SVG field · Replay · Play execution · Lab</small>
+          </div>
+
+          <button type="button" class="arch-node" data-arch="web">
+            <span class="node-step">05 · Coaching Interface</span>
+            <strong>Next.js + React + SVG Field</strong>
+            <span class="node-meta">Direction D · Light / Dark / Outdoor · WCAG AA</span>
+          </button>
+        </div>
+
+        <aside class="arch-detail" id="arch-detail" aria-live="polite">
+          <!-- Populated by app.js -->
+        </aside>
+      </div>
+    </section>
+
+    <!-- 2. Interactive Field & Telemetry Sandbox -->
+    <section class="wrap" id="sandbox">
+      <div class="section-head">
+        <p class="kicker">02 · Interactive Field &amp; Telemetry Sandbox</p>
+        <h2>Drag the sliders to see how Kinetics handles real-world noise</h2>
+        <p class="sub">
+          A live browser simulation of Kinetics's telemetry rules on a 120 × 53⅓ yd American football field (<em>Doubles Slant-Go</em>).
+          Adjust GPS accuracy, sampling rate, and packet loss to watch uncertainty halos, stale-marker detection, route-comparability gates, and the exact <code>POST /v1/telemetry</code> payload react in real time.
+        </p>
+      </div>
+
+      <div class="sandbox" id="sandbox-root">
+        <div class="sandbox-controls">
+          <div class="control-group">
+            <label for="ctrl-acc">
+              <span>GPS Horizontal Accuracy</span>
+              <strong id="val-acc">±2.5 m</strong>
+            </label>
+            <input id="ctrl-acc" type="range" min="1" max="10" step="0.5" value="2.5">
+            <small>Kinetics refuses play-execution comparison when median accuracy &gt; ±5.0 m.</small>
+          </div>
+
+          <div class="control-group">
+            <label for="ctrl-hz">
+              <span>Sampling Rate</span>
+              <strong id="val-hz">5 Hz</strong>
+            </label>
+            <input id="ctrl-hz" type="range" min="1" max="10" step="1" value="5">
+            <small>1 Hz (phone/watch) vs 10 Hz (sports vest). Changes trail vertex density &amp; batch size.</small>
+          </div>
+
+          <div class="control-group">
+            <label for="ctrl-loss">
+              <span>Packet Loss / Signal Drop</span>
+              <strong id="val-loss">10%</strong>
+            </label>
+            <input id="ctrl-loss" type="range" min="0" max="60" step="5" value="10">
+            <small>Dropped devices turn hollow &amp; dashed at their last-known position instead of vanishing or guessing.</small>
+          </div>
+
+          <div class="control-group">
+            <label for="ctrl-time">
+              <span>Play Timeline (<span id="val-speed">1.0×</span>)</span>
+              <strong id="val-time">2.2 s / 4.5 s</strong>
+            </label>
+            <input id="ctrl-time" type="range" min="0" max="4.5" step="0.05" value="2.2">
+            <div class="playback-bar">
+              <button type="button" class="mini-btn is-active" id="btn-play">Pause</button>
+              <button type="button" class="mini-btn" data-speed="0.5">0.5×</button>
+              <button type="button" class="mini-btn is-active" data-speed="1">1×</button>
+              <button type="button" class="mini-btn" data-speed="2">2×</button>
+            </div>
+          </div>
+
+          <div class="toggle-row" role="group" aria-label="Field overlays">
+            <label class="toggle"><input type="checkbox" id="tog-planned" checked> Planned routes</label>
+            <label class="toggle"><input type="checkbox" id="tog-rings" checked> Accuracy rings</label>
+            <label class="toggle"><input type="checkbox" id="tog-strap" checked> BLE HR strap</label>
+            <label class="toggle"><input type="checkbox" id="tog-outdoor"> Outdoor high-contrast</label>
+          </div>
+        </div>
+
+        <div class="sandbox-stage">
+          <div class="field-card">
+            <div class="field-bar">
+              <span><span class="chip">SYNTHETIC</span> Doubles Slant-Go · 10 athletes</span>
+              <span id="field-verdict" class="verdict ok">Comparable (±2.5 m ≤ ±5.0 m gate)</span>
+            </div>
+            <svg id="field-svg" viewBox="0 0 600 320" role="img" aria-label="Interactive American football field showing planned play routes, recorded athlete paths, GPS accuracy rings, and live or stale athlete markers."></svg>
+            <div class="field-legend">
+              <span><i class="leg-solid"></i> Live fix</span>
+              <span><i class="leg-stale"></i> Stale / dropped (last known)</span>
+              <span><i class="leg-plan"></i> Planned route</span>
+              <span><i class="leg-ring"></i> Reported GPS accuracy (±m)</span>
+            </div>
+          </div>
+
+          <div class="inspector-card">
+            <div class="inspector-metrics">
+              <div class="metric">
+                <span>Selected athlete</span>
+                <strong id="m-athlete">#11 WR (X)</strong>
+              </div>
+              <div class="metric">
+                <span>Route deviation</span>
+                <strong id="m-dev">0.8 m</strong>
+              </div>
+              <div class="metric">
+                <span>Batch (2 s window)</span>
+                <strong id="m-batch">10 samples</strong>
+              </div>
+              <div class="metric">
+                <span>Stale devices</span>
+                <strong id="m-stale">0 / 10</strong>
+              </div>
+            </div>
+            <div class="wire-head">
+              <strong>Live Wire Sample · POST /v1/telemetry</strong>
+              <span>SI units · unknown = null</span>
+            </div>
+            <pre class="wire-json" id="wire-json"></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. API, Paths & Auth Boundaries -->
+    <section class="wrap" id="api">
+      <div class="section-head">
+        <p class="kicker">03 · API Surface &amp; Security Boundaries</p>
+        <h2>Every route declares its access tier and tenant scope</h2>
+        <p class="sub">
+          The browser never calls the API directly — Next.js forwards <code>/v1/*</code> (REST and WebSocket) to Fastify over the internal Docker network.
+          Cross-organization IDs always return <code>404</code> so existence is never leaked.
+        </p>
+      </div>
+
+      <div class="filter-bar" role="group" aria-label="Filter API routes by category">
+        <button type="button" class="mini-btn is-active" data-api-filter="all">All routes</button>
+        <button type="button" class="mini-btn" data-api-filter="telemetry">Ingestion &amp; Live</button>
+        <button type="button" class="mini-btn" data-api-filter="auth">Auth &amp; Enrollment</button>
+        <button type="button" class="mini-btn" data-api-filter="analytics">Replay, Playbook &amp; Fields</button>
+      </div>
+
+      <div class="api-table-wrap">
+        <table class="api-table">
+          <thead>
+            <tr>
+              <th>Method &amp; Path</th>
+              <th>Auth Tier</th>
+              <th>What it does &amp; key safeguards</th>
+            </tr>
+          </thead>
+          <tbody id="api-tbody">
+            <tr data-cat="telemetry">
+              <td><code>POST /v1/telemetry</code></td>
+              <td><span class="role role-device">Device Bearer</span></td>
+              <td>Ingests batched SI-unit samples; enforces per-device per-session expiring credentials, clock-skew bounds, sequence deduplication, and post-end cutoff.</td>
+            </tr>
+            <tr data-cat="telemetry">
+              <td><code>WS /v1/sessions/:id/live</code></td>
+              <td><span class="role role-viewer">Viewer+</span></td>
+              <td>Origin-checked WebSocket live feed; pushes initial state snapshot + up to 200 session events, then real-time athlete updates as samples arrive.</td>
+            </tr>
+            <tr data-cat="auth">
+              <td><code>POST /v1/auth/login</code></td>
+              <td><span class="role role-open">Open</span></td>
+              <td>Verifies scrypt (N=2¹⁷) password with per-username lockout (10 fails / 15 min) and issues an HttpOnly, SameSite=Lax cookie (7d max, 24h idle).</td>
+            </tr>
+            <tr data-cat="auth">
+              <td><code>POST /v1/sessions/:id/enroll/invites</code></td>
+              <td><span class="role role-coach">Coach+</span></td>
+              <td>Creates single-use QR / 8-char invite or 6-char session code (SHA-256 hashed at rest); session codes require coach approval of a 4-digit match number.</td>
+            </tr>
+            <tr data-cat="auth">
+              <td><code>POST /v1/enroll/claim</code></td>
+              <td><span class="role role-open">Open (rate-limited)</span></td>
+              <td>Athlete accepts versioned tracking disclosure &amp; confirms identity; server assigns device ID and mints a short-lived device credential (default 12h).</td>
+            </tr>
+            <tr data-cat="analytics">
+              <td><code>GET /v1/sessions/:id/replay</code></td>
+              <td><span class="role role-viewer">Viewer+</span></td>
+              <td>Streams persisted telemetry trajectories in device-time order without interpolating across gaps; powers timeline scrubbing and speed/HR charts.</td>
+            </tr>
+            <tr data-cat="analytics">
+              <td><code>POST /v1/sessions/:id/plays</code></td>
+              <td><span class="role role-coach">Coach+</span></td>
+              <td>Aligns a drawn playbook diagram to a recorded rep using Hungarian device-to-player assignment and least-squares ball spot fitting.</td>
+            </tr>
+            <tr data-cat="analytics">
+              <td><code>POST /v1/venues/:id/fields/:fid/calibrate</code></td>
+              <td><span class="role role-coach">Coach+</span></td>
+              <td>Runs closed-form Umeyama least-squares fit on 2–4 GPS field corners; returns per-corner residuals, RMS error, and scale check before saving.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 4. Real Code Under the Hood -->
+    <section class="wrap" id="code">
+      <div class="section-head">
+        <p class="kicker">04 · Real Code From the Repository</p>
+        <h2>Four subsystems worth walking through in an interview</h2>
+        <p class="sub">Direct excerpts from the monorepo — click a tab to inspect the implementation and why it was written this way.</p>
+      </div>
+
+      <div class="code-shell">
+        <div class="code-tabs" role="tablist" aria-label="Featured code modules">
+          <button type="button" class="code-tab is-active" role="tab" aria-selected="true" data-code="calibration">Field Calibration (TS)</button>
+          <button type="button" class="code-tab" role="tab" aria-selected="false" data-code="execution">Play Execution Gates (TS)</button>
+          <button type="button" class="code-tab" role="tab" aria-selected="false" data-code="server">API &amp; Device Auth (TS)</button>
+          <button type="button" class="code-tab" role="tab" aria-selected="false" data-code="swift">Apple Watch Core (Swift)</button>
+        </div>
+        <div class="code-meta" id="code-meta"></div>
+        <pre class="code-block"><code id="code-content"></code></pre>
+      </div>
+    </section>
+
+    <!-- 5. Built So Far (Screenshots) -->
+    <section class="wrap" id="screens">
+      <div class="section-head">
+        <p class="kicker">05 · Running Software</p>
+        <h2>What's built so far</h2>
+        <p class="sub">Actual screenshots captured from the Docker stack and iOS Simulator — all using labelled synthetic data.</p>
+      </div>
+      <div class="gallery">
+        <article class="card">
+          <figure class="card-media">
+            <img src="assets/live-coaching-synthetic.webp" width="2560" height="3174" loading="lazy"
+                 alt="Live coaching view showing 11 numbered athletes on a football field with speed sparklines, status indicators, and light, dark, and outdoor display modes.">
+          </figure>
+          <div class="card-body">
+            <p class="card-tag"><span class="chip">SYNTHETIC</span> Live &amp; Replay</p>
+            <h3>Live sideline field &amp; session replay</h3>
+            <p>WebSocket SVG field with speed, coverage, and spacing overlays, light/dark/outdoor modes, drill markers, and full-session timeline scrubbing.</p>
+          </div>
+        </article>
+
+        <article class="card">
+          <figure class="card-media">
+            <img src="assets/playbook-editor-synthetic.webp" width="2732" height="2742" loading="lazy"
+                 alt="Digital playbook editor showing a Trips motion corner play drawn on a football field with a synchronized movement timeline below.">
+          </figure>
+          <div class="card-body">
+            <p class="card-tag"><span class="chip">SYNTHETIC</span> Playbook</p>
+            <h3>Digital playbook &amp; execution review</h3>
+            <p>Draw formations, pre-snap motions, blocks, and routes on a synchronized timeline, then compare each rep against recorded field paths.</p>
+          </div>
+        </article>
+
+        <article class="card">
+          <figure class="card-media card-media-wide">
+            <img src="assets/ios-athlete-simulator.webp" width="2324" height="1200" loading="lazy"
+                 alt="Native iOS athlete app running in the iOS Simulator showing Bluetooth heart-rate strap pairing, live recording banner, and offline recovery.">
+          </figure>
+          <div class="card-body">
+            <p class="card-tag"><span class="chip">SIMULATOR</span> Native iOS &amp; Sensors</p>
+            <h3>iPhone app, BLE straps &amp; Apple Watch</h3>
+            <p>SwiftUI athlete app with QR/code enrollment, append-only offline journal, Bluetooth Heart Rate Service, and Watch workout mirroring (simulator-verified).</p>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- 6. Honest Numbers & Ownership -->
+    <section class="wrap">
+      <div class="dark">
+        <div>
+          <h2>Your school owns the data. We never see it.</h2>
+          <p class="dark-sub">Non-negotiable privacy, safety, and measurement integrity principles.</p>
+          <p class="warn dark-warn">
+            Never wear phones or consumer watches in contact or collision drills. Not a medical device — no clinical or injury predictions.
+          </p>
+        </div>
+        <ul>
+          <li><b>Runs on your own hardware.</b> One Docker Compose command. No Cyclebyte cloud or mandatory account.</li>
+          <li><b>No phoning home.</b> No ads, behavioral analytics, third-party trackers, or data monetization. This page has none either.</li>
+          <li><b>Honest measurements.</b> Internal SI units, reported accuracy bands on every fix, unknown = <code>null</code> (never <code>0</code>).</li>
+          <li><b>Session-only tracking.</b> Location and heart rate are recorded only during authorized sessions with revocable credentials.</li>
+        </ul>
+      </div>
+    </section>
+  </main>
+
+  <footer class="wrap">
+    <span>Kinetics by Cyclebyte · free, open-source software for school and amateur sport</span>
+    <span class="footer-links">
+      <a href="https://github.com/ba5eem/kinetics">GitHub</a>
+      <span aria-hidden="true">·</span>
+      <a href="https://github.com/ba5eem/kinetics/blob/claude/dreamy-brahmagupta-i1q8do/ROADMAP.md">Roadmap</a>
+      <span aria-hidden="true">·</span>
+      <span>Under development · not a medical device</span>
+    </span>
+  </footer>
+</body>
+</html>

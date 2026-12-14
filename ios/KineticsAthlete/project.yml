@@ -1,0 +1,173 @@
+# XcodeGen spec for the Kinetics athlete app (P08-M03, D-047). The .xcodeproj is generated, not committed:
+#   brew install xcodegen && cd ios/KineticsAthlete && xcodegen generate && open KineticsAthlete.xcodeproj
+# To run on an iPhone, set your own team (Signing & Capabilities) and, if needed, a bundle identifier you own.
+name: KineticsAthlete
+options:
+  bundleIdPrefix: org.cyclebyte.kinetics
+  deploymentTarget:
+    iOS: "18.0"
+    watchOS: "11.0"
+  createIntermediateGroups: true
+  generateEmptyDirectories: true
+packages:
+  KineticsCore:
+    path: ../KineticsCore
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    TARGETED_DEVICE_FAMILY: "1"
+    CODE_SIGN_STYLE: Automatic
+    "CODE_SIGN_IDENTITY[sdk=iphonesimulator*]": "-"
+    "CODE_SIGN_IDENTITY[sdk=watchsimulator*]": "-"
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+targets:
+  KineticsAthlete:
+    type: application
+    platform: iOS
+    sources:
+      - App
+      - Shared
+    dependencies:
+      - package: KineticsCore
+      - target: KineticsWidgets
+      - target: KineticsWatch
+    entitlements:
+      path: App/KineticsAthlete.entitlements
+      properties:
+        com.apple.developer.healthkit: true
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: Kinetics
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIBackgroundModes: [location, bluetooth-central]
+        NSSupportsLiveActivities: true
+        NSLocationWhenInUseUsageDescription: "Kinetics shares this iPhone's position, speed and heading with your coach's Kinetics server only while you are recording a session you joined. It stops when you stop, or when the session ends."
+        NSBluetoothAlwaysUsageDescription: "Kinetics uses Bluetooth only to read a heart-rate strap you choose, so your heart rate can be added to the readings you share while recording. Nothing else is read."
+        NSHealthShareUsageDescription: "Kinetics asks so that your Apple Watch can measure your heart rate during a session. It does not read your Health data."
+        NSHealthUpdateUsageDescription: "Your Apple Watch saves each Kinetics session as a Football workout in your Health app."
+        NSCameraUsageDescription: "Kinetics uses the camera only to scan the join code your coach shows. No picture is kept."
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        ITSAppUsesNonExemptEncryption: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.cyclebyte.kinetics.athlete
+        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+        SWIFT_APPROACHABLE_CONCURRENCY: YES
+  KineticsWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Widgets
+      - Shared
+    dependencies:
+      - package: KineticsCore
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
+    info:
+      path: Widgets/Info.plist
+      properties:
+        CFBundleDisplayName: Kinetics
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.cyclebyte.kinetics.athlete.widgets
+        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+        SWIFT_APPROACHABLE_CONCURRENCY: YES
+  KineticsWatch:
+    # P08-M07 (D-051): the Apple Watch app. Heart rate from a workout session, mirrored to the iPhone app.
+    type: application
+    platform: watchOS
+    sources: [Watch]
+    dependencies:
+      - package: KineticsCore
+    entitlements:
+      path: Watch/KineticsWatch.entitlements
+      properties:
+        com.apple.developer.healthkit: true
+    info:
+      path: Watch/Info.plist
+      properties:
+        CFBundleDisplayName: Kinetics
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        WKApplication: true
+        WKCompanionAppBundleIdentifier: org.cyclebyte.kinetics.athlete
+        WKBackgroundModes: [workout-processing]
+        NSHealthShareUsageDescription: "Kinetics reads your heart rate only during a workout you start for a session, and sends it to Kinetics on your iPhone."
+        NSHealthUpdateUsageDescription: "Kinetics saves each session as a Football workout in your Health app."
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.cyclebyte.kinetics.athlete.watchkitapp
+        TARGETED_DEVICE_FAMILY: "4"
+        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+        SWIFT_APPROACHABLE_CONCURRENCY: YES
+  KineticsWatchUITests:
+    type: bundle.ui-testing
+    platform: watchOS
+    sources: [WatchUITests]
+    dependencies:
+      - target: KineticsWatch
+    info:
+      path: WatchUITests/Info.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.cyclebyte.kinetics.athlete.watchuitests
+        TARGETED_DEVICE_FAMILY: "4"
+        SWIFT_VERSION: "5.0"
+        TEST_TARGET_NAME: KineticsWatch
+  KineticsAthleteTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests]
+    dependencies:
+      - target: KineticsAthlete
+      - package: KineticsCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.cyclebyte.kinetics.athlete.tests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.0"
+  KineticsAthleteUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: KineticsAthlete
+    info:
+      path: UITests/Info.plist
+      properties:
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.cyclebyte.kinetics.athlete.uitests
+        SWIFT_VERSION: "5.0"
+        TEST_TARGET_NAME: KineticsAthlete
+schemes:
+  KineticsAthlete:
+    build:
+      targets:
+        KineticsAthlete: all
+    test:
+      gatherCoverageData: false
+      targets:
+        - KineticsAthleteTests
+        - KineticsAthleteUITests
+  KineticsWatch:
+    build:
+      targets:
+        KineticsWatch: all
+    test:
+      gatherCoverageData: false
+      targets:
+        - KineticsWatchUITests

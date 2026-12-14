@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>D4 Session setup (high contrast)</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#FFFFFF}
+a{color:#000000}a:hover{color:#00602E}
+.num{font-family:'IBM Plex Mono',ui-monospace,monospace;font-variant-numeric:tabular-nums}
+</style>
+</helmet>
+<div style="min-height: 100vh; box-sizing: border-box; font-family: Inter, system-ui, sans-serif; color: #000000; background: #FFFFFF">
+<header style="background: #FFFFFF; border-bottom: 2px solid #000000">
+  <div style="max-width: 1360px; margin: 0 auto; padding: 12px 24px; display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center">
+    <b style="font-size: 18px; letter-spacing: -0.01em">cyclebyte</b>
+    <nav aria-label="Sections" style="display: flex; flex-wrap: wrap; gap: 4px 20px; font-size: 15px">
+      <a href="#" aria-current="page" style="font-weight: 700; text-decoration: none">Sessions</a><a href="#" style="color: #1A1A1A; text-decoration: none">Roster</a><a href="#" style="color: #1A1A1A; text-decoration: none">Devices</a><a href="D-Report-hc.dc.html" style="color: #1A1A1A; text-decoration: none">Reports</a>
+    </nav>
+    <span style="flex: 1 1 0"></span>
+    <nav aria-label="Display theme" style="display: inline-flex; gap: 2px; padding: 3px; border-radius: 999px; background: #FFFFFF; border: 2px solid #000000"><a href="D-Setup.dc.html" style="min-height: 38px; display: inline-flex; align-items: center; padding: 0 12px; border-radius: 999px; text-decoration: none; font-size: 13px; font-weight: 600; background: transparent; color: #000000">Light</a><a href="D-Setup-dark.dc.html" style="min-height: 38px; display: inline-flex; align-items: center; padding: 0 12px; border-radius: 999px; text-decoration: none; font-size: 13px; font-weight: 600; background: transparent; color: #000000">Dark</a><a href="D-Setup-hc.dc.html" aria-current="page" style="min-height: 38px; display: inline-flex; align-items: center; padding: 0 12px; border-radius: 999px; text-decoration: none; font-size: 13px; font-weight: 700; background: #000000; color: #FFFFFF">Outdoor</a></nav>
+    <span style="font-size: 14px; color: #1A1A1A">Coach Ramirez</span>
+  </div>
+</header>
+
+<div style="max-width: 1360px; margin: 0 auto; padding: 24px; display: flex; flex-direction: column; gap: 20px">
+  <div style="display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: flex-end">
+    <div style="display: flex; flex-direction: column; gap: 4px">
+      <span style="font-size: 14px; color: #1A1A1A">New session · Tue 11 Dec · Varsity</span>
+      <h1 style="margin: 0; font-size: 30px; font-weight: 800; letter-spacing: -0.02em">Tuesday practice</h1>
+    </div>
+    <span style="flex: 1 1 0"></span>
+    <ol aria-label="Setup steps" style="margin: 0; padding: 4px; list-style: none; display: flex; gap: 4px; background: #E8E8E8; border-radius: 999px; font-size: 14px; font-weight: 600">
+      <li style="padding: 8px 14px; color: #1A1A1A">1 Plan ✓</li><li style="padding: 8px 14px; color: #1A1A1A">2 Field ✓</li><li aria-current="step" style="padding: 8px 14px; background: #FFFFFF; border-radius: 999px">3 Devices</li><li style="padding: 8px 14px; color: #1A1A1A">4 Start</li>
+    </ol>
+  </div>
+
+  <div style="display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start">
+    <main style="flex: 999 1 640px; min-width: 0; display: flex; flex-direction: column; gap: 16px">
+      <section aria-label="Readiness" style="background: #FFFFFF; border: 2px solid #000000; border-radius: 16px; padding: 20px; display: flex; flex-direction: column; gap: 12px">
+        <span style="font-size: 14px; color: #1A1A1A">Devices ready</span>
+        <div style="display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: baseline"><span class="num" style="font-size: 48px; font-weight: 700; letter-spacing: -0.02em; line-height: 1">17<span style="font-size: 24px; color: #1A1A1A"> / 22</span></span><span class="num" style="font-size: 15px; font-weight: 600; color: #00602E">▲ 4 joined in the last minute</span></div>
+        <div role="img" aria-label="17 ready, 3 need attention, 2 not joined" style="display: flex; gap: 3px; height: 12px">
+          <span style="flex: 17 1 0; background: #00602E; border-radius: 999px 0 0 999px"></span><span style="flex: 3 1 0; background: #A12A00"></span><span style="flex: 2 1 0; background: #4D4D4D; border-radius: 0 999px 999px 0"></span>
+        </div>
+        <div style="display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; color: #000000"><span><b class="num">17</b> ready</span><span style="color: #A12A00"><b class="num">3</b> need attention</span><span><b class="num">2</b> not joined</span></div>
+      </section>
+
+      <div style="display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px"><h2 style="margin: 0; font-size: 20px; font-weight: 700">Needs attention first</h2><button type="button" style="min-height: 40px; padding: 0 14px; border: 1.5px solid #000000; background: #FFFFFF; color: #000000; border-radius: 999px; font: 600 13px Inter, sans-serif">Add phantom devices (test)</button></div>
+      <ul style="margin: 0; padding: 0; list-style: none; background: #FFFFFF; border: 2px solid #000000; border-radius: 16px; overflow: hidden">
+        <li style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 14px 18px; border-bottom: 2px solid #000000"><span class="num" style="width: 36px; height: 36px; border-radius: 18px; background: #000000; color: #FFFFFF; display: flex; align-items: center; justify-content: center; font-size: 14px; font-weight: 600">52</span><div style="flex: 1 1 200px; display: flex; flex-direction: column"><b>C. Brooks · OL</b><span style="font-size: 13px; color: #1A1A1A">iPhone app · GPS ±5.0 m</span></div><span class="num" style="font-size: 14px; font-weight: 700; color: #A12A00">▼ Battery 14%</span><span style="font-size: 13px; color: #1A1A1A">Charge or swap phone</span></li>
+        <li style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 14px 18px; border-bottom: 2px solid #000000"><span class="num" style="width: 36px; height: 36px; border-radius: 18px; background: #000000; color: #FFFFFF; display: flex; align-items: center; justify-content: center; font-size: 14px; font-weight: 600">66</span><div style="flex: 1 1 200px; display: flex; flex-direction: column"><b>K. Daniels · OL</b><span style="font-size: 13px; color: #1A1A1A">iPhone app · battery 64%</span></div><span class="num" style="font-size: 14px; font-weight: 700; color: #A12A00">▼ GPS ±18 m</span><span style="font-size: 13px; color: #1A1A1A">Move into the open</span></li>
+        <li style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 14px 18px"><span class="num" style="width: 36px; height: 36px; border-radius: 18px; background: #000000; color: #FFFFFF; display: flex; align-items: center; justify-content: center; font-size: 14px; font-weight: 600">24</span><div style="flex: 1 1 200px; display: flex; flex-direction: column"><b>T. Nguyen · CB</b><span style="font-size: 13px; color: #1A1A1A">iPhone app · GPS ±3.0 m · battery 90%</span></div><span style="font-size: 14px; font-weight: 700; color: #A12A00">✕ HR strap not found</span><span style="font-size: 13px; color: #1A1A1A">Wet the strap, re-pair</span></li>
+      </ul>
+
+      <h2 style="margin: 0; font-size: 20px; font-weight: 700">Ready</h2>
+      <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px">
+        <div style="background: #FFFFFF; border: 2px solid #000000; border-radius: 14px; padding: 12px 14px; display: flex; gap: 10px; align-items: center"><span class="num" style="width: 32px; height: 32px; border-radius: 16px; background: #000000; color: #FFFFFF; display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 600">11</span><div style="display: flex; flex-direction: column; font-size: 13px"><b style="font-size: 14px">M. Okafor</b><span class="num" style="color: #1A1A1A">±3.2 m · 86% · HR ✓</span></div></div>
+        <div style="background: #FFFFFF; border: 2px solid #000000; border-radius: 14px; padding: 12px 14px; display: flex; gap: 10px; align-items: center"><span class="num" style="width: 32px; height: 32px; border-radius: 16px; background: #000000; color: #FFFFFF; display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 600">84</span><div style="display: flex; flex-direction: column; font-size: 13px"><b style="font-size: 14px">D. Alvarez</b><span class="num" style="color: #1A1A1A">±3.8 m · 71% · HR ✓</span></div></div>
+        <div style="background: #FFFFFF; border: 2px solid #000000; border-radius: 14px; padding: 12px 14px; display: flex; gap: 10px; align-items: center"><span class="num" style="width: 32px; height: 32px; border-radius: 16px; background: #000000; color: #FFFFFF; display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 600">12</span><div style="display: flex; flex-direction: column; font-size: 13px"><b style="font-size: 14px">J. Whitfield</b><span class="num" style="color: #1A1A1A">±4.5 m · Safari · screen on</span></div></div>
+        <div style="background: #FFFFFF; border: 2px solid #000000; border-radius: 14px; padding: 12px 14px; display: flex; gap: 10px; align-items: center"><span class="num" style="width: 32px; height: 32px; border-radius: 16px; background: #000000; color: #FFFFFF; display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 600">3</span><div style="display: flex; flex-direction: column; font-size: 13px"><b style="font-size: 14px">L. Reyes</b><span class="num" style="color: #1A1A1A">±3.4 m · 77%</span></div></div>
+        <div style="background: #FFFFFF; border: 2px solid #000000; border-radius: 14px; padding: 12px 14px; display: flex; gap: 10px; align-items: center"><span class="num" style="width: 32px; height: 32px; border-radius: 16px; background: #000000; color: #FFFFFF; display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 600">2</span><div style="display: flex; flex-direction: column; font-size: 13px"><b style="font-size: 14px">J. Foster</b><span class="num" style="color: #1A1A1A">±3.9 m · 68%</span></div></div>
+        <div style="background: #E8E8E8; border: 1px dashed #4D4D4D; border-radius: 14px; padding: 12px 14px; display: flex; align-items: center; justify-content: center; font-size: 14px; font-weight: 600; color: #000000">+ 12 more ready</div>
+      </div>
+    </main>
+
+    <aside style="flex: 1 1 340px; display: flex; flex-direction: column; gap: 16px">
+      <section aria-label="Join code" style="background: #000000; color: #FFFFFF; border-radius: 20px; padding: 24px; display: flex; flex-direction: column; gap: 14px">
+        <span style="font-size: 14px">Athletes join with</span>
+        <div style="display: flex; gap: 16px; align-items: center; flex-wrap: wrap">
+          <div data-picture-slot="contain" style="width: 120px; height: 120px; background: #FFFFFF; color: #000000; border-radius: 12px; display: flex; align-items: center; justify-content: center; font-size: 13px">QR code</div>
+          <div style="display: flex; flex-direction: column; gap: 4px"><span class="num" style="font-size: 36px; font-weight: 700; letter-spacing: .04em">K7Q‑42X</span><span style="font-size: 13px">Expires when the session ends</span></div>
+        </div>
+        <button type="button" style="min-height: 44px; border: none; background: #FFFFFF; color: #000000; border-radius: 999px; font: 700 14px Inter, sans-serif">Show full screen</button>
+      </section>
+      <section aria-label="Safety" style="background: #FFFFFF; border: 2px solid #000000; border-radius: 16px; padding: 20px; display: flex; flex-direction: column; gap: 12px">
+        <b style="font-size: 16px">Before you start</b>
+        <label style="display: flex; gap: 10px; font-size: 14px; line-height: 1.45"><input type="checkbox" checked style="width: 20px; height: 20px; margin: 0; flex: none; accent-color: #00602E"> Tracked periods are non-contact; no phones or watches in contact drills.</label>
+        <label style="display: flex; gap: 10px; font-size: 14px; line-height: 1.45"><input type="checkbox" checked style="width: 20px; height: 20px; margin: 0; flex: none; accent-color: #00602E"> Practice is outdoors.</label>
+        <label style="display: flex; gap: 10px; font-size: 14px; line-height: 1.45"><input type="checkbox" style="width: 20px; height: 20px; margin: 0; flex: none; accent-color: #00602E"> Families received the tracking disclosure.</label>
+        <div style="display: flex; flex-wrap: wrap; gap: 6px">
+          <span style="font-size: 12px; font-weight: 600; background: #D6F5E3; color: #00602E; padding: 5px 10px; border-radius: 999px">Warm-up</span><span style="font-size: 12px; font-weight: 600; background: #D6F5E3; color: #00602E; padding: 5px 10px; border-radius: 999px">Routes</span><span style="font-size: 12px; font-weight: 600; background: #D6F5E3; color: #00602E; padding: 5px 10px; border-radius: 999px">7-on-7</span><span style="font-size: 12px; font-weight: 600; background: #D6F5E3; color: #00602E; padding: 5px 10px; border-radius: 999px">Conditioning</span><span style="font-size: 12px; font-weight: 600; background: #E8E8E8; color: #1A1A1A; padding: 5px 10px; border-radius: 999px">Team (contact) · not tracked</span>
+        </div>
+      </section>
+      <a href="D-Live-hc.dc.html" style="min-height: 56px; display: flex; align-items: center; justify-content: center; background: #00602E; color: #FFFFFF; border-radius: 999px; font-weight: 700; font-size: 16px; text-decoration: none">Start session · 20 devices</a>
+      <span style="font-size: 13px; color: #1A1A1A; text-align: center">Late joiners appear as soon as they connect.</span>
+    </aside>
+  </div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1100}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

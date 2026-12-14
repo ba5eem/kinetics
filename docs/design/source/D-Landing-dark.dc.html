@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>D2 Public landing (dark)</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0B0E13}
+a{color:#F3F4F6}a:hover{color:#34D399}
+.num{font-family:'IBM Plex Mono',ui-monospace,monospace;font-variant-numeric:tabular-nums}
+.t{border-collapse:separate;border-spacing:0;overflow:clip;width:100%}
+.t th,.t td{border-bottom:1px solid #2A3240;padding:14px 16px;text-align:left;font-size:15px;vertical-align:top}
+.t thead th{font-size:12px;font-weight:600;color:#A8B0BD;letter-spacing:.06em;text-transform:uppercase}
+.t tbody tr:last-child td,.t tbody tr:last-child th{border-bottom:none}
+</style>
+</helmet>
+<div style="font-family: Inter, system-ui, sans-serif; color: #F3F4F6; background: #0B0E13">
+<header style="background: #141922; border-bottom: 1px solid #2A3240">
+  <div style="max-width: 1200px; margin: 0 auto; padding: 14px 24px; display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center">
+    <b style="font-size: 19px; letter-spacing: -0.01em">cyclebyte</b>
+    <nav aria-label="Main" style="display: flex; flex-wrap: wrap; gap: 4px 22px; font-size: 15px; color: #A8B0BD">
+      <a href="#how" style="color: #A8B0BD; text-decoration: none">How it works</a><a href="#hardware" style="color: #A8B0BD; text-decoration: none">Hardware</a><a href="#privacy" style="color: #A8B0BD; text-decoration: none">Privacy</a><a href="#selfhost" style="color: #A8B0BD; text-decoration: none">Self-host</a>
+    </nav>
+    <span style="flex: 1 1 0"></span>
+    <nav aria-label="Display theme" style="display: inline-flex; gap: 2px; padding: 3px; border-radius: 999px; background: #1E2530; border: none"><a href="D-Landing.dc.html" style="min-height: 38px; display: inline-flex; align-items: center; padding: 0 12px; border-radius: 999px; text-decoration: none; font-size: 13px; font-weight: 600; background: transparent; color: #A8B0BD">Light</a><a href="D-Landing-dark.dc.html" aria-current="page" style="min-height: 38px; display: inline-flex; align-items: center; padding: 0 12px; border-radius: 999px; text-decoration: none; font-size: 13px; font-weight: 700; background: #141922; color: #F3F4F6">Dark</a><a href="D-Landing-hc.dc.html" style="min-height: 38px; display: inline-flex; align-items: center; padding: 0 12px; border-radius: 999px; text-decoration: none; font-size: 13px; font-weight: 600; background: transparent; color: #A8B0BD">Outdoor</a></nav>
+    <a href="D-Login-dark.dc.html" style="min-height: 40px; display: inline-flex; align-items: center; padding: 0 18px; background: #F3F4F6; color: #141922; border-radius: 999px; font-weight: 600; font-size: 14px; text-decoration: none">Coach sign in</a>
+  </div>
+</header>
+
+<section style="max-width: 1200px; margin: 0 auto; padding: 56px 24px 40px; display: flex; flex-wrap: wrap; gap: 40px; align-items: center">
+  <div style="flex: 1 1 460px; display: flex; flex-direction: column; gap: 22px">
+    <span style="align-self: flex-start; font-size: 13px; font-weight: 600; color: #34D399; background: #0F2A20; padding: 6px 12px; border-radius: 999px">Free · open source · self-hosted</span>
+    <h1 style="margin: 0; font-size: 56px; line-height: 1.04; font-weight: 800; letter-spacing: -0.03em">Every athlete's movement, live — on a school budget.</h1>
+    <p style="margin: 0; font-size: 19px; line-height: 1.55; color: #D1D5DB">Speed, distance and available heart rate for school and amateur teams. Start with iPhones during non-contact training. Your school runs it and keeps the data.</p>
+    <div style="display: flex; flex-wrap: wrap; gap: 12px">
+      <a href="#demo" style="min-height: 52px; display: inline-flex; align-items: center; padding: 0 24px; background: #34D399; color: #141922; border-radius: 999px; font-weight: 700; text-decoration: none">Watch a simulated practice</a>
+      <a href="#selfhost" style="min-height: 52px; display: inline-flex; align-items: center; padding: 0 24px; border: 1.5px solid #F3F4F6; border-radius: 999px; font-weight: 700; text-decoration: none">Install it</a>
+    </div>
+  </div>
+  <figure id="demo" style="flex: 1 1 440px; margin: 0; background: #141922; border: 1px solid #2A3240; border-radius: 20px; padding: 22px; display: flex; flex-direction: column; gap: 12px">
+    <div style="display: flex; justify-content: space-between; align-items: center"><span style="font-size: 14px; color: #A8B0BD">Demo team · 7-on-7</span><span style="font-size: 12px; font-weight: 700; color: #FCD34D; background: #3A2A0A; padding: 4px 10px; border-radius: 999px">SYNTHETIC</span></div>
+    <span class="num" style="font-size: 44px; font-weight: 700; letter-spacing: -0.02em; line-height: 1">9,214 yd</span>
+    <span class="num" style="font-size: 15px; font-weight: 600; color: #34D399">▲ 1,480 yd in the last 5 min</span>
+    <svg viewBox="0 0 400 120" role="img" aria-label="Sample chart of team distance per minute" style="width: 100%; height: auto"><polyline points="0,110 30,104 55,70 75,40 95,52 120,96 150,100 175,60 195,30 215,36 240,84 270,96 300,70 320,28 345,22 370,50 400,46" fill="none" stroke="#34D399" stroke-width="3" stroke-linejoin="round"></polyline></svg>
+    <figcaption style="font-size: 13px; color: #A8B0BD">The public demo runs simulated athletes through the real telemetry pipeline. No real student data.</figcaption>
+  </figure>
+</section>
+
+<section id="how" style="max-width: 1200px; margin: 0 auto; padding: 24px 24px 48px; display: flex; flex-direction: column; gap: 20px">
+  <h2 style="margin: 0; font-size: 30px; font-weight: 800; letter-spacing: -0.02em">How a practice works</h2>
+  <ol style="margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px">
+    <li style="background: #141922; border: 1px solid #2A3240; border-radius: 16px; padding: 20px; display: flex; flex-direction: column; gap: 8px"><span class="num" style="font-size: 13px; font-weight: 600; color: #34D399">STEP 1</span><b style="font-size: 18px">Plan the session</b><span style="font-size: 15px; line-height: 1.5; color: #D1D5DB">Choose drill periods. Only non-contact periods are tracked with phones.</span></li>
+    <li style="background: #141922; border: 1px solid #2A3240; border-radius: 16px; padding: 20px; display: flex; flex-direction: column; gap: 8px"><span class="num" style="font-size: 13px; font-weight: 600; color: #34D399">STEP 2</span><b style="font-size: 18px">Athletes join</b><span style="font-size: 15px; line-height: 1.5; color: #D1D5DB">Scan a QR code or type a short code. Tracking stops when the session ends.</span></li>
+    <li style="background: #141922; border: 1px solid #2A3240; border-radius: 16px; padding: 20px; display: flex; flex-direction: column; gap: 8px"><span class="num" style="font-size: 13px; font-weight: 600; color: #34D399">STEP 3</span><b style="font-size: 18px">Watch it live</b><span style="font-size: 15px; line-height: 1.5; color: #D1D5DB">Every athlete as a live card, plus the field, on a laptop or iPad.</span></li>
+    <li style="background: #141922; border: 1px solid #2A3240; border-radius: 16px; padding: 20px; display: flex; flex-direction: column; gap: 8px"><span class="num" style="font-size: 13px; font-weight: 600; color: #34D399">STEP 4</span><b style="font-size: 18px">Review &amp; export</b><span style="font-size: 15px; line-height: 1.5; color: #D1D5DB">Replay from stored data; CSV and JSON exports with units.</span></li>
+  </ol>
+</section>
+
+<section id="hardware" style="max-width: 1200px; margin: 0 auto; padding: 0 24px 48px; display: flex; flex-direction: column; gap: 16px">
+  <h2 style="margin: 0; font-size: 30px; font-weight: 800; letter-spacing: -0.02em">What each setup can honestly measure</h2>
+  <p style="margin: 0; font-size: 17px; line-height: 1.5; color: #D1D5DB; max-width: 760px">Phones aren't professional trackers. Accuracy is shown next to every reading, and unknown values stay blank.</p>
+  <div style="background: #141922; border: 1px solid #2A3240; border-radius: 16px; overflow-x: auto">
+    <table class="t" style="min-width: 760px">
+      <thead><tr><th scope="col" style="width: 26%">Setup</th><th scope="col" style="width: 14%">Approx. cost</th><th scope="col" style="width: 22%">Position &amp; speed</th><th scope="col" style="width: 18%">Heart rate</th><th scope="col" style="width: 20%">Use for</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Athlete's iPhone</th><td class="num">$0</td><td>~1/s, metre-level error</td><td style="color: #A8B0BD">Not available</td><td>Non-contact outdoor drills</td></tr>
+        <tr><th scope="row">iPhone + Bluetooth strap</th><td>[STRAP PRICE]</td><td>~1/s, metre-level error</td><td>Yes (open standard)</td><td>Conditioning, non-contact</td></tr>
+        <tr><th scope="row">iPhone + Apple Watch</th><td>Existing devices</td><td>~1/s</td><td>About every 5 s</td><td>Non-contact drills</td></tr>
+        <tr><th scope="row">Third-party tracker</th><td>Varies</td><td>Device-dependent</td><td>Device-dependent</td><td>Open live data only</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p style="margin: 0; font-size: 14px; font-weight: 600; color: #FCD34D">Never wear phones or consumer watches in contact or collision drills.</p>
+</section>
+
+<section id="privacy" style="max-width: 1200px; margin: 0 auto; padding: 0 24px 48px">
+  <div style="background: #F3F4F6; color: #141922; border-radius: 20px; padding: 36px; display: flex; flex-wrap: wrap; gap: 28px">
+    <h2 style="margin: 0; flex: 1 1 280px; font-size: 30px; font-weight: 800; letter-spacing: -0.02em">Your school owns the data. We never see it.</h2>
+    <ul style="flex: 2 1 480px; margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 18px 28px; font-size: 16px; line-height: 1.5">
+      <li><b>Runs on your hardware.</b> No Cyclebyte cloud or account required.</li>
+      <li><b>No phoning home.</b> No analytics, ads or trackers.</li>
+      <li><b>Session-only tracking.</b> Location is recorded only during an authorized session.</li>
+      <li><b>Delete and export.</b> Retention limits, deletion and full exports built in.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="selfhost" style="max-width: 1200px; margin: 0 auto; padding: 0 24px 56px; display: flex; flex-wrap: wrap; gap: 28px; align-items: center">
+  <div style="flex: 1 1 360px; display: flex; flex-direction: column; gap: 12px">
+    <h2 style="margin: 0; font-size: 30px; font-weight: 800; letter-spacing: -0.02em">Install in one command</h2>
+    <p style="margin: 0; font-size: 17px; line-height: 1.5; color: #D1D5DB">Docker Compose on a recent school computer. Measured requirements will be published after benchmarking.</p>
+    <a href="#" style="font-weight: 700">Self-hosting guide →</a>
+  </div>
+  <pre class="num" style="flex: 1 1 440px; margin: 0; background: #141922; border: 1px solid #2A3240; border-radius: 16px; padding: 22px; font-size: 15px; line-height: 1.7; overflow-x: auto">git clone [REPOSITORY URL]
+cd cyclebyte
+docker compose up</pre>
+</section>
+
+<footer style="border-top: 1px solid #2A3240; background: #141922">
+  <div style="max-width: 1200px; margin: 0 auto; padding: 24px; display: flex; flex-wrap: wrap; gap: 10px 28px; font-size: 14px; color: #A8B0BD">
+    <span>cyclebyte · free software for school sport</span><span>License: [TO BE DECIDED]</span><a href="#" style="color: #A8B0BD">Contribute</a><a href="#" style="color: #A8B0BD">Device API</a>
+    <span style="flex: 1 1 0"></span><span>Not a medical device. No predictions or betting.</span>
+  </div>
+</footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":2060}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

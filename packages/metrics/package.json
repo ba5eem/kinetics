@@ -1,0 +1,23 @@
+{
+  "name": "@kinetics/metrics",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "bench": "vitest run --config vitest.bench.config.ts --silent=false"
+  },
+  "dependencies": {
+    "@kinetics/field": "workspace:*",
+    "@kinetics/telemetry": "workspace:*",
+    "@kinetics/playbook": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3",
+    "vitest": "5.1.2"
+  }
+}
