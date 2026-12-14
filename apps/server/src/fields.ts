@@ -7,6 +7,8 @@ import {
   DEFAULT_SIZE,
   cornerXY,
   fitCalibration,
+  NO_BEARING_MESSAGE,
+  bearingDefined,
   fitQuality,
   isDrawable,
   sizeProblem,
@@ -59,6 +61,20 @@ type Db = Pool | PoolClient;
 
 const FIELD_SELECT = `SELECT f.*, (SELECT count(*) FROM session s WHERE s.field_id = f.id) AS session_count FROM field f`;
 
+/**
+ * Whether a stored corner fit's measured positions define its bearing (#130). Fits saved before that was checked
+ * are re-examined from their stored reference points; a fit that cannot be re-examined is not trusted.
+ */
+function storedBearingDefined(geometry: { length_m: number; width_m: number }, points: Pick<PointRow, "corner" | "lat" | "lon">[]): boolean {
+  const g = { lengthM: geometry.length_m, widthM: geometry.width_m };
+  try {
+    return bearingDefined(fitCalibration(points.map((p) => ({ ...cornerXY(p.corner, g), lat: p.lat, lon: p.lon }))));
+  } catch (e) {
+    if (e instanceof CalibrationError) return false;
+    throw e;
+  }
+}
+
 function toCalibration(r: FieldRow, points: PointRow[]): FieldCalibrationRecord | null {
   if (r.calibration_method === null || r.origin_lat === null || r.origin_lon === null || r.bearing_deg === null || !r.calibrated_at) return null;
   return {
@@ -69,7 +85,9 @@ function toCalibration(r: FieldRow, points: PointRow[]): FieldCalibrationRecord 
     rmsM: r.rms_m,
     maxResidualM: r.max_residual_m,
     scale: r.fit_scale,
-    quality: r.calibration_method === "manual" || r.max_residual_m === null ? "unchecked" : fitQuality({ rmsM: r.rms_m, maxResidualM: r.max_residual_m }),
+    quality: r.calibration_method === "manual" ? "unchecked"
+      : !storedBearingDefined(r, points) ? "no_bearing"
+      : r.max_residual_m === null ? "unchecked" : fitQuality({ rmsM: r.rms_m, maxResidualM: r.max_residual_m }),
     manualSource: r.manual_source,
     points: points.map((p) => ({ corner: p.corner, lat: p.lat, lon: p.lon, source: p.source, accuracyM: p.accuracy_m, residualM: p.residual_m })),
     calibratedAt: r.calibrated_at.toISOString(),
@@ -80,7 +98,8 @@ function toField(r: FieldRow, points: PointRow[]): VenueField {
   const calibration = toCalibration(r, points);
   return {
     id: r.id, venueId: r.venue_id, name: r.name, kind: r.kind, lengthM: r.length_m, widthM: r.width_m,
-    usableForSessions: calibration !== null && isDrawable(r.kind), calibration, sessionCount: Number(r.session_count),
+    // A stored fit whose bearing is undefined (saved before that was refused) is never usable.
+    usableForSessions: calibration !== null && calibration.quality !== "no_bearing" && isDrawable(r.kind), calibration, sessionCount: Number(r.session_count),
   };
 }
 
@@ -108,14 +127,22 @@ export async function getVenue(db: Db, id: string): Promise<Venue | null> {
 export async function fieldForSession(
   db: Db, fieldId: string, orgId: string, synthetic: boolean,
 ): Promise<{ field: FieldCalibration } | { status: number; error: string }> {
-  const r = await db.query<{ org_id: string; synthetic: boolean; kind: FieldKind; origin_lat: number | null; origin_lon: number | null; bearing_deg: number | null }>(
-    "SELECT v.org_id, v.synthetic, f.kind, f.origin_lat, f.origin_lon, f.bearing_deg FROM field f JOIN venue v ON v.id = f.venue_id WHERE f.id = $1",
+  const r = await db.query<{
+    org_id: string; synthetic: boolean; kind: FieldKind; origin_lat: number | null; origin_lon: number | null; bearing_deg: number | null;
+    calibration_method: "corners" | "manual" | null; length_m: number; width_m: number;
+  }>(
+    "SELECT v.org_id, v.synthetic, f.kind, f.origin_lat, f.origin_lon, f.bearing_deg, f.calibration_method, f.length_m, f.width_m FROM field f JOIN venue v ON v.id = f.venue_id WHERE f.id = $1",
     [fieldId],
   );
   const f = r.rows[0];
   if (!f || f.org_id !== orgId) return { status: 404, error: "field_not_found" };
   if (!isDrawable(f.kind)) return { status: 422, error: "field_kind_not_supported" };
   if (f.origin_lat === null || f.origin_lon === null || f.bearing_deg === null) return { status: 422, error: "field_not_calibrated" };
+  // A corner fit whose measured positions could not determine the bearing is not a calibration.
+  if (f.calibration_method === "corners") {
+    const pts = await db.query<PointRow>("SELECT * FROM field_reference_point WHERE field_id = $1", [fieldId]);
+    if (!storedBearingDefined(f, pts.rows)) return { status: 422, error: "field_not_calibrated" };
+  }
   if (f.synthetic && !synthetic) return { status: 422, error: "synthetic_mismatch" };
   return { field: { originLat: f.origin_lat, originLon: f.origin_lon, bearingDeg: f.bearing_deg } };
 }
@@ -147,12 +174,16 @@ export function registerFieldRoutes(app: FastifyInstance, ctx: Ctx) {
 
   // Calibrated fields that sessions can start on, for pickers.
   app.get("/v1/fields", viewer, async (req) => {
-    const r = await pool.query<{ id: string; name: string; venue_id: string; venue_name: string; synthetic: boolean }>(
-      `SELECT f.id, f.name, v.id AS venue_id, v.name AS venue_name, v.synthetic FROM field f JOIN venue v ON v.id = f.venue_id
+    const r = await pool.query<{ id: string; name: string; venue_id: string; venue_name: string; synthetic: boolean; calibration_method: string; length_m: number; width_m: number }>(
+      `SELECT f.id, f.name, v.id AS venue_id, v.name AS venue_name, v.synthetic, f.calibration_method, f.length_m, f.width_m FROM field f JOIN venue v ON v.id = f.venue_id
        WHERE v.org_id = $1 AND f.calibration_method IS NOT NULL AND f.kind = 'american_football' ORDER BY v.name, f.name, f.id`,
       [orgOf(req)],
     );
-    const fields: FieldChoice[] = r.rows.map((x) => ({ id: x.id, name: x.name, venueId: x.venue_id, venueName: x.venue_name, synthetic: x.synthetic }));
+    const corners = r.rows.filter((x) => x.calibration_method === "corners").map((x) => x.id);
+    const pts = corners.length ? (await pool.query<PointRow>("SELECT * FROM field_reference_point WHERE field_id = ANY($1)", [corners])).rows : [];
+    // A corner fit whose measured positions cannot determine the bearing (saved before #130) is not offered.
+    const rows = r.rows.filter((x) => x.calibration_method !== "corners" || storedBearingDefined(x, pts.filter((p) => p.field_id === x.id)));
+    const fields: FieldChoice[] = rows.map((x) => ({ id: x.id, name: x.name, venueId: x.venue_id, venueName: x.venue_name, synthetic: x.synthetic }));
     return { fields };
   });
 
@@ -306,6 +337,8 @@ export function registerFieldRoutes(app: FastifyInstance, ctx: Ctx) {
       };
     }
     if (body.dryRun) return { saved: false, calibration: record };
+    // The preview above keeps its diagnostics; a fit that cannot determine the bearing is never saved.
+    if (record.quality === "no_bearing") return reply.code(422).send({ error: "calibration_failed", message: NO_BEARING_MESSAGE });
 
     const c = await pool.connect();
     try {

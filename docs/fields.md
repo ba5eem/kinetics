@@ -46,9 +46,12 @@ For American football, A and D are the back line of one end zone; B and C the ba
 | `rmsM` | root mean square of the residuals; **null with two points** (the fit is then exact in direction and cannot check itself) | m |
 | `maxResidualM` | largest residual | m |
 | `scale` | best-fitting scale (check only) | — |
-| `quality` | `consistent`: every residual ≤ 4.9 m; `check_points`: one is larger; `unchecked`: two points, or entered by hand | — |
+| `spreadRatio` | RMS distance of the measured positions from their centroid ÷ the same for the known positions (independent of the rotation; 0 when all measured positions coincide) | — |
+| `quality` | `no_bearing`: `spreadRatio` < 0.1, the bearing is undefined (checked first); `consistent`: every residual ≤ 4.9 m; `check_points`: one is larger; `unchecked`: two points, or entered by hand | — |
 
 The 4.9 m threshold is GPS.gov's figure for a typical smartphone under open sky [S49]. It is a screen threshold, not a guarantee: a fit with residuals under it can still be off by that much everywhere (a shared bias moves the whole field and leaves no residual, which the tests show).
+
+**Undefined bearing (#130):** when the measured positions are (almost) in one place, for example corners A and B both entered at the same coordinate, their spread carries no direction and the fitted rotation is arbitrary (atan2(0, 0) = 0°). A fit with `spreadRatio` below 0.1 (a screening threshold chosen for this check, not a sourced figure) is `no_bearing`: a dry run returns it with its residuals and scale so the coach can see why, but saving it is refused (`422 calibration_failed`) and leaves any saved fit unchanged. A fit saved before this check is re-examined from its stored corners: it shows as `no_bearing`, is not usable for sessions, is not offered in the field picker, and starting a session on it returns `field_not_calibrated`. Swapped corners (same spread, wrong shape) and a short practice field entered as a full one (about half the spread) are not affected; the residuals and the scale check flag them.
 
 **Refused:** fewer than two points; known positions under 10 m apart (cannot happen with distinct corners); a position outside WGS84 ranges; a corner given twice; synthetic positions on a real venue or real ones on a synthetic venue.
 

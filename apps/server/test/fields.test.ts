@@ -183,3 +183,80 @@ describe("sessions on a venue's field", () => {
     expect((await call("GET", `/v1/fields/${demoField.id}`, org.viewer)).statusCode).toBe(404);
   });
 });
+
+describe("measurements that cannot determine a bearing (#130)", () => {
+  let venueId: string;
+  const newField = async (name: string): Promise<VenueField> =>
+    (await call("POST", `/v1/venues/${venueId}/fields`, org.coach, { name, kind: "american_football" })).json();
+  const usable = async (id: string) => (await call("GET", `/v1/fields/${id}`, org.viewer)).json().usableForSessions as boolean;
+  const listed = async (id: string) => ((await call("GET", "/v1/fields", org.viewer)).json().fields as { id: string }[]).some((f) => f.id === id);
+  const at = (lat: number, lon: number, corner: string) => ({ corner, lat, lon, source: "synthetic", accuracyM: null });
+
+  beforeAll(async () => {
+    venueId = ((await call("POST", "/v1/venues", org.coach, { name: "Bearing checks", synthetic: true })).json() as Venue).id;
+  });
+
+  it("coincident A and B: the preview explains it, a commit is refused, the field stays unselectable", async () => {
+    const f = await newField("Coincident");
+    const points = [at(1, 1, "A"), at(1, 1, "B")];
+    const dry = await call("PUT", `/v1/fields/${f.id}/calibration`, org.coach, { method: "corners", points, dryRun: true });
+    expect(dry.statusCode).toBe(200);
+    expect(dry.json()).toMatchObject({ saved: false, calibration: { quality: "no_bearing", scale: 0, maxResidualM: expect.any(Number) } });
+    expect(dry.json().calibration.points).toHaveLength(2);
+    const r = await call("PUT", `/v1/fields/${f.id}/calibration`, org.coach, { method: "corners", points });
+    expect(r.statusCode).toBe(422);
+    expect(r.json().error).toBe("calibration_failed");
+    expect(r.json().message).toMatch(/cannot determine which way the field points/);
+    expect(await usable(f.id)).toBe(false);
+    expect(await listed(f.id)).toBe(false);
+    expect((await call("POST", "/v1/sessions", org.coach, { name: "x", synthetic: true, fieldId: f.id })).json().error).toBe("field_not_calibrated");
+  });
+
+  it("collapsed four corners cannot replace a saved fit", async () => {
+    const f = await newField("Collapsed");
+    const good = cornersOf(SYNTHETIC_DEMO_FIELD, "synthetic");
+    expect((await call("PUT", `/v1/fields/${f.id}/calibration`, org.coach, { method: "corners", points: good })).statusCode).toBe(200);
+    // All four within about a centimetre of each other.
+    const collapsed = good.map((p, i) => ({ ...p, lat: good[0]!.lat + i * 1e-7, lon: good[0]!.lon }));
+    const r = await call("PUT", `/v1/fields/${f.id}/calibration`, org.coach, { method: "corners", points: collapsed });
+    expect(r.statusCode).toBe(422);
+    const after = (await call("GET", `/v1/fields/${f.id}`, org.viewer)).json() as VenueField;
+    expect(after.calibration!.bearingDeg).toBeCloseTo(75, 3);
+    expect(after.calibration!.quality).toBe("consistent");
+    expect(after.usableForSessions).toBe(true);
+  });
+
+  it("a fit stored before the check is unusable, unlisted and refused for sessions", async () => {
+    const f = await newField("Legacy");
+    // Exactly what the earlier code saved for coincident A and B at (1°, 1°).
+    await pool.query(
+      `UPDATE field SET calibration_method = 'corners', origin_lat = 1, origin_lon = 1, bearing_deg = 0, rms_m = NULL, max_residual_m = 54.864,
+         fit_scale = 0, calibrated_at = now() WHERE id = $1`,
+      [f.id],
+    );
+    for (const corner of ["A", "B"]) {
+      await pool.query(
+        "INSERT INTO field_reference_point (field_id, corner, lat, lon, source, accuracy_m, residual_m) VALUES ($1, $2, 1, 1, 'synthetic', NULL, 54.864)",
+        [f.id, corner],
+      );
+    }
+    const got = (await call("GET", `/v1/fields/${f.id}`, org.viewer)).json() as VenueField;
+    expect(got.calibration!.quality).toBe("no_bearing");
+    expect(got.usableForSessions).toBe(false);
+    expect(await listed(f.id)).toBe(false);
+    expect((await call("POST", "/v1/sessions", org.coach, { name: "x", synthetic: true, fieldId: f.id })).json().error).toBe("field_not_calibrated");
+  });
+
+  it("two distinct corners still calibrate unchecked and a session starts on the field", async () => {
+    const f = await newField("Two corners");
+    const two = cornersOf(SYNTHETIC_DEMO_FIELD, "synthetic").slice(0, 2);
+    const r = await call("PUT", `/v1/fields/${f.id}/calibration`, org.coach, { method: "corners", points: two });
+    expect(r.statusCode).toBe(200);
+    expect(r.json().calibration).toMatchObject({ quality: "unchecked", rmsM: null });
+    expect(r.json().field.usableForSessions).toBe(true);
+    expect(await listed(f.id)).toBe(true);
+    const s = await call("POST", "/v1/sessions", org.coach, { name: "Two-corner field", synthetic: true, fieldId: f.id });
+    expect(s.statusCode).toBe(201);
+    expect(s.json().field.bearingDeg).toBeCloseTo(75, 3);
+  });
+});

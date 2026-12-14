@@ -10,6 +10,8 @@ import {
   cornerXY,
   fitCalibration,
   fitQuality,
+  MIN_SPREAD_RATIO,
+  bearingDefined,
   isDrawable,
   sizeProblem,
   type ReferencePoint,
@@ -135,6 +137,26 @@ describe("fitCalibration: measurement error", () => {
     const pts = corners(cal).map((p) => ({ ...p, ...reference(cal, p.x * 1.05, p.y * 1.05) }));
     const fit = fitCalibration(pts);
     expect(fit.scale).toBeCloseTo(1.05, 2);
+  });
+
+  it("coincident or collapsed measurements give no bearing; distinct ones still fit (#130)", () => {
+    const pts = corners(cal);
+    const coincident = [pts[0]!, { ...pts[1]!, lat: pts[0]!.lat, lon: pts[0]!.lon }];
+    const c = fitCalibration(coincident);
+    expect(c.scale).toBe(0);
+    expect(c.spreadRatio).toBe(0);
+    expect(bearingDefined(c)).toBe(false);
+    expect(fitQuality(c)).toBe("no_bearing");
+    const collapsed = pts.map((p, i) => ({ ...p, lat: pts[0]!.lat + i * 1e-7, lon: pts[0]!.lon - i * 1e-7 }));
+    expect(fitQuality(fitCalibration(collapsed))).toBe("no_bearing");
+    // A practice field half the size it was entered as still fits (shown by the scale check, not refused).
+    const half = pts.map((p) => ({ ...p, ...reference(cal, p.x * 0.5, p.y * 0.5) }));
+    const h = fitCalibration(half);
+    expect(h.scale).toBeCloseTo(0.5, 2);
+    expect(fitQuality(h)).not.toBe("no_bearing");
+    expect(fitQuality(fitCalibration(pts.slice(0, 2)))).toBe("unchecked");
+    expect(fitCalibration(pts).spreadRatio).toBeCloseTo(1, 3);
+    expect(MIN_SPREAD_RATIO).toBe(0.1);
   });
 
   it("two points fit but cannot be checked", () => {

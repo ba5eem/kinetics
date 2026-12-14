@@ -41,7 +41,7 @@ export function VenuesNotice() {
 export function CalibrationBadge({ field }: { field: Pick<VenueField, "calibration"> }) {
   const c = field.calibration;
   const q = c ? qualityText(c) : { symbol: "–", label: "Not calibrated", detail: "Where this field lies is not known yet." };
-  const tone = !c ? "var(--text-2)" : c.quality === "check_points" ? "var(--down)" : c.quality === "consistent" ? "var(--up)" : "var(--text-2)";
+  const tone = !c ? "var(--text-2)" : c.quality === "check_points" || c.quality === "no_bearing" ? "var(--down)" : c.quality === "consistent" ? "var(--up)" : "var(--text-2)";
   return (
     <span className="inline-flex items-center gap-1 text-sm" data-testid="calibration-badge" title={q.detail}>
       <span aria-hidden="true" className="font-bold" style={{ color: tone }}>{q.symbol}</span>

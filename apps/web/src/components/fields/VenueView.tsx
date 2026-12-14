@@ -84,8 +84,8 @@ export function VenueView({ id }: { id: string }) {
                   </td>
                   <td className="py-1 pr-3">{KIND_TEXT[f.kind]} · {sizeText(f.kind, f.lengthM, f.widthM)}</td>
                   <td className="py-1 pr-3"><CalibrationBadge field={f} /></td>
-                  <td className="py-1 pr-3">{f.calibration ? axisText(f.calibration.bearingDeg) : "—"}</td>
-                  <td className="py-1 pr-3 num">{f.usableForSessions ? `Usable · ${f.sessionCount}` : f.calibration ? "Not drawn yet" : "Calibrate first"}</td>
+                  <td className="py-1 pr-3">{f.calibration && f.calibration.quality !== "no_bearing" ? axisText(f.calibration.bearingDeg) : "—"}</td>
+                  <td className="py-1 pr-3 num">{f.usableForSessions ? `Usable · ${f.sessionCount}` : f.calibration?.quality === "no_bearing" ? "Calibrate again" : f.calibration ? "Not drawn yet" : "Calibrate first"}</td>
                 </tr>
               ))}
             </tbody>

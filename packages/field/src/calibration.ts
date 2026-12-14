@@ -89,6 +89,12 @@ export interface CalibrationFit {
   scale: number;
   /** Spread of the known field positions: the largest distance between two of them, metres. */
   spanM: number;
+  /**
+   * Root-mean-square distance of the measured positions from their centroid, divided by the same for the known
+   * positions. Independent of the fitted rotation: 0 when every measured position is the same, about 1 for good
+   * points (and for swapped corners). Below {@link MIN_SPREAD_RATIO} the bearing is undefined.
+   */
+  spreadRatio: number;
 }
 
 /** The reasons a set of points cannot be fitted. */
@@ -173,12 +179,14 @@ export function fitCalibration(points: ReferencePoint[]): CalibrationFit {
   const fy = fitted.reduce((a, p) => a + p.y, 0) / k;
   let num = 0;
   let den = 0;
+  let measured = 0;
   points.forEach((p, i) => {
     num += (fitted[i]!.x - fx) * (p.x - cx) + (fitted[i]!.y - fy) * (p.y - cy);
     den += (p.x - cx) ** 2 + (p.y - cy) ** 2;
+    measured += (fitted[i]!.x - fx) ** 2 + (fitted[i]!.y - fy) ** 2;
   });
 
-  return { calibration, residualsM, rmsM, maxResidualM: Math.max(...residualsM), scale: num / den, spanM };
+  return { calibration, residualsM, rmsM, maxResidualM: Math.max(...residualsM), scale: num / den, spanM, spreadRatio: Math.sqrt(measured / den) };
 }
 
 /**
@@ -187,10 +195,34 @@ export function fitCalibration(points: ReferencePoint[]): CalibrationFit {
  */
 export const TYPICAL_PHONE_ACCURACY_M = 4.9;
 
-export type FitQuality = "unchecked" | "consistent" | "check_points";
+/**
+ * The smallest measured spread, as a fraction of the known spread ({@link CalibrationFit.spreadRatio}), at which the
+ * measured positions are taken to define a bearing. Below it the measured positions are (nearly) in one place: they
+ * carry no usable direction, the fitted rotation is arbitrary (identical positions give atan2(0, 0) = 0°), and the
+ * fit must not be used. A screening threshold chosen for this check (a tenth of the known spread), not a figure from
+ * a source. It looks only at how far apart the measured positions are, so swapped corners (same spread, wrong
+ * shape) or a short practice field entered as a full one (about half the spread) are still fitted and are flagged by
+ * the residuals and the scale check instead.
+ */
+export const MIN_SPREAD_RATIO = 0.1;
 
-/** Whether the residuals are within typical phone accuracy. Two points cannot be checked. */
-export function fitQuality(fit: Pick<CalibrationFit, "rmsM" | "maxResidualM">): FitQuality {
+/** Why a fit below {@link MIN_SPREAD_RATIO} cannot be used. */
+export const NO_BEARING_MESSAGE =
+  "the measured positions are (almost) in the same place, so they cannot determine which way the field points; measure each corner where it is";
+
+/** Whether a fit's measured positions are spread enough to define its bearing (see {@link MIN_SPREAD_RATIO}). */
+export const bearingDefined = (fit: Pick<CalibrationFit, "spreadRatio">): boolean =>
+  Number.isFinite(fit.spreadRatio) && fit.spreadRatio >= MIN_SPREAD_RATIO;
+
+/**
+ * `no_bearing`: the measured positions cannot determine the bearing; the fit is a diagnostic only and is never
+ * saved or used for sessions.
+ */
+export type FitQuality = "unchecked" | "consistent" | "check_points" | "no_bearing";
+
+/** Whether the residuals are within typical phone accuracy. Two points cannot be checked. A fit without a defined bearing is `no_bearing` first. */
+export function fitQuality(fit: Pick<CalibrationFit, "rmsM" | "maxResidualM"> & Partial<Pick<CalibrationFit, "spreadRatio">>): FitQuality {
+  if (fit.spreadRatio !== undefined && !bearingDefined({ spreadRatio: fit.spreadRatio })) return "no_bearing";
   if (fit.rmsM === null) return "unchecked";
   return fit.maxResidualM <= TYPICAL_PHONE_ACCURACY_M ? "consistent" : "check_points";
 }

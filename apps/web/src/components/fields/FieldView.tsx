@@ -89,6 +89,19 @@ function Residuals({ c }: { c: FieldCalibrationRecord }) {
 function CalibrationSummary({ field, c, title }: { field: VenueField; c: FieldCalibrationRecord; title: string }) {
   const q = qualityText(c);
   const scale = scaleText(c.scale);
+  if (c.quality === "no_bearing") {
+    // The fitted bearing is arbitrary here: show the diagnostics, never a field drawn at that bearing.
+    return (
+      <div className="flex flex-col gap-3">
+        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm" data-testid="calibration-summary">
+          <dt style={{ color: "var(--text-2)" }}>Fit</dt>
+          <dd><span aria-hidden="true" className="font-bold">{q.symbol}</span> <b>{q.label}</b>: {q.detail}</dd>
+          {c.scale !== null && (<><dt style={{ color: "var(--text-2)" }}>Size check</dt><dd className="num">Measured corners span {(c.scale * 100).toFixed(1)} % of the field&apos;s size.</dd></>)}
+        </dl>
+        <Residuals c={c} />
+      </div>
+    );
+  }
   return (
     <div className="flex flex-wrap gap-5">
       <FieldPlan lengthM={field.lengthM} widthM={field.widthM} calibration={c} label={`${title}: ${field.name} drawn north up. ${axisText(c.bearingDeg)}; the length points ${bearingText(c.bearingDeg)} from corner A.`} />
@@ -221,7 +234,9 @@ export function FieldView({ id }: { id: string }) {
         {KIND_TEXT[field.kind]} · {sizeText(field.kind, field.lengthM, field.widthM)} ·{" "}
         {field.usableForSessions
           ? `sessions can start on it (${field.sessionCount} so far)`
-          : field.calibration
+          : field.calibration?.quality === "no_bearing"
+            ? "its saved corners cannot fix the bearing; calibrate it again before sessions can use it"
+            : field.calibration
             ? "calibrated; sessions cannot use it yet (the coaching field draws American football only)"
             : "calibrate it before sessions can use it"}
       </p>

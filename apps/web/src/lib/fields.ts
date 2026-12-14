@@ -45,6 +45,13 @@ export function qualityText(c: Pick<FieldCalibrationRecord, "method" | "quality"
   if (c.method === "manual") {
     return { symbol: "○", label: "Entered by hand", detail: "Origin and bearing were typed in; nothing checks them. Calibrating from corners gives a check." };
   }
+  if (c.quality === "no_bearing") {
+    return {
+      symbol: "✕",
+      label: "Cannot fix the bearing",
+      detail: "The measured corners are (almost) in the same place, so they cannot show which way the field points. This fit cannot be saved or used; measure each corner where it is.",
+    };
+  }
   if (c.quality === "unchecked") {
     return { symbol: "○", label: "Not checked", detail: "Two corners define the field but cannot check each other. Measure a third or fourth corner to check the fit." };
   }
