@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { DEMO, STOP_TEXT, clock, type FlowAction, type FlowState } from "@/lib/athlete-flow";
 
 /* P08-M02: pieces shared by the three athlete-app concepts. Design previews in a simulated phone, not the iOS app. */
@@ -48,10 +48,33 @@ export function Btn(p: {
   );
 }
 
-/** The simulated phone: 390 × 844 points, the size of a current 6.1-inch iPhone. */
-export function Phone(p: { children: ReactNode; recording: boolean; label: string; lock?: boolean }) {
+/**
+ * The simulated phone: 390 × 844 points, the size of a current 6.1-inch iPhone. #187: each new step (`stepKey`)
+ * opens at the top of the phone's screen, as a new iOS screen does, and, when focus was in the phone (or lost with
+ * the button that was pressed), it moves to the new screen's heading without scrolling past it. Scrolling within a
+ * step is left alone.
+ */
+export function Phone(p: { children: ReactNode; recording: boolean; label: string; lock?: boolean; stepKey?: string }) {
+  const root = useRef<HTMLDivElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  const shownKey = useRef(p.stepKey);
+  useLayoutEffect(() => {
+    if (shownKey.current === p.stepKey) return;
+    shownKey.current = p.stepKey;
+    const el = scroller.current;
+    if (!el) return;
+    el.scrollTop = 0;
+    const active = document.activeElement;
+    const focusWasHere = !active || active === document.body || root.current?.contains(active);
+    const heading = el.querySelector<HTMLElement>("h1, h2");
+    if (focusWasHere && heading) {
+      if (!heading.hasAttribute("tabindex")) heading.setAttribute("tabindex", "-1");
+      heading.focus({ preventScroll: true });
+    }
+  }, [p.stepKey]);
   return (
     <div
+      ref={root}
       role="region"
       aria-label={p.label}
       className="relative shrink-0 w-[390px] max-w-full h-[844px] max-h-[calc(100dvh-24px)] rounded-[44px] overflow-hidden flex flex-col"
@@ -59,7 +82,7 @@ export function Phone(p: { children: ReactNode; recording: boolean; label: strin
       data-testid="aa-phone"
     >
       <StatusBar recording={p.recording} lock={p.lock} />
-      <div className="flex-1 min-h-0 overflow-y-auto flex flex-col">{p.children}</div>
+      <div ref={scroller} className="flex-1 min-h-0 overflow-y-auto flex flex-col" data-testid="aa-scroll">{p.children}</div>
     </div>
   );
 }
