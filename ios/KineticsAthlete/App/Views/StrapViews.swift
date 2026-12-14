@@ -30,6 +30,18 @@ struct StrapView: View {
                             Text(strap.details).font(.subheadline).foregroundStyle(.secondary)
                                 .accessibilityIdentifier("strap-details")
                         }
+                        // Setup that failed, or a device without usable heart rate, ends with something to do (#243).
+                        ForEach(strap.actions, id: \.self) { action in
+                            Button(StrapText.actionTitle(action)) {
+                                switch action {
+                                case .retry: strap.retryCheck()
+                                case .chooseAnother: strap.chooseAnother()
+                                case .openSettings: model.openSettings()
+                                }
+                            }
+                            .frame(minHeight: 44)
+                            .accessibilityIdentifier("strap-action-\(action.rawValue)")
+                        }
                         Button("Stop using this strap", role: .destructive) { strap.forget() }
                             .frame(minHeight: 44)
                             .accessibilityIdentifier("strap-forget")
