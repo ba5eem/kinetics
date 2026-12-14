@@ -280,6 +280,65 @@ describe("audit regressions (P08-R01)", () => {
     return d;
   };
 
+  describe("#83: the 500-rep limit holds under concurrent creates", () => {
+    /** A session with `n` reps (one through the API, the rest copied in SQL) and a valid create body. */
+    async function filled(n: number) {
+      const { sessionId, play, doc } = await custom(solo(), [{ id: "dev-QB", team: null, fixes: still(30, 20, SNAP_S - 2, SNAP_S + 2, 2) }]);
+      const body = { playId: play.id, playVersion: play.version, snapAt, spot: { x: 30, y: 20 }, dir: 1, assignments: [{ playerId: doc.players[0]!.id, deviceId: "dev-QB" }] };
+      const first = await post(`/v1/sessions/${sessionId}/plays`, body);
+      expect(first.statusCode).toBe(201);
+      await pool.query(
+        `INSERT INTO play_rep (id, session_id, play_id, play_version, document, label, snap_at, spot_x_m, spot_y_m, attack_dir, spot_source, assignments)
+         SELECT 'rep_fill_' || g, session_id, play_id, play_version, document, label, snap_at, spot_x_m, spot_y_m, attack_dir, spot_source, assignments
+         FROM play_rep, generate_series(1, $2::int) g WHERE id = $1`,
+        [(first.json() as PlayRep).id, n - 1],
+      );
+      return { sessionId, body };
+    }
+    const count = async (sessionId: string) => ((await get(`/v1/sessions/${sessionId}/plays`)).json() as PlayRepListResponse).reps.length;
+
+    it("from 499, two creates synchronized past their checks give one 201 and one 409; the list holds 500", async () => {
+      const { sessionId, body } = await filled(499);
+      // Hold inserts (as the audit did): both creates read the count, then wait to insert.
+      const hold = await pool.connect();
+      await hold.query("BEGIN");
+      await hold.query("LOCK TABLE play_rep IN SHARE MODE");
+      try {
+        const both = [post(`/v1/sessions/${sessionId}/plays`, body), post(`/v1/sessions/${sessionId}/plays`, body)];
+        await new Promise((r) => setTimeout(r, 400));
+        await hold.query("COMMIT");
+        const codes = (await Promise.all(both)).map((r) => r.statusCode).sort();
+        expect(codes).toEqual([201, 409]);
+      } finally {
+        hold.release();
+      }
+      const r409 = await post(`/v1/sessions/${sessionId}/plays`, body);
+      expect([r409.statusCode, r409.json().error]).toEqual([409, "too_many_reps"]);
+      expect(await count(sessionId)).toBe(500);
+    }, 20_000);
+
+    it("deleting a rep frees one slot; another session's writes are independent", async () => {
+      const a = await filled(500);
+      expect((await post(`/v1/sessions/${a.sessionId}/plays`, a.body)).statusCode).toBe(409);
+      // Another session is not held up while this one's lock is taken.
+      const b = await filled(1);
+      const lock = await pool.connect();
+      await lock.query("BEGIN");
+      await lock.query("SELECT pg_advisory_xact_lock(7310424, hashtext($1))", [a.sessionId]);
+      try {
+        expect((await post(`/v1/sessions/${b.sessionId}/plays`, b.body)).statusCode).toBe(201);
+      } finally {
+        await lock.query("COMMIT");
+        lock.release();
+      }
+      const victim = (await pool.query<{ id: string; version: number }>("SELECT id, version FROM play_rep WHERE session_id = $1 LIMIT 1", [a.sessionId])).rows[0]!;
+      expect((await app.inject({ method: "DELETE", url: `/v1/sessions/${a.sessionId}/plays/${victim.id}?version=${victim.version}`, headers: auth })).statusCode).toBe(204);
+      expect((await post(`/v1/sessions/${a.sessionId}/plays`, a.body)).statusCode).toBe(201);
+      expect((await post(`/v1/sessions/${a.sessionId}/plays`, a.body)).statusCode).toBe(409);
+      expect(await count(a.sessionId)).toBe(500);
+    }, 20_000);
+  });
+
   it("#66: the accuracy of the rep's own positions decides, not the samples read around it", async () => {
     // 1 m between −3.5 and −1.6 s before the snap; 8 m from the snap to +0.7 s.
     const { sessionId, play, doc } = await custom(solo(), [{ id: "dev-QB", team: null, fixes: [...still(30, 20, SNAP_S - 3.5, SNAP_S - 1.6, 1), ...still(30, 20, SNAP_S, SNAP_S + 0.7, 8)] }]);

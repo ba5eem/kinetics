@@ -52,6 +52,9 @@ const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const FIT_MATCH_M = 0.01;
 export const newRepId = () => `rep_${randomBytes(9).toString("base64url")}`;
 
+/** Advisory-lock class for "reps of one session" (audit #83); the second key is the session id's hash. */
+const REP_LOCK = 7310424;
+
 interface Ctx {
   pool: Pool;
   now: () => Date;
@@ -301,17 +304,27 @@ export function registerExecutionRoutes(app: FastifyInstance, ctx: Ctx) {
     if (!row) return reply.code(404).send({ error: "play_not_found" });
     // The snapshot stored is the version read here; the assignments must have been made against it.
     if (row.version !== body.playVersion) return reply.code(409).send({ error: "play_changed", playVersion: row.version });
-    const count = await pool.query<{ n: string }>("SELECT count(*) AS n FROM play_rep WHERE session_id = $1", [session.id]);
-    if (Number(count.rows[0]!.n) >= PLAY_REP_LIMITS.repsPerSession) return reply.code(409).send({ error: "too_many_reps" });
+    const countReps = async (db: Pick<Pool, "query">) =>
+      Number((await db.query<{ n: string }>("SELECT count(*) AS n FROM play_rep WHERE session_id = $1", [session.id])).rows[0]!.n);
+    // A quick refusal before the placement work; the binding check is below, under the session's lock.
+    if ((await countReps(pool)) >= PLAY_REP_LIMITS.repsPerSession) return reply.code(409).send({ error: "too_many_reps" });
     const doc = normalizePlay(row.document);
     const p = await resolvePlacement(session.id, doc, body, reply);
     if (!p) return;
     const repId = newRepId();
-    await pool.query(
-      `INSERT INTO play_rep (id, session_id, play_id, play_version, document, label, snap_at, spot_x_m, spot_y_m, attack_dir, spot_source, assignments)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
-      [repId, session.id, row.id, row.version, JSON.stringify(doc), body.label, new Date(p.snapMs), p.spot.x, p.spot.y, p.dir, p.spotSource, JSON.stringify(body.assignments)],
-    );
+    // The count and the insert are serialized per session (audit #83): a transaction-scoped advisory lock on the
+    // session, so two creates at 499 cannot both pass. Other sessions are not held up (a different key).
+    const created = await tx(pool, async (c) => {
+      await c.query("SELECT pg_advisory_xact_lock($1, hashtext($2))", [REP_LOCK, session.id]);
+      if ((await countReps(c)) >= PLAY_REP_LIMITS.repsPerSession) return false;
+      await c.query(
+        `INSERT INTO play_rep (id, session_id, play_id, play_version, document, label, snap_at, spot_x_m, spot_y_m, attack_dir, spot_source, assignments)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+        [repId, session.id, row.id, row.version, JSON.stringify(doc), body.label, new Date(p.snapMs), p.spot.x, p.spot.y, p.dir, p.spotSource, JSON.stringify(body.assignments)],
+      );
+      return true;
+    });
+    if (!created) return reply.code(409).send({ error: "too_many_reps" });
     return reply.code(201).send(await getRep(session.id, repId));
   });
 
