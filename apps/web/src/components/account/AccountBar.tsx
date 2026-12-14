@@ -4,14 +4,15 @@ import Link from "next/link";
 import { useState } from "react";
 import { getJson, sendJson } from "@/lib/api";
 import { ROLE_TEXT, type Me } from "@/lib/account";
-import { useAccount } from "./AccountProvider";
+import { AccountUnavailable, useAccount } from "./AccountProvider";
 
 /** The signed-in person, their organization and role, on every page (P07-M01). Nothing is shown when signed out. */
 export function AccountBar() {
   const { account } = useAccount();
   const [busy, setBusy] = useState(false);
   const [unconfirmed, setUnconfirmed] = useState(false);
-  if (!account) return null;
+  // #98: when the sign-in status cannot be read, a retryable message instead of nothing.
+  if (!account) return <AccountUnavailable />;
   // #89: sign-out is reported done only once the server confirms it (204), or, when the answer is lost or an
   // error, once the sign-in status shows this browser is no longer signed in. Otherwise it says so and offers a retry.
   const signOut = async () => {
@@ -44,11 +45,11 @@ export function AccountBar() {
     <nav aria-label="Account" data-testid="account-bar" className="w-full border-b print:hidden" style={{ borderColor: "var(--border)", background: "var(--surface)" }}>
       <div className="max-w-6xl mx-auto px-4 flex flex-wrap items-center gap-x-3 gap-y-1 py-1">
         <Link href="/" className={link} style={{ color: "var(--text)" }} data-tip="Kinetics: open the home page with sessions and every area">Kinetics</Link>
-        <span className="text-sm truncate" style={{ color: "var(--text-2)" }} data-testid="account-org">{account.organization.name}</span>
+        <span className="text-sm min-w-0 [overflow-wrap:anywhere]" style={{ color: "var(--text-2)" }} data-testid="account-org">{account.organization.name}</span>
         <span className="flex-1" />
-        <span className="text-sm" data-testid="account-who">
+        <span className="text-sm min-w-0 [overflow-wrap:anywhere]" data-testid="account-who">
           {account.displayName}{" "}
-          <span className="text-xs font-semibold rounded-full border px-2 py-0.5" style={{ borderColor: "var(--border)", color: "var(--text-2)" }} data-tip={`${ROLE_TEXT[account.role].name}: ${ROLE_TEXT[account.role].can}`}>
+          <span className="text-xs font-semibold rounded-full border px-2 py-0.5 whitespace-nowrap" style={{ borderColor: "var(--border)", color: "var(--text-2)" }} data-tip={`${ROLE_TEXT[account.role].name}: ${ROLE_TEXT[account.role].can}`}>
             {ROLE_TEXT[account.role].name}
           </span>
         </span>
