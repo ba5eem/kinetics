@@ -16,6 +16,7 @@ export const COMPARE_TEXT: Record<CompareReason, string> = {
   duration: "the windows differ in length by more than 20 %",
   coverage: "less than 90 % of a window has data",
   low_rate: "fewer than 5 samples a second",
+  mixed_speed_source: "a window mixed device-measured speed with speed from positions",
 };
 
 export const VERDICT_TEXT: Record<Verdict, string> = {
@@ -100,13 +101,16 @@ export interface Option {
   count: number;
 }
 
-/** Device classes in the history (movement comparison groups), most used first. */
+/**
+ * Device classes in the history (movement comparison groups), most used first. `count` is whole
+ * sessions in the class; a class seen only in drills (a drill whose speed source differed from its
+ * session's) is listed too, with count 0, so its drills can be reached.
+ */
 export function groupOptions(entries: readonly HistoryEntry[]): Option[] {
   const m = new Map<string, Option>();
   for (const e of entries) {
-    if (e.window.kind !== "session") continue;
     const o = m.get(e.sensor.key) ?? { value: e.sensor.key, label: e.sensor.label, count: 0 };
-    o.count++;
+    if (e.window.kind === "session") o.count++;
     m.set(e.sensor.key, o);
   }
   return [...m.values()].sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));

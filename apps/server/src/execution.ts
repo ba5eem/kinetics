@@ -11,6 +11,7 @@ import {
   comparisonWindow,
   findSnaps,
   fitPlacement,
+  sideOfTeam,
   snapStarters,
   suggestAssignments,
   windowsOf,
@@ -127,12 +128,19 @@ const athleteOf = (d: SessionDevice): RepAthlete => ({
   synthetic: d.synthetic,
 });
 
-/** Tracks of the given devices (all when null) around a plan, from stored samples. */
-async function tracksAround(pool: Pool, sessionId: string, doc: PlayDoc, snapMs: number, deviceIds: string[] | null): Promise<Track[]> {
+/** A device's track, with the side its registered team states ("Offense" / "Defense"; otherwise unknown). */
+const trackOf = (deviceId: string, samples: Parameters<typeof buildTrack>[1], team: string | null | undefined) =>
+  buildTrack(deviceId, samples, EXECUTION_PARAMS, sideOfTeam(team));
+
+/** Tracks of the given devices around a plan, from stored samples. */
+async function tracksAround(pool: Pool, sessionId: string, doc: PlayDoc, snapMs: number, deviceIds: string[]): Promise<Track[]> {
   const w = comparisonWindow(playTiming(doc));
-  const { byDevice } = await repo.samplesBetween(pool, sessionId, new Date(snapMs + (w.fromS - 3) * 1000), new Date(snapMs + (w.toS + 2) * 1000));
-  const ids = deviceIds ?? [...byDevice.keys()];
-  return ids.map((d) => buildTrack(d, byDevice.get(d) ?? []));
+  const [{ byDevice }, devices] = await Promise.all([
+    repo.samplesBetween(pool, sessionId, new Date(snapMs + (w.fromS - 3) * 1000), new Date(snapMs + (w.toS + 2) * 1000)),
+    repo.listDevices(pool, sessionId),
+  ]);
+  const team = new Map(devices.map((d) => [d.deviceId, d.team]));
+  return deviceIds.map((d) => trackOf(d, byDevice.get(d) ?? [], team.get(d)));
 }
 
 export function registerExecutionRoutes(app: FastifyInstance, ctx: Ctx) {
@@ -174,12 +182,17 @@ export function registerExecutionRoutes(app: FastifyInstance, ctx: Ctx) {
     body: { snapAt: string; spot: { x: number; y: number } | null; dir: AttackDir | null; assignments: Assignment[] },
     reply: FastifyReply,
   ) => {
-    const devices = new Set((await repo.listDevices(pool, sessionId)).map((d) => d.deviceId));
-    const players = new Set(doc.players.map((p) => p.id));
+    const devices = new Map((await repo.listDevices(pool, sessionId)).map((d) => [d.deviceId, d]));
+    const players = new Map(doc.players.map((p) => [p.id, p]));
     const problems: string[] = [];
     for (const a of body.assignments) {
-      if (!players.has(a.playerId)) problems.push(`the play has no player ${a.playerId}`);
-      if (!devices.has(a.deviceId)) problems.push(`the session has no device ${a.deviceId}`);
+      const pl = players.get(a.playerId);
+      const dev = devices.get(a.deviceId);
+      if (!pl) problems.push(`the play has no player ${a.playerId}`);
+      if (!dev) problems.push(`the session has no device ${a.deviceId}`);
+      // A device registered to Offense never plays a drawn defender, and the other way round (#70).
+      const side = sideOfTeam(dev?.team);
+      if (pl && dev && side !== null && side !== pl.side) problems.push(`device ${a.deviceId} is registered to ${dev.team}, but ${pl.label} is on ${pl.side}`);
     }
     if ((body.spot === null) !== (body.dir === null)) problems.push("give both the spot and the direction, or neither (to fit them)");
     if (problems.length) {
@@ -224,7 +237,7 @@ export function registerExecutionRoutes(app: FastifyInstance, ctx: Ctx) {
     const w = comparisonWindow(playTiming(doc));
     const devices = await repo.listDevices(pool, session.id);
     const { byDevice, truncated } = await repo.samplesBetween(pool, session.id, new Date(from + (w.fromS - 3) * 1000), new Date(to + (w.toS + 2) * 1000));
-    const tracks = devices.map((d) => buildTrack(d.deviceId, byDevice.get(d.deviceId) ?? []));
+    const tracks = devices.map((d) => trackOf(d.deviceId, byDevice.get(d.deviceId) ?? [], d.team));
     const minStarted = snapStarters(doc);
     const snaps: { t: number; started: number | null; of: number | null }[] =
       at !== null ? [{ t: at, started: null, of: null }] : findSnaps(tracks, from, to, { minStarted }).slice(0, PLAY_REP_LIMITS.snaps);

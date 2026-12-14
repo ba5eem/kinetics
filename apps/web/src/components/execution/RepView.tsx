@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { YARD_M } from "@kinetics/field";
-import type { ActionComparison, Assignment, AttackDir, PlayerComparison, PlayRep, PlayRepResponse, RepAthlete } from "@kinetics/metrics";
+import { sideOfTeam, type ActionComparison, type Assignment, type AttackDir, type PlayerComparison, type PlayRep, type PlayRepResponse, type RepAthlete } from "@kinetics/metrics";
 import { playTiming, type PlayDoc } from "@kinetics/playbook";
 import { deleteRep, updateRep, type Placement } from "@/app/sessions/play-rep-actions";
 import { getJson } from "@/lib/api";
@@ -140,7 +140,7 @@ export function RepView({ sessionId, repId }: { sessionId: string; repId: string
               {rep.playId === null ? ", since deleted from the playbook" : rep.playChanged ? "; the play has been changed since: this rep keeps the version it was compared with" : ""}).
               Snap <span className="num">{snapIso && clockText(snapIso)}</span>. Ball on the {spotLineText(rep.spot, rep.dir)}, {spotAcrossText(rep.spot, rep.dir)}, offense {dirText(rep.dir)};{" "}
               {rep.spotSource === "fitted"
-                ? `fitted from the alignment of ${data.fit?.used ?? 0} athletes${c.spotUncertaintyM !== null ? ` (possible error ± ${fmtYd1(c.spotUncertaintyM)})` : ""}.`
+                ? `fitted from the alignment of ${data.fit?.used ?? 0} athletes${c.spotUncertaintyM !== null ? ` (possible error ± ${fmtYd1(c.spotUncertaintyM)})` : c.spotUncertaintyUnknown ? " (possible error unknown: a device reported no accuracy at the snap, so distances are not given; place the ball by hand to compare)" : ""}.`
                 : "placed by hand."}{" "}
               {rep.assignments.length} of {rep.document.players.length} drawn players have a device.
             </p>
@@ -609,11 +609,17 @@ function AdjustPanel(p: {
                     data-tip="Device: the athlete who played this drawn player, or not tracked"
                   >
                     <option value="">Not tracked</option>
-                    {p.athletes.map((a) => (
-                      <option key={a.deviceId} value={a.deviceId} disabled={used.has(a.deviceId) && draft.assignments[pl.id] !== a.deviceId}>
-                        #{a.marker} {a.athleteLabel}
-                      </option>
-                    ))}
+                    {p.athletes.map((a) => {
+                      // A device registered to Offense or Defense cannot play a drawn player of the other side.
+                      const side = sideOfTeam(a.team);
+                      const otherSide = side !== null && side !== pl.side;
+                      return (
+                        <option key={a.deviceId} value={a.deviceId} disabled={otherSide || (used.has(a.deviceId) && draft.assignments[pl.id] !== a.deviceId)}>
+                          #{a.marker} {a.athleteLabel}
+                          {otherSide ? ` (${a.team})` : ""}
+                        </option>
+                      );
+                    })}
                   </select>
                 </td>
               </tr>

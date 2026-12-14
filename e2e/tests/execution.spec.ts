@@ -41,6 +41,12 @@ test("a lab run of a drawn play: find snaps, compare, adjust, delete", async ({ 
   await expect(page.locator('[data-testid="rep-finder-status"]:visible')).toContainText(/snaps? suggested/, { timeout: 30_000 });
   const snaps = await page.locator('[data-testid="snap-candidate"]:visible').count();
   expect(snaps).toBeGreaterThanOrEqual(2);
+  // P08-R01 (#69, #70): a shown distance carries its possible error; the device mapping is shown; the lab
+  // registers its athletes to Offense and Defense, so no side needs confirming.
+  const first = page.locator('[data-testid="snap-candidate"]:visible').first();
+  await expect(first).toContainText(/on average [\d.]+ yd ± [\d.]+ yd from the drawing/);
+  await expect(first.getByTestId("snap-mapping")).toBeAttached();
+  await expect(first.getByTestId("confirm-defenders")).toHaveCount(0);
 
   // Compare the first snap: every drawn player lined up; the movers' routes are compared.
   await page.locator('[data-testid="compare-snap"]:visible').first().click();

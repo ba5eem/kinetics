@@ -1,4 +1,5 @@
 import type { HistoryEntry } from "./athlete";
+import { atLeast, below } from "./metrics";
 import type { MetricsWindow } from "./session";
 import { FULL_COVERAGE, participationOf, quantile } from "./team";
 
@@ -160,7 +161,7 @@ export function observe(entries: readonly HistoryEntry[], windows: readonly Metr
 
       if (q.coverage === 0) checks.skip("data.partial", "no_movement_data");
       else {
-        const fired = q.coverage < OBS.fullCoverage;
+        const fired = below(q.coverage, OBS.fullCoverage);
         checks.checked("data.partial", fired);
         if (fired)
           push("data.partial", whole, e, [
@@ -173,7 +174,7 @@ export function observe(entries: readonly HistoryEntry[], windows: readonly Metr
 
       if (q.effectiveHz === null) checks.skip("data.low_rate", "no_movement_data");
       else {
-        const fired = q.effectiveHz < OBS.lowRateHz;
+        const fired = below(q.effectiveHz, OBS.lowRateHz);
         checks.checked("data.low_rate", fired);
         if (fired)
           push("data.low_rate", whole, e, [
@@ -184,7 +185,7 @@ export function observe(entries: readonly HistoryEntry[], windows: readonly Metr
 
       if (q.hrCoverage === null) checks.skip("hr.partial", "no_hr_sensor");
       else {
-        const fired = q.hrCoverage < OBS.hrCoverage;
+        const fired = below(q.hrCoverage, OBS.hrCoverage);
         checks.checked("hr.partial", fired);
         if (fired) push("hr.partial", whole, e, [{ key: "hrCoverage", label: "Share of the session with heart rate", value: q.hrCoverage, unit: "fraction" }, len]);
       }
@@ -198,14 +199,15 @@ export function observe(entries: readonly HistoryEntry[], windows: readonly Metr
     for (const e of inWindow(w)) {
       const q = e.quality;
       if (q.coverage === 0) checks.skip("sprint.peak_decline", "no_movement_data");
-      else if (q.coverage < OBS.fullCoverage) checks.skip("sprint.peak_decline", "partial_data");
-      else if (q.effectiveHz === null || q.effectiveHz < OBS.lowRateHz) checks.skip("sprint.peak_decline", "low_rate");
+      else if (below(q.coverage, OBS.fullCoverage)) checks.skip("sprint.peak_decline", "partial_data");
+      else if (q.effectiveHz === null || below(q.effectiveHz, OBS.lowRateHz)) checks.skip("sprint.peak_decline", "low_rate");
       else if (e.sprints.length < OBS.sprintMinReps) checks.skip("sprint.peak_decline", "few_sprints");
       else {
         const peaks = e.sprints.map((s) => s.peakSpeed);
         const h = sprintHalves(peaks)!;
         const drop = h.earlier - h.later;
-        const fired = drop >= OBS.sprintDropMps && drop >= OBS.sprintDropShare * h.earlier;
+        // Inclusive thresholds, compared with a floating-point tolerance (an exact 5 % or 0.3 m/s drop fires).
+        const fired = atLeast(drop, OBS.sprintDropMps) && atLeast(drop, OBS.sprintDropShare * h.earlier);
         checks.checked("sprint.peak_decline", fired);
         if (fired)
           push("sprint.peak_decline", w, e, [

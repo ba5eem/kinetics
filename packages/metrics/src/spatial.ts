@@ -138,7 +138,10 @@ export interface SpatialQuality {
   outOfOrder: number;
 }
 
-/** Sparse values per cell: [index, seconds, metres, high-speed metres] repeated. */
+/**
+ * Sparse values per cell: [index, seconds, metres, high-speed metres] repeated. Seconds are exact to the
+ * millisecond and metres to the millimetre, so group sums agree with athlete totals; round only for display.
+ */
 export type CellValues = number[];
 
 export interface AthleteSpatial {
@@ -163,6 +166,11 @@ export interface AthleteSpatial {
   rangeY: [number, number] | null;
   /** One position per step (x, y pairs; null when no used position within half a step). */
   track: (number | null)[];
+  /**
+   * Reported accuracy of the positions used as snapshots in `track` (what spacing rests on): median
+   * (null when none reported one), how many had no accuracy, and how many snapshots there are.
+   */
+  trackHAcc: { medianM: number | null; unknown: number; n: number };
   /** Stored positions in the window, one list per unbroken run (x, y pairs), simplified to routeToleranceM; empty unless asked for. */
   route: number[][];
 }
@@ -180,6 +188,10 @@ export interface AthleteSpatialInput {
 
 const r1 = (v: number) => Math.round(v * 10) / 10;
 const r2 = (v: number) => Math.round(v * 100) / 100;
+/** Times are sent to the millisecond (exact: device times are whole ms) and distances to the millimetre. */
+const r3 = (v: number) => Math.round(v * 1000) / 1000;
+/** Largest shift of a route point by rounding to 1 cm (both coordinates by 0.5 cm), m. */
+const ROUTE_ROUNDING_M = Math.SQRT2 * 0.005;
 
 /** Number of spacing snapshots in a window: one at `from`, then every stepS up to `to`. */
 export const stepsIn = (from: number, to: number, stepS: number) => (to < from ? 0 : Math.floor((to - from) / (stepS * 1000)) + 1);
@@ -197,7 +209,20 @@ export function weightedPercentile(values: readonly number[], weights: readonly 
   return values[idx[idx.length - 1]!]!;
 }
 
-/** Douglas–Peucker: keeps the points needed so that no dropped point is further than tol from the line. */
+/** Distance from (px, py) to the finite segment a–b (clamped projection; a point when a = b). */
+export function segmentDistance(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const L = dx * dx + dy * dy;
+  const f = L === 0 ? 0 : Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / L));
+  return Math.hypot(px - (ax + f * dx), py - (ay + f * dy));
+}
+
+/**
+ * Douglas–Peucker: keeps the points needed so that no dropped point is further than tol from the
+ * kept polyline. Distance is to the finite segment between the kept ends, not to the infinite line
+ * through them, so a turn back along the same line (an out-and-back) is kept (audit #32).
+ */
 export function simplify(xs: readonly number[], ys: readonly number[], tol: number): number[] {
   const n = xs.length;
   if (n <= 2) return xs.flatMap((x, i) => [x, ys[i]!]);
@@ -206,13 +231,10 @@ export function simplify(xs: readonly number[], ys: readonly number[], tol: numb
   const stack: [number, number][] = [[0, n - 1]];
   while (stack.length) {
     const [a, b] = stack.pop()!;
-    const dx = xs[b]! - xs[a]!;
-    const dy = ys[b]! - ys[a]!;
-    const len = Math.hypot(dx, dy);
     let worst = -1;
     let at = -1;
     for (let i = a + 1; i < b; i++) {
-      const d = len === 0 ? Math.hypot(xs[i]! - xs[a]!, ys[i]! - ys[a]!) : Math.abs(dy * (xs[i]! - xs[a]!) - dx * (ys[i]! - ys[a]!)) / len;
+      const d = segmentDistance(xs[i]!, ys[i]!, xs[a]!, ys[a]!, xs[b]!, ys[b]!);
       if (d > worst) {
         worst = d;
         at = i;
@@ -228,6 +250,7 @@ export function simplify(xs: readonly number[], ys: readonly number[], tol: numb
   return out;
 }
 
+/** Accumulates [milliseconds (integer), metres, high-speed metres] per index. */
 function add(map: Map<number, [number, number, number]>, i: number, s: number, m: number, hsr: number) {
   const v = map.get(i);
   if (v) {
@@ -238,7 +261,7 @@ function add(map: Map<number, [number, number, number]>, i: number, s: number, m
 }
 
 const flat = (map: Map<number, [number, number, number]>): CellValues =>
-  [...map.entries()].sort((a, b) => a[0] - b[0]).flatMap(([i, [s, m, h]]) => [i, r1(s), r1(m), r1(h)]);
+  [...map.entries()].sort((a, b) => a[0] - b[0]).flatMap(([i, [ms, m, h]]) => [i, ms / 1000, r3(m), r3(h)]);
 
 /**
  * Spatial values of one athlete in [from, to) from stored samples.
@@ -279,12 +302,13 @@ export function athleteSpatial(input: AthleteSpatialInput): AthleteSpatial {
 
   const cells = new Map<number, [number, number, number]>();
   const regions = new Map<number, [number, number, number]>();
-  let onFieldS = 0;
-  let offFieldS = 0;
+  // Durations in whole milliseconds (device times are whole ms), so sums are exact.
+  let onFieldMs = 0;
+  let offFieldMs = 0;
   let distance = 0;
   let hsr = 0;
-  let noSpeedS = 0;
-  let speedS = 0;
+  let noSpeedMs = 0;
+  let speedMs = 0;
   const mx: number[] = [];
   const my: number[] = [];
   const mw: number[] = [];
@@ -295,15 +319,16 @@ export function athleteSpatial(input: AthleteSpatialInput): AthleteSpatial {
     const t0 = Math.max(a.t, from);
     const t1 = Math.min(b.t, to);
     if (t1 <= t0) continue;
-    const dt = (t1 - t0) / 1000;
+    const dtMs = t1 - t0;
+    const dt = dtMs / 1000;
     const x = (a.x! + b.x!) / 2;
     const y = (a.y! + b.y!) / 2;
     const cell = baseCellOf(x, y);
     if (cell < 0) {
-      offFieldS += dt;
+      offFieldMs += dtMs;
       continue;
     }
-    onFieldS += dt;
+    onFieldMs += dtMs;
     mx.push(x);
     my.push(y);
     mw.push(dt);
@@ -311,7 +336,7 @@ export function athleteSpatial(input: AthleteSpatialInput): AthleteSpatial {
     const vb = speedAt.get(b.t);
     let m = 0;
     let h = 0;
-    if (va === undefined || vb === undefined) noSpeedS += dt;
+    if (va === undefined || vb === undefined) noSpeedMs += dtMs;
     else {
       // Linear speed between the ends; the mean over the clipped part (as for the distance metric).
       const at = (t: number) => va + ((vb - va) * (t - a.t)) / (b.t - a.t);
@@ -320,30 +345,42 @@ export function athleteSpatial(input: AthleteSpatialInput): AthleteSpatial {
       if (v >= P.vHsr) h = m;
       distance += m;
       hsr += h;
-      speedS += dt;
+      speedMs += dtMs;
     }
-    add(cells, cell, dt, m, h);
-    add(regions, regionOf(x, y), dt, m, h);
+    add(cells, cell, dtMs, m, h);
+    add(regions, regionOf(x, y), dtMs, m, h);
   }
 
-  const covered = onFieldS + offFieldS;
+  const onFieldS = onFieldMs / 1000;
+  const covered = (onFieldMs + offFieldMs) / 1000;
   const windowS = Math.max(0, (to - from) / 1000);
   const centroid =
     onFieldS > 0 ? { x: r2(mx.reduce((s, v, i) => s + v * mw[i]!, 0) / onFieldS), y: r2(my.reduce((s, v, i) => s + v * mw[i]!, 0) / onFieldS) } : null;
   const pct = (vs: number[], q: number) => r2(weightedPercentile(vs, mw, q)!);
 
   // Snapshots: the used position nearest each step time, within half a step. Never interpolated.
+  // Only positions inside the window are candidates, from its start up to and including its end (the
+  // last step is at the end; a fix stamped exactly then is used for it). The samples read around the
+  // window are for speeds at its edges, never for snapshots (audit #35). The accuracy of the fixes
+  // actually used is reported with the track (`trackHAcc`) for the spacing rule.
   const stepMs = P.stepS * 1000;
   const steps = stepsIn(from, to, P.stepS);
   const track: (number | null)[] = new Array(steps * 2).fill(null);
+  const snapPos = pos.filter((p) => p.t >= from && p.t <= to);
+  const trackAccs: number[] = [];
+  let trackUnknown = 0;
+  let trackN = 0;
   let j = 0;
   for (let k = 0; k < steps; k++) {
     const t = from + k * stepMs;
-    while (j < pos.length - 1 && Math.abs(pos[j + 1]!.t - t) <= Math.abs(pos[j]!.t - t)) j++;
-    const p = pos[j];
+    while (j < snapPos.length - 1 && Math.abs(snapPos[j + 1]!.t - t) <= Math.abs(snapPos[j]!.t - t)) j++;
+    const p = snapPos[j];
     if (p && Math.abs(p.t - t) <= stepMs / 2) {
       track[2 * k] = r2(p.x!);
       track[2 * k + 1] = r2(p.y!);
+      trackN++;
+      if (p.hAcc === null) trackUnknown++;
+      else trackAccs.push(p.hAcc);
     }
   }
 
@@ -353,7 +390,9 @@ export function athleteSpatial(input: AthleteSpatialInput): AthleteSpatial {
   let ry: number[] = [];
   let prev: Point | null = null;
   const flush = () => {
-    if (rx.length > 0) route.push(simplify(rx, ry, P.routeToleranceM).map(r2));
+    // Coordinates are sent rounded to 1 cm, which moves a kept point by up to √2 × 0.5 cm: simplify to a
+    // tolerance that much tighter so every stored position stays within routeToleranceM of the line as sent.
+    if (rx.length > 0) route.push(simplify(rx, ry, P.routeToleranceM - ROUTE_ROUNDING_M).map(r2));
     rx = [];
     ry = [];
   };
@@ -377,17 +416,18 @@ export function athleteSpatial(input: AthleteSpatialInput): AthleteSpatial {
       duplicates: prep.duplicates,
       outOfOrder: prep.outOfOrder,
     },
-    onFieldS: r1(onFieldS),
-    offFieldS: r1(offFieldS),
-    distanceM: speedS > 0 ? r1(distance) : null,
-    hsrM: speedS > 0 ? r1(hsr) : null,
-    noSpeedS: r1(noSpeedS),
+    onFieldS,
+    offFieldS: offFieldMs / 1000,
+    distanceM: speedMs > 0 ? r3(distance) : null,
+    hsrM: speedMs > 0 ? r3(hsr) : null,
+    noSpeedS: noSpeedMs / 1000,
     cells: flat(cells),
     regions: flat(regions),
     centroid,
     rangeX: onFieldS > 0 ? [pct(mx, 0.1), pct(mx, 0.9)] : null,
     rangeY: onFieldS > 0 ? [pct(my, 0.1), pct(my, 0.9)] : null,
     track,
+    trackHAcc: { medianM: trackAccs.length ? r2(median(trackAccs)!) : null, unknown: trackUnknown, n: trackN },
     route,
   };
 }
@@ -463,6 +503,7 @@ export function groupGrid(athletes: readonly Pick<AthleteSpatial, "cells">[], ya
     }
   }
   const total = values.reduce((s, v) => s + v, 0);
+  // Visited: any positive time (exact ms in the data, never rounded away).
   return { grid, values, total, max: Math.max(0, ...values), visited: time.filter((s) => s > 0).length, athletes: n };
 }
 
@@ -582,17 +623,23 @@ function percentile(sorted: readonly number[], q: number): number {
  * 3 athletes and `spacingMinShare` of the group have a position on the playing surface at it.
  * Withheld when the group's accuracy does not permit distances between athletes (see SpatialParams).
  */
-export function groupSpacing(athletes: readonly (WithQuality & { deviceId: string; track: (number | null)[] })[], params: SpatialParams): GroupSpacing {
+export function groupSpacing(
+  athletes: readonly (WithQuality & { deviceId: string; track: (number | null)[]; trackHAcc?: AthleteSpatial["trackHAcc"] })[],
+  params: SpatialParams,
+): GroupSpacing {
   const group = athletes.filter((a) => a.quality.positions > 0);
   const minAthletes = Math.max(3, Math.ceil(params.spacingMinShare * group.length - 1e-9));
-  const known = group.filter((a) => a.quality.medianHAccM !== null).map((a) => a.quality.medianHAccM!).sort((a, b) => b - a);
+  // The accuracy rule rests on the fixes the snapshots use (`trackHAcc`); without it, on all used positions.
+  const accOf = (a: (typeof group)[number]): WithQuality =>
+    a.trackHAcc && a.trackHAcc.n > 0 ? { quality: { positions: a.trackHAcc.n, accuracyUnknown: a.trackHAcc.unknown, medianHAccM: a.trackHAcc.medianM } } : a;
+  const known = group.map(accOf).filter((a) => a.quality.medianHAccM !== null).map((a) => a.quality.medianHAccM!).sort((a, b) => b - a);
   const worst = known.length ? known[0]! : null;
   const uncertaintyM = known.length ? Math.round((known[0]! + (known[1] ?? known[0]!)) * 100) / 100 : null;
   const base = { groupSize: group.length, minAthletes, worstHAccM: worst, uncertaintyM, nearestByAthlete: {} as Record<string, number> };
   const steps = Math.max(0, ...group.map((a) => a.track.length / 2));
   const none = (withheld: SpacingWithheld): GroupSpacing => ({ ...base, steps: new Array(steps).fill(null), stepsUsed: 0, summary: null, withheld });
   if (group.length < 3) return none("too_few_athletes");
-  if (group.some(accuracyUnknownFor)) return none("accuracy_unknown");
+  if (group.some((a) => accuracyUnknownFor(accOf(a)))) return none("accuracy_unknown");
   if (worst !== null && worst > params.spacingMaxAccuracyM) return none("accuracy_too_low");
 
   const out: (SpacingStep | null)[] = [];
