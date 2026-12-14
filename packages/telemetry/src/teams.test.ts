@@ -36,4 +36,14 @@ describe("P07-M02 team schemas", () => {
     expect(createSessionSchema.safeParse({ ...base, kind: "practice", opponent: "X" }).success).toBe(false);
     expect(createSessionSchema.parse({ ...base, kind: "game", seasonId: "sea_1", opponent: "X" })).toMatchObject({ kind: "game", opponent: "X" });
   });
+
+  it("every kind and season combination (audit #118)", () => {
+    const base = { name: "S", synthetic: true, field: { originLat: 0, originLon: 0, bearingDeg: 0 } };
+    const ok = (kind: string, seasonId: string | null) => createSessionSchema.safeParse({ ...base, kind, seasonId }).success;
+    expect([ok("other", null), ok("other", "sea_1")]).toEqual([true, false]);
+    expect([ok("practice", null), ok("practice", "sea_1")]).toEqual([false, true]);
+    expect([ok("game", null), ok("game", "sea_1")]).toEqual([false, true]);
+    const r = createSessionSchema.safeParse({ ...base, kind: "game" });
+    expect(r.success ? null : r.error.issues.map((i) => i.message)).toContain("a practice or game needs a season");
+  });
 });

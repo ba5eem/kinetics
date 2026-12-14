@@ -440,3 +440,19 @@ test("saving a roster row keeps every position code and its order, combined code
   await page.reload();
   await expect(page.getByTestId("roster-row").filter({ hasText: `PC1${stamp}` })).toContainText("WR/KR, RS");
 });
+
+test("a game whose season was deleted shows its record without roster forms (audit #118)", async ({ page }) => {
+  const { stamp, post, season } = await fixture(page, "detached");
+  const athlete = await post(`/v1/seasons/${season.id}/roster`, { schoolRef: `DT${stamp}`, displayName: "Synthetic Detached", jersey: "3", positions: [] });
+  const game = await post("/v1/sessions", { name: `E2E detached ${stamp}`, synthetic: true, field, kind: "game", seasonId: season.id, opponent: null });
+  await post(`/v1/sessions/${game.id}/substitutions`, { inAthleteId: athlete.athleteId });
+  const detail = (await (await page.request.get(`/v1/seasons/${season.id}`, { headers: bearer() })).json()) as { season: { revision: string } };
+  expect((await page.request.delete(`/v1/seasons/${season.id}?revision=${detail.season.revision}`, { headers: bearer() })).status()).toBe(204);
+  // Creating a new game without a season is refused.
+  expect((await page.request.post("/v1/sessions", { headers: bearer(), data: { name: "No season", synthetic: true, field, kind: "game" } })).status()).toBe(400);
+  await page.goto(`/sessions/${game.id}/sheet`);
+  await expect(page.getByTestId("no-season")).toContainText("its team or season was deleted");
+  await expect(page.getByTestId("sub-item")).toHaveCount(1);
+  await expect(page.getByTestId("sub-unavailable")).toBeVisible();
+  await expect(page.locator("#sub-in")).toHaveCount(0);
+});

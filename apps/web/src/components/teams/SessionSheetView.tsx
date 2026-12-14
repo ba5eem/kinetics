@@ -153,7 +153,11 @@ export function SessionSheetView({ sessionId }: { sessionId: string }) {
 
       <Card title="Attendance" id="sheet-attendance">
         {!season ? (
-          <p className="text-sm">This session does not belong to a season, so it has no roster. Start practices and games from a season to record attendance.</p>
+          <p className="text-sm" data-testid="no-season">
+            {session.kind === "other"
+              ? "This session does not belong to a season, so it has no roster. Start practices and games from a season to record attendance."
+              : `This ${KIND_LABEL[session.kind].toLowerCase()} no longer belongs to a season: its team or season was deleted, so it has no roster and attendance cannot be recorded. What was recorded before is kept.`}
+          </p>
         ) : (
           <>
             {goneProblems.map(([id, p]) => (
@@ -278,6 +282,10 @@ export function SessionSheetView({ sessionId }: { sessionId: string }) {
               </li>
             ))}
           </ul>
+          {/* Audit #118: a game whose season was deleted has no roster to choose from, so no form is offered. */}
+          {!season ? (
+            <p className="text-sm" data-testid="sub-unavailable">No roster: substitutions cannot be recorded for a game without a season. Recorded ones are kept above.</p>
+          ) : (
           <CoachOnly note="Recording substitutions needs the coach role.">
             <form
               className="flex flex-wrap items-end gap-3"
@@ -315,6 +323,7 @@ export function SessionSheetView({ sessionId }: { sessionId: string }) {
               </button>
             </form>
           </CoachOnly>
+          )}
         </Card>
       )}
 
