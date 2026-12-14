@@ -85,7 +85,7 @@ The walking skeleton (Phase 1) may use a deliberately basic field; it is not the
 Design: the field is the central interface. Purposeful typography, density, hierarchy, color semantics, outdoor readability. Avoid generic SaaS templates, excess rounded cards, gratuitous gradients, glassmorphism, neon, decorative charts, excessive animation. Support keyboard, screen readers, reduced motion, high contrast, touch targets, non-color status indicators.
 
 ## Git workflow
-Focused milestone commits with milestone IDs (e.g. `P01-M01: ...`). Preserve unrelated changes. No history rewrites, unauthorized remotes or public deployment without approval. Develop on the session branch; merge to `main` via pull request.
+Focused milestone commits with milestone IDs (e.g. `P01-M01: ...`). Preserve unrelated changes. No history rewrites, unauthorized remotes or public deployment without approval. Develop on the session branch; merge to `main` via pull request. Owner rule (2026-12-14): once a milestone is complete and its issues are resolved, merge its pull request into `main` without waiting to be asked; keep working on the session branch afterwards.
 
 ## Audits
 Treat external/AI audit findings as hypotheses: reproduce, classify severity, confirm impact, fix, add regression tests, record resolution in DECISIONS.md.
