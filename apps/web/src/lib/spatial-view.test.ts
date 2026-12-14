@@ -3,6 +3,8 @@ import { YARD_M } from "@kinetics/field";
 import type { SpatialAthleteRow, SpatialWindow } from "@kinetics/metrics";
 import { parseReplayQuery } from "./replay";
 import {
+  activeRoutes,
+  windowKeyOf,
   DEFAULT_QUERY,
   fmtShare,
   gridOptions,
@@ -80,5 +82,19 @@ describe("thinSeries", () => {
     const thin = thinSeries([1, 9, 2, 3], 2);
     expect(thin).toEqual([[{ i: 0, v: 1 }, { i: 1, v: 9 }, { i: 2, v: 2 }, { i: 3, v: 3 }]]);
     expect(thinSeries([5, 5, 5, 5], 2)[0]).toHaveLength(2);
+  });
+});
+
+describe("route choices in the loaded window (#38)", () => {
+  const ath = (id: string, positions: number) => ({ deviceId: id, quality: { positions } }) as unknown as SpatialAthleteRow;
+  it("keeps only athletes with positions in the window, in the order chosen", () => {
+    const drillB = [ath("d1", 0), ath("d2", 0), ath("d5", 40), ath("d6", 12)];
+    expect(activeRoutes(["d1", "d2", "d3", "d4"], drillB)).toEqual([]);
+    expect(activeRoutes(["d6", "d1", "d5"], drillB)).toEqual(["d6", "d5"]);
+    expect(activeRoutes(["gone"], drillB)).toEqual([]);
+  });
+  it("keys the loaded data by window or range, not by routes", () => {
+    expect(windowKeyOf({ window: "d1", start: null, end: null })).toBe("window=d1");
+    expect(windowKeyOf({ window: "session", start: 5, end: 9 })).toBe("start=5&end=9");
   });
 });

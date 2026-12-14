@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { FIELD_WIDTH_M } from "@kinetics/field";
 import {
   REGION_COUNT,
@@ -24,6 +24,8 @@ import { fmtTime } from "@/lib/format";
 import {
   DEFAULT_QUERY,
   MAX_ROUTES,
+  activeRoutes,
+  windowKeyOf,
   MEASURES,
   MEASURE_TEXT,
   ROUTE_DASHES,
@@ -72,7 +74,16 @@ export function SpatialView({ sessionId }: { sessionId: string }) {
   const [theme, setTheme] = useTheme();
   const [q, setQ] = useState<SpatialQuery | null>(null);
   const [data, setData] = useState<SpatialResponse | null>(null);
+  /** The window (or range) `data` was computed for. */
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // The current view and theme, for reconciling the chosen routes when a window's data arrives (#38).
+  const qRef = useRef<SpatialQuery | null>(null);
+  const themeRef = useRef(theme);
+  useEffect(() => {
+    qRef.current = q;
+    themeRef.current = theme;
+  });
   const [busy, setBusy] = useState(false);
 
   // The URL holds the view (window or range, group, mode, measure, grid, routes), so a refresh or a link opens the same view.
@@ -99,12 +110,26 @@ export function SpatialView({ sessionId }: { sessionId: string }) {
     const ac = new AbortController();
     const params = new URLSearchParams(q.start !== null && q.end !== null ? { from: new Date(q.start).toISOString(), to: new Date(q.end).toISOString() } : { window: q.window });
     if (q.routes.length) params.set("routes", q.routes.join(","));
+    const wk = windowKeyOf(q);
     const t = setTimeout(() => setBusy(true), 0);
     getJson<SpatialResponse>(`/v1/sessions/${encodeURIComponent(sessionId)}/spatial?${params}`, ac.signal).then(
       (d) => {
         setData(d);
+        setLoadedKey(wk);
         setError(null);
         setBusy(false);
+        // #38: release chosen routes that cannot be drawn in this window (no positions in it), so the URL, the
+        // limit, the legend and the paths agree. Only with the data of the window still shown, never on a guess
+        // while another window is loading; the URL only while this page is the one open.
+        const cur = qRef.current;
+        if (cur && windowKeyOf(cur) === wk) {
+          const kept = activeRoutes(cur.routes, d.athletes);
+          if (kept.length !== cur.routes.length) {
+            const next = { ...cur, routes: kept };
+            setQ(next);
+            if (window.location.pathname === `/sessions/${sessionId}/spatial`) write(next, themeRef.current);
+          }
+        }
       },
       (e) => {
         if (ac.signal.aborted) return;
@@ -132,7 +157,8 @@ export function SpatialView({ sessionId }: { sessionId: string }) {
   const measured = group.filter((a) => a.quality.positions > 0);
   const grid = gridUsed(s.grid, measured);
   const spacing = useMemo(() => (data ? groupSpacing(group, data.params) : null), [data, group]);
-  const routes = s.routes.filter((id) => athletes.some((a) => a.deviceId === id));
+  // Routes that can be drawn in the loaded window (#38); while another window is loading, the shown data's athletes.
+  const routes = loadedKey === windowKeyOf(s) ? activeRoutes(s.routes, athletes) : s.routes.filter((id) => athletes.some((a) => a.deviceId === id));
   const toggleRoute = (id: string) =>
     set({ routes: routes.includes(id) ? routes.filter((r) => r !== id) : routes.length >= MAX_ROUTES ? routes : [...routes, id], mode: "routes" });
 
@@ -587,12 +613,12 @@ function AthletesTable(p: {
                     <button
                       type="button"
                       aria-pressed={on}
-                      disabled={none || (!on && full)}
+                      disabled={!on && (none || full)}
                       onClick={() => p.toggleRoute(a.deviceId)}
                       className="min-h-11 min-w-11 rounded-full px-3 text-xs font-semibold disabled:opacity-50"
                       style={{ border: "var(--border-w) solid var(--border)", background: on ? "var(--accent)" : "transparent", color: on ? "var(--on-accent)" : "var(--text)" }}
                       data-testid="route-toggle"
-                      data-tip={none ? "Route: no positions in this window" : on ? "Route: stop drawing this athlete's path" : full ? "Route: four paths are drawn already; remove one first" : "Route: draw this athlete's path on the field"}
+                      data-tip={on ? "Route: stop drawing this athlete's path" : none ? "Route: no positions in this window" : full ? "Route: four paths are drawn already; remove one first" : "Route: draw this athlete's path on the field"}
                     >
                       {on ? "✓ Shown" : "Show"}
                     </button>
