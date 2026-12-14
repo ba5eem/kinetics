@@ -164,10 +164,14 @@ async function deleteSeasonRecords(db: Db, seasonIds: string[]): Promise<{ sessi
   return { sessions: ids.length, attendance: att.rowCount ?? 0 };
 }
 
+/** A field marker for a roster athlete without a jersey: up to three initials, letters only (jerseys are digits). */
+export const rosterInitials = (name: string) =>
+  name.split(/\s+/).filter(Boolean).map((w) => w[0]!.toUpperCase()).join("").slice(0, 3) || "?";
+
 /**
  * Device assignment (P07-M02): a device registered in a season's session, and assigned on that season's
  * roster to an active athlete, is bound to that athlete: the athlete's id, name, jersey and first position
- * replace what the device sent, and the team is the season's team: its stable id (audit #110, which analytics
+ * replace what the device sent (a missing jersey becomes the athlete's initials, a missing position stays null), and the team is the season's team: its stable id (audit #110, which analytics
  * groups by) and its full name as it is now (never cut short). Other devices register as sent.
  */
 export async function bindToRoster(db: Db, seasonId: string, d: RegisterDevice): Promise<{ device: RegisterDevice; bound: boolean; teamId: string | null }> {
@@ -186,9 +190,11 @@ export async function bindToRoster(db: Db, seasonId: string, d: RegisterDevice):
       ...d,
       athleteId: row.athlete_id,
       athleteLabel: row.display_name,
-      marker: row.jersey ?? d.marker,
+      // Audit #116: only what the roster holds. No jersey: the athlete's initials (letters, which a jersey number never
+      // is), never the device's marker; no position: unknown (null), never the device's.
+      marker: row.jersey ?? rosterInitials(row.display_name),
       team: row.team_name,
-      playingPosition: row.positions[0] ?? d.playingPosition,
+      playingPosition: row.positions[0] ?? null,
     },
   };
 }

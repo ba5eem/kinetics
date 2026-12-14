@@ -36,7 +36,7 @@ Deleting a team deletes its seasons, rosters and the attendance recorded in thei
 
 ## 3. Device assignments
 
-A roster entry may name a device (for example `phantom-07`, or a phone's device id). When that device registers in a practice or game of the season, and the athlete is active, the server binds it to the athlete: the athlete's id, name, jersey and first position replace what the device sent, and the device's team is the season's team. A device that is not assigned registers as it was sent. This makes:
+A roster entry may name a device (for example `phantom-07`, or a phone's device id). When that device registers in a practice or game of the season, and the athlete is active, the server binds it to the athlete: the athlete's id, name, jersey and first position replace what the device sent, and the device's team is the season's team. Missing roster values never come from the device (audit #116): without a jersey the field marker is the athlete's initials (letters, so never mistaken for a jersey number), and without a position the position is unknown (`null`). A device that is not assigned, or assigned to an inactive athlete, registers as it was sent. This makes:
 
 - athlete history (`/athletes`) follow the roster athlete across that season's sessions;
 - team analytics (`/team`) group by the team's name;

@@ -40,6 +40,7 @@ import type { Principal } from "./auth/repo";
 import type { LiveHub } from "./live-hub";
 import { tx } from "./db";
 import * as repo from "./repo";
+import { rosterInitials } from "./teams";
 
 /**
  * Secure enrollment (P07-M04, D-044, docs/enrollment.md).
@@ -235,8 +236,8 @@ async function expireUncollected(c: Db, sessionId: string): Promise<void> {
   for (const r of rows) await releaseReservation(c, sessionId, r.device_id);
 }
 
-const initials = (name: string) =>
-  name.split(/\s+/).filter(Boolean).map((w) => w[0]!.toUpperCase()).join("").slice(0, 3) || "?";
+/** The same field marker as a roster-bound coach registration (audit #116). */
+const initials = rosterInitials;
 
 interface Person {
   athleteId: string | null;
