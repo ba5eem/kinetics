@@ -51,3 +51,75 @@ import Testing
         #expect(throws: ReviewedEnrollment.Problem.participantIncomplete) { try attempt(String(repeating: "é", count: 61), "P") }
     }
 }
+
+/// #218: at most one sample per `minSampleInterval` on a schedule, with a small tolerance for GPS timing jitter
+/// that cannot accumulate.
+@Suite struct SamplingScheduleTests {
+    let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+
+    func engine() -> RecordingEngine {
+        var e = RecordingEngine(sessionId: "s1", deviceId: "d1", credentialExpiry: t0.addingTimeInterval(3 * 3600))
+        _ = e.start(now: t0.addingTimeInterval(-1))
+        return e
+    }
+
+    func fix(_ s: Double) -> LocationFix {
+        LocationFix(timestamp: t0.addingTimeInterval(s), latitude: 21.26, longitude: -157.91, horizontalAccuracy: 5)
+    }
+
+    /// Feeds fixes at these offsets (delivered when measured) and returns the offsets that were recorded.
+    func accepted(_ offsets: [Double]) -> [Double] {
+        var e = engine()
+        return offsets.filter {
+            if case .recorded = e.ingest(fix($0), now: t0.addingTimeInterval($0)) { return true }
+            return false
+        }
+    }
+
+    /// No span of the accepted times holds more samples than the declared rate allows.
+    func respectsTheRate(_ times: [Double], interval: Double = 1, tolerance: Double = 0.05) -> Bool {
+        for i in times.indices {
+            for j in times.indices where j > i {
+                let span = times[j] - times[i]
+                if Double(j - i) > (span + 2 * tolerance) / interval { return false }
+            }
+        }
+        return true
+    }
+
+    @Test func aSustainedNearThresholdStreamDoesNotOutrunTheDeclaredRate() {
+        // The audit's probe: 101 fixes from T to T+95.1 at 951 ms spacing were all accepted before (#218).
+        let offsets = (0...100).map { Double($0) * 0.951 }
+        let kept = accepted(offsets)
+        #expect(kept.count <= 97) // at most one per second over 95.1 s (+1 for the first)
+        #expect(kept.count < offsets.count)
+        #expect(respectsTheRate(kept))
+        // The queue's coverage claim: N readings span at least N − 1 seconds.
+        #expect(kept.last! - kept.first! >= Double(kept.count - 1) - 0.1)
+    }
+
+    @Test func aJitteredOneSecondStreamIsKeptWhole() {
+        // ±40 ms around each second (deterministic), as Core Location's timing varies.
+        let jitter: [Double] = [0.0, 0.04, -0.03, 0.02, -0.04, 0.01, 0.03, -0.02, 0.0, -0.01]
+        let offsets = (0..<600).map { Double($0) + jitter[$0 % jitter.count] }
+        let kept = accepted(offsets)
+        #expect(kept.count == offsets.count)
+        #expect(respectsTheRate(kept))
+    }
+
+    @Test func exactSecondsAreKeptAndTwoHertzIsThinnedToOne() {
+        let exact = (0..<300).map(Double.init)
+        #expect(accepted(exact) == exact)
+        let twoHertz = (0..<600).map { Double($0) * 0.5 }
+        let kept = accepted(twoHertz)
+        #expect(kept == exact)
+    }
+
+    @Test func aGapRestartsTheScheduleWithoutABurst() {
+        // Recording, then no fix for 4.3 s, then 1 Hz again from the new time.
+        let offsets = [0, 1, 2, 6.3, 6.96, 7.3, 8.3, 9.3]
+        let kept = accepted(offsets)
+        #expect(kept == [0, 1, 2, 6.3, 7.3, 8.3, 9.3])
+        #expect(respectsTheRate(kept))
+    }
+}

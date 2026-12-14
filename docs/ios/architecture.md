@@ -163,7 +163,7 @@ Relevant guidelines (October 16, 2026) [S45], and how the design meets them:
 ## 14. Built in P08-M04 (D-048)
 
 - `RecordingJournal` (KineticsCore): `state.json` (atomic) and `queue.jsonl` (append-only, replayed on load, compacted when removals dominate, torn lines skipped and counted). Written after every change by `RecordingSession`; `RecordingEngine(restoring:)` continues from it without reusing a `seq`. About 250 bytes per reading (measured on Linux).
-- Storage limit: 43,200 waiting readings (12 h at 1 Hz), about 11 MB; the oldest are dropped and counted beyond it.
+- Storage limit: 43,200 waiting readings (12 h at 1 Hz), about 11 MB; the oldest are dropped and counted beyond it. Thinning follows a one-second schedule with a 50 ms tolerance per slot that does not accumulate (#218), so 43,200 readings always cover at least 43,199 s.
 - `RecordingStorage` (app): `Application Support/Recording`, excluded from backup, `completeUntilFirstUserAuthentication`; erased when done, on leave and on reset.
 - On launch, a valid pass plus a journal for it continues the recording by itself, or finishes the upload. Background relaunch by iOS after termination is not claimed.
 - Server: after a session ends, a batch is stored up to `endedAt` (202 `sessionEnded`, `afterEnd`); readings measured after the end are refused. Readings timestamped more than 5 minutes before the device was registered are refused too (`beforeStart`, P08-R01 #228); the acknowledgment counts both. The phone stops recording at once and uploads the rest.

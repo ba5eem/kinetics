@@ -30,8 +30,9 @@ Live Activity, and the adapters to Apple's frameworks.
 - **Measurements:** latitude, longitude, horizontal accuracy, speed and speed accuracy, course and course accuracy
   (when moving), battery level; unknown values are sent as null, never 0. Approximate, simulated (on a device),
   invalid and out-of-order positions, and positions measured before Start or delivered more than 10 seconds
-  late (cached), are not recorded and are counted on screen. At most one reading per second;
-  a batch every 2 seconds.
+  late (cached), are not recorded and are counted on screen. At most one reading per second, on a one-second
+  schedule: a position up to 50 ms early for its second is taken (GPS timing varies by a few milliseconds), but
+  early arrivals never add up, so N readings always span at least N − 1 seconds (#218); a batch every 2 seconds.
 - **Offline and interruptions (P08-M04):** every reading is written to this phone as it is taken
   (`Application Support/Recording`, excluded from backups, encrypted until the first unlock after a restart).
   Up to 12 hours of readings (about 11 MB) wait while offline; the screen shows the space used. If the app is
