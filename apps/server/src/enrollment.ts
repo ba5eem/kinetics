@@ -235,8 +235,29 @@ async function expireUncollected(c: Db, sessionId: string): Promise<void> {
   for (const r of rows) await releaseReservation(c, sessionId, r.device_id);
 }
 
-const initials = (name: string) =>
-  name.split(/\s+/).filter(Boolean).map((w) => w[0]!.toUpperCase()).join("").slice(0, 3) || "?";
+const GRAPHEMES = new Intl.Segmenter("en", { granularity: "grapheme" });
+const MAX_MARKER_CODE_POINTS = 3;
+
+/**
+ * Grapheme-aware initials (audit #166): takes the first grapheme of each word without splitting
+ * surrogate pairs or combining sequences, while keeping the total within PostgreSQL's 3-code-point
+ * `char_length` marker limit. Falls back to "?" when no grapheme fits.
+ */
+export function initials(name: string): string {
+  let out = "";
+  let codePoints = 0;
+  for (const word of name.split(/\s+/).filter(Boolean)) {
+    const first = GRAPHEMES.segment(word)[Symbol.iterator]().next().value?.segment;
+    if (!first) continue;
+    const upper = first.toUpperCase();
+    const len = [...upper].length;
+    if (len === 0 || codePoints + len > MAX_MARKER_CODE_POINTS) continue;
+    out += upper;
+    codePoints += len;
+    if (codePoints >= MAX_MARKER_CODE_POINTS) break;
+  }
+  return out || "?";
+}
 
 interface Person {
   athleteId: string | null;

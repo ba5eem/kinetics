@@ -561,16 +561,25 @@ export async function listAthletes(pool: Pool, orgId: string, limit = 500): Prom
   }));
 }
 
-/** The athlete's sessions, newest first, with the device bound to them in each. */
-export async function athleteSessions(pool: Pool, orgId: string, athleteId: string, limit: number): Promise<{ session: SessionSummary; device: SessionDevice }[]> {
-  const { rows } = await pool.query<SessionRow & { device: DeviceRow }>(
-    `SELECT s.*, se.name AS season_name, tm.id AS team_id, tm.name AS team_name, row_to_json(d) AS device
+/** The athlete's sessions, newest first, with the device bound to them in each, plus total matching count. */
+export async function athleteSessions(
+  pool: Pool,
+  orgId: string,
+  athleteId: string,
+  limit: number,
+): Promise<{ sessions: { session: SessionSummary; device: SessionDevice }[]; total: number }> {
+  const { rows } = await pool.query<SessionRow & { device: DeviceRow; total_count: number }>(
+    `SELECT s.*, se.name AS season_name, tm.id AS team_id, tm.name AS team_name, row_to_json(d) AS device,
+            count(*) OVER()::int AS total_count
      FROM session_device d JOIN session s ON s.id = d.session_id
      LEFT JOIN season se ON se.id = s.season_id LEFT JOIN team tm ON tm.id = se.team_id
      WHERE d.athlete_id = $1 AND s.org_id = $3 ORDER BY s.started_at DESC, s.id LIMIT $2`,
     [athleteId, limit, orgId],
   );
-  return rows.map((r) => ({ session: toSession(r), device: toDevice({ ...r.device, accepted_count: String(r.device.accepted_count), duplicate_count: String(r.device.duplicate_count), late_count: String(r.device.late_count) }) }));
+  return {
+    sessions: rows.map((r) => ({ session: toSession(r), device: toDevice({ ...r.device, accepted_count: String(r.device.accepted_count), duplicate_count: String(r.device.duplicate_count), late_count: String(r.device.late_count) }) })),
+    total: rows[0]?.total_count ?? 0,
+  };
 }
 
 /** One device's samples with device time in [from, to], in device-time order (index: session, device, time, seq). */
@@ -617,16 +626,25 @@ export type TeamFilter = { teamId: string } | { team: string } | null;
 export const deviceInTeam = (d: Pick<SessionDevice, "team" | "teamId">, f: TeamFilter) =>
   f === null || ("teamId" in f ? d.teamId === f.teamId : !d.teamId && d.team === f.team);
 
-/** Sessions, newest first, that have at least one device (of the team, when given). */
-export async function sessionsWithTeam(pool: Pool, orgId: string, f: TeamFilter, limit: number): Promise<SessionSummary[]> {
+/** Sessions, newest first, that have at least one device (of the team, when given), plus total matching count. */
+export async function sessionsWithTeam(
+  pool: Pool,
+  orgId: string,
+  f: TeamFilter,
+  limit: number,
+): Promise<{ sessions: SessionSummary[]; total: number }> {
   const teamId = f && "teamId" in f ? f.teamId : null;
   const label = f && "team" in f ? f.team : null;
-  const { rows } = await pool.query<SessionRow>(
-    `${SESSION_SELECT}
+  const { rows } = await pool.query<SessionRow & { total_count: number }>(
+    `SELECT s.*, se.name AS season_name, tm.id AS team_id, tm.name AS team_name,
+            vf.name AS vf_name, vn.id AS vf_venue_id, vn.name AS vf_venue_name,
+            count(*) OVER()::int AS total_count
+     FROM session s LEFT JOIN season se ON se.id = s.season_id LEFT JOIN team tm ON tm.id = se.team_id
+     LEFT JOIN field vf ON vf.id = s.field_id LEFT JOIN venue vn ON vn.id = vf.venue_id
      WHERE s.org_id = $3 AND EXISTS (SELECT 1 FROM session_device d WHERE d.session_id = s.id
        AND ($1::text IS NULL OR (d.team_id IS NULL AND d.team = $1)) AND ($4::text IS NULL OR d.team_id = $4))
      ORDER BY s.started_at DESC, s.id LIMIT $2`,
     [label, limit, orgId, teamId],
   );
-  return rows.map(toSession);
+  return { sessions: rows.map(toSession), total: rows[0]?.total_count ?? 0 };
 }

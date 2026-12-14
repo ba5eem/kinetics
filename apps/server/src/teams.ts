@@ -94,8 +94,8 @@ const SEASON_SELECT = `SELECT s.id, s.team_id, s.name, s.starts_on::text AS star
 const ROSTER_SELECT = `SELECT e.athlete_id, a.school_ref, a.display_name, e.jersey, e.positions, e.device_id, e.status, a.synthetic,
   e.version, a.version AS athlete_version, (SELECT count(*) FROM roster_entry o WHERE o.athlete_id = a.id) AS rosters
   FROM roster_entry e JOIN roster_athlete a ON a.id = e.athlete_id`;
-/** Roster order: jersey number (numerically), then name. Athletes without a number come last. */
-const ROSTER_ORDER = `ORDER BY (e.jersey IS NULL), length(e.jersey), e.jersey, a.display_name, a.id`;
+/** Roster order: jersey number (numerically, preserving leading zeros), then name. Athletes without a number come last. */
+const ROSTER_ORDER = `ORDER BY (e.jersey IS NULL), CASE WHEN e.jersey ~ '^[0-9]+$' THEN e.jersey::int END, length(e.jersey), e.jersey, a.display_name, a.id`;
 
 type Db = Pool | PoolClient;
 

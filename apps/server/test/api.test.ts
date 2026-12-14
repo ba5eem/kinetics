@@ -1035,6 +1035,37 @@ describe("team analytics (P05-M03)", () => {
     expect((await app.inject({ method: "GET", url: `/v1/team/sessions?team=${"x".repeat(41)}` })).json().error).toBe("invalid_team");
   });
 
+  it("reports exact sessionsOmitted beyond both athlete (50) and team (12) history limits (audit #12)", async () => {
+    const f = SYNTHETIC_DEMO_FIELD;
+    await pool.query(
+      `INSERT INTO session (id, org_id, name, synthetic, purpose, field_origin_lat, field_origin_lon, field_bearing_deg, started_at, ended_at)
+       SELECT 'ses_hist_' || g, $1, 'Hist ' || g, true, 'synthetic_demo', $2, $3, $4,
+              TIMESTAMPTZ '2026-01-01T10:00:00Z' + (g || ' hours')::interval,
+              TIMESTAMPTZ '2026-01-01T10:30:00Z' + (g || ' hours')::interval
+       FROM generate_series(1, 55) g`,
+      [org.orgId, f.originLat, f.originLon, f.bearingDeg],
+    );
+    await pool.query(
+      `INSERT INTO session_device (session_id, device_id, athlete_id, athlete_label, athlete_marker, team, capabilities, expected_interval_s, synthetic)
+       SELECT 'ses_hist_' || g, 'dev_many', 'ath_many', 'Many Athlete', '12',
+              CASE WHEN g <= 16 THEN 'Alpha' ELSE 'Beta' END,
+              '{"position":true,"speed":true,"heading":true,"hr":false,"battery":true}'::jsonb, 1, true
+       FROM generate_series(1, 55) g`,
+    );
+
+    const athRes = await app.inject({ method: "GET", url: "/v1/athletes/ath_many/history", headers: auth });
+    expect(athRes.statusCode).toBe(200);
+    expect(athRes.json().sessionsOmitted).toBe(5); // 55 - 50
+
+    const allTeamRes = await app.inject({ method: "GET", url: "/v1/team/sessions", headers: auth });
+    expect(allTeamRes.statusCode).toBe(200);
+    expect(allTeamRes.json().sessionsOmitted).toBe(43); // 55 - 12
+
+    const alphaRes = await app.inject({ method: "GET", url: "/v1/team/sessions?team=Alpha", headers: auth });
+    expect(alphaRes.statusCode).toBe(200);
+    expect(alphaRes.json().sessionsOmitted).toBe(4); // 16 - 12
+  });
+
   it("returns observations (P05-M04) from the documented rules, with evidence and what was checked", async () => {
     const id = await teamPractice(14);
     const r = await app.inject({ method: "GET", url: `/v1/sessions/${id}/observations` });

@@ -132,14 +132,14 @@ export function registerAthleteRoutes(app: FastifyInstance, deps: { pool: Pool; 
     }
     const params = thresholds(q, reply);
     if (!params) return;
-    const sessions = await repo.athleteSessions(pool, orgOf(req), athleteId, MAX_HISTORY_SESSIONS + 1);
+    const { sessions, total } = await repo.athleteSessions(pool, orgOf(req), athleteId, MAX_HISTORY_SESSIONS);
     if (sessions.length === 0) return reply.code(404).send({ error: "athlete_not_found" });
     await audit(pool, { orgId: orgOf(req), actor: req.principal, action: "athlete.history_read", outcome: "ok", targetType: "athlete", targetId: athleteId });
     const t = now().getTime();
     let budget = MAX_HISTORY_ROWS;
-    let omitted = Math.max(0, sessions.length - MAX_HISTORY_SESSIONS);
+    let omitted = Math.max(0, total - sessions.length);
     const entries: HistoryEntry[] = [];
-    for (const { session: stored, device } of sessions.slice(0, MAX_HISTORY_SESSIONS)) {
+    for (const { session: stored, device } of sessions) {
       if (budget <= 0) {
         omitted++;
         continue;

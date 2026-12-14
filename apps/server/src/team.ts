@@ -135,13 +135,16 @@ export function registerTeamRoutes(app: FastifyInstance, deps: { pool: Pool; now
     const params = thresholds(q);
     if ("error" in params) return reply.code(400).send(params);
     const t = now().getTime();
-    const [teams, candidates] = await Promise.all([repo.listTeamLabels(pool, orgOf(req)), repo.sessionsWithTeam(pool, orgOf(req), filter, MAX_TEAM_SESSIONS + 1)]);
-    let omitted = Math.max(0, candidates.length - MAX_TEAM_SESSIONS);
+    const [teams, { sessions: candidates, total }] = await Promise.all([
+      repo.listTeamLabels(pool, orgOf(req)),
+      repo.sessionsWithTeam(pool, orgOf(req), filter, MAX_TEAM_SESSIONS),
+    ]);
+    let omitted = Math.max(0, total - candidates.length);
     let budget = MAX_TEAM_ROWS;
     const sessions: TeamSessionsResponse["sessions"] = [];
     const entries: HistoryEntry[] = [];
     const activities = new Map<string, { label: string; sessions: number }>();
-    for (const stored of candidates.slice(0, MAX_TEAM_SESSIONS)) {
+    for (const stored of candidates) {
       if (budget <= 0) {
         omitted++;
         continue;

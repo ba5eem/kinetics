@@ -753,3 +753,34 @@ describe("roster and session-record changes commit with their audit event (audit
     }
   });
 });
+
+describe("roster jersey ordering (audit #126)", () => {
+  it("sorts jersey numbers numerically while preserving leading zeros, with deterministic ties and unnumbered entries last", async () => {
+    const t = (await call("POST", "/v1/teams", org.coach, { name: "Jersey Sort Team", synthetic: true })).json();
+    const s = (await call("POST", `/v1/teams/${t.id}/seasons`, org.coach, { name: "Fall 2026", startsOn: "2026-08-10" })).json();
+    const inputs = [
+      { schoolRef: "JS-1", displayName: "Zed Eleven", jersey: "11" },
+      { schoolRef: "JS-2", displayName: "Amy ZeroZeroEight", jersey: "008" },
+      { schoolRef: "JS-3", displayName: "Bob ZeroZero", jersey: "00" },
+      { schoolRef: "JS-4", displayName: "Cal Zero", jersey: "0" },
+      { schoolRef: "JS-5", displayName: "Dan Eleven", jersey: "11" },
+      { schoolRef: "JS-6", displayName: "Eve NoNum", jersey: null },
+      { schoolRef: "JS-7", displayName: "Ben NoNum", jersey: null },
+    ];
+    for (const entry of inputs) {
+      expect((await call("POST", `/v1/seasons/${s.id}/roster`, org.coach, entry)).statusCode).toBe(201);
+    }
+    const detail = (await call("GET", `/v1/seasons/${s.id}`, org.viewer)).json();
+    const ordered = (detail.roster as RosterEntry[]).map((r) => [r.jersey, r.displayName]);
+    expect(ordered).toEqual([
+      ["0", "Cal Zero"],
+      ["00", "Bob ZeroZero"],
+      ["008", "Amy ZeroZeroEight"],
+      ["11", "Dan Eleven"],
+      ["11", "Zed Eleven"],
+      [null, "Ben NoNum"],
+      [null, "Eve NoNum"],
+    ]);
+  });
+});
+
