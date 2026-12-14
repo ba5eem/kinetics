@@ -69,8 +69,17 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const hub = deps.hub ?? new LiveHub();
   const now = deps.now ?? (() => new Date());
   const liveSnapshotGate = deps.liveSnapshotGate;
+  /** Simulation Lab clocks for the data timeline of active runs (audit #271). */
+  const sim = deps.lab ?? null;
   // Simulation Lab sessions are judged by their simulated clock (audit #274).
   if (deps.lab && !hub.simClock) hub.simClock = (id) => deps.lab!.simClockOf(id);
+  // A run's session is ended in the database with the run (audit #270); live viewers are told here.
+  if (deps.lab) {
+    deps.lab.onClosed = (c) => {
+      if (c.drillEnd) hub.announce({ type: "event", sessionId: c.sessionId, event: c.drillEnd });
+      hub.endSession(c.sessionId, c.endedAt);
+    };
+  }
   const app = Fastify({ logger: { level: config.LOG_LEVEL }, bodyLimit: 1024 * 1024 });
 
   const webOrigins = config.WEB_ORIGIN.split(",").map((o) => o.trim()).filter(Boolean);
@@ -407,10 +416,11 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     if (params.vSprint < params.vHsr) return reply.code(400).send({ error: "sprint_below_hsr" });
     const stored = await repo.getSession(pool, id);
     if (!stored) return reply.code(404).send({ error: "session_not_found" });
-    const session = await sessionOnDataTimeline(pool, stored);
+    const tl = await sessionOnDataTimeline(pool, stored, sim);
+    const session = tl.session;
     const t = now().getTime();
     const [devices, events] = await Promise.all([repo.listDevices(pool, id), repo.listEvents(pool, id)]);
-    const windows = windowsOf(session, events, t);
+    const windows = windowsOf(session, events, tl.nowMs(t));
     const window = windows.find((w) => w.id === windowId);
     if (!window) return reply.code(404).send({ error: "window_not_found" });
     // Read a little either side: speeds at the edges, and heart-rate recovery after the window.
@@ -494,13 +504,13 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   });
 
   registerAuthRoutes(app, { pool, config: authConfig, parse, accessChange: (key, change) => hub.revalidate(key, change) });
-  registerAthleteRoutes(app, { pool, now });
-  registerTeamRoutes(app, { pool, now });
-  registerObservationRoutes(app, { pool, now, maxRows: deps.maxMetricsRows });
+  registerAthleteRoutes(app, { pool, now, sim });
+  registerTeamRoutes(app, { pool, now, sim });
+  registerObservationRoutes(app, { pool, now, maxRows: deps.maxMetricsRows, sim });
   registerReplayRoutes(app, { pool });
-  registerSpatialRoutes(app, { pool, now });
+  registerSpatialRoutes(app, { pool, now, sim });
   registerPlaybookRoutes(app, { pool, parse });
-  registerExecutionRoutes(app, { pool, now, parse });
+  registerExecutionRoutes(app, { pool, now, parse, sim });
   registerTeamsRoutes(app, { pool, now, parse });
   registerFieldRoutes(app, { pool, parse });
   registerEnrollmentRoutes(app, { pool, parse, hub, config: enrollmentConfig });

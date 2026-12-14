@@ -35,7 +35,7 @@ Written 2026-12-11.
 - **Run state is stored in PostgreSQL** (migration `004_simulation_lab.sql`):
   - `lab_run`: the run's full specification, simulated start, devices, speed, status, injected failures and result;
   - `lab_team`: the virtual teams.
-- **Restarts.** If the server stops, active runs end as **interrupted** and their sessions are ended. A run still marked active at startup, for example after a crash, is marked interrupted too.
+- **Restarts.** If the server stops, active runs (running or paused) end as **interrupted** and their sessions are ended. Since P08-R01 (audit #270) every ending (completed, stopped, failed, interrupted) writes the drill's end, the session's end with its audit event, and the run's status and elapsed simulated time in **one database transaction**, directly (at shutdown the server no longer answers its own HTTP requests). It is idempotent: nothing already recorded is repeated. At startup, a run still marked active (for example after a crash) is closed as interrupted, and so is any ended run whose session is still open (a closing that did not complete); the simulated time such a run reached is not known, so it is taken conservatively as its last stored sample.
 
 ## 2. What you can configure
 

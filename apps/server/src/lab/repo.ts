@@ -1,5 +1,8 @@
 import { randomBytes } from "node:crypto";
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
+import type { SessionEvent } from "@kinetics/telemetry";
+import { audit, type Principal } from "../auth/repo";
+import { tx } from "../db";
 import type { LabInjection, LabRunDevice, LabRunResult, LabRunSpec, LabRunStatus, LabTeam, LabTeamMember } from "@kinetics/telemetry";
 
 /** Simulation Lab persistence (P03-M04). Parameterised SQL only. */
@@ -67,6 +70,8 @@ export interface RunRow {
   error: string | null;
   created_at: Date;
   ended_at: Date | null;
+  /** How far the simulated clock got (s), once the run has ended (audit #271); null while active. */
+  sim_elapsed_s: number | null;
 }
 
 export async function insertRun(
@@ -110,20 +115,95 @@ export async function addInjection(pool: Pool, id: string, inj: LabInjection) {
   await pool.query("UPDATE lab_run SET injections = injections || $2::jsonb WHERE id = $1", [id, JSON.stringify([inj])]);
 }
 
-export async function finishRun(pool: Pool, id: string, status: LabRunStatus, result: LabRunResult | null, error: string | null) {
-  await pool.query("UPDATE lab_run SET status = $2, result = $3, error = $4, ended_at = now() WHERE id = $1", [
-    id, status, result === null ? null : JSON.stringify(result), error,
-  ]);
+/** What closing a run changed, for the live view (null fields: nothing new). */
+export interface RunClosed {
+  sessionId: string;
+  /** The session's end, set now or earlier. */
+  endedAt: string;
+  /** The drill_end event written now, if any. */
+  drillEnd: SessionEvent | null;
 }
 
-/** Runs left running by a previous server process: mark them interrupted and end their sessions. */
-export async function interruptOrphans(pool: Pool): Promise<string[]> {
-  const { rows } = await pool.query<{ id: string; session_id: string }>(
-    `UPDATE lab_run SET status = 'interrupted', ended_at = now(), error = 'the server stopped while this run was active'
-     WHERE status IN ('running', 'paused') RETURNING id, session_id`,
+/**
+ * Ends a run and its session together, in one transaction (audit #270): the drill's end on the session's timeline
+ * (once), the session's end with its audit event, and the run's terminal status, result and elapsed simulated time.
+ * Idempotent: a run that already has a terminal status keeps it (and its result); an event or end already recorded
+ * is not repeated. Used for every ending: completed, stopped, failed, interrupted by shutdown, and recovery.
+ */
+export async function closeRun(
+  pool: Pool,
+  id: string,
+  end: { status: LabRunStatus; result: LabRunResult | null; error: string | null; simElapsedS: number; actor: Principal | null },
+): Promise<RunClosed | null> {
+  return tx(pool, (c) => closeRunIn(c, id, end));
+}
+
+async function closeRunIn(
+  c: PoolClient,
+  id: string,
+  end: { status: LabRunStatus; result: LabRunResult | null; error: string | null; simElapsedS: number; actor: Principal | null },
+): Promise<RunClosed | null> {
+  const { rows } = await c.query<RunRow & { org_id: string }>(
+    "SELECT r.*, s.org_id FROM lab_run r JOIN session s ON s.id = r.session_id WHERE r.id = $1 FOR UPDATE OF r, s",
+    [id],
   );
-  if (rows.length) {
-    await pool.query("UPDATE session SET ended_at = COALESCE(ended_at, now()) WHERE id = ANY($1)", [rows.map((r) => r.session_id)]);
+  const run = rows[0];
+  if (!run) return null;
+  const active = run.status === "running" || run.status === "paused";
+  const elapsed = active || run.sim_elapsed_s === null ? Math.min(run.duration_s, Math.max(0, end.simElapsedS)) : run.sim_elapsed_s;
+  // The drill on the session's timeline ends where the simulation ended, once.
+  let drillEnd: SessionEvent | null = null;
+  const { rows: ev } = await c.query<{ id: string; session_id: string; kind: "drill_end"; t: Date; label: string | null; device_id: null; source: "simulator"; created_at: Date }>(
+    `INSERT INTO session_event (session_id, kind, t, label, device_id, source)
+     SELECT $1, 'drill_end', $2, (SELECT label FROM session_event WHERE session_id = $1 AND kind = 'drill_start' AND source = 'simulator' ORDER BY t, id LIMIT 1), NULL, 'simulator'
+     WHERE EXISTS (SELECT 1 FROM session_event WHERE session_id = $1 AND kind = 'drill_start' AND source = 'simulator')
+       AND NOT EXISTS (SELECT 1 FROM session_event WHERE session_id = $1 AND kind = 'drill_end' AND source = 'simulator')
+     RETURNING *`,
+    [run.session_id, new Date(run.sim_start.getTime() + elapsed * 1000)],
+  );
+  if (ev[0]) {
+    const r = ev[0];
+    drillEnd = { id: String(r.id), sessionId: r.session_id, kind: "drill_end", t: r.t.toISOString(), label: r.label, deviceId: null, source: "simulator", createdAt: r.created_at.toISOString() };
   }
-  return rows.map((r) => r.id);
+  const { rows: ses } = await c.query<{ ended_at: Date; was: Date | null }>(
+    `UPDATE session s SET ended_at = COALESCE(s.ended_at, now()) FROM (SELECT id, ended_at FROM session WHERE id = $1) old
+     WHERE s.id = old.id RETURNING s.ended_at, old.ended_at AS was`,
+    [run.session_id],
+  );
+  if (ses[0]!.was === null) {
+    await audit(c, { orgId: run.org_id, actor: end.actor, ...(end.actor ? {} : { label: "system:simulation-lab" }), action: "session.end", outcome: "ok", targetType: "session", targetId: run.session_id, detail: { simulationLab: run.id } });
+  }
+  if (active) {
+    await c.query("UPDATE lab_run SET status = $2, result = $3, error = $4, ended_at = now(), sim_elapsed_s = $5 WHERE id = $1", [
+      id, end.status, end.result === null ? null : JSON.stringify(end.result), end.error, elapsed,
+    ]);
+  } else if (run.sim_elapsed_s === null) {
+    await c.query("UPDATE lab_run SET sim_elapsed_s = $2 WHERE id = $1", [id, elapsed]);
+  }
+  return { sessionId: run.session_id, endedAt: ses[0]!.ended_at.toISOString(), drillEnd };
+}
+
+/**
+ * Startup (audit #270): runs a previous process left active are interrupted, and every ended run whose session is
+ * still open (a shutdown whose closing did not complete) is closed, both through closeRun. The simulated time
+ * reached is not known after a restart: conservatively, up to the last stored sample (0 without data).
+ */
+export async function interruptOrphans(pool: Pool): Promise<string[]> {
+  const { rows } = await pool.query<{ id: string }>(
+    `SELECT r.id FROM lab_run r JOIN session s ON s.id = r.session_id
+     WHERE r.status IN ('running', 'paused') OR s.ended_at IS NULL ORDER BY r.created_at`,
+  );
+  const out: string[] = [];
+  for (const { id } of rows) {
+    await tx(pool, async (c) => {
+      const { rows: d } = await c.query<{ elapsed: number | null }>(
+        `SELECT EXTRACT(EPOCH FROM (SELECT max(t.device_time) FROM telemetry_sample t WHERE t.session_id = r.session_id) - r.sim_start)::double precision AS elapsed
+         FROM lab_run r WHERE r.id = $1`,
+        [id],
+      );
+      const closed = await closeRunIn(c, id, { status: "interrupted", result: null, error: "the server stopped while this run was active", simElapsedS: d[0]?.elapsed ?? 0, actor: null });
+      if (closed) out.push(id);
+    });
+  }
+  return out;
 }

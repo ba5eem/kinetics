@@ -4,6 +4,7 @@ import type { Pool } from "pg";
 import { METRICS_VERSION, OBSERVATIONS_VERSION, RULES, observe, type MetricParams, type MetricsWindow, type Observation, type RuleCheck, type RuleDef } from "@kinetics/metrics";
 import type { SessionSummary } from "@kinetics/telemetry";
 import { sessionEntries } from "./team";
+import type { SimClocks } from "./athletes";
 
 /*
  * P05-M04: explainable coaching observations (docs/observations.md). Computed on request from the
@@ -30,10 +31,10 @@ export interface ObservationsResponse {
   completeBefore: string | null;
 }
 
-export function registerObservationRoutes(app: FastifyInstance, deps: { pool: Pool; now: () => Date; maxRows?: number }) {
+export function registerObservationRoutes(app: FastifyInstance, deps: { pool: Pool; now: () => Date; maxRows?: number; sim?: SimClocks | null }) {
   const { pool, now } = deps;
   app.get("/v1/sessions/:id/observations", ownedSession("viewer"), async (req, reply) => {
-    const r = await sessionEntries(pool, req.params as { id: string }, req.query as { vHsr?: string; vSprint?: string }, now().getTime(), deps.maxRows);
+    const r = await sessionEntries(pool, req.params as { id: string }, req.query as { vHsr?: string; vSprint?: string }, now().getTime(), deps.maxRows, deps.sim);
     if ("error" in r) return reply.code(r.status).send({ error: r.error });
     const completeBefore = r.completeBefore?.toISOString() ?? null;
     const { observations, checks } = observe(r.entries, r.windows, { completeBefore });

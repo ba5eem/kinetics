@@ -12,7 +12,7 @@ import {
   type SpatialResponse,
   type SpatialWindow,
 } from "@kinetics/metrics";
-import { sessionOnDataTimeline } from "./athletes";
+import { sessionOnDataTimeline, type SimClocks } from "./athletes";
 import { sendJson } from "./replay";
 import * as repo from "./repo";
 
@@ -31,7 +31,7 @@ export const MAX_RANGE_S = 6 * 3600;
 /** Most routes in one response. */
 export const MAX_ROUTES = 4;
 
-export function registerSpatialRoutes(app: FastifyInstance, deps: { pool: Pool; now: () => Date }) {
+export function registerSpatialRoutes(app: FastifyInstance, deps: { pool: Pool; now: () => Date; sim?: SimClocks | null }) {
   const { pool, now } = deps;
 
   //   window: "session" (default) or a drill_start event id
@@ -60,10 +60,11 @@ export function registerSpatialRoutes(app: FastifyInstance, deps: { pool: Pool; 
 
     const stored = await repo.getSession(pool, id);
     if (!stored) return reply.code(404).send({ error: "session_not_found" });
-    const session = await sessionOnDataTimeline(pool, stored);
+    const tl = await sessionOnDataTimeline(pool, stored, deps.sim);
+    const session = tl.session;
     const t = now().getTime();
     const [devices, events] = await Promise.all([repo.listDevices(pool, id), repo.listEvents(pool, id)]);
-    const windows: SpatialWindow[] = windowsOf(session, events, t);
+    const windows: SpatialWindow[] = windowsOf(session, events, tl.nowMs(t));
     let window: SpatialWindow | undefined;
     if (range) {
       // Any stretch of this session's own samples (a replay range can start before the session was opened, when devices sent earlier data).

@@ -486,6 +486,12 @@ const toEvent = (r: EventRow): SessionEvent => ({
   createdAt: r.created_at.toISOString(),
 });
 
+/** Device time of the newest stored sample of a session (ms), or null without data. */
+export async function lastDeviceTime(pool: Pool, sessionId: string): Promise<number | null> {
+  const { rows } = await pool.query<{ t: Date | null }>("SELECT max(device_time) AS t FROM telemetry_sample WHERE session_id = $1", [sessionId]);
+  return rows[0]?.t ? rows[0].t.getTime() : null;
+}
+
 /** Records a session event (P04-M01) at data time t. */
 export async function addEvent(pool: Pool, sessionId: string, e: CreateSessionEvent, t: Date): Promise<SessionEvent> {
   const { rows } = await pool.query<EventRow>(

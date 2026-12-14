@@ -27,7 +27,7 @@ import {
 } from "@kinetics/metrics";
 import { normalizePlay, playTiming, type PlayDoc } from "@kinetics/playbook";
 import type { SessionDevice } from "@kinetics/telemetry";
-import { sessionOnDataTimeline } from "./athletes";
+import { sessionOnDataTimeline, type SimClocks } from "./athletes";
 import { sendJson } from "./replay";
 import * as repo from "./repo";
 import { orgOf, ownedSession } from "./auth/access";
@@ -55,6 +55,8 @@ export const newRepId = () => `rep_${randomBytes(9).toString("base64url")}`;
 interface Ctx {
   pool: Pool;
   now: () => Date;
+  /** Simulation Lab clocks: an active run's windows end at its simulated now (audit #271). */
+  sim?: SimClocks | null;
   parse: <S extends z.ZodType>(schema: S, body: unknown, reply: FastifyReply) => z.output<S> | undefined;
 }
 
@@ -159,7 +161,7 @@ async function tracksAround(pool: Pool, sessionId: string, doc: PlayDoc, snapMs:
 export function registerExecutionRoutes(app: FastifyInstance, ctx: Ctx) {
   const { pool, parse } = ctx;
 
-  const sessionOf = async (req: FastifyRequest, reply: FastifyReply) => {
+  const timelineOf = async (req: FastifyRequest, reply: FastifyReply) => {
     const sid = (req.params as { id?: string }).id ?? "";
     if (!ID_RE.test(sid)) {
       void reply.code(400).send({ error: "invalid_session_id" });
@@ -170,8 +172,9 @@ export function registerExecutionRoutes(app: FastifyInstance, ctx: Ctx) {
       void reply.code(404).send({ error: "session_not_found" });
       return null;
     }
-    return sessionOnDataTimeline(pool, stored);
+    return sessionOnDataTimeline(pool, stored, ctx.sim);
   };
+  const sessionOf = async (req: FastifyRequest, reply: FastifyReply) => (await timelineOf(req, reply))?.session ?? null;
   const repIdOf = (req: FastifyRequest, reply: FastifyReply) => {
     const rid = (req.params as { rep?: string }).rep ?? "";
     if (!ID_RE.test(rid)) {
@@ -237,10 +240,11 @@ export function registerExecutionRoutes(app: FastifyInstance, ctx: Ctx) {
   };
 
   app.get("/v1/sessions/:id/plays", ownedSession("viewer"), async (req, reply) => {
-    const session = await sessionOf(req, reply);
-    if (!session) return;
+    const tl = await timelineOf(req, reply);
+    if (!tl) return;
+    const session = tl.session;
     const r = await pool.query<RepRow>(`${REP_SELECT} WHERE r.session_id = $1 ORDER BY r.snap_at, r.id`, [session.id]);
-    const windows = windowsOf(session, await repo.listEvents(pool, session.id), ctx.now().getTime()).map((w) => ({ ...w, kind: w.kind as "session" | "drill" }));
+    const windows = windowsOf(session, await repo.listEvents(pool, session.id), tl.nowMs(ctx.now().getTime())).map((w) => ({ ...w, kind: w.kind as "session" | "drill" }));
     const res: PlayRepListResponse = { sessionId: session.id, sessionName: session.name, synthetic: session.synthetic, windows, reps: r.rows.map(toRep) };
     return sendJson(req, reply, res);
   });
