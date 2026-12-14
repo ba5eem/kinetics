@@ -96,7 +96,7 @@ Administrators read it under **Administration → Access audit** (filter by kind
 |---|---|---|
 | Guessing passwords online | 15-character minimum, lockout per username | `security.test.ts` lockout |
 | Stolen database | scrypt hashes; only digests of cookies, tokens and credentials | storage format checked; no secret in audit |
-| One organization reading another's data | Owner checks, org-filtered lists, 404 not 403 | cross-organization sweep over every route with an id |
+| One organization reading another's data | Owner checks, org-filtered lists, 404 not 403 | isolation matrix in `security.test.ts` (audit #90): every registered method and path has a case (a new route without one fails CI); record routes are swept with valid requests, HEAD included, and must answer 404 with no table changed, with a positive control for the owner; every list route; body- and query-linked references to another organization's records; public, device, identity and live routes name the test that covers them |
 | A forgotten route without a check | Startup refuses an undeclared route; inventory test | route inventory |
 | CSRF from another website | Origin check on cookie changes and upgrades; SameSite=Lax | CSRF tests |
 | A viewer changing data | Role checked on every change; the web app hides change controls from viewers | role tests; e2e `accounts.spec.ts` |
