@@ -1,4 +1,4 @@
-import { apiTarget, expect, test } from "./auth";
+import { apiTarget, bearer, expect, test } from "./auth";
 import { SYNTHETIC_DEMO_FIELD } from "@kinetics/field";
 import { buildRoster, registerRoster, runPhantomSquad } from "@kinetics/simulator";
 import { API_PORT } from "../playwright.config";
@@ -103,4 +103,75 @@ test("teams, seasons, rosters, device assignments, practices, attendance, notes 
   // The start page names the team and season of each session.
   await page.goto("/");
   await expect(page.getByTestId("session-team").filter({ hasText: "vs Synthetic Rivals" })).toContainText(`Game · ${teamName} · Fall 2026`);
+});
+
+test("attendance shows only what the server acknowledged: removed athletes, refusals, a lost answer, a failed refresh (#108)", async ({ page }) => {
+  test.setTimeout(90_000);
+  const stamp = Date.now().toString(36);
+  const req = page.request;
+  const post = async (path: string, data: unknown) => {
+    const r = await req.post(path, { headers: bearer(), data });
+    expect(r.status(), path).toBe(201);
+    return r.json();
+  };
+  const team = await post("/v1/teams", { name: `E2E attendance ${stamp}`, level: null, synthetic: true });
+  const season = await post(`/v1/teams/${team.id}/seasons`, { name: "Fall", startsOn: "2026-08-10", endsOn: null });
+  const fill = await post(`/v1/seasons/${season.id}/roster/synthetic`, { count: 3 });
+  const [a, b, c] = (fill.roster as { athleteId: string }[]).map((r) => r.athleteId) as [string, string, string];
+  const session = await post("/v1/sessions", { name: `E2E attendance ${stamp}`, synthetic: true, field, kind: "practice", seasonId: season.id, opponent: null });
+  const sheetUrl = `/v1/sessions/${session.id}/sheet`;
+  const otherCoach = (athleteId: string, status: string | null) => req.put(`/v1/sessions/${session.id}/attendance/${athleteId}`, { headers: bearer(), data: { status } });
+  const removeFromRoster = async (athleteId: string) => expect((await req.delete(`/v1/seasons/${season.id}/roster/${athleteId}`, { headers: bearer() })).status()).toBe(204);
+  /** The summary line the page must show for the record the API has now. */
+  const apiSummary = async () => {
+    const sh = (await (await req.get(sheetUrl)).json()) as { roster: { athleteId: string }[]; attendance: Record<string, string> };
+    const n = (s: string) => sh.roster.filter((r) => sh.attendance[r.athleteId] === s).length;
+    return `Present ${n("present")} · Late ${n("late")} · Excused ${n("excused")} · Absent ${n("absent")} · Not recorded ${sh.roster.filter((r) => !sh.attendance[r.athleteId]).length}`;
+  };
+  const row = (id: string) => page.locator(`[data-testid="attendance-row"][data-athlete="${id}"]`);
+  const summary = page.getByTestId("attendance-summary");
+
+  await page.goto(`/sessions/${session.id}/sheet`);
+  await expect(page.getByTestId("attendance-row")).toHaveCount(3);
+
+  // Removed from the roster in another client, then chosen here: refused, not counted, said plainly.
+  await removeFromRoster(a);
+  await row(a).getByText("Present", { exact: true }).click();
+  await expect(page.getByTestId("attendance-gone-error")).toContainText("Not saved");
+  await expect(row(a)).toHaveCount(0);
+  await expect(summary).toHaveText(await apiSummary());
+  await expect(summary).toContainText("Present 0");
+
+  // A refused clear: B is saved Present, then removed elsewhere; clearing it here is refused.
+  await row(b).getByText("Present", { exact: true }).click();
+  await expect(row(b)).toHaveAttribute("data-saved", "present");
+  await expect(summary).toHaveText(await apiSummary());
+  await removeFromRoster(b);
+  await row(b).getByText("Not recorded", { exact: true }).click();
+  await expect(page.getByTestId("attendance-gone-error")).toHaveCount(2);
+  await expect(summary).toHaveText(await apiSummary());
+
+  // A lost answer: the server saved Present, then another coach recorded Late. The page shows Late, not a re-send.
+  const sheetPage = (u: URL) => u.pathname === `/sessions/${session.id}/sheet`;
+  await page.route(sheetPage, async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    await route.fetch();
+    expect((await otherCoach(c, "late")).ok()).toBe(true);
+    await route.abort("connectionreset");
+  });
+  await row(c).getByText("Present", { exact: true }).click();
+  await expect(row(c).getByTestId("attendance-row-error")).toContainText("not known whether this was saved");
+  await expect(row(c)).toHaveAttribute("data-saved", "late");
+  await expect(summary).toHaveText(await apiSummary());
+  await page.unroute(sheetPage);
+
+  // Saved, but the refresh fails: the acknowledged choice shows, with a note that the record was not refreshed.
+  await page.route(`**${sheetUrl}`, (route) => route.abort("internetdisconnected"));
+  await row(c).getByText("Excused", { exact: true }).click();
+  await expect(row(c).getByTestId("attendance-row-error")).toContainText("could not be refreshed");
+  await expect(row(c)).toHaveAttribute("data-saved", "excused");
+  await page.unroute(`**${sheetUrl}`);
+  await expect(summary).toHaveText(await apiSummary());
+  await page.reload();
+  await expect(summary).toHaveText(await apiSummary());
 });
