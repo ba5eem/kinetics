@@ -270,6 +270,8 @@ test("a sent join cannot be contradicted by Do not join; refusals and repeated t
   await a.page.getByLabel(/I have read what this device will share/).check();
   await a.page.getByTestId("enroll-do-not-join").click();
   await expect(a.page.getByLabel("Code from your coach")).toBeVisible();
+  await expect(a.page.getByLabel("Code from your coach")).toHaveValue(""); // #158: an empty form
+  await a.page.getByLabel("Code from your coach").fill(code1);
   await a.page.getByRole("button", { name: "Continue" }).click();
   await expect(a.page.getByLabel(`I am ${first.displayName}`)).not.toBeChecked();
   await expect(a.page.getByLabel(/I have read what this device will share/)).not.toBeChecked();
@@ -332,4 +334,283 @@ test("a sent join cannot be contradicted by Do not join; refusals and repeated t
   await req.getByRole("button", { name: "Approve" }).click();
   await expect(c.page.getByTestId("enroll-done")).toContainText(`Joined as ${third.displayName}`, { timeout: 10_000 });
   await c.ctx.close();
+});
+
+/** A synthetic session without a season (participants give a name and marker) and its session code. */
+async function participantsSession(request: import("@playwright/test").APIRequestContext, label: string) {
+  const stamp = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  const id = (await (await request.post(`${API}/v1/sessions`, { data: { name: `${label} ${stamp}`, synthetic: true, field: SYNTHETIC_DEMO_FIELD } })).json()).id as string;
+  const code = ((await (await request.post(`${API}/v1/sessions/${id}/enrollments`, { data: { kind: "session_code" } })).json()) as { code: string }).code;
+  return { id, code, name: `${label} ${stamp}` };
+}
+const requestsOf = async (request: import("@playwright/test").APIRequestContext, sessionId: string) =>
+  ((await (await request.get(`${API}/v1/sessions/${sessionId}/enrollment`)).json()) as { requests: { id: string; status: string; athleteId: string | null; label: string; marker: string }[] }).requests;
+
+test("one approval check at a time; a lost connection is shown and retried; once joined nothing late undoes it (#155)", async ({ request, browser }) => {
+  test.setTimeout(120_000);
+  const s = await participantsSession(request, "Polls");
+  const p = await phone(browser);
+  let inFlight = 0;
+  let maxInFlight = 0;
+  let polls = 0;
+  let mode: "slow" | "offline" | "normal" = "slow";
+  await p.page.route("**/v1/enroll/poll", async (route) => {
+    polls++;
+    if (mode === "offline") return route.abort("internetdisconnected");
+    inFlight++;
+    maxInFlight = Math.max(maxInFlight, inFlight);
+    if (mode === "slow") await new Promise((r) => setTimeout(r, 3500));
+    try {
+      await route.fallback();
+    } finally {
+      inFlight--;
+    }
+  });
+  await p.page.goto("/enroll");
+  await p.page.getByLabel("Code from your coach").fill(s.code);
+  await p.page.getByRole("button", { name: "Continue" }).click();
+  await p.page.getByLabel("Your name on the field").fill("Synthetic Poller");
+  await p.page.getByLabel("Marker").fill("P1");
+  await p.page.getByLabel(/I have read what this device will share/).check();
+  await p.page.getByRole("button", { name: "Ask to join" }).click();
+  await expect(p.page.getByTestId("enroll-waiting-who")).toContainText("Synthetic Poller (P1)");
+  // Slow answers (3.5 s each, longer than the 2 s rhythm): never two checks at once.
+  await p.page.waitForTimeout(9000);
+  expect(polls).toBeGreaterThanOrEqual(2);
+  expect(maxInFlight).toBe(1);
+
+  // A lost connection: shown, retried, and cleared when it is back.
+  mode = "offline";
+  await expect(p.page.getByTestId("enroll-offline")).toContainText("No connection", { timeout: 15_000 });
+  mode = "normal";
+  await expect(p.page.getByTestId("enroll-offline")).toHaveCount(0, { timeout: 20_000 });
+
+  // Approved: joined; a late "collected" cannot replace it, and checking stops.
+  const req = (await requestsOf(request, s.id)).find((r) => r.status === "pending")!;
+  expect((await request.post(`${API}/v1/sessions/${s.id}/enrollment-requests/${req.id}/approve`)).status()).toBe(200);
+  await expect(p.page.getByTestId("enroll-done")).toContainText("Joined as Synthetic Poller", { timeout: 20_000 });
+  await p.page.route("**/v1/enroll/poll", (route) => route.fulfill({ json: { status: "collected" } }));
+  const after = polls;
+  await p.page.waitForTimeout(5000);
+  await expect(p.page.getByTestId("enroll-done")).toBeVisible();
+  expect(polls).toBe(after);
+  await p.ctx.close();
+
+  // Leaving the page while waiting stops the checks.
+  const q = await phone(browser);
+  let qPolls = 0;
+  await q.page.route("**/v1/enroll/poll", async (route) => {
+    qPolls++;
+    await route.fallback();
+  });
+  await q.page.goto("/enroll");
+  await q.page.getByLabel("Code from your coach").fill(s.code);
+  await q.page.getByRole("button", { name: "Continue" }).click();
+  await q.page.getByLabel("Your name on the field").fill("Synthetic Leaver");
+  await q.page.getByLabel("Marker").fill("L1");
+  await q.page.getByLabel(/I have read what this device will share/).check();
+  await q.page.getByRole("button", { name: "Ask to join" }).click();
+  await expect(q.page.getByTestId("enroll-match")).toBeVisible();
+  await expect.poll(() => qPolls, { timeout: 10_000 }).toBeGreaterThanOrEqual(1);
+  await q.page.goto("about:blank");
+  const left = qPolls;
+  await new Promise((r) => setTimeout(r, 5000));
+  expect(qPolls).toBe(left);
+  await q.ctx.close();
+});
+
+test("a second QR code in the same tab shows the new person with fresh confirmations; a joined page asks first (#157)", async ({ request, browser }) => {
+  test.setTimeout(120_000);
+  const { roster, practice } = await practiceWithRoster(request, 3);
+  const [first, second, third] = roster as [RosterEntry, RosterEntry, RosterEntry];
+  for (const a of roster) await request.post(`${API}/v1/roster-athletes/${a.athleteId}/consents`, { data: { givenBy: "athlete", method: "synthetic", givenOn: "2026-08-01" } });
+  const invite = async (athleteId: string) =>
+    ((await (await request.post(`${API}/v1/sessions/${practice}/enrollments`, { data: { kind: "invite", athleteId } })).json()) as { code: string }).code;
+  const [code1, code2, code3] = [await invite(first.athleteId), await invite(second.athleteId), await invite(third.athleteId)];
+  const p = await phone(browser);
+  const logs: string[] = [];
+  p.page.on("console", (m) => logs.push(m.text()));
+
+  // Initial load, then a hash-only navigation in the same tab (a second QR code).
+  await p.page.goto(`/enroll#${code1}`);
+  await expect(p.page.getByTestId("enroll-invitee")).toContainText(first.displayName);
+  await p.page.getByLabel(`I am ${first.displayName}`).check();
+  await p.page.getByLabel(/I have read what this device will share/).check();
+  await p.page.goto(`/enroll#${code2}`);
+  await expect(p.page.getByTestId("enroll-invitee")).toContainText(second.displayName);
+  expect(new URL(p.page.url()).hash).toBe("");
+  await expect(p.page.getByLabel(`I am ${second.displayName}`)).not.toBeChecked();
+  await expect(p.page.getByLabel(/I have read what this device will share/)).not.toBeChecked();
+
+  // An older lookup answering late cannot replace the newer review.
+  await p.page.route("**/v1/enroll/lookup", async (route) => {
+    if ((route.request().postData() ?? "").includes(code1)) await new Promise((r) => setTimeout(r, 2500));
+    await route.fallback();
+  });
+  const slowLookup = p.page.waitForRequest((r) => r.url().endsWith("/v1/enroll/lookup") && (r.postData() ?? "").includes(code1));
+  await p.page.evaluate((c) => { window.location.hash = c; }, code1);
+  await slowLookup; // the older lookup is on its way
+  await p.page.evaluate((c) => { window.location.hash = c; }, code3);
+  await expect(p.page.getByTestId("enroll-invitee")).toContainText(third.displayName);
+  await p.page.waitForTimeout(3500);
+  await expect(p.page.getByTestId("enroll-invitee")).toContainText(third.displayName);
+  expect(new URL(p.page.url()).hash).toBe("");
+  await p.page.unroute("**/v1/enroll/lookup");
+
+  // History: going back to the page never brings a code back into the address.
+  await p.page.goto("about:blank");
+  await p.page.goBack();
+  await expect(p.page.getByRole("heading", { name: "Kinetics · Join a session" })).toBeVisible();
+  expect(new URL(p.page.url()).hash).toBe("");
+
+  // Joined (with the third invitation), then another code: the page asks; keeping stays joined.
+  await p.page.goto(`/enroll#${code3}`);
+  await p.page.getByLabel(`I am ${third.displayName}`).check();
+  await p.page.getByLabel(/I have read what this device will share/).check();
+  await p.page.getByRole("button", { name: "Join this session" }).click();
+  await expect(p.page.getByTestId("enroll-done")).toContainText(`Joined as ${third.displayName}`);
+  await p.page.evaluate((c) => { window.location.hash = c; }, code2);
+  await expect(p.page.getByTestId("enroll-incoming")).toContainText("has joined");
+  await expect(p.page.getByTestId("enroll-done")).toBeVisible();
+  expect(new URL(p.page.url()).hash).toBe("");
+  await p.page.getByRole("button", { name: "Keep this one" }).click();
+  await expect(p.page.getByTestId("enroll-incoming")).toHaveCount(0);
+  await expect(p.page.getByTestId("enroll-done")).toBeVisible();
+  // Choosing the new code: a fresh review for that person.
+  await p.page.evaluate((c) => { window.location.hash = c; }, code2);
+  await p.page.getByRole("button", { name: "Review the new code" }).click();
+  await expect(p.page.getByTestId("enroll-invitee")).toContainText(second.displayName);
+  await expect(p.page.getByLabel(`I am ${second.displayName}`)).not.toBeChecked();
+  for (const c of [code1, code2, code3]) expect(logs.join("\n")).not.toContain(c);
+  await p.ctx.close();
+});
+
+test("a shared phone forgets the person after Do not join, a refusal or an expiry (#158)", async ({ request, browser }) => {
+  test.setTimeout(120_000);
+  const a = await participantsSession(request, "Shared A");
+  const b = await participantsSession(request, "Shared B");
+  const p = await phone(browser);
+  const codeBox = p.page.getByLabel("Code from your coach");
+  const name = p.page.getByLabel("Your name on the field");
+  const marker = p.page.getByLabel("Marker");
+  const agree = p.page.getByLabel(/I have read what this device will share/);
+  const ask = p.page.getByRole("button", { name: "Ask to join" });
+  const openCode = async (code: string) => {
+    await codeBox.fill(code);
+    await p.page.getByRole("button", { name: "Continue" }).click();
+    await expect(name).toBeVisible();
+  };
+  const freshForm = async () => {
+    await expect(name).toHaveValue("");
+    await expect(marker).toHaveValue("");
+    await expect(agree).not.toBeChecked();
+    await agree.check();
+    await expect(ask).toBeDisabled(); // the disclosure alone is not enough
+  };
+
+  await p.page.goto("/enroll");
+  await openCode(a.code);
+  await name.fill("Synthetic First Person");
+  await marker.fill("F1");
+  await agree.check();
+  // Do not join: an empty form, and no request was sent.
+  await p.page.getByTestId("enroll-do-not-join").click();
+  await expect(codeBox).toHaveValue("");
+  expect(await requestsOf(request, a.id)).toHaveLength(0);
+  // A different session: nothing of the first person is left.
+  await openCode(b.code);
+  await expect(p.page.getByRole("heading", { name: b.name })).toBeVisible();
+  await freshForm();
+
+  // A refusal: back to an empty form; the next review is fresh.
+  await name.fill("Synthetic Second Person");
+  await marker.fill("S2");
+  await ask.click();
+  await expect(p.page.getByTestId("enroll-waiting-who")).toContainText("Synthetic Second Person (S2)");
+  const req = (await requestsOf(request, b.id)).find((r) => r.status === "pending")!;
+  expect((await request.post(`${API}/v1/sessions/${b.id}/enrollment-requests/${req.id}/deny`)).status()).toBe(200);
+  await expect(p.page.getByText("The coach did not approve this device")).toBeVisible({ timeout: 15_000 });
+  await p.page.getByRole("button", { name: "Enter a code" }).click();
+  await expect(codeBox).toHaveValue("");
+  await openCode(a.code);
+  await freshForm();
+
+  // An expiry (the server's answer, simulated): the same.
+  await name.fill("Synthetic Third Person");
+  await marker.fill("T3");
+  await p.page.route("**/v1/enroll/poll", (route) => route.fulfill({ json: { status: "expired" } }));
+  await ask.click();
+  await expect(p.page.getByText("This join expired before it was completed")).toBeVisible({ timeout: 15_000 });
+  await p.page.getByRole("button", { name: "Enter a code" }).click();
+  await expect(codeBox).toHaveValue("");
+  await openCode(b.code);
+  await freshForm();
+  await p.ctx.close();
+});
+
+test("same-name athletes keep their numbers on the phone and the coach's approval; true look-alikes are flagged (#159)", async ({ page, request, browser }) => {
+  test.setTimeout(120_000);
+  const stamp = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  const team = (await (await request.post(`${API}/v1/teams`, { data: { name: `E2E Twins ${stamp}`, synthetic: true } })).json()).id as string;
+  const season = (await (await request.post(`${API}/v1/teams/${team}/seasons`, { data: { name: "Fall", startsOn: "2026-08-10" } })).json()).id as string;
+  const add = async (n: number, displayName: string, jersey: string | null) =>
+    (await (await request.post(`${API}/v1/seasons/${season}/roster`, { data: { schoolRef: `TW${n}${stamp}`, displayName, jersey, positions: ["WR"] } })).json()) as RosterEntry;
+  const twin23 = await add(1, "Synthetic Twin", "23");
+  const twin42 = await add(2, "Synthetic Twin", "42");
+  const pairA = await add(3, "Synthetic Pair", "7");
+  const pairB = await add(4, "Synthetic Pair", "7");
+  await add(5, "Synthetic Nonumber", null);
+  await add(6, "Synthetic Nonumber", null);
+  const roster = ((await (await request.get(`${API}/v1/seasons/${season}`)).json()) as SeasonDetail).roster as RosterEntry[];
+  for (const a of roster) await request.post(`${API}/v1/roster-athletes/${a.athleteId}/consents`, { data: { givenBy: "athlete", method: "synthetic", givenOn: "2026-08-01" } });
+  const practice = (await (await request.post(`${API}/v1/sessions`, { data: { name: `Twins practice ${stamp}`, synthetic: true, field: SYNTHETIC_DEMO_FIELD, seasonId: season, kind: "practice" } })).json()).id as string;
+  const code = ((await (await request.post(`${API}/v1/sessions/${practice}/enrollments`, { data: { kind: "session_code" } })).json()) as { code: string }).code;
+  await page.goto(`/sessions/${practice}/enroll`);
+
+  const join = async (choice: string, offered: number) => {
+    const p = await phone(browser);
+    await p.page.goto("/enroll");
+    await p.page.getByLabel("Code from your coach").fill(code);
+    await p.page.getByRole("button", { name: "Continue" }).click();
+    await expect(p.page.getByRole("radio")).toHaveCount(offered);
+    await p.page.getByRole("radio", { name: choice, exact: true }).check();
+    await p.page.getByLabel(/I have read what this device will share/).check();
+    await p.page.getByRole("button", { name: "Ask to join" }).click();
+    await expect(p.page.getByTestId("enroll-waiting-who")).toContainText(choice);
+    return { ...p, match: (await p.page.getByTestId("enroll-match").textContent())!.trim() };
+  };
+
+  // On the phone: name and number together; the look-alikes are numbered and explained.
+  const probe = await phone(browser);
+  await probe.page.goto("/enroll");
+  await probe.page.getByLabel("Code from your coach").fill(code);
+  await probe.page.getByRole("button", { name: "Continue" }).click();
+  const texts = (await probe.page.getByTestId("enroll-choice").allTextContents()).map((t) => t.trim());
+  expect(texts).toEqual(expect.arrayContaining(["#23 Synthetic Twin", "#42 Synthetic Twin", "#7 Synthetic Pair (entry 1 of 2)", "#7 Synthetic Pair (entry 2 of 2)", "Synthetic Nonumber (entry 1 of 2)", "Synthetic Nonumber (entry 2 of 2)"]));
+  await expect(probe.page.getByTestId("enroll-ambiguous")).toContainText("Ask your coach which entry is yours");
+  expect(await probe.page.content()).not.toContain(`TW1${stamp}`); // no school IDs on the phone
+  await probe.ctx.close();
+
+  // #42 joins: the waiting phone and the coach's request both show the number; the device is #42's.
+  const p42 = await join("#42 Synthetic Twin", 6);
+  const row = page.getByTestId("enroll-request").filter({ hasText: p42.match });
+  await expect(row.getByTestId("enroll-request-who")).toHaveText("#42 Synthetic Twin", { timeout: 15_000 });
+  await row.getByRole("button", { name: "Approve" }).click();
+  await expect(p42.page.getByTestId("enroll-done")).toContainText("Joined as Synthetic Twin (42)", { timeout: 15_000 });
+  const v = (await (await request.get(`${API}/v1/sessions/${practice}/enrollment`)).json()) as { roster: { athleteId: string; enrolledDeviceId: string | null }[] };
+  expect(v.roster.find((a) => a.athleteId === twin42.athleteId)!.enrolledDeviceId).not.toBeNull();
+  expect(v.roster.find((a) => a.athleteId === twin23.athleteId)!.enrolledDeviceId).toBeNull();
+  await p42.ctx.close();
+
+  // A look-alike: the coach sees which roster entry it is (school-ID tail) and is told to check it.
+  const pPair = await join("#7 Synthetic Pair (entry 2 of 2)", 5);
+  const pairRow = page.getByTestId("enroll-request").filter({ hasText: pPair.match });
+  await expect(pairRow.getByTestId("enroll-request-who")).toContainText(/#7 Synthetic Pair \(WR, ID …/, { timeout: 15_000 });
+  await expect(pairRow.getByTestId("enroll-request-who")).toContainText("check with the person");
+  // The request names one of the two look-alike roster entries (the one listed second on the phone).
+  const chosen = (await requestsOf(request, practice)).find((r) => r.status === "pending")!;
+  expect([pairA.athleteId, pairB.athleteId]).toContain(chosen.athleteId);
+  const listed = ((await (await request.post(`${API}/v1/enroll/lookup`, { data: { code } })).json()) as { choices: { athleteId: string; label: string }[] }).choices.filter((c) => c.label === "Synthetic Pair");
+  expect(chosen.athleteId).toBe(listed[1]!.athleteId);
+  await pPair.ctx.close();
 });

@@ -51,6 +51,9 @@ final class WatchController: NSObject {
     /// The heart rate for a sample taken now, or nil.
     func reading() -> (bpm: Double, source: String)? { watch.reading(now: Date()) }
 
+    /// The heart rate for a position measured at `measuredAt`, or nil (#242).
+    func reading(at measuredAt: Date) -> (bpm: Double, source: String)? { watch.reading(at: measuredAt, now: Date()) }
+
     func use() {
         UserDefaults.standard.set(true, forKey: Self.wantedKey)
         perform(watch.use(now: Date()))

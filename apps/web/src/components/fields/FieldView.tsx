@@ -1,14 +1,14 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState, useTransition } from "react";
+import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { CORNERS, type Corner } from "@kinetics/field";
 import { POINT_SOURCES, type CalibrateFieldInput, type FieldCalibrationRecord, type PointSource, type Venue, type VenueField } from "@kinetics/telemetry";
 import { calibrateField, deleteField, renameField } from "@/app/venues/actions";
 import { CoachOnly, useCanEdit } from "@/components/account/CoachOnly";
 import { getJson } from "@/lib/api";
 import { fmtTime } from "@/lib/format";
-import { KIND_TEXT, MAX_FIX_SPREAD_M, SOURCE_TEXT, averageFixes, axisText, bearingText, metresText, parseCoordinate, qualityText, scaleText, sizeText, type Fix } from "@/lib/fields";
+import { KIND_TEXT, MAX_FIX_SPREAD_M, SOURCE_TEXT, averageFixes, axisText, bearingText, metresText, parseCoordinatePair, parseDegrees, qualityText, scaleText, sizeText, type Fix } from "@/lib/fields";
 import { Card, ErrorText, Field, fieldStyle, inputCls, primaryCls, secondaryCls } from "../lab/ui";
 import { SyntheticChip } from "../SyntheticChip";
 import { ConfirmButton } from "../teams/ConfirmButton";
@@ -25,16 +25,25 @@ const CORNER_TEXT: Record<Corner, string> = {
   D: "D · bottom left",
 };
 
-/** Several fixes standing on a corner (up to 5, or what arrives within 15 s), averaged. */
-function sampleHere(onDone: (f: Fix | null, problem?: string) => void) {
-  if (typeof navigator === "undefined" || !("geolocation" in navigator)) return onDone(null, "This browser cannot give a location.");
+/**
+ * Several fixes standing on a corner (up to 5, or what arrives within 15 s), averaged. Returns a function that
+ * cancels the measurement (#139): the watch and timer stop and `onDone` is never called.
+ */
+function sampleHere(onDone: (f: Fix | null, problem?: string) => void): () => void {
+  if (typeof navigator === "undefined" || !("geolocation" in navigator)) {
+    onDone(null, "This browser cannot give a location.");
+    return () => {};
+  }
   const fixes: Fix[] = [];
   let finished = false;
-  const finish = (problem?: string) => {
-    if (finished) return;
+  const stop = () => {
     finished = true;
     navigator.geolocation.clearWatch(watch);
     clearTimeout(timer);
+  };
+  const finish = (problem?: string) => {
+    if (finished) return;
+    stop();
     const avg = averageFixes(fixes);
     const spread = fixes.length > 0 && !avg ? `The location fixes were more than ${MAX_FIX_SPREAD_M} m apart, so they were not averaged. Stand still on the corner and try again.` : undefined;
     onDone(avg, avg ? undefined : spread ?? problem ?? "No location arrived.");
@@ -48,7 +57,13 @@ function sampleHere(onDone: (f: Fix | null, problem?: string) => void) {
     { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 },
   );
   const timer = setTimeout(() => finish("No location arrived within 15 s."), 15000);
+  return () => {
+    if (!finished) stop();
+  };
 }
+
+/** "Corner A latitude: …" from a parseDegrees problem. */
+const degreeProblem = (where: string, problem: string) => `${where} ${problem}.`;
 
 function rowsFrom(c: FieldCalibrationRecord | null, source: PointSource): Record<Corner, Row> {
   const blank = Object.fromEntries(CORNERS.map((k) => [k, { lat: "", lon: "", source, accuracy: "" }])) as Record<Corner, Row>;
@@ -139,6 +154,27 @@ export function FieldView({ id }: { id: string }) {
   const [locating, setLocating] = useState<Corner | null>(null);
   const [newName, setNewName] = useState<string | null>(null);
   const [pending, run] = useTransition();
+  // #138: every change to the calibration draft (typing, a measurement, a method switch, a source) bumps this; a fit
+  // check or save answers only for the draft it was sent with.
+  const draftRev = useRef(0);
+  // #139: the one measurement running, if any; cancelled when superseded, on a method switch, a change to that corner,
+  // leaving the page or opening another field.
+  const measuring = useRef<{ corner: Corner; cancel: () => void } | null>(null);
+  const stopMeasuring = useCallback((why?: string) => {
+    const m = measuring.current;
+    if (!m) return;
+    measuring.current = null;
+    m.cancel();
+    setLocating(null);
+    if (why) setStatus(why);
+  }, []);
+  useEffect(() => () => stopMeasuring(), [id, stopMeasuring]);
+  /** A change to the draft: earlier fit checks and "saved" notices no longer describe it. */
+  const touch = () => {
+    draftRev.current += 1;
+    setPreview(null);
+    setStatus(null);
+  };
 
   const load = useCallback(
     (signal?: AbortSignal) =>
@@ -163,7 +199,7 @@ export function FieldView({ id }: { id: string }) {
 
   if (!field || !venue || !rows) {
     return (
-      <main className="flex-1 w-full max-w-5xl mx-auto p-6 flex flex-col gap-5">
+      <main className="flex-1 w-full max-w-5xl mx-auto p-6 flex flex-col gap-5 min-w-0 [overflow-wrap:anywhere]">
         <VenuesHeader trail={[]} title="Field" />
         {error ? <ErrorText>{error}</ErrorText> : <p>Loading the field…</p>}
       </main>
@@ -174,26 +210,27 @@ export function FieldView({ id }: { id: string }) {
 
   /** The request for the current form, or a problem to show. */
   const buildInput = (dryRun: boolean): CalibrateFieldInput | string => {
+    // #140: one rule for every box: decimal degrees (parseDegrees), with the reason when a value is refused.
     if (method === "manual") {
-      const lat = Number(manual.lat);
-      const lon = Number(manual.lon);
-      const bearing = Number(manual.bearing);
-      if (!manual.lat.trim() || !Number.isFinite(lat) || Math.abs(lat) > 90) return "Corner A latitude: decimal degrees, −90 to 90.";
-      if (!manual.lon.trim() || !Number.isFinite(lon) || Math.abs(lon) > 180) return "Corner A longitude: decimal degrees, −180 to 180.";
-      if (!manual.bearing.trim() || !Number.isFinite(bearing) || bearing < 0 || bearing >= 360) return "Bearing: degrees from true north, 0 to less than 360.";
-      return { method: "manual", originLat: lat, originLon: lon, bearingDeg: bearing, source: manual.source, dryRun, expectedRevision: field.calibrationRevision };
+      const lat = parseDegrees(manual.lat, "lat");
+      if ("problem" in lat) return degreeProblem("Corner A", lat.problem);
+      const lon = parseDegrees(manual.lon, "lon");
+      if ("problem" in lon) return degreeProblem("Corner A", lon.problem);
+      const bearing = parseDegrees(manual.bearing, "bearing");
+      if ("problem" in bearing) return `Bearing: degrees from true north, 0 to less than 360 (${bearing.problem}).`;
+      return { method: "manual", originLat: lat.value, originLon: lon.value, bearingDeg: bearing.value, source: manual.source, dryRun, expectedRevision: field.calibrationRevision };
     }
     const points = [];
     for (const c of CORNERS) {
       const r = rows[c];
       if (!r.lat.trim() && !r.lon.trim()) continue;
-      const lat = Number(r.lat);
-      const lon = Number(r.lon);
-      if (!Number.isFinite(lat) || Math.abs(lat) > 90 || !r.lat.trim()) return `Corner ${c}: latitude in decimal degrees, −90 to 90.`;
-      if (!Number.isFinite(lon) || Math.abs(lon) > 180 || !r.lon.trim()) return `Corner ${c}: longitude in decimal degrees, −180 to 180.`;
+      const lat = parseDegrees(r.lat, "lat");
+      if ("problem" in lat) return degreeProblem(`Corner ${c}`, lat.problem);
+      const lon = parseDegrees(r.lon, "lon");
+      if ("problem" in lon) return degreeProblem(`Corner ${c}`, lon.problem);
       const acc = r.accuracy.trim() ? Number(r.accuracy) : null;
       if (acc !== null && !(acc > 0 && acc <= 1000)) return `Corner ${c}: reported accuracy is metres above 0, or blank.`;
-      points.push({ corner: c, lat, lon, source: r.source, accuracyM: acc });
+      points.push({ corner: c, lat: lat.value, lon: lon.value, source: r.source, accuracyM: acc });
     }
     if (points.length < 2) return "Give at least two corners (all four is best: they check each other).";
     return { method: "corners", points, dryRun, expectedRevision: field.calibrationRevision };
@@ -202,10 +239,15 @@ export function FieldView({ id }: { id: string }) {
   const submit = (dryRun: boolean) => {
     setError(null);
     setStatus(null);
+    // #139: a reading still arriving would be silently left out of what is checked or saved.
+    if (measuring.current) return setError(`Corner ${measuring.current.corner} is still being measured. Wait for it, or stop it, before checking or saving.`);
     const input = buildInput(dryRun);
     if (typeof input === "string") return setError(input);
+    // #138: the draft is read-only while this is sent; the answer is used only if the draft is still the one sent.
+    const sentRev = draftRev.current;
     run(async () => {
       const r = await calibrateField(field.id, input);
+      const current = draftRev.current === sentRev;
       if (!r.ok) {
         // Audit #131: someone else calibrated meanwhile. Show what is stored now; keep the coach's entries, and
         // base a new save on the revision now shown, so replacing it is a deliberate second save.
@@ -213,23 +255,61 @@ export function FieldView({ id }: { id: string }) {
         return setError(r.error);
       }
       if (!r.data.saved) {
+        if (!current) return setStatus("The fit check answered for entries you have since changed, so it is not shown. Check the fit again.");
         setPreview(r.data.calibration);
         setStatus("Fit checked, not saved yet.");
         return;
       }
       setPreview(null);
       if (r.data.field) setField(r.data.field);
-      setStatus("Calibration saved. Sessions started from now on use it; earlier sessions keep the position they started with.");
+      setStatus(current
+        ? "Calibration saved. Sessions started from now on use it; earlier sessions keep the position they started with."
+        : "Calibration saved as it was when you pressed Save; your later changes below are not saved.");
     });
   };
 
+  /** #139: a change to one corner only, on the latest rows (never a snapshot); it cancels a measurement of that corner. */
   const setRow = (c: Corner, patch: Partial<Row>) => {
-    setPreview(null);
-    setRows({ ...rows, [c]: { ...rows[c], ...patch } });
+    touch();
+    if (measuring.current?.corner === c) stopMeasuring(`Measuring corner ${c} stopped because you changed it; your entry is kept.`);
+    setRows((cur) => (cur ? { ...cur, [c]: { ...cur[c], ...patch } } : cur));
+  };
+  const setManualPart = (patch: Partial<typeof manual>) => {
+    touch();
+    setManual((m) => ({ ...m, ...patch }));
+  };
+  /**
+   * #140: a complete "lat, lon" pair pasted into a latitude or longitude box fills both; a malformed pair fills
+   * neither. A single value pastes as usual, and typing only ever changes the box typed in.
+   */
+  const pastePair = (e: React.ClipboardEvent<HTMLInputElement>, apply: (lat: string, lon: string) => void) => {
+    const p = parseCoordinatePair(e.clipboardData.getData("text"));
+    if (p === null) return;
+    e.preventDefault();
+    if ("problem" in p) return setError(p.problem);
+    setError(null);
+    apply(String(p.lat), String(p.lon));
+  };
+  const measure = (c: Corner) => {
+    if (measuring.current?.corner === c) return stopMeasuring(`Measuring corner ${c} stopped; nothing was changed.`);
+    stopMeasuring();
+    setError(null);
+    setLocating(c);
+    const m = { corner: c, cancel: () => {} };
+    measuring.current = m;
+    m.cancel = sampleHere((f, problem) => {
+      if (measuring.current !== m) return; // superseded or cancelled: a late result is ignored
+      measuring.current = null;
+      setLocating(null);
+      if (!f) return setError(`Corner ${c}: ${problem}`);
+      // Only this corner changes, on the rows as they are now: edits made meanwhile to other corners are kept.
+      touch();
+      setRows((cur) => (cur ? { ...cur, [c]: { lat: f.lat.toFixed(7), lon: f.lon.toFixed(7), source: "walked", accuracy: f.accuracyM === null ? "" : f.accuracyM.toFixed(1) } } : cur));
+    });
   };
 
   return (
-    <main className="flex-1 w-full max-w-5xl mx-auto p-6 flex flex-col gap-5">
+    <main className="flex-1 w-full max-w-5xl mx-auto p-6 flex flex-col gap-5 min-w-0 [overflow-wrap:anywhere]">
       <VenuesHeader
         trail={[{ href: `/venues/${venue.id}`, label: venue.name, tip: `${venue.name}: this venue's fields` }]}
         title={field.name}
@@ -266,7 +346,11 @@ export function FieldView({ id }: { id: string }) {
             <legend className="text-sm font-semibold mb-1">Method</legend>
             {(["corners", "manual"] as const).map((m) => (
               <label key={m} className="min-h-11 inline-flex items-center gap-2 rounded-full border px-4 cursor-pointer text-sm" style={{ borderColor: method === m ? "var(--accent)" : "var(--border)", fontWeight: method === m ? 700 : 400 }} data-tip={m === "corners" ? "From corners: give the measured position of two to four corners; a least-squares fit finds the field and shows how well they agree" : "By hand: type corner A's position and the bearing of the length; nothing checks it"}>
-                <input type="radio" name="method" value={m} checked={method === m} onChange={() => { setMethod(m); setPreview(null); }} />
+                <input type="radio" name="method" value={m} checked={method === m} disabled={pending} onChange={() => {
+                  touch();
+                  stopMeasuring(measuring.current ? `Measuring corner ${measuring.current.corner} stopped: you switched method.` : undefined);
+                  setMethod(m);
+                }} />
                 {m === "corners" ? "From measured corners" : "Corner A and bearing by hand"}
               </label>
             ))}
@@ -302,45 +386,38 @@ export function FieldView({ id }: { id: string }) {
                           className={`${cell} min-w-[8.5rem]`}
                           style={fieldStyle}
                           value={rows[c].lat}
+                          readOnly={pending}
                           placeholder="39.10432"
-                          onChange={(e) => {
-                            const p = parseCoordinate(e.target.value);
-                            if (p.lat !== undefined && p.lon !== undefined) setRow(c, { lat: String(p.lat), lon: String(p.lon) });
-                            else setRow(c, { lat: e.target.value });
-                          }}
+                          onPaste={(e) => pastePair(e, (lat, lon) => setRow(c, { lat, lon }))}
+                          onChange={(e) => setRow(c, { lat: e.target.value })}
                         />
                       </td>
                       <td className="pr-2 py-1">
-                        <input aria-label={`Corner ${c} longitude`} inputMode="decimal" className={`${cell} min-w-[8.5rem]`} style={fieldStyle} value={rows[c].lon} placeholder="-95.60127" onChange={(e) => setRow(c, { lon: e.target.value })} />
+                        <input aria-label={`Corner ${c} longitude`} inputMode="decimal" className={`${cell} min-w-[8.5rem]`} style={fieldStyle} value={rows[c].lon} readOnly={pending} placeholder="-95.60127" onPaste={(e) => pastePair(e, (lat, lon) => setRow(c, { lat, lon }))} onChange={(e) => setRow(c, { lon: e.target.value })} />
                       </td>
                       <td className="pr-2 py-1">
-                        <select aria-label={`Corner ${c} source`} className={`${cell} min-w-[9rem]`} style={fieldStyle} value={rows[c].source} onChange={(e) => setRow(c, { source: e.target.value as PointSource })}>
+                        <select aria-label={`Corner ${c} source`} className={`${cell} min-w-[9rem]`} style={fieldStyle} value={rows[c].source} disabled={pending} onChange={(e) => setRow(c, { source: e.target.value as PointSource })}>
                           {sources.map((s) => <option key={s} value={s}>{SOURCE_TEXT[s]}</option>)}
                         </select>
                       </td>
                       <td className="pr-2 py-1 w-24">
-                        <input aria-label={`Corner ${c} reported accuracy in metres`} inputMode="decimal" className={cell} style={fieldStyle} value={rows[c].accuracy} placeholder="—" onChange={(e) => setRow(c, { accuracy: e.target.value })} />
+                        <input aria-label={`Corner ${c} reported accuracy in metres`} inputMode="decimal" className={cell} style={fieldStyle} value={rows[c].accuracy} readOnly={pending} placeholder="—" onChange={(e) => setRow(c, { accuracy: e.target.value })} />
                       </td>
                       <td className="py-1">
                         <button
                           type="button"
                           className={secondaryCls}
                           style={{ borderColor: "var(--border)", color: "var(--text)" }}
-                          disabled={venue.synthetic || locating !== null || !canEdit}
+                          disabled={venue.synthetic || (locating !== null && locating !== c) || !canEdit || pending}
+                          aria-label={locating === c ? `Stop measuring corner ${c}` : undefined}
                           data-tip={venue.synthetic
                             ? "Measure here: not for a synthetic venue, which takes synthetic positions only"
-                            : `Measure here: stand on corner ${c} and average up to five fixes from this device (needs location permission and HTTPS)`}
-                          onClick={() => {
-                            setLocating(c);
-                            setError(null);
-                            sampleHere((f, problem) => {
-                              setLocating(null);
-                              if (!f) return setError(`Corner ${c}: ${problem}`);
-                              setRow(c, { lat: f.lat.toFixed(7), lon: f.lon.toFixed(7), source: "walked", accuracy: f.accuracyM === null ? "" : f.accuracyM.toFixed(1) });
-                            });
-                          }}
+                            : locating === c
+                              ? `Stop measuring: cancel the measurement of corner ${c}; nothing changes`
+                              : `Measure here: stand on corner ${c} and average up to five fixes from this device (needs location permission and HTTPS)`}
+                          onClick={() => measure(c)}
                         >
-                          {locating === c ? "Measuring…" : "Measure here"}
+                          {locating === c ? "Measuring… Stop" : "Measure here"}
                         </button>
                       </td>
                     </tr>
@@ -352,32 +429,38 @@ export function FieldView({ id }: { id: string }) {
           ) : (
             <div className="flex flex-wrap items-end gap-3">
               <Field label="Corner A latitude" htmlFor="manual-lat" className="w-44">
-                <input id="manual-lat" inputMode="decimal" className={inputCls} style={fieldStyle} value={manual.lat} onChange={(e) => { setPreview(null); setManual({ ...manual, lat: e.target.value }); }} />
+                <input id="manual-lat" inputMode="decimal" className={inputCls} style={fieldStyle} value={manual.lat} readOnly={pending} onPaste={(e) => pastePair(e, (lat, lon) => setManualPart({ lat, lon }))} onChange={(e) => setManualPart({ lat: e.target.value })} />
               </Field>
               <Field label="Corner A longitude" htmlFor="manual-lon" className="w-44">
-                <input id="manual-lon" inputMode="decimal" className={inputCls} style={fieldStyle} value={manual.lon} onChange={(e) => { setPreview(null); setManual({ ...manual, lon: e.target.value }); }} />
+                <input id="manual-lon" inputMode="decimal" className={inputCls} style={fieldStyle} value={manual.lon} readOnly={pending} onPaste={(e) => pastePair(e, (lat, lon) => setManualPart({ lat, lon }))} onChange={(e) => setManualPart({ lon: e.target.value })} />
               </Field>
               <Field label="Bearing of the length (° true)" htmlFor="manual-bearing" className="w-48" hint="From A toward B, clockwise from north">
-                <input id="manual-bearing" inputMode="decimal" className={inputCls} style={fieldStyle} value={manual.bearing} onChange={(e) => { setPreview(null); setManual({ ...manual, bearing: e.target.value }); }} />
+                <input id="manual-bearing" inputMode="decimal" className={inputCls} style={fieldStyle} value={manual.bearing} readOnly={pending} onChange={(e) => setManualPart({ bearing: e.target.value })} />
               </Field>
               <Field label="Source" htmlFor="manual-source" className="w-56">
-                <select id="manual-source" className={inputCls} style={fieldStyle} value={manual.source} onChange={(e) => setManual({ ...manual, source: e.target.value as PointSource })}>
+                <select id="manual-source" className={inputCls} style={fieldStyle} value={manual.source} disabled={pending} onChange={(e) => setManualPart({ source: e.target.value as PointSource })}>
                   {sources.map((s) => <option key={s} value={s}>{SOURCE_TEXT[s]}</option>)}
                 </select>
               </Field>
             </div>
           )}
 
+          {locating && (
+            <p className="text-sm" role="status" data-testid="measuring-note">
+              Measuring corner {locating}… Check fit and Save wait until it finishes or you stop it.
+            </p>
+          )}
           <div className="flex flex-wrap gap-2">
-            <button type="button" disabled={pending} className={secondaryCls} style={{ borderColor: "var(--border)", color: "var(--text)" }} onClick={() => submit(true)} data-tip="Check fit: work out where the field lies and how well the corners agree, without saving">
+            <button type="button" disabled={pending || locating !== null} className={secondaryCls} style={{ borderColor: "var(--border)", color: "var(--text)" }} onClick={() => submit(true)} data-tip="Check fit: work out where the field lies and how well the corners agree, without saving">
               Check fit
             </button>
-            <button type="button" disabled={pending} className={primaryCls} style={{ background: "var(--accent)", color: "var(--on-accent)" }} onClick={() => submit(false)} data-tip="Save calibration: use this position for sessions started from now on; earlier sessions keep theirs">
+            <button type="button" disabled={pending || locating !== null} className={primaryCls} style={{ background: "var(--accent)", color: "var(--on-accent)" }} onClick={() => submit(false)} data-tip="Save calibration: use this position for sessions started from now on; earlier sessions keep theirs">
               {pending ? "Working…" : "Save calibration"}
             </button>
           </div>
           <p className="text-xs" style={{ color: "var(--text-2)" }}>
-            Decimal degrees (WGS84), as phones and web maps give them; a pasted &ldquo;lat, lon&rdquo; pair fills both boxes. Positions from a
+            Decimal degrees (WGS84) with a point for decimals, as phones and web maps give them; a &ldquo;lat, lon&rdquo; pair pasted into
+            either box fills both, by hand or from corners. Positions from a
             phone are typically good to a few metres in the open; standing still on the corner while measuring, and measuring all four
             corners, both help. Nothing here is survey-grade unless the positions are.
           </p>

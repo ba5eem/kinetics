@@ -252,7 +252,13 @@ export class PhantomDevice {
   private outageUntilS: number | null = null; // Infinity = for good
   /** Outages added while running (Simulation Lab "disconnect now"); checked after the profile's own. */
   private readonly addedOutages: { atS: number; durationS: number | null }[] = [];
+  /**
+   * Elapsed time of the last transmission, s. The next one is due a transmission interval later, on the
+   * simulated clock, whether or not a sample is taken at that moment (audit #16).
+   */
   private lastTransmitS: number;
+  /** Whether the device was connected at its last sample; between samples the connection does not change. */
+  private online = true;
   stopped: StopReason | null = null;
   readonly stats = { taken: 0, transmissions: 0, lost: 0, droppedByLoss: 0, outages: 0 };
 
@@ -285,6 +291,30 @@ export class PhantomDevice {
   /** True time of the next sample. */
   get nextSampleMs() {
     return this.init.startMs + this.seq * this.intervalMs;
+  }
+
+  /**
+   * True time of the next transmission due strictly between this sample and the next (Infinity when none):
+   * a transmission interval that is not a whole number of sampling intervals (1 Hz sent every 1.5 s) sends
+   * on its own schedule, not at the next sample (audit #16). Due only while connected with samples waiting.
+   */
+  get nextTransmitMs(): number {
+    const every = this.p.transmitIntervalS;
+    if (every === null || this.stopped || !this.online || this.pending.length === 0) return Infinity;
+    const dueS = this.lastTransmitS + every;
+    return dueS < (this.nextSampleMs - this.init.startMs) / 1000 - 1e-9 ? this.init.startMs + dueS * 1000 : Infinity;
+  }
+
+  /**
+   * Makes the transmissions due between samples (see `nextTransmitMs`), in order. `tick()` makes any that
+   * are still due before it takes its sample, so callers that only tick get the same telemetry; a runner
+   * calls this at `nextTransmitMs` to send them at the right moment.
+   */
+  transmitDue(): Transmission[] {
+    const out: Transmission[] = [];
+    for (let at = this.nextTransmitMs; at !== Infinity; at = this.nextTransmitMs)
+      this.transmit(out, at, this.lastTransmitS + this.p.transmitIntervalS!, true);
+    return out;
   }
 
   /**
@@ -427,14 +457,15 @@ export class PhantomDevice {
   tick(): Transmission[] {
     if (this.stopped) return [];
     const p = this.p;
+    // Transmissions due since the last sample go first, at their own times (audit #16).
+    const out: Transmission[] = this.transmitDue();
     const trueMs = this.nextSampleMs;
     const elapsedS = (trueMs - this.init.startMs) / 1000;
     const level = this.batteryAt(elapsedS);
     if (p.battery && level !== null && level <= p.battery.shutdownAt + 1e-9) {
       this.stopped = "battery";
-      return [];
+      return out;
     }
-    const out: Transmission[] = [];
     const s = this.sample(elapsedS, trueMs);
     this.stats.taken++;
     const f = this.f;
@@ -447,6 +478,7 @@ export class PhantomDevice {
     }
 
     const online = this.connected(elapsedS, 1 / p.samplingHz);
+    this.online = online;
     const due = p.transmitIntervalS === null || elapsedS - this.lastTransmitS >= p.transmitIntervalS - 1e-9;
     this.transmit(out, trueMs, elapsedS, online && due);
     this.seq++;

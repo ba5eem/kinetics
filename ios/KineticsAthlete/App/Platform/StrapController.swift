@@ -38,6 +38,21 @@ final class StrapController {
     /// The heart rate for a sample taken now, or nil.
     func reading() -> (bpm: Double, source: String)? { strap.reading(now: Date()) }
 
+    /// The heart rate for a position measured at `measuredAt`, or nil (#242).
+    func reading(at measuredAt: Date) -> (bpm: Double, source: String)? { strap.reading(at: measuredAt, now: Date()) }
+
+    /// What the person can do about the strap's state (#243, #244), with accessible titles.
+    var actions: [StrapText.Action] { StrapText.actions(strap) }
+
+    /// "Try this strap again": the check starts over on the current connection.
+    func retryCheck() { perform(strap.retryCheck(now: Date())) }
+
+    /// "Choose another strap": forget this one and search for others.
+    func chooseAnother() {
+        forget()
+        search()
+    }
+
     func start() {
         guard !started else { return }
         started = true

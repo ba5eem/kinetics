@@ -25,6 +25,7 @@ struct RootView: View {
             case .recording: RecordingView()
             case .done: DoneView()
             case .storageUnavailable(let text): StorageProblemView(text: text)
+            case .recovering: RecoveringView()
             }
         }
         .onChange(of: scenePhase) { _, phase in
@@ -380,6 +381,33 @@ struct PassEndedView: View {
 
 /// The pass or the recording kept on this phone exists but cannot be opened now (#224): nothing is erased by
 /// itself. Try again (for example after unlocking the phone), or remove it deliberately.
+/// Reading back the recording kept on this phone after the app was closed (#233). Location is off until this is
+/// done; the person may choose not to continue recording (what was already taken is still sent).
+struct RecoveringView: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Screen(title: "Opening the recording kept on this phone") {
+            HStack(spacing: 12) {
+                ProgressView()
+                Text("Reading the saved readings…").font(.headline)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("recovering")
+            Label("Tracking is off until this is done. Kinetics is not using your location.", systemImage: "location.slash")
+            if model.recoveryDeclined {
+                Text("Recording will not continue. Readings already on this phone are still sent.")
+                    .accessibilityIdentifier("recovery-declined")
+            }
+        } actions: {
+            if !model.recoveryDeclined {
+                BigButton("Don't continue recording", kind: .secondary) { model.declineRecovery() }
+                    .accessibilityIdentifier("recovery-decline")
+            }
+        }
+    }
+}
+
 struct StorageProblemView: View {
     @Environment(AppModel.self) private var model
     let text: String

@@ -34,24 +34,60 @@ export const MAX_HISTORY_ROWS = repo.MAX_METRICS_ROWS;
 export const TIMELINE_POINTS = 1200;
 
 
+/** Where a Simulation Lab run's simulated clock is now, while the run is active in this process (audit #271). */
+export interface SimClocks {
+  simClockOf(sessionId: string): { nowMs: number } | null;
+}
+
+/** A session on its data timeline, and the data timeline's "now" for windows still open. */
+export interface DataTimeline {
+  session: SessionSummary;
+  /**
+   * The end of an open window (ms), given the wall clock: the run's simulated clock for an active Lab run (frozen
+   * while paused), else the wall clock itself.
+   */
+  nowMs(wallMs: number): number;
+}
+
 /**
  * The session on its data timeline. A Simulation Lab run's samples carry simulated device time that
  * starts at the run's sim_start, before the wall-clock session start (P03-M04), so its whole-session
  * window is the simulated span. Other sessions are unchanged. (Found in P05-M02: before this, the
  * whole-session metrics of a lab run were empty.)
+ *
+ * The span ends where the simulation actually got (audit #271), so every report shares one boundary and one
+ * quality denominator: an ended run at its recorded elapsed time (a run stopped early is shorter than planned), an
+ * active run at its simulated clock now (`simNowMs`; frozen while paused). Without either (an active run this
+ * process does not hold, or an ended run with no recorded elapsed time), conservatively at `lastDataMs`, the last
+ * stored sample (the start without data), never past the planned end.
  */
-export function onDataTimeline(session: SessionSummary, run: Pick<RunRow, "sim_start" | "duration_s" | "status"> | null): SessionSummary {
-  if (!run) return session;
+export function onDataTimeline(
+  session: SessionSummary,
+  run: Pick<RunRow, "sim_start" | "duration_s" | "status" | "sim_elapsed_s"> | null,
+  simNowMs: number | null = null,
+  lastDataMs: number | null = null,
+): DataTimeline {
+  if (!run) return { session, nowMs: (wall) => wall };
+  const start = run.sim_start.getTime();
+  const clamp = (ms: number) => Math.min(start + run.duration_s * 1000, Math.max(start, ms));
+  const fallback = clamp(lastDataMs ?? start);
   const open = run.status === "running" || run.status === "paused";
-  return {
-    ...session,
-    startedAt: run.sim_start.toISOString(),
-    endedAt: open ? null : new Date(run.sim_start.getTime() + run.duration_s * 1000).toISOString(),
-  };
+  if (open) {
+    const at = simNowMs === null ? fallback : clamp(simNowMs);
+    return { session: { ...session, startedAt: run.sim_start.toISOString(), endedAt: null }, nowMs: () => at };
+  }
+  const end = run.sim_elapsed_s === null ? fallback : clamp(start + run.sim_elapsed_s * 1000);
+  return { session: { ...session, startedAt: run.sim_start.toISOString(), endedAt: new Date(end).toISOString() }, nowMs: (wall) => wall };
 }
 
-export async function sessionOnDataTimeline(pool: Pool, session: SessionSummary): Promise<SessionSummary> {
-  return session.synthetic ? onDataTimeline(session, await getRunBySession(pool, session.id)) : session;
+export async function sessionOnDataTimeline(pool: Pool, session: SessionSummary, sim: SimClocks | null = null): Promise<DataTimeline> {
+  const run = session.synthetic ? await getRunBySession(pool, session.id) : null;
+  if (!run) return onDataTimeline(session, null);
+  const open = run.status === "running" || run.status === "paused";
+  const simNow = open ? (sim?.simClockOf(session.id)?.nowMs ?? null) : null;
+  const needsData = open ? simNow === null : run.sim_elapsed_s === null;
+  const lastData = needsData ? await repo.lastDeviceTime(pool, session.id) : null;
+  return onDataTimeline(session, run, simNow, lastData);
 }
 
 /** Threshold query parameters shared with the session metrics: vHsr, vSprint in m/s (2–12). */
@@ -73,7 +109,7 @@ function thresholds(q: { vHsr?: string; vSprint?: string }, reply: FastifyReply)
   return params;
 }
 
-export function registerAthleteRoutes(app: FastifyInstance, deps: { pool: Pool; now: () => Date }) {
+export function registerAthleteRoutes(app: FastifyInstance, deps: { pool: Pool; now: () => Date; sim?: SimClocks | null }) {
   const { pool, now } = deps;
 
   app.get("/v1/athletes", viewer, async (req) => {
@@ -108,9 +144,10 @@ export function registerAthleteRoutes(app: FastifyInstance, deps: { pool: Pool; 
         omitted++;
         continue;
       }
-      const session = await sessionOnDataTimeline(pool, stored);
+      const tl = await sessionOnDataTimeline(pool, stored, deps.sim);
+      const session = tl.session;
       const events = await repo.listEvents(pool, session.id);
-      const windows = windowsOf(session, events, t);
+      const windows = windowsOf(session, events, tl.nowMs(t));
       const from = new Date(Date.parse(windows[0]!.from) - 5_000);
       const to = new Date(Date.parse(windows[0]!.to) + (params.hrrSpanS + 10) * 1000);
       const { samples, truncated } = await repo.deviceSamplesBetween(pool, session.id, device.deviceId, from, to, budget);
@@ -137,12 +174,13 @@ export function registerAthleteRoutes(app: FastifyInstance, deps: { pool: Pool; 
     if (!params) return;
     const stored = await repo.getSession(pool, sessionId);
     if (!stored) return reply.code(404).send({ error: "session_not_found" });
-    const session = await sessionOnDataTimeline(pool, stored);
+    const tl = await sessionOnDataTimeline(pool, stored, deps.sim);
+    const session = tl.session;
     const device = (await repo.listDevices(pool, sessionId)).find((d) => d.athleteId === athleteId);
     if (!device) return reply.code(404).send({ error: "athlete_not_in_session" });
     const t = now().getTime();
     const events = await repo.listEvents(pool, sessionId);
-    const windows = windowsOf(session, events, t);
+    const windows = windowsOf(session, events, tl.nowMs(t));
     const from = Date.parse(windows[0]!.from);
     const to = Date.parse(windows[0]!.to);
     const { samples, truncated } = await repo.deviceSamplesBetween(pool, sessionId, device.deviceId, new Date(from - 5_000), new Date(to + 5_000), MAX_HISTORY_ROWS);

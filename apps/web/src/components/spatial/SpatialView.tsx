@@ -137,7 +137,12 @@ export function SpatialView({ sessionId }: { sessionId: string }) {
       (e) => {
         if (ac.signal.aborted) return;
         setData(null);
-        setError(`The spatial analysis could not be computed (${String(e)}).`);
+        setError(
+          // Audit #43: a window over the work budget is refused whole, never cut short.
+          String(e).includes("422")
+            ? "This window is too long to analyse at once for the athletes in it. Open the replay, choose a shorter range there, and open Spatial from the replay."
+            : `The spatial analysis could not be computed (${String(e)}).`,
+        );
         setBusy(false);
       },
     );

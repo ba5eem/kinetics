@@ -417,3 +417,60 @@ test("keyboard attendance keeps focus in the athlete's group through saves, clea
   await expect(page.locator(":focus")).toHaveAttribute("name", `att-${ids[1]}`);
   await page.unroute(sheetPage);
 });
+
+test("a note or substitution whose athlete leaves the record is kept, shown as unavailable and needs a new choice (#124)", async ({ page }) => {
+  test.setTimeout(90_000);
+  const { stamp, post, season } = await fixture(page, "reconcile");
+  const add = (n: number, name: string) => post(`/v1/seasons/${season.id}/roster`, { schoolRef: `RC${n}${stamp}`, displayName: name, jersey: String(20 + n) });
+  const onA = await add(1, "Synthetic Leaver");
+  const offB = await add(2, "Synthetic Resting");
+  const aboutC = await add(3, "Synthetic Deleted");
+  const stayD = await add(4, "Synthetic Stayer");
+  const game = await post("/v1/sessions", { name: `E2E reconcile ${stamp}`, synthetic: true, field, kind: "game", seasonId: season.id, opponent: null });
+  await page.goto(`/sessions/${game.id}/sheet`);
+  await expect(page.getByTestId("attendance-row")).toHaveCount(4);
+
+  // A draft note about C and a pending substitution A on, B off.
+  await page.locator("#note-athlete").selectOption({ label: "#23 Synthetic Deleted" });
+  await page.getByLabel("Note", { exact: true }).fill("Synthetic draft that must survive.");
+  await page.locator("#sub-in").selectOption({ label: "#21 Synthetic Leaver" });
+  await page.locator("#sub-out").selectOption({ label: "#22 Synthetic Resting" });
+
+  // Elsewhere: A is taken off the roster, B is deactivated, C's record is deleted (administrator).
+  expect((await page.request.delete(`/v1/seasons/${season.id}/roster/${onA.athleteId}?version=${onA.version}`, { headers: bearer() })).status()).toBe(204);
+  const put = await page.request.put(`/v1/seasons/${season.id}/roster/${offB.athleteId}`, { headers: bearer(), data: { version: offB.version, jersey: offB.jersey, positions: offB.positions, deviceId: offB.deviceId, status: "inactive" } });
+  expect(put.status()).toBe(200);
+  expect((await page.request.delete(`/v1/roster-athletes/${aboutC.athleteId}`)).status()).toBe(204);
+
+  // Marking D present refreshes the record.
+  await page.locator(`[data-testid="attendance-row"][data-athlete="${stayD.athleteId}"]`).getByText("Present", { exact: true }).click();
+  await expect(page.getByTestId("attendance-row")).toHaveCount(3);
+
+  // The note keeps its draft and its (unavailable) target: shown and stored selection agree, and it cannot be sent.
+  const about = page.locator("#note-athlete");
+  await expect(about).toHaveValue(aboutC.athleteId);
+  await expect(about.locator("option:checked")).toHaveText(/^Unavailable: #23 Synthetic Deleted/);
+  await expect(page.getByTestId("note-gone")).toBeVisible();
+  await expect(page.getByLabel("Note", { exact: true })).toHaveValue("Synthetic draft that must survive.");
+  await expect(page.getByRole("button", { name: "Add note" })).toBeDisabled();
+  // Both substitution choices are flagged; nothing is recorded until the coach chooses again.
+  await expect(page.locator("#sub-in")).toHaveValue(onA.athleteId);
+  await expect(page.locator("#sub-in option:checked")).toHaveText(/^Unavailable: #21 Synthetic Leaver/);
+  await expect(page.locator("#sub-out")).toHaveValue(offB.athleteId);
+  await expect(page.getByTestId("sub-gone")).toContainText("On and Off");
+  await expect(page.getByRole("button", { name: "Record substitution" })).toBeDisabled();
+
+  // An explicit new choice: the whole session for the note, D on and nobody off for the substitution.
+  await about.selectOption({ label: "Whole session" });
+  await expect(page.getByTestId("note-gone")).toHaveCount(0);
+  await page.getByRole("button", { name: "Add note" }).click();
+  await expect(page.getByTestId("note-item")).toHaveCount(1);
+  await page.locator("#sub-in").selectOption({ label: "#24 Synthetic Stayer" });
+  await expect(page.getByRole("button", { name: "Record substitution" })).toBeDisabled();
+  await page.locator("#sub-out").selectOption({ label: "—" });
+  await page.getByRole("button", { name: "Record substitution" }).click();
+  await expect(page.getByTestId("sub-item")).toHaveCount(1);
+  const sheet = (await (await page.request.get(`/v1/sessions/${game.id}/sheet`)).json()) as { notes: { athleteId: string | null; body: string }[]; substitutions: { inAthleteId: string | null; outAthleteId: string | null }[] };
+  expect(sheet.notes).toEqual([expect.objectContaining({ athleteId: null, body: "Synthetic draft that must survive." })]);
+  expect(sheet.substitutions[0]).toMatchObject({ inAthleteId: stayD.athleteId, outAthleteId: null });
+});

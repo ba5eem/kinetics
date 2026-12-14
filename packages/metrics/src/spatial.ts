@@ -169,7 +169,10 @@ export interface AthleteSpatial {
   /** Where the middle 80 % of on-field time was spent along (x) and across (y): 10th and 90th percentiles. */
   rangeX: [number, number] | null;
   rangeY: [number, number] | null;
-  /** One position per step (x, y pairs; null when no used position within half a step). */
+  /**
+   * One position per step (x, y pairs; null when no used position within half a step). Empty when the athlete
+   * has no used position in the window at all (audit #43: no dense array of nulls for an athlete without data).
+   */
   track: (number | null)[];
   /**
    * Reported accuracy of the positions used as snapshots in `track` (what spacing rests on): median
@@ -385,9 +388,10 @@ export function athleteSpatial(input: AthleteSpatialInput): AthleteSpatial {
   // window are for speeds at its edges, never for snapshots (audit #35). The accuracy of the fixes
   // actually used is reported with the track (`trackHAcc`) for the spacing rule.
   const stepMs = P.stepS * 1000;
-  const steps = stepsIn(from, to, P.stepS);
-  const track: (number | null)[] = new Array(steps * 2).fill(null);
   const snapPos = pos.filter((p) => p.t >= from && p.t <= to);
+  // No used position in the window: no snapshot at any step, and nothing is allocated (audit #43).
+  const steps = snapPos.length ? stepsIn(from, to, P.stepS) : 0;
+  const track: (number | null)[] = new Array(steps * 2).fill(null);
   const trackAccs: number[] = [];
   let trackUnknown = 0;
   let trackN = 0;

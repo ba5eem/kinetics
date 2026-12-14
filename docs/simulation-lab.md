@@ -35,7 +35,7 @@ Written 2026-12-11.
 - **Run state is stored in PostgreSQL** (migration `004_simulation_lab.sql`):
   - `lab_run`: the run's full specification, simulated start, devices, speed, status, injected failures and result;
   - `lab_team`: the virtual teams.
-- **Restarts.** If the server stops, active runs end as **interrupted** and their sessions are ended. A run still marked active at startup, for example after a crash, is marked interrupted too.
+- **Restarts.** If the server stops, active runs (running or paused) end as **interrupted** and their sessions are ended. Since P08-R01 (audit #270) every ending (completed, stopped, failed, interrupted) writes the drill's end, the session's end with its audit event, and the run's status and elapsed simulated time in **one database transaction**, directly (at shutdown the server no longer answers its own HTTP requests). It is idempotent: nothing already recorded is repeated. At startup, a run still marked active (for example after a crash) is closed as interrupted, and so is any ended run whose session is still open (a closing that did not complete); the simulated time such a run reached is not known, so it is taken conservatively as its last stored sample.
 
 ## 2. What you can configure
 
@@ -124,7 +124,7 @@ The run page shows the simulated start time.
 The export works for any session; a developer-test session is labelled `DEVELOPER-TEST`.
 
 **Every format:**
-- streams every stored sample, ordered by device and sequence number, in pages of 20,000 (no truncation);
+- streams every stored sample, ordered by device and sequence number, in pages of 20,000 (no truncation). Since P08-R01 (audit #7) the metadata (session, devices, events, run) and every page come from **one consistent snapshot** (a read-only, repeatable-read transaction on one connection), so an export taken while a run records is the recording as it was at one moment: samples or devices written while it streams are not in it, on either side of the paging cursor. The transaction ends and the connection is released when the download completes, fails or is aborted;
 - has a filename ending in `-SYNTHETIC.csv` / `.json` for synthetic sessions, and sends the header `x-kinetics-synthetic: true`;
 - leaves unknown values empty (CSV) or `null` (JSON), never 0.
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DeviceCounters, LiveDeviceUpdate, LiveMessage, StoredSample } from "@kinetics/telemetry";
-import { LiveHub } from "../src/live-hub";
+import { LIVE_CLOCK_TOLERANCE_MS, LiveHub, type LiveGrant } from "../src/live-hub";
 
 const sample = (seq: number, tMs: number): StoredSample => ({
   seq, t: new Date(tMs).toISOString(), receivedAt: new Date(tMs).toISOString(),
@@ -8,10 +8,11 @@ const sample = (seq: number, tMs: number): StoredSample => ({
   hAcc: null, speed: null, heading: null, hr: null, hrSource: null, battery: null, synthetic: true,
 });
 const counters = (accepted = 1, duplicates = 0, late = 0): DeviceCounters => ({ accepted, duplicates, late });
-const snapshot: LiveMessage = { type: "snapshot", sessionId: "s", endedAt: null, devices: [], events: [] };
+const snapshot: Extract<LiveMessage, { type: "snapshot" }> = { type: "snapshot", sessionId: "s", endedAt: null, devices: [], events: [] };
 
 function setup(flushMs = 0) {
-  let clock = 1_000_000;
+  // The server clock starts where the fixtures' device time does (device clocks in step with the server).
+  let clock = 1_000;
   const hub = new LiveHub({ now: () => clock, flushMs });
   const got: LiveMessage[] = [];
   hub.subscribe("s", { send: (d) => got.push(JSON.parse(d)) }, snapshot);
@@ -95,7 +96,8 @@ describe("LiveHub", () => {
     expect(hub.deviceState("s", "d")).toBe("stale");
     advance(7000); hub.tick();
     expect(hub.deviceState("s", "d")).toBe("offline");
-    hub.publish("s", "d", 1, [sample(2, 2000)], counters(2));
+    // A new measurement taken now (the device's clock reads 11.5 s, like the server's).
+    hub.publish("s", "d", 1, [sample(2, 11_500)], counters(2));
     expect(hub.deviceState("s", "d")).toBe("live");
     const states = got.filter((m) => m.type === "connection").map((m) => m.type === "connection" && m.state);
     expect(states).toEqual(["live", "stale", "offline", "live"]);
@@ -122,3 +124,229 @@ describe("LiveHub", () => {
     expect(got.at(-1)).toEqual({ type: "session_ended", sessionId: "s", endedAt: "2026-12-11T00:00:00.000Z" });
   });
 });
+
+/** A sample measured at device time `tMs` (ms), with real-clock receipt metadata left to the hub. */
+const at = (seq: number, tMs: number, synthetic = false): StoredSample => ({ ...sample(seq, tMs), synthetic });
+const connections = (got: LiveMessage[]) => got.flatMap((m) => (m.type === "connection" ? [m.state] : []));
+
+describe("LiveHub: receipt versus measurement freshness (audit #274)", () => {
+  function fake(start = 1_000_000, opts: ConstructorParameters<typeof LiveHub>[0] = {}) {
+    let clock = start;
+    const hub = new LiveHub({ now: () => clock, flushMs: 0, ...opts });
+    const got: LiveMessage[] = [];
+    hub.subscribe("s", { send: (d) => got.push(JSON.parse(d)) }, snapshot);
+    got.length = 0;
+    return { hub, got, advance: (ms: number) => { clock += ms; }, now: () => clock };
+  }
+
+  it("a queued fix 120 s old, the first the hub sees, is not shown as live", () => {
+    const { hub, got, now } = fake();
+    hub.publish("s", "d", 1, [at(1, now() - 120_000)], counters());
+    expect(hub.deviceState("s", "d")).toBe("offline");
+    expect(connections(got)).toEqual([]);
+    const u = got.find((m) => m.type === "updates");
+    expect(u?.type === "updates" && u.updates[0]!.measuredAt).toBe(new Date(now() - 120_000 + LIVE_CLOCK_TOLERANCE_MS).toISOString());
+  });
+
+  it("after a silence, a receipt that stored nothing (duplicates only) does not restore live; a fresh fix does", () => {
+    const { hub, got, advance, now } = fake();
+    hub.publish("s", "d", 1, [at(1, now())], counters());
+    expect(hub.deviceState("s", "d")).toBe("live");
+    advance(12_000); hub.tick();
+    expect(hub.deviceState("s", "d")).toBe("offline");
+    const measured = hub.measuredAt("s", "d");
+    hub.publish("s", "d", 1, [], counters(1, 1));
+    expect(hub.deviceState("s", "d")).toBe("offline");
+    expect(hub.measuredAt("s", "d")).toBe(measured);
+    // An older (out-of-order) batch does not refresh it either.
+    hub.publish("s", "d", 1, [at(0, now() - 13_000)], counters(2, 1, 1));
+    expect(hub.deviceState("s", "d")).toBe("offline");
+    expect(hub.measuredAt("s", "d")).toBe(measured);
+    hub.publish("s", "d", 1, [at(2, now())], counters(3, 1, 1));
+    expect(hub.deviceState("s", "d")).toBe("live");
+    expect(connections(got)).toEqual(["live", "offline", "live"]);
+  });
+
+  it("an offline queue drained while the coach stays connected stays historical until its newest fix is recent", () => {
+    const { hub, advance, now } = fake();
+    hub.publish("s", "d", 1, [at(1, now())], counters());
+    advance(130_000); hub.tick();
+    const t0 = now() - 130_000;
+    // The phone comes back and sends what it measured meanwhile, oldest first, in batches.
+    hub.publish("s", "d", 1, [2, 3, 4].map((i) => at(i, t0 + i * 1000)), counters(4));
+    expect(hub.deviceState("s", "d")).toBe("offline");
+    hub.publish("s", "d", 1, [at(118, t0 + 118_000)], counters(5));
+    expect(hub.deviceState("s", "d")).toBe("offline"); // 12 s old: still offline at 1 Hz
+    hub.publish("s", "d", 1, [at(126, t0 + 126_000)], counters(6));
+    expect(hub.deviceState("s", "d")).toBe("stale"); // 4 s old
+    hub.publish("s", "d", 1, [at(130, now())], counters(7));
+    expect(hub.deviceState("s", "d")).toBe("live");
+  });
+
+  it("tolerates a device clock a few seconds behind, and learns a clock that runs ahead", () => {
+    const behind = fake();
+    behind.hub.publish("s", "d", 1, [at(1, behind.now() - 4_000)], counters());
+    expect(behind.hub.deviceState("s", "d")).toBe("live");
+    const ahead = fake();
+    ahead.hub.publish("s", "d", 1, [at(1, ahead.now() + 60_000)], counters());
+    expect(ahead.hub.deviceState("s", "d")).toBe("live");
+    ahead.advance(15_000); ahead.hub.tick();
+    expect(ahead.hub.deviceState("s", "d")).toBe("offline");
+    // A queued fix from 14 s ago (on the device's own clock, 60 s ahead): still not current.
+    ahead.hub.publish("s", "d", 1, [at(2, ahead.now() + 60_000 - 14_000)], counters(2));
+    expect(ahead.hub.deviceState("s", "d")).toBe("offline");
+    ahead.hub.publish("s", "d", 1, [at(3, ahead.now() + 60_000)], counters(3));
+    expect(ahead.hub.deviceState("s", "d")).toBe("live");
+  });
+
+  it("synthetic data may be backdated on purpose: its first receipt sets the clock offset, later backlogs still age", () => {
+    const { hub, advance, now } = fake();
+    const back = 30 * 86_400_000; // a phantom replaying a month-old timeline
+    hub.publish("s", "d", 1, [at(1, now() - back, true)], counters());
+    expect(hub.deviceState("s", "d")).toBe("live");
+    advance(20_000); hub.tick();
+    expect(hub.deviceState("s", "d")).toBe("offline");
+    hub.publish("s", "d", 1, [at(2, now() - back - 15_000, true)], counters(2));
+    expect(hub.deviceState("s", "d")).toBe("offline");
+    hub.publish("s", "d", 1, [at(3, now() - back, true)], counters(3));
+    expect(hub.deviceState("s", "d")).toBe("live");
+  });
+
+  it("judges a Simulation Lab session by its simulated clock (backdated, at the run's speed)", () => {
+    let sim = { nowMs: 5_000, rate: 4 };
+    const lab = fake(1_000_000, { simClock: (id) => (id === "s" ? sim : null) });
+    // Device time is the simulated time, far behind the wall clock by design.
+    lab.hub.publish("s", "d", 1, [at(1, 5_000, true)], counters());
+    expect(lab.hub.deviceState("s", "d")).toBe("live");
+    // 42 simulated seconds pass (10.5 wall seconds at 4x) and the device sends a fix from 41 simulated s ago.
+    lab.advance(10_500);
+    sim = { nowMs: 47_000, rate: 4 };
+    lab.hub.publish("s", "d", 1, [at(2, 6_000, true)], counters(2));
+    expect(lab.hub.deviceState("s", "d")).toBe("offline"); // 41 sim s at 4x = 10.25 wall s old
+    lab.hub.publish("s", "d", 1, [at(3, 46_500, true)], counters(3));
+    expect(lab.hub.deviceState("s", "d")).toBe("live");
+  });
+
+  it("seeds measurement freshness from the stored newest sample when a viewer connects after a restart", () => {
+    const clock = 1_000_000;
+    const hub = new LiveHub({ now: () => clock, flushMs: 0 });
+    const old = { ...at(5, clock - 120_000), receivedAt: new Date(clock - 1_000).toISOString() };
+    hub.ensureDevice("s", "d", 1, { latest: old, lastReceivedAt: clock - 1_000 });
+    expect(hub.deviceState("s", "d")).toBe("offline");
+  });
+});
+
+describe("LiveHub: subscription set-up without a gap (audit #3)", () => {
+  const snap = (latest: StoredSample | null, events: { id: string }[] = []): Extract<LiveMessage, { type: "snapshot" }> => ({
+    type: "snapshot", sessionId: "s", endedAt: null, events: events as never,
+    devices: [{ deviceId: "d", state: "live", lastReceivedAt: null, latest } as never],
+  });
+
+  it("holds what is published while the snapshot is read and sends it after, without what the snapshot holds", () => {
+    const hub = new LiveHub({ now: () => 1_000, flushMs: 0 });
+    const got: LiveMessage[] = [];
+    const p = hub.open("s", { send: (d) => got.push(JSON.parse(d)) });
+    // Published (and therefore persisted) while the snapshot reads run: 1 before the read of the latest, 2 after.
+    hub.publish("s", "d", 1, [at(1, 1_000)], counters(1));
+    hub.publish("s", "d", 1, [at(2, 1_500)], counters(2));
+    hub.announce({ type: "event", sessionId: "s", event: { id: "7" } as never });
+    hub.endSession("s", new Date(2_000).toISOString());
+    expect(got).toEqual([]);
+    p.ready(snap(at(1, 1_000), [{ id: "7" }]));
+    expect(got[0]!.type).toBe("snapshot");
+    const samples = got.flatMap((m) => (m.type === "updates" ? m.updates.flatMap((u) => u.recent.map((x) => x.seq)) : []));
+    expect(samples).toEqual([2]); // seq 1 is in the snapshot: sent exactly once
+    expect(got.filter((m) => m.type === "event")).toEqual([]);
+    expect(got.at(-1)).toEqual({ type: "session_ended", sessionId: "s", endedAt: new Date(2_000).toISOString() });
+  });
+
+  it("a viewer who disconnects during set-up leaves no subscription", () => {
+    const hub = new LiveHub({ flushMs: 0 });
+    const got: string[] = [];
+    const p = hub.open("s", { send: (d) => got.push(d) });
+    expect(hub.subscriberCount("s")).toBe(1);
+    p.cancel();
+    expect(hub.subscriberCount("s")).toBe(0);
+    p.ready(snap(null));
+    expect(got).toEqual([]);
+    expect(hub.subscriberCount("s")).toBe(0);
+  });
+});
+
+describe("LiveHub: subscriptions end with their access (audit #269)", () => {
+  function two(flushMs = 100) {
+    let clock = 1_000;
+    const hub = new LiveHub({ now: () => clock, flushMs });
+    const mk = (keys: string[], expiresAt: number | null) => {
+      const got: LiveMessage[] = [];
+      const closed: number[] = [];
+      let valid: { expiresAt: number | null } | null = { expiresAt };
+      const grant: LiveGrant = { keys, expiresAt, check: async () => valid };
+      hub.subscribe("s", { send: (d) => got.push(JSON.parse(d)), close: (code) => closed.push(code) }, snapshot, grant);
+      got.length = 0;
+      return { got, closed, grant, revoke: () => { valid = null; } };
+    };
+    return { hub, mk, advance: (ms: number) => { clock += ms; }, now: () => clock };
+  }
+
+  it("delivers nothing after the access expires, not even updates already queued", () => {
+    const { hub, mk, advance, now } = two();
+    const a = mk(["account:a"], now() + 5_000);
+    const b = mk(["account:b"], null);
+    hub.publish("s", "d", 1, [at(1, now())], counters());
+    advance(5_000);
+    hub.flush();
+    expect(a.got.filter((m) => m.type === "updates")).toEqual([]);
+    expect(a.closed).toEqual([4401]);
+    expect(b.got.filter((m) => m.type === "updates")).toHaveLength(1);
+    expect(hub.subscriberCount("s")).toBe(1);
+  });
+
+  it("an idle expired subscription is closed at the next tick", () => {
+    const { hub, mk, advance, now } = two();
+    const a = mk(["account:a"], now() + 5_000);
+    advance(5_001); hub.tick();
+    expect(a.closed).toEqual([4401]);
+    expect(hub.subscriberCount("s")).toBe(0);
+  });
+
+  it("a revoked access ends its subscriptions, discarding what was held; others keep receiving", async () => {
+    const { hub, mk, now } = two(0);
+    const a = mk(["account:a", "token:t1"], null);
+    const b = mk(["account:b", "token:t2"], null);
+    await hub.revalidate("token:t1", async () => {
+      a.revoke(); // the change commits
+      hub.publish("s", "d", 1, [at(1, now())], counters()); // published while it commits
+    });
+    expect(a.got.filter((m) => m.type === "updates")).toEqual([]);
+    expect(a.closed).toEqual([4401]);
+    expect(b.got.filter((m) => m.type === "updates")).toHaveLength(1);
+    hub.publish("s", "d", 1, [at(2, now())], counters(2));
+    expect(a.got.filter((m) => m.type === "updates")).toEqual([]);
+    expect(b.got.filter((m) => m.type === "updates")).toHaveLength(2);
+  });
+
+  it("a change that leaves the access valid delivers what was held, in order, with the new deadline", async () => {
+    const { hub, mk, now } = two(0);
+    const a = mk(["account:a"], now() + 1_000);
+    a.grant.check = async () => ({ expiresAt: now() + 60_000 });
+    await hub.revalidate("account:a", async () => {
+      hub.publish("s", "d", 1, [at(1, now())], counters());
+      expect(a.got).toEqual([]);
+    });
+    expect(a.got.filter((m) => m.type === "updates")).toHaveLength(1);
+    expect(a.grant.expiresAt).toBe(now() + 60_000);
+    expect(a.closed).toEqual([]);
+  });
+
+  it("a failed change still re-checks (and here keeps) the subscriptions it held", async () => {
+    const { hub, mk, now } = two(0);
+    const a = mk(["account:a"], null);
+    await expect(hub.revalidate("account:a", async () => {
+      hub.publish("s", "d", 1, [at(1, now())], counters());
+      throw new Error("rolled back");
+    })).rejects.toThrow("rolled back");
+    expect(a.got.filter((m) => m.type === "updates")).toHaveLength(1);
+  });
+});
+

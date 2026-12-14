@@ -1,5 +1,5 @@
 import { SYNTHETIC_HR_SOURCE, TEST_SIGNAL_HR_SOURCE, type StoredSample } from "@kinetics/telemetry";
-import { intervals, median, prepare, speedSeries, type Interval, type Point, type SpeedPoint } from "./series";
+import { intervals, median, prepare, speedSeries, type Interval, type Point, type Prepared, type SpeedPoint, type SpeedSeries } from "./series";
 
 /**
  * Foundational metrics (P05-M01). Every definition, formula, threshold, limitation and source is in
@@ -178,41 +178,92 @@ const RATE_FLOOR_HZ = 5;
 /** Share of samples that must carry device-measured speed before acceleration is computed (assumption). */
 export const ACCEL_MIN_DEVICE_SHARE = 0.9;
 
+/**
+ * One device's samples prepared once for any number of windows (audit #21): sorted and deduplicated, the
+ * speed series with its gap rule, the heart-rate series, and acceleration efforts. None of these depend on
+ * the window; `athleteMetricsIn` computes a window's values from them using indexed ranges.
+ */
+export interface PreparedAthlete {
+  P: MetricParams;
+  maxGapS: number;
+  prep: Prepared;
+  sp: SpeedSeries;
+  /** Readings within the heart-rate limits (for provenance) and the series with its own gap rule. */
+  hrKept: Point[];
+  hrPoints: HrPoint[];
+  /** Start times of acceleration and deceleration efforts long enough to count; computed when first needed. */
+  efforts?: { accel: number[]; decel: number[] };
+}
+
+export function prepareAthlete(samples: readonly StoredSample[], expectedIntervalS: number, params?: Partial<MetricParams>): PreparedAthlete {
+  const P: MetricParams = { ...DEFAULT_PARAMS, ...params };
+  const maxGapS = gapRuleS(expectedIntervalS);
+  const prep = prepare(samples);
+  const sp = speedSeries(prep.points, { maxAccuracyM: P.maxAccuracyM, maxGapS, derivedHalfSpanS: 0.5 });
+  const { kept, points } = hrPointsOf(prep.points, P);
+  return { P, maxGapS, prep, sp, hrKept: kept, hrPoints: points };
+}
+
+/** First index whose time is at or after t (times ascending). */
+function lowerBound(xs: readonly { t: number }[], t: number): number {
+  let lo = 0;
+  let hi = xs.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (xs[mid]!.t < t) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+/** The elements with from ≤ t < to. */
+const within = <T extends { t: number }>(xs: readonly T[], from: number, to: number): T[] => xs.slice(lowerBound(xs, from), lowerBound(xs, to));
+/**
+ * The elements that can form a consecutive pair overlapping (from, to): one before `from` to one after
+ * `to`. Every pair-wise computation clipped to the window sees exactly the pairs it would see in the
+ * whole series (the others are skipped there as not overlapping).
+ */
+const around = <T extends { t: number }>(xs: readonly T[], from: number, to: number): T[] =>
+  xs.slice(Math.max(0, lowerBound(xs, from) - 1), Math.min(xs.length, lowerBound(xs, to) + 2));
+
 export function athleteMetrics(input: AthleteInput): AthleteMetrics {
-  const P: MetricParams = { ...DEFAULT_PARAMS, ...input.params };
+  return athleteMetricsIn(prepareAthlete(input.samples, input.expectedIntervalS, input.params), input);
+}
+
+/** A window's metrics from prepared samples: the same values as `athleteMetrics` with the same samples. */
+export function athleteMetricsIn(pa: PreparedAthlete, input: Pick<AthleteInput, "from" | "to" | "hrCapable" | "hrMaxBpm">): AthleteMetrics {
+  const { P, maxGapS, prep, sp } = pa;
   const { from, to } = input;
   const windowS = (to - from) / 1000;
-  const maxGapS = gapRuleS(input.expectedIntervalS);
-  const prep = prepare(input.samples);
-  const sp = speedSeries(prep.points, { maxAccuracyM: P.maxAccuracyM, maxGapS, derivedHalfSpanS: 0.5 });
-  const iv = intervals(sp.points, from, to);
+  const near = around(sp.points, from, to);
+  const iv = intervals(near, from, to);
 
   // ---- Data quality ----
-  const inWindow = sp.points.filter((p) => p.t >= from && p.t < to);
+  const inWindow = within(sp.points, from, to);
+  const prepIn = within(prep.points, from, to);
   // Covered time is summed in whole milliseconds (device times are whole ms), so it is exact: summing
   // 0.2 s steps in floating point gives 39.99999… s for 40 s and an effective rate just under 5 Hz.
   const coveredMs = iv.reduce((s, x) => s + (x.t1 - x.t0), 0);
   const covered = coveredMs / 1000;
   const coverage = to > from ? Math.min(1, coveredMs / (to - from)) : 0;
   const sources = new Set(inWindow.map((p) => p.source));
-  const accs = prep.points.filter((p) => p.t >= from && p.t < to && p.hAcc !== null && p.hAcc <= P.maxAccuracyM).map((p) => p.hAcc!);
+  const accs = prepIn.filter((p) => p.hAcc !== null && p.hAcc <= P.maxAccuracyM).map((p) => p.hAcc!);
   let gaps = 0;
   let longestGapS = 0;
-  for (let i = 1; i < sp.points.length; i++) {
-    const a = sp.points[i - 1]!;
-    const b = sp.points[i]!;
+  for (let i = 1; i < near.length; i++) {
+    const a = near[i - 1]!;
+    const b = near[i]!;
     if (a.segment === b.segment) continue;
     const g = (Math.min(b.t, to) - Math.max(a.t, from)) / 1000;
     if (g <= 0) continue;
     gaps++;
     longestGapS = Math.max(longestGapS, g);
   }
-  const hr = hrSeries(prep.points, P, from, to + P.hrrSpanS * 1000);
-  const hrIv = hrIntervals(hr.points, from, to);
+  const hr = { points: pa.hrPoints, provenance: hrProvenanceOf(within(pa.hrKept, from, to + P.hrrSpanS * 1000)) };
+  const hrIv = hrIntervals(around(hr.points, from, to), from, to);
   const hrCovered = hrIv.reduce((s, x) => s + x.ms, 0) / 1000;
   const quality: Quality = {
     coverage,
-    movementSamples: prep.points.filter((p) => p.t >= from && p.t < to && (p.x !== null || p.speed !== null)).length,
+    movementSamples: prepIn.filter((p) => p.x !== null || p.speed !== null).length,
     effectiveHz: covered > 0 ? inWindow.length / covered : null,
     medianAccuracyM: median(accs),
     gaps,
@@ -266,7 +317,8 @@ export function athleteMetrics(input: AthleteInput): AthleteMetrics {
   // Most samples must carry device speed; triples with a position-derived speed are skipped (accelEfforts).
   const deviceShare = inWindow.length ? inWindow.filter((p) => p.source === "device").length / inWindow.length : 0;
   const accelOk = quality.effectiveHz !== null && atLeast(quality.effectiveHz, P.accelMinHz) && atLeast(deviceShare, ACCEL_MIN_DEVICE_SHARE);
-  const efforts = accelOk ? accelEfforts(sp.points, from, to, P) : null;
+  pa.efforts ??= accelOk ? effortStarts(sp.points, P) : undefined;
+  const efforts = accelOk ? { accel: countWithin(pa.efforts!.accel, from, to), decel: countWithin(pa.efforts!.decel, from, to) } : null;
   const accelFlags = moveFlags.filter((f) => f !== "low_rate");
   metrics.push(
     mv("accel.count", efforts ? efforts.accel : null, "count", "rate_too_low", accelFlags),
@@ -277,7 +329,7 @@ export function athleteMetrics(input: AthleteInput): AthleteMetrics {
   const hrFlags: Flag[] = [];
   if (hr.provenance === "synthetic" || hr.provenance === "mixed") hrFlags.push("simulated_hr");
   if (hr.provenance === "test-signal" || hr.provenance === "mixed") hrFlags.push("test_signal_hr");
-  const hrWindow = hr.points.filter((p) => p.t >= from && p.t < to);
+  const hrWindow = within(hr.points, from, to);
   const hrv = (id: string, value: number | null, unit: string, reason: NullReason | null, extra: Flag[] = []): MetricValue => {
     const r: NullReason | null = !input.hrCapable ? "no_hr_sensor" : hrWindow.length === 0 ? "no_hr_data" : value === null ? reason : null;
     return { id, version: "v0", value: r ? null : value, unit, reason: r, flags: r ? [] : [...hrFlags, ...extra] };
@@ -420,6 +472,27 @@ export function findSprints(iv: readonly Interval[], P: MetricParams): Sprint[] 
  * counted when it starts inside the window.
  */
 export function accelEfforts(sp: readonly SpeedPoint[], from: number, to: number, P: MetricParams): { accel: number; decel: number } {
+  const e = effortStarts(sp, P);
+  return { accel: countWithin(e.accel, from, to), decel: countWithin(e.decel, from, to) };
+}
+
+/** How many of the (ascending) times are in [from, to). */
+function countWithin(ts: readonly number[], from: number, to: number): number {
+  const lb = (t: number) => {
+    let lo = 0;
+    let hi = ts.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (ts[mid]! < t) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
+  return to > from ? lb(to) - lb(from) : 0;
+}
+
+/** Start times of every effort long enough to count, whatever the window (the window only selects them). */
+function effortStarts(sp: readonly SpeedPoint[], P: MetricParams): { accel: number[]; decel: number[] } {
   const acc: { t: number; a: number; seg: number }[] = [];
   for (let i = 1; i < sp.length - 1; i++) {
     const a = sp[i - 1]!;
@@ -430,11 +503,11 @@ export function accelEfforts(sp: readonly SpeedPoint[], from: number, to: number
     acc.push({ t: sp[i]!.t, a: (b.v - a.v) / ((b.t - a.t) / 1000), seg: sp[i]!.segment });
   }
   const count = (sign: 1 | -1) => {
-    let n = 0;
+    const n: number[] = [];
     let start: { t: number; seg: number } | null = null;
     let last = 0;
     const close = () => {
-      if (start && (last - start.t) / 1000 >= P.accelMinS - 1e-9 && start.t >= from && start.t < to) n++;
+      if (start && (last - start.t) / 1000 >= P.accelMinS - 1e-9) n.push(start.t);
       start = null;
     };
     for (let i = 0; i < acc.length; i++) {
@@ -463,6 +536,18 @@ export interface HrPoint {
 }
 
 export function hrSeries(points: readonly Point[], P: MetricParams, from: number, to: number) {
+  const { kept, points: out } = hrPointsOf(points, P);
+  return { points: out, provenance: hrProvenanceOf(kept.filter((p) => p.t >= from && p.t < to)) };
+}
+
+/** Where the heart-rate readings came from: one kind, "mixed", or null without readings. */
+function hrProvenanceOf(used: readonly Point[]) {
+  const kinds = new Set(used.map((p) => (p.hrSource === SYNTHETIC_HR_SOURCE ? "synthetic" : p.hrSource === TEST_SIGNAL_HR_SOURCE ? "test-signal" : "measured")));
+  return kinds.size === 0 ? null : kinds.size > 1 ? ("mixed" as const) : ([...kinds][0] as "measured" | "synthetic" | "test-signal");
+}
+
+/** Heart-rate readings within the limits, and the series with its gap rule (independent of any window). */
+function hrPointsOf(points: readonly Point[], P: MetricParams): { kept: Point[]; points: HrPoint[] } {
   const kept = points.filter((p) => p.hr !== null && p.hr >= P.hrMin && p.hr <= P.hrMax);
   // Gap rule for heart rate: 3 × the median interval between readings, at least 2 s (watches report every few seconds).
   const dts: number[] = [];
@@ -474,10 +559,7 @@ export function hrSeries(points: readonly Point[], P: MetricParams, from: number
     if (i > 0 && (kept[i]!.t - kept[i - 1]!.t) / 1000 > gapS) seg++;
     out.push({ t: kept[i]!.t, hr: kept[i]!.hr!, segment: seg });
   }
-  const used = kept.filter((p) => p.t >= from && p.t < to);
-  const kinds = new Set(used.map((p) => (p.hrSource === SYNTHETIC_HR_SOURCE ? "synthetic" : p.hrSource === TEST_SIGNAL_HR_SOURCE ? "test-signal" : "measured")));
-  const provenance = kinds.size === 0 ? null : kinds.size > 1 ? ("mixed" as const) : ([...kinds][0] as "measured" | "synthetic" | "test-signal");
-  return { points: out, provenance };
+  return { kept, points: out };
 }
 
 function hrIntervals(hp: readonly HrPoint[], from: number, to: number) {
@@ -513,6 +595,9 @@ function hrAt(hp: readonly HrPoint[], t: number): number | null {
 function recovery(hp: readonly HrPoint[], sp: readonly SpeedPoint[], end: number, P: MetricParams) {
   const later = end + P.hrrSpanS * 1000;
   if (hp.length === 0 || hp[hp.length - 1]!.t < later) return { value: null, reason: "no_data_after_end" as NullReason };
+  // Only readings and samples around [end, later] matter (audit #21): the same pairs as in the whole series.
+  hp = around(hp, end, later);
+  sp = around(sp, end, later);
   const covered = hrIntervals(hp, end, later).reduce((s, x) => s + x.ms, 0) / 1000;
   if (below(covered, P.hrMinCoverage * P.hrrSpanS)) return { value: null, reason: "insufficient_hr_coverage" as NullReason };
   const mvIv = intervals(sp, end, later);

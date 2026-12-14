@@ -59,7 +59,7 @@ Reads are open like the rest of the API; changes need the development token unti
 | `POST /v1/playbook/plays/:id/move` | `{ collectionId }` | The play, last in the other collection |
 | `DELETE /v1/playbook/plays/:id?collectionId=&version=` | the collection and version the coach confirmed (required) | 204; **409** `play_changed` with `changed` (`collection`, `version`) and `current` when the play was moved or edited since, and the play is kept |
 
-An invalid document is refused with 400 `invalid_play` and `problems` (sentences from `validatePlay`). Limits: 200 collections, 300 plays per collection, names ≤ 60 characters, descriptions ≤ 300.
+An invalid document is refused with 400 `invalid_play` and `problems` (sentences from `validatePlay`). Limits: 200 collections, 300 plays per collection, names ≤ 60 characters, descriptions ≤ 300. Since P08-R01 (audit #59) both limits hold on every write path and under concurrent requests: creating a collection is serialized per organization (409 `too_many_collections`), and creating a play or moving one into a collection is checked under that collection's lock (409 `collection_full`, with a `message` saying what to do); a refused move changes neither collection. Moving a play into the collection it is already in changes nothing.
 
 **Two editors at once:** every save names the version it replaces. A stale save is refused (409) and the app offers "Load the saved version" or "Save mine as a copy"; nothing is overwritten silently.
 

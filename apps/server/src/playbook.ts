@@ -31,6 +31,8 @@ export const newCollectionId = () => `pbk_${randomBytes(9).toString("base64url")
 export const newPlayId = () => `play_${randomBytes(9).toString("base64url")}`;
 
 const L = PLAYBOOK_LIMITS;
+/** Advisory-lock class for "collections of one organization" (audit #59); the second key is the org id's hash. */
+const COLLECTIONS_LOCK = 7310425;
 const collectionSchema = z
   .object({ name: z.string().trim().min(1).max(L.collectionNameChars), description: z.string().max(L.descriptionChars).default("") })
   .strict();
@@ -193,10 +195,16 @@ export function registerPlaybookRoutes(app: FastifyInstance, ctx: Ctx) {
   app.post("/v1/playbook/collections", coach, async (req, reply) => {
     const body = parse(collectionSchema, req.body, reply);
     if (!body) return;
-    const n = await pool.query<{ n: string }>("SELECT count(*) AS n FROM play_collection WHERE org_id = $1", [orgOf(req)]);
-    if (Number(n.rows[0]!.n) >= L.collections) return reply.code(409).send({ error: "too_many_collections" });
     const id = newCollectionId();
-    await pool.query("INSERT INTO play_collection (id, name, description, org_id) VALUES ($1, $2, $3, $4)", [id, body.name, body.description, orgOf(req)]);
+    // The count and the insert are serialized per organization (audit #59), so two creates at 199 cannot both pass.
+    const made = await tx(pool, async (c) => {
+      await c.query("SELECT pg_advisory_xact_lock($1, hashtext($2))", [COLLECTIONS_LOCK, orgOf(req)]);
+      const n = await c.query<{ n: string }>("SELECT count(*) AS n FROM play_collection WHERE org_id = $1", [orgOf(req)]);
+      if (Number(n.rows[0]!.n) >= L.collections) return false;
+      await c.query("INSERT INTO play_collection (id, name, description, org_id) VALUES ($1, $2, $3, $4)", [id, body.name, body.description, orgOf(req)]);
+      return true;
+    });
+    if (!made) return reply.code(409).send({ error: "too_many_collections", limit: L.collections, message: `A playbook holds at most ${L.collections} collections: delete or merge one, then try again.` });
     return reply.code(201).send(await getCollection(pool, id));
   });
 
@@ -273,7 +281,7 @@ export function registerPlaybookRoutes(app: FastifyInstance, ctx: Ctx) {
       return toPlay(r.rows[0]!);
     });
     if (out === "not_found") return reply.code(404).send({ error: "collection_not_found" });
-    if (out === "full") return reply.code(409).send({ error: "collection_full" });
+    if (out === "full") return reply.code(409).send({ error: "collection_full", limit: L.playsPerCollection, message: `A collection holds at most ${L.playsPerCollection} plays: move or delete one first.` });
     return reply.code(201).send(out);
   });
 
@@ -311,18 +319,26 @@ export function registerPlaybookRoutes(app: FastifyInstance, ctx: Ctx) {
     const body = parse(moveSchema, req.body, reply);
     if (!body) return;
     const out = await tx(pool, async (c) => {
+      // The play first, then its destination: the same order as every other change, so no deadlock.
+      const cur = await c.query<PlayRow>("SELECT * FROM play WHERE id = $1 FOR UPDATE", [id]);
+      if (!cur.rows[0]) return "play_not_found" as const;
       // Only into a collection of the same organization.
       const col = await c.query("SELECT id FROM play_collection WHERE id = $1 AND org_id = $2 FOR UPDATE", [body.collectionId, orgOf(req)]);
       if (!col.rowCount) return "collection_not_found" as const;
-      const n = await c.query<{ next: number | null }>("SELECT max(position) + 1 AS next FROM play WHERE collection_id = $1", [body.collectionId]);
+      // Into the collection it is already in: nothing changes (it keeps its place).
+      if (cur.rows[0].collection_id === body.collectionId) return toPlay(cur.rows[0]);
+      // The destination's capacity, checked under its lock (audit #59): a full collection is refused and neither
+      // collection changes.
+      const n = await c.query<{ n: string; next: number | null }>("SELECT count(*) AS n, max(position) + 1 AS next FROM play WHERE collection_id = $1", [body.collectionId]);
+      if (Number(n.rows[0]!.n) >= L.playsPerCollection) return "full" as const;
       const r = await c.query<PlayRow>("UPDATE play SET collection_id = $2, position = $3, updated_at = now() WHERE id = $1 RETURNING *", [
         id,
         body.collectionId,
         n.rows[0]!.next ?? 0,
       ]);
-      if (!r.rows[0]) return "play_not_found" as const;
-      return toPlay(r.rows[0]);
+      return toPlay(r.rows[0]!);
     });
+    if (out === "full") return reply.code(409).send({ error: "collection_full", limit: L.playsPerCollection, message: `That collection already holds ${L.playsPerCollection} plays: move or delete one there first.` });
     if (typeof out === "string") return reply.code(404).send({ error: out });
     return out;
   });

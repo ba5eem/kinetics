@@ -141,8 +141,8 @@ const toRequest = (r: RequestRow): EnrollmentRequest => ({
 
 /** Active roster athletes of the season, with their current consent and the device enrolled for them in this session. */
 async function rosterFor(db: Db, seasonId: string, sessionId: string): Promise<EnrollmentRosterAthlete[]> {
-  const { rows } = await db.query<{ athlete_id: string; display_name: string; jersey: string | null; synthetic: boolean; device_id: string | null; consent_id: string | null }>(
-    `SELECT e.athlete_id, a.display_name, e.jersey, a.synthetic, d.device_id,
+  const { rows } = await db.query<{ athlete_id: string; display_name: string; jersey: string | null; school_ref: string; positions: string[]; synthetic: boolean; device_id: string | null; consent_id: string | null }>(
+    `SELECT e.athlete_id, a.display_name, e.jersey, a.school_ref, e.positions, a.synthetic, d.device_id,
        (SELECT c.id FROM consent_record c WHERE c.athlete_id = e.athlete_id AND ${isCurrent("c")}
           ORDER BY c.recorded_at DESC LIMIT 1) AS consent_id
      FROM roster_entry e JOIN roster_athlete a ON a.id = e.athlete_id
@@ -155,7 +155,7 @@ async function rosterFor(db: Db, seasonId: string, sessionId: string): Promise<E
   const consents = ids.length ? (await db.query<ConsentRow>(`${CONSENT_SELECT} WHERE id = ANY($1)`, [ids])).rows.map(toConsent) : [];
   const byId = new Map(consents.map((c) => [c.id, c]));
   return rows.map((r) => ({
-    athleteId: r.athlete_id, displayName: r.display_name, jersey: r.jersey, synthetic: r.synthetic,
+    athleteId: r.athlete_id, displayName: r.display_name, jersey: r.jersey, schoolRef: r.school_ref, positions: r.positions, synthetic: r.synthetic,
     consent: r.consent_id ? byId.get(r.consent_id) ?? null : null, enrolledDeviceId: r.device_id,
   }));
 }

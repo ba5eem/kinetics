@@ -27,7 +27,7 @@ import {
 } from "@kinetics/metrics";
 import { normalizePlay, playTiming, type PlayDoc } from "@kinetics/playbook";
 import type { SessionDevice } from "@kinetics/telemetry";
-import { sessionOnDataTimeline } from "./athletes";
+import { sessionOnDataTimeline, type SimClocks } from "./athletes";
 import { sendJson } from "./replay";
 import * as repo from "./repo";
 import { orgOf, ownedSession } from "./auth/access";
@@ -52,9 +52,16 @@ const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const FIT_MATCH_M = 0.01;
 export const newRepId = () => `rep_${randomBytes(9).toString("base64url")}`;
 
+/** Advisory-lock class for "reps of one session" (audit #83); the second key is the session id's hash. */
+const REP_LOCK = 7310424;
+
 interface Ctx {
   pool: Pool;
   now: () => Date;
+  /** Simulation Lab clocks: an active run's windows end at its simulated now (audit #271). */
+  sim?: SimClocks | null;
+  /** Most samples one read may hold (default MAX_METRICS_ROWS); tests use a small cap (audit #82). */
+  maxRows?: number;
   parse: <S extends z.ZodType>(schema: S, body: unknown, reply: FastifyReply) => z.output<S> | undefined;
 }
 
@@ -145,21 +152,30 @@ const athleteOf = (d: SessionDevice): RepAthlete => ({
 const trackOf = (deviceId: string, samples: Parameters<typeof buildTrack>[1], team: string | null | undefined) =>
   buildTrack(deviceId, samples, EXECUTION_PARAMS, sideOfTeam(team));
 
-/** Tracks of the given devices around a plan, from stored samples. */
-async function tracksAround(pool: Pool, sessionId: string, doc: PlayDoc, snapMs: number, deviceIds: string[]): Promise<Track[]> {
+/**
+ * Tracks of the given devices around a plan, from stored samples. `truncated` when the read reached its sample
+ * limit: the tracks are then incomplete, and nothing definitive may be computed from them (audit #82).
+ */
+async function tracksAround(pool: Pool, sessionId: string, doc: PlayDoc, snapMs: number, deviceIds: string[], maxRows?: number): Promise<{ tracks: Track[]; truncated: boolean }> {
   const w = comparisonWindow(playTiming(doc));
-  const [{ byDevice }, devices] = await Promise.all([
-    repo.samplesBetween(pool, sessionId, new Date(snapMs + (w.fromS - 3) * 1000), new Date(snapMs + (w.toS + 2) * 1000)),
+  const [{ byDevice, truncated }, devices] = await Promise.all([
+    repo.samplesBetween(pool, sessionId, new Date(snapMs + (w.fromS - 3) * 1000), new Date(snapMs + (w.toS + 2) * 1000), maxRows),
     repo.listDevices(pool, sessionId),
   ]);
   const team = new Map(devices.map((d) => [d.deviceId, d.team]));
-  return deviceIds.map((d) => trackOf(d, byDevice.get(d) ?? [], team.get(d)));
+  return { tracks: deviceIds.map((d) => trackOf(d, byDevice.get(d) ?? [], team.get(d))), truncated };
 }
+
+/** The answer when the telemetry around a rep is more than one read may hold (audit #82). */
+const TELEMETRY_LIMIT = {
+  error: "telemetry_limit",
+  message: "There is more telemetry around this snap than one read may hold, so it cannot be fitted or compared completely. Nothing incomplete is shown.",
+};
 
 export function registerExecutionRoutes(app: FastifyInstance, ctx: Ctx) {
   const { pool, parse } = ctx;
 
-  const sessionOf = async (req: FastifyRequest, reply: FastifyReply) => {
+  const timelineOf = async (req: FastifyRequest, reply: FastifyReply) => {
     const sid = (req.params as { id?: string }).id ?? "";
     if (!ID_RE.test(sid)) {
       void reply.code(400).send({ error: "invalid_session_id" });
@@ -170,8 +186,9 @@ export function registerExecutionRoutes(app: FastifyInstance, ctx: Ctx) {
       void reply.code(404).send({ error: "session_not_found" });
       return null;
     }
-    return sessionOnDataTimeline(pool, stored);
+    return sessionOnDataTimeline(pool, stored, ctx.sim);
   };
+  const sessionOf = async (req: FastifyRequest, reply: FastifyReply) => (await timelineOf(req, reply))?.session ?? null;
   const repIdOf = (req: FastifyRequest, reply: FastifyReply) => {
     const rid = (req.params as { rep?: string }).rep ?? "";
     if (!ID_RE.test(rid)) {
@@ -221,7 +238,11 @@ export function registerExecutionRoutes(app: FastifyInstance, ctx: Ctx) {
     }
     const snapMs = Date.parse(body.snapAt);
     if (body.spot && body.dir) return { snapMs, spot: body.spot, dir: body.dir, spotSource: "coach" as const };
-    const tracks = await tracksAround(pool, sessionId, doc, snapMs, body.assignments.map((a) => a.deviceId));
+    const { tracks, truncated } = await tracksAround(pool, sessionId, doc, snapMs, body.assignments.map((a) => a.deviceId), ctx.maxRows);
+    if (truncated) {
+      void reply.code(422).send(TELEMETRY_LIMIT);
+      return null;
+    }
     // The same fit the suggestion showed (#71); the direction is the coach's when given (#76).
     const fit = fitPlacement(doc, tracks, body.assignments, snapMs, EXECUTION_PARAMS, body.dir === null ? {} : { dir: body.dir });
     if (!fit) {
@@ -237,10 +258,11 @@ export function registerExecutionRoutes(app: FastifyInstance, ctx: Ctx) {
   };
 
   app.get("/v1/sessions/:id/plays", ownedSession("viewer"), async (req, reply) => {
-    const session = await sessionOf(req, reply);
-    if (!session) return;
+    const tl = await timelineOf(req, reply);
+    if (!tl) return;
+    const session = tl.session;
     const r = await pool.query<RepRow>(`${REP_SELECT} WHERE r.session_id = $1 ORDER BY r.snap_at, r.id`, [session.id]);
-    const windows = windowsOf(session, await repo.listEvents(pool, session.id), ctx.now().getTime()).map((w) => ({ ...w, kind: w.kind as "session" | "drill" }));
+    const windows = windowsOf(session, await repo.listEvents(pool, session.id), tl.nowMs(ctx.now().getTime())).map((w) => ({ ...w, kind: w.kind as "session" | "drill" }));
     const res: PlayRepListResponse = { sessionId: session.id, sessionName: session.name, synthetic: session.synthetic, windows, reps: r.rows.map(toRep) };
     return sendJson(req, reply, res);
   });
@@ -262,11 +284,24 @@ export function registerExecutionRoutes(app: FastifyInstance, ctx: Ctx) {
     const doc = row.document;
     const w = comparisonWindow(playTiming(doc));
     const devices = await repo.listDevices(pool, session.id);
-    const { byDevice, truncated } = await repo.samplesBetween(pool, session.id, new Date(from + (w.fromS - 3) * 1000), new Date(to + (w.toS + 2) * 1000));
+    const { byDevice, truncated, completeBefore } = await repo.samplesBetween(pool, session.id, new Date(from + (w.fromS - 3) * 1000), new Date(to + (w.toS + 2) * 1000), ctx.maxRows);
     const tracks = devices.map((d) => trackOf(d.deviceId, byDevice.get(d.deviceId) ?? [], d.team));
     const minStarted = snapStarters(doc);
-    const snaps: { t: number; started: number | null; of: number | null }[] =
-      at !== null ? [{ t: at, started: null, of: null }] : findSnaps(tracks, from, to, { minStarted }).slice(0, PLAY_REP_LIMITS.snaps);
+    // Audit #82: a snap is decided only when every sample its suggestion uses was read; the listed snaps are capped.
+    // `searched` is how far the range was really searched, so the rest can be asked for.
+    let searched = to;
+    if (truncated && completeBefore) searched = Math.min(searched, completeBefore.getTime() - (w.toS + 2) * 1000);
+    let snaps: { t: number; started: number | null; of: number | null }[] = [];
+    if (at !== null) {
+      if (!truncated) snaps = [{ t: at, started: null, of: null }];
+    } else {
+      const found = findSnaps(tracks, from, to, { minStarted }).filter((s) => s.t < searched);
+      snaps = found.slice(0, PLAY_REP_LIMITS.snaps);
+      // Snaps are at least snapMinGapS apart: none lies between the last listed one and this.
+      if (found.length > PLAY_REP_LIMITS.snaps) searched = snaps[snaps.length - 1]!.t + EXECUTION_PARAMS.snapMinGapS * 1000;
+    }
+    const moreSnaps = at !== null ? truncated : searched < to;
+    const continueFrom = at === null && moreSnaps && searched > from ? new Date(searched).toISOString() : null;
     const res: SuggestResponse = {
       version: EXECUTION_VERSION,
       playId: row.id,
@@ -283,6 +318,9 @@ export function registerExecutionRoutes(app: FastifyInstance, ctx: Ctx) {
       })),
       athletes: devices.map(athleteOf),
       truncated,
+      moreSnaps,
+      searchedTo: at === null ? new Date(Math.min(searched, to)).toISOString() : null,
+      continueFrom,
     };
     return sendJson(req, reply, res);
   });
@@ -297,17 +335,27 @@ export function registerExecutionRoutes(app: FastifyInstance, ctx: Ctx) {
     if (!row) return reply.code(404).send({ error: "play_not_found" });
     // The snapshot stored is the version read here; the assignments must have been made against it.
     if (row.version !== body.playVersion) return reply.code(409).send({ error: "play_changed", playVersion: row.version });
-    const count = await pool.query<{ n: string }>("SELECT count(*) AS n FROM play_rep WHERE session_id = $1", [session.id]);
-    if (Number(count.rows[0]!.n) >= PLAY_REP_LIMITS.repsPerSession) return reply.code(409).send({ error: "too_many_reps" });
+    const countReps = async (db: Pick<Pool, "query">) =>
+      Number((await db.query<{ n: string }>("SELECT count(*) AS n FROM play_rep WHERE session_id = $1", [session.id])).rows[0]!.n);
+    // A quick refusal before the placement work; the binding check is below, under the session's lock.
+    if ((await countReps(pool)) >= PLAY_REP_LIMITS.repsPerSession) return reply.code(409).send({ error: "too_many_reps" });
     const doc = normalizePlay(row.document);
     const p = await resolvePlacement(session.id, doc, body, reply);
     if (!p) return;
     const repId = newRepId();
-    await pool.query(
-      `INSERT INTO play_rep (id, session_id, play_id, play_version, document, label, snap_at, spot_x_m, spot_y_m, attack_dir, spot_source, assignments)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
-      [repId, session.id, row.id, row.version, JSON.stringify(doc), body.label, new Date(p.snapMs), p.spot.x, p.spot.y, p.dir, p.spotSource, JSON.stringify(body.assignments)],
-    );
+    // The count and the insert are serialized per session (audit #83): a transaction-scoped advisory lock on the
+    // session, so two creates at 499 cannot both pass. Other sessions are not held up (a different key).
+    const created = await tx(pool, async (c) => {
+      await c.query("SELECT pg_advisory_xact_lock($1, hashtext($2))", [REP_LOCK, session.id]);
+      if ((await countReps(c)) >= PLAY_REP_LIMITS.repsPerSession) return false;
+      await c.query(
+        `INSERT INTO play_rep (id, session_id, play_id, play_version, document, label, snap_at, spot_x_m, spot_y_m, attack_dir, spot_source, assignments)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+        [repId, session.id, row.id, row.version, JSON.stringify(doc), body.label, new Date(p.snapMs), p.spot.x, p.spot.y, p.dir, p.spotSource, JSON.stringify(body.assignments)],
+      );
+      return true;
+    });
+    if (!created) return reply.code(409).send({ error: "too_many_reps" });
     return reply.code(201).send(await getRep(session.id, repId));
   });
 
@@ -320,7 +368,8 @@ export function registerExecutionRoutes(app: FastifyInstance, ctx: Ctx) {
     if (!rep) return reply.code(404).send({ error: "rep_not_found" });
     const snapMs = Date.parse(rep.snapAt);
     const devices = await repo.listDevices(pool, session.id);
-    const tracks = await tracksAround(pool, session.id, rep.document, snapMs, rep.assignments.map((a) => a.deviceId));
+    const { tracks, truncated } = await tracksAround(pool, session.id, rep.document, snapMs, rep.assignments.map((a) => a.deviceId), ctx.maxRows);
+    if (truncated) return reply.code(422).send({ ...TELEMETRY_LIMIT, rep });
     const fit = fitPlacement(rep.document, tracks, rep.assignments, snapMs);
     const comparison = compareExecution(rep.document, tracks, { ...rep, snapMs }, { spotUncertaintyM: rep.spotSource === "fitted" ? (fit?.uncertaintyM ?? null) : null });
     const res: PlayRepResponse = {

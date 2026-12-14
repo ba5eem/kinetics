@@ -147,6 +147,15 @@ public struct HeartRateStrap: Sendable {
         /// After a failed connection attempt, wait this long (doubling, up to `maxRetry`) before trying again.
         public var firstRetry: TimeInterval = 2
         public var maxRetry: TimeInterval = 30
+        /// A heart rate observed this long after a position was measured is not attached to it (#242): a delayed
+        /// position never takes a later effort. The same tolerance the live check had (one notification interval).
+        public var maxAfterFix: TimeInterval = 1
+        /// How long discovery, or the confirmation of the heart-rate subscription, may take before it counts as
+        /// failed (#243, #244).
+        public var setupTimeout: TimeInterval = 10
+        /// Automatic attempts for each setup step on one connection (the first included), spaced by `firstRetry`
+        /// doubling; after that the failure is shown with a retry the person can tap (never a tight loop).
+        public var maxSetupAttempts = 3
         /// The Simulator's strap: readings are labelled `simulated.hrs`, and only synthetic sessions record them.
         public var simulated = false
         public init() {}
@@ -160,13 +169,47 @@ public struct HeartRateStrap: Sendable {
         case off
         case searching
         case connecting
-        /// Connected; `ready` once checked: the Heart Rate Measurement subscription is confirmed on this
-        /// connection, or the device turned out to have no heart-rate characteristic.
+        /// Connected; `ready` once the check is over (`check`): the Heart Rate Measurement subscription is
+        /// confirmed on this connection, the device turned out not to offer heart rate, or setup failed for good.
         case connected(ready: Bool)
         /// The chosen strap went out of range or was switched off: trying again until it is back or forgotten.
         case reconnecting
         /// Bluetooth is off, not allowed, or not available on this phone.
         case unavailable(Radio)
+    }
+
+    /// Why a connected device cannot give heart rate (#243).
+    public enum Unsupported: String, Equatable, Sendable {
+        /// No Heart Rate Measurement characteristic (no 180D service, or only other services such as battery).
+        case noHeartRateService
+        /// Heart Rate Measurement exists but cannot notify (read-only): continuous heart rate is not available.
+        case heartRateNotNotifiable
+    }
+
+    /// Why setup failed on this connection (#243, #244).
+    public enum SetupFailure: String, Equatable, Sendable {
+        /// Service or characteristic discovery reported an error, or never answered.
+        case discovery
+        /// The strap refused the heart-rate subscription, or its characteristic could not be found.
+        case subscription
+        /// The subscription was asked for but never confirmed.
+        case noConfirmation
+        /// The confirmed subscription was turned off while connected.
+        case lost
+    }
+
+    /// The check of the current connection, step by step (#243, #244). `.none` without a connection.
+    public enum LinkCheck: Equatable, Sendable {
+        case none
+        /// Services and characteristics are being discovered.
+        case discovering
+        /// Heart Rate Measurement found; waiting for Core Bluetooth to confirm the subscription.
+        case subscribing
+        /// Heart rate is subscribed and confirmed on this connection.
+        case ready
+        case unsupported(Unsupported)
+        /// Setup failed after the automatic attempts; `retryCheck` tries again.
+        case failed(SetupFailure)
     }
 
     /// What the chosen strap offers, learned from its services, characteristics and first notifications.
@@ -234,6 +277,10 @@ public struct HeartRateStrap: Sendable {
         /// Core Bluetooth confirmed (or turned off) notifications for a characteristic.
         case notifying(id: String, service: String, characteristic: String, on: Bool)
         case value(id: String, service: String, characteristic: String, bytes: [UInt8])
+        /// Discovery reported an error: for the whole peripheral (`service` nil) or for one service (#243).
+        case discoveryFailed(id: String, service: String?)
+        /// A read of this characteristic failed: its value is unknown now (#245).
+        case readFailed(id: String, service: String, characteristic: String)
         case disconnected(id: String)
     }
 
@@ -276,6 +323,20 @@ public struct HeartRateStrap: Sendable {
     /// What iOS restored, waiting for the radio and the session (#241).
     private var restoredLinks: [RestoredLink] = []
     private var restoredScan = false
+    /// The check of the current connection (#243, #244).
+    public private(set) var check: LinkCheck = .none
+    /// Attempts of the current setup step on this connection (1 = the first).
+    public private(set) var setupAttempt = 0
+    /// The current step counts as failed if not answered by then (set at the next tick when the time is unknown).
+    private var setupDeadline: Date?
+    /// The current step is tried again at this time (after a failure, while attempts remain).
+    private var setupRetryAt: Date?
+    /// The Heart Rate Measurement characteristic found on this connection (to subscribe again).
+    private var hrTarget: (service: String, characteristic: String)?
+    /// Recent heart rates of this connection, by the time they were received, to match a position's time (#242).
+    public private(set) var history = HeartRateHistory()
+    /// The current setup attempts recover a subscription that was confirmed and then lost.
+    private var recoveringLoss = false
 
     public init(config: Config = Config(), remembered: (id: String, name: String?)? = nil, paused: Bool = false,
                 sessionKnown: Bool = true) {
@@ -371,13 +432,25 @@ public struct HeartRateStrap: Sendable {
 
     /// A session allows Bluetooth (joined with a valid pass, or recording): connect the remembered strap, or adopt
     /// the connection iOS restored for it.
-    public mutating func resume() -> [Command] {
+    public mutating func resume(now: Date? = nil) -> [Command] {
         let first = !sessionKnown
         sessionKnown = true
         guard paused || first else { return [] }
         paused = false
         guard radio == .poweredOn else { return [] }
-        return reconcile()
+        return reconcile(now: now)
+    }
+
+    /// The person tapped "Try again" after setup failed or the device turned out unsupported (#243, #244): the
+    /// check starts over on the current connection (discovery again), with fresh automatic attempts.
+    public mutating func retryCheck(now: Date) -> [Command] {
+        guard let id = chosen?.id, !paused, case .connected = phase else { return [] }
+        switch check {
+        case .failed, .unsupported: break
+        default: return []
+        }
+        phase = .connected(ready: false)
+        return startDiscovery(id, now: now)
     }
 
     // MARK: Events
@@ -396,13 +469,13 @@ public struct HeartRateStrap: Sendable {
             }
             if was == .poweredOn { return [] } // a repeated power callback changes nothing
             guard sessionKnown else { return [] } // reconciled when the session is known
-            return reconcile()
+            return reconcile(now: now)
         case .restored(let links, let scanning):
             // Keep the latest picture; it is acted on once the radio and the session are known.
             restoredLinks = links
             restoredScan = restoredScan || scanning
             guard radio == .poweredOn, sessionKnown else { return [] }
-            return reconcile()
+            return reconcile(now: now)
         case .discovered(let id, let name, let rssi):
             guard searching, !paused else { return [] }
             if let i = nearby.firstIndex(where: { $0.id == id }) {
@@ -420,7 +493,7 @@ public struct HeartRateStrap: Sendable {
             if case .connected = phase, awaitingCharacteristics || discovered { ignored += 1; return [] }
             phase = .connected(ready: false)
             retryWait = config.firstRetry; retryAt = nil
-            return startDiscovery(id)
+            return startDiscovery(id, now: now)
         case .failedToConnect(let id):
             guard id == chosen?.id, !paused else { return [] }
             phase = .reconnecting
@@ -432,13 +505,21 @@ public struct HeartRateStrap: Sendable {
             guard id == chosen?.id, !paused, case .connected = phase, awaitingCharacteristics else { ignored += 1; return [] }
             awaitingCharacteristics = false
             discovered = true
+            setupRetryAt = nil
+            // A fresh snapshot of this connection's capabilities (#245): nothing is carried over from an earlier link.
+            capabilities = Capabilities()
+            battery = nil; bodyLocation = nil
             var commands: [Command] = []
+            var readOnlyHR = false
             for c in list {
                 let target = (peripheral: id, service: c.service, characteristic: c.uuid)
                 switch (c.service, c.uuid) {
                 case (GATT.heartRateService, GATT.heartRateMeasurement) where c.canNotify:
                     capabilities.heartRate = true
+                    hrTarget = (c.service, c.uuid)
                     commands.append(.subscribe(peripheral: target.peripheral, service: target.service, characteristic: target.characteristic))
+                case (GATT.heartRateService, GATT.heartRateMeasurement):
+                    readOnlyHR = true
                 case (GATT.heartRateService, GATT.bodySensorLocation) where c.canRead:
                     capabilities.bodyLocation = true
                     commands.append(.read(peripheral: target.peripheral, service: target.service, characteristic: target.characteristic))
@@ -453,17 +534,40 @@ public struct HeartRateStrap: Sendable {
                 default: break
                 }
             }
-            // Without a heart-rate characteristic the check is over (the screen says so); with one, ready waits
-            // for Core Bluetooth to confirm the subscription.
-            phase = .connected(ready: !capabilities.heartRate)
+            // Without a notifiable heart-rate characteristic the check is over: unsupported, said on screen with a
+            // way to choose another strap (#243). With one, ready waits for Core Bluetooth to confirm (#244).
+            if capabilities.heartRate {
+                check = .subscribing
+                setupAttempt = 1
+                setupDeadline = now.addingTimeInterval(config.setupTimeout)
+                phase = .connected(ready: false)
+            } else {
+                check = .unsupported(readOnlyHR ? .heartRateNotNotifiable : .noHeartRateService)
+                setupDeadline = nil
+                phase = .connected(ready: true)
+            }
             return commands
         case .notifying(let id, let service, let characteristic, let on):
             guard id == chosen?.id, !paused, case .connected = phase, discovered,
                   service.uppercased() == GATT.heartRateService, characteristic.uppercased() == GATT.heartRateMeasurement
             else { ignored += 1; return [] }
-            hrNotifying = on
-            if !on { last = nil; lastAt = nil }
-            phase = .connected(ready: on || !capabilities.heartRate)
+            guard capabilities.heartRate else { ignored += 1; return [] }
+            if on {
+                hrNotifying = true
+                recoveringLoss = false
+                check = .ready
+                setupDeadline = nil; setupRetryAt = nil
+                phase = .connected(ready: true)
+                return []
+            }
+            // Refused, or turned off after it was confirmed (#244): no reading is attached until it is confirmed
+            // again; subscribe again a bounded number of times, then show the failure.
+            let wasReady = check == .ready
+            hrNotifying = false
+            last = nil; lastAt = nil
+            history.clear()
+            if wasReady { check = .subscribing; setupAttempt = 0; recoveringLoss = true }
+            setupFailed(wasReady ? .lost : .subscription, now: now)
             return []
         case .value(let id, let service, let characteristic, let bytes):
             guard id == chosen?.id, !paused, case .connected = phase, discovered else { ignored += 1; return [] }
@@ -474,6 +578,7 @@ public struct HeartRateStrap: Sendable {
                 switch HeartRateMeasurement.parse(bytes) {
                 case .success(let m):
                     last = m; lastAt = now
+                    history.record(m.usableBPM.map(Double.init), at: now)
                     capabilities.contactSensing = m.contact != .notSupported
                     capabilities.energyExpended = (capabilities.energyExpended ?? false) || m.energyExpendedKJ != nil
                     capabilities.rrIntervals = (capabilities.rrIntervals ?? false) || !m.rrIntervals.isEmpty
@@ -485,6 +590,22 @@ public struct HeartRateStrap: Sendable {
             case (GATT.deviceInformationService, GATT.manufacturerName): capabilities.manufacturer = Self.text(bytes)
             case (GATT.deviceInformationService, GATT.modelNumber): capabilities.model = Self.text(bytes)
             default: ignored += 1
+            }
+            return []
+        case .discoveryFailed(let id, let service):
+            guard id == chosen?.id, !paused, case .connected = phase, awaitingCharacteristics else { ignored += 1; return [] }
+            // Only the mandatory heart-rate service (or discovery as a whole) matters; an optional service that
+            // fails (battery, device information) does not block heart rate (#243).
+            if let service, service.uppercased() != GATT.heartRateService { return [] }
+            setupFailed(.discovery, now: now)
+            return []
+        case .readFailed(let id, let service, let characteristic):
+            guard id == chosen?.id, !paused, case .connected = phase, discovered else { ignored += 1; return [] }
+            // A failed read is unknown, never the previous value (#245).
+            switch (service.uppercased(), characteristic.uppercased()) {
+            case (GATT.batteryService, GATT.batteryLevel): battery = nil
+            case (GATT.heartRateService, GATT.bodySensorLocation): bodyLocation = nil
+            default: break
             }
             return []
         case .disconnected(let id):
@@ -507,37 +628,100 @@ public struct HeartRateStrap: Sendable {
             retryAt = nil
             return [.connect(id)]
         }
+        return superviseSetup(now: now)
+    }
+
+    /// Bounded setup supervision on the current connection (#243, #244): a step that is not answered in time
+    /// fails; a failed step is tried again after a pause while attempts remain, then shown as failed.
+    private mutating func superviseSetup(now: Date) -> [Command] {
+        guard let id = chosen?.id, !paused, radio == .poweredOn, case .connected = phase,
+              check == .discovering || check == .subscribing else { return [] }
+        if let at = setupRetryAt {
+            guard now >= at else { return [] }
+            setupRetryAt = nil
+            setupAttempt += 1
+            setupDeadline = now.addingTimeInterval(config.setupTimeout)
+            if check == .discovering {
+                awaitingCharacteristics = true
+                discovered = false
+                return [.discover(id)]
+            }
+            guard let target = hrTarget else { setupFailed(.subscription, now: now); return [] }
+            return [.subscribe(peripheral: id, service: target.service, characteristic: target.characteristic)]
+        }
+        guard let deadline = setupDeadline else {
+            setupDeadline = now.addingTimeInterval(config.setupTimeout) // started without a known time
+            return []
+        }
+        if now >= deadline { setupFailed(check == .discovering ? .discovery : .noConfirmation, now: now) }
         return []
+    }
+
+    /// A setup step failed: try it again later while attempts remain, else show the failure.
+    private mutating func setupFailed(_ failure: SetupFailure, now: Date) {
+        setupDeadline = nil
+        if setupAttempt < config.maxSetupAttempts {
+            let wait = min(config.maxRetry, config.firstRetry * pow(2, Double(max(0, setupAttempt - 1))))
+            setupRetryAt = now.addingTimeInterval(wait)
+            if check != .subscribing { check = .discovering }
+            phase = .connected(ready: false)
+        } else {
+            setupRetryAt = nil
+            awaitingCharacteristics = false
+            check = .failed(recoveringLoss && failure != .discovery ? .lost : failure)
+            phase = .connected(ready: true)
+        }
     }
 
     // MARK: Reading
 
     /// The heart rate to attach to a sample taken now, with its source, or nil (no strap, not connected, the
     /// subscription not confirmed on this connection, stale, no contact, or out of range). Unknown is never 0.
-    public func reading(now: Date) -> (bpm: Double, source: String)? {
-        guard !paused, case .connected(ready: true) = phase, hrNotifying, let m = last, let at = lastAt,
-              now.timeIntervalSince(at) <= config.staleAfter, now >= at.addingTimeInterval(-1),
-              let bpm = m.usableBPM else { return nil }
-        return (Double(bpm), source)
+    public func reading(now: Date) -> (bpm: Double, source: String)? { reading(at: now, now: now) }
+
+    /// The heart rate for a position **measured** at `measuredAt` (#242): the latest reading received at most
+    /// `maxAfterFix` after that time and at most `staleAfter` before it, from this connection's confirmed
+    /// subscription. nil (both bpm and source omitted) when there is none, or when that reading had no contact or
+    /// was out of range: a delayed position never takes a reading received later.
+    public func reading(at measuredAt: Date, now: Date) -> (bpm: Double, source: String)? {
+        guard !paused, case .connected(ready: true) = phase, hrNotifying,
+              let bpm = history.value(at: measuredAt, maxBefore: config.staleAfter, maxAfter: config.maxAfterFix)
+        else { return nil }
+        return (bpm, source)
     }
 
     // MARK: -
 
+    /// Forgets everything learned on the current connection (#245): capabilities, maker and model, battery,
+    /// body location, the last reading and its history, and the setup check. Only the chosen strap's identity is
+    /// kept (across connections and sessions).
     private mutating func resetLink() {
         awaitingCharacteristics = false
         discovered = false
         hrNotifying = false
+        capabilities = Capabilities()
+        battery = nil; bodyLocation = nil
+        last = nil; lastAt = nil
+        history.clear()
+        check = .none
+        setupAttempt = 0
+        setupDeadline = nil; setupRetryAt = nil
+        hrTarget = nil
+        recoveringLoss = false
     }
 
-    private mutating func startDiscovery(_ id: String) -> [Command] {
+    private mutating func startDiscovery(_ id: String, now: Date?) -> [Command] {
         resetLink()
         awaitingCharacteristics = true
+        check = .discovering
+        setupAttempt = 1
+        setupDeadline = now?.addingTimeInterval(config.setupTimeout)
         return [.discover(id)]
     }
 
     /// With the radio on and the session known: cancel what is not wanted, adopt or start the chosen strap's
     /// connection, each once (#241).
-    private mutating func reconcile() -> [Command] {
+    private mutating func reconcile(now: Date?) -> [Command] {
         var commands: [Command] = []
         if restoredScan && !searching { commands.append(.stopScan) }
         restoredScan = false
@@ -561,7 +745,7 @@ public struct HeartRateStrap: Sendable {
             // iOS kept the link: adopt it and check its services, without waiting for another didConnect.
             phase = .connected(ready: false)
             retryWait = config.firstRetry; retryAt = nil
-            commands += startDiscovery(id)
+            commands += startDiscovery(id, now: now)
         case (.connecting, _):
             phase = .connecting // Core Bluetooth's pending connect continues; it is not issued twice
         case (_, .connecting), (_, .connected):
@@ -580,6 +764,46 @@ public struct HeartRateStrap: Sendable {
     private static func text(_ bytes: [UInt8]) -> String? {
         let s = String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines.union(.controlCharacters))
         return s.isEmpty ? nil : String(s.prefix(40))
+    }
+}
+
+/// Recent heart-rate observations with the time each was observed, so a reading is matched to the time a
+/// position was **measured**, not to when the app got round to it (#242). Bounded: at most `capacity` entries.
+/// An entry without bpm is an observation that was not a usable heart rate (no skin contact, out of range): it
+/// hides older values instead of letting them stand in for it.
+public struct HeartRateHistory: Equatable, Sendable {
+    public struct Entry: Equatable, Sendable {
+        public var at: Date
+        public var bpm: Double?
+    }
+
+    public let capacity: Int
+    public private(set) var entries: [Entry] = []
+
+    public init(capacity: Int = 32) { self.capacity = max(1, capacity) }
+
+    /// Adds an observation, kept in time order (one that arrives out of order is placed by its time).
+    public mutating func record(_ bpm: Double?, at: Date) {
+        let entry = Entry(at: at, bpm: bpm)
+        if let last = entries.last, at < last.at {
+            let i = entries.firstIndex { $0.at > at } ?? entries.endIndex
+            entries.insert(entry, at: i)
+        } else {
+            entries.append(entry)
+        }
+        if entries.count > capacity { entries.removeFirst(entries.count - capacity) }
+    }
+
+    public mutating func clear() { entries.removeAll() }
+
+    /// The value for a measurement at `t`: the latest observation at or before `t`, if it is at most `maxBefore`
+    /// older; otherwise the first one at most `maxAfter` after `t` (bounds inclusive). nil when there is none, or
+    /// when that observation was not a usable heart rate.
+    public func value(at t: Date, maxBefore: TimeInterval, maxAfter: TimeInterval) -> Double? {
+        if let e = entries.last(where: { $0.at <= t }), t.timeIntervalSince(e.at) <= maxBefore { return e.bpm }
+        let limit = t.addingTimeInterval(maxAfter)
+        if let e = entries.first(where: { $0.at > t && $0.at <= limit }) { return e.bpm }
+        return nil
     }
 }
 
@@ -612,14 +836,51 @@ public enum StrapText {
         case .searching: return "Searching for straps"
         case .connecting: return "Connecting"
         case .reconnecting: return "Strap lost · reconnecting"
-        case .connected(let ready):
-            guard ready else { return "Connected · checking the strap" }
-            if !s.capabilities.heartRate { return "This device has no heart-rate service" }
+        case .connected:
+            switch s.check {
+            case .none, .discovering:
+                return s.setupAttempt > 1 ? "Connected · checking the strap again" : "Connected · checking the strap"
+            case .subscribing:
+                return s.setupAttempt > 1 ? "Connected · asking the strap for heart rate again" : "Connected · starting heart rate"
+            case .unsupported(.noHeartRateService): return "This device has no heart-rate service"
+            case .unsupported(.heartRateNotNotifiable): return "This device cannot send heart rate continuously"
+            case .failed(.discovery): return "Could not read this strap's services"
+            case .failed(.subscription): return "The strap refused to send heart rate"
+            case .failed(.noConfirmation): return "The strap did not start sending heart rate"
+            case .failed(.lost): return "The strap stopped sending heart rate"
+            case .ready: break
+            }
             guard let m = s.last, let at = s.lastAt else { return "Connected · waiting for a reading" }
             if now.timeIntervalSince(at) > s.config.staleAfter { return "No reading for \(Int(now.timeIntervalSince(at))) s" }
             if m.contact == .notDetected { return "No skin contact · moisten the strap" }
             guard let bpm = m.usableBPM else { return "Reading out of range" }
             return "\(bpm) bpm"
+        }
+    }
+
+    /// What the person can do about the strap's state, besides "Stop using this strap" (#243, #244): try the
+    /// check again after a failure, choose another strap when this one cannot give heart rate, or open Settings
+    /// when Bluetooth is not allowed. Each has a visible, accessible title (`actionTitle`).
+    public enum Action: String, Equatable, Sendable { case retry, chooseAnother, openSettings }
+
+    public static func actions(_ s: HeartRateStrap) -> [Action] {
+        switch s.phase {
+        case .unavailable(.unauthorized): return [.openSettings]
+        case .connected:
+            switch s.check {
+            case .failed: return [.retry, .chooseAnother]
+            case .unsupported: return [.chooseAnother]
+            default: return []
+            }
+        default: return []
+        }
+    }
+
+    public static func actionTitle(_ a: Action) -> String {
+        switch a {
+        case .retry: "Try this strap again"
+        case .chooseAnother: "Choose another strap"
+        case .openSettings: "Open Settings"
         }
     }
 

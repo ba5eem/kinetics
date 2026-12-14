@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useEffect, useState, type ReactNode, type Ref } from "react";
 import { SyntheticChip } from "../SyntheticChip";
 import { DASH, fmtTime } from "@/lib/format";
-import { attentionOf, type Attention, type Counts, type DeviceView, type HistoryPoint } from "@/lib/live-state";
+import { ageOf, attentionOf, type Attention, type Counts, type DeviceView, type HistoryPoint } from "@/lib/live-state";
 import type { Socket } from "@/lib/use-live-session";
 import type { SessionSummary } from "@kinetics/telemetry";
 import { CONCEPTS, type ConceptId } from "./catalog";
@@ -247,7 +247,7 @@ export const ATTENTION: Record<Attention, { glyph: string; text: string }> = {
   waiting: { glyph: "…", text: "no data yet" },
 };
 
-export const ageOf = (d: DeviceView, now: number) => (d.lastReceivedAt ? Math.max(0, (now - Date.parse(d.lastReceivedAt)) / 1000) : null);
+export { ageOf };
 
 export function attentionText(d: DeviceView, now: number): string | null {
   const a = attentionOf(d);

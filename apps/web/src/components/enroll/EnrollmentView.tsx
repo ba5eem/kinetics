@@ -14,6 +14,7 @@ import { CoachOnly, useCanEdit } from "@/components/account/CoachOnly";
 import { getJson } from "@/lib/api";
 import { CREDENTIAL_LABEL, ENROLLMENT_STATUS_LABEL, METHOD_LABEL, enrollmentLoadError, timeLeft } from "@/lib/enrollment";
 import { fmtTime } from "@/lib/format";
+import { athleteName, rosterLabels } from "@/lib/teams";
 import { Card, ErrorText, Field, fieldStyle, inputCls, primaryCls, secondaryCls } from "../lab/ui";
 import { SyntheticChip } from "../SyntheticChip";
 import { ConfirmButton } from "../teams/ConfirmButton";
@@ -199,6 +200,15 @@ export function EnrollmentView({ sessionId }: { sessionId: string }) {
     const a = athleteId ? view.roster.find((x) => x.athleteId === athleteId) : undefined;
     return a ? `${a.displayName}${jersey(a.jersey)}` : fallback ?? "—";
   };
+  // #159: a request names the roster entry the person chose, with its number; same-name, same-number athletes get the
+  // coach-only distinction (positions, school-ID tail) and a reminder to check it with the person.
+  const rosterText = rosterLabels(view.roster);
+  const requestWho = (r: { athleteId: string | null; label: string; marker: string }) => {
+    const a = r.athleteId ? view.roster.find((x) => x.athleteId === r.athleteId) : undefined;
+    if (!a) return { text: `${r.label} (${r.marker})`, twin: false };
+    const text = rosterText.get(a.athleteId) ?? athleteName(a);
+    return { text, twin: text !== athleteName(a) };
+  };
   const pendingRequests = view.requests.filter((r) => r.status === "pending" && Date.parse(r.expiresAt) > now);
   // Audit #152: approved joins whose device has not collected its credential yet.
   const awaiting = view.requests.filter((r) => r.status === "approved" && r.collectBy !== null && Date.parse(r.collectBy) > now);
@@ -274,7 +284,10 @@ export function EnrollmentView({ sessionId }: { sessionId: string }) {
           <ul className="flex flex-col divide-y" style={{ borderColor: "var(--border)" }}>
             {pendingRequests.map((r) => (
               <li key={r.id} className="flex flex-wrap items-center gap-4 py-2" data-testid="enroll-request">
-                <span className="font-semibold">{r.label}{r.athleteId ? "" : ` (${r.marker})`}</span>
+                <span className="font-semibold" data-testid="enroll-request-who">
+                  {requestWho(r).text}
+                  {requestWho(r).twin && <span className="block text-xs font-normal" style={{ color: "var(--warn-fg)" }}>! Same name and number as another athlete: check with the person that this is their entry.</span>}
+                </span>
                 <span className="num text-2xl font-bold tracking-widest" aria-label={`Number ${r.matchCode.split("").join(" ")}`}>{r.matchCode}</span>
                 <span className="text-sm" style={{ color: "var(--text-2)" }}>{r.clientLabel} · {timeLeft(r.expiresAt, now)} left</span>
                 <span className="flex-1" />
@@ -297,7 +310,10 @@ export function EnrollmentView({ sessionId }: { sessionId: string }) {
           <ul className="flex flex-col divide-y" style={{ borderColor: "var(--border)" }}>
             {awaiting.map((r) => (
               <li key={r.id} className="flex flex-wrap items-center gap-4 py-2" data-testid="enroll-awaiting">
-                <span className="font-semibold">{r.label}{r.athleteId ? "" : ` (${r.marker})`}</span>
+                <span className="font-semibold" data-testid="enroll-request-who">
+                  {requestWho(r).text}
+                  {requestWho(r).twin && <span className="block text-xs font-normal" style={{ color: "var(--warn-fg)" }}>! Same name and number as another athlete: check with the person that this is their entry.</span>}
+                </span>
                 <span className="text-sm num" style={{ color: "var(--text-2)" }}>{r.clientLabel} · {timeLeft(r.collectBy!, now)} left to collect</span>
                 <span className="flex-1" />
                 <CoachOnly>

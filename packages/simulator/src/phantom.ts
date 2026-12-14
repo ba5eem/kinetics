@@ -397,12 +397,16 @@ export async function runPhantomDevice(o: PhantomOptions): Promise<PhantomResult
     }
     const nextSample = moreSamples ? device.nextSampleMs : Infinity;
     const nextArrival = inflight.length ? inflight[0]!.arriveAtMs! : Infinity;
+    // A transmission due between two samples (audit #16); after the last sample, the flush has sent the rest.
+    const nextTransmit = moreSamples ? device.nextTransmitMs : Infinity;
     if (nextSample === Infinity && nextArrival === Infinity) break;
-    const at = Math.min(nextSample, nextArrival);
+    const at = Math.min(nextSample, nextArrival, nextTransmit);
     await sleep(Math.max(0, at - now()), o.signal);
     if (o.signal?.aborted) break;
 
-    if (nextArrival <= nextSample) {
+    if (nextTransmit < nextArrival && nextTransmit < nextSample) {
+      enqueue(device.transmitDue());
+    } else if (nextArrival <= nextSample) {
       const tx = inflight.shift()!;
       const seq = tx.samples[tx.samples.length - 1]!.seq;
       try {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { averageFixes, axisText, bearingText, fieldErrorText, metresText, parseCoordinate, qualityText, scaleText, sizeText } from "./fields";
+import { averageFixes, axisText, bearingText, fieldErrorText, cornerKeyBox, fieldChoiceLabels, metresText, parseCoordinatePair, parseDegrees, qualityText, scaleBarMetres, scaleText, sizeText } from "./fields";
 
 describe("field screen helpers (P07-M03)", () => {
   it("states sizes in the units a coach uses", () => {
@@ -37,13 +37,87 @@ describe("field screen helpers (P07-M03)", () => {
     expect(scaleText(0.006)).toMatch(/do not match the field's shape/);
   });
 
-  it("reads coordinates in decimal degrees, alone or as a pasted pair", () => {
-    expect(parseCoordinate(" 39.10432 ")).toEqual({ value: 39.10432 });
-    expect(parseCoordinate("-95.6°")).toEqual({ value: -95.6 });
-    expect(parseCoordinate("39.1, -95.6")).toEqual({ lat: 39.1, lon: -95.6 });
-    expect(parseCoordinate("39 6 15")).toHaveProperty("problem");
-    expect(parseCoordinate("95, 39")).toHaveProperty("problem");
-    expect(parseCoordinate("N39.1").problem).toMatch(/decimal degrees/);
+  it("reads one box's value in decimal degrees, the same way for every box (#140)", () => {
+    expect(parseDegrees(" 39.10432 ", "lat")).toEqual({ value: 39.10432 });
+    expect(parseDegrees("-95.6°", "lon")).toEqual({ value: -95.6 });
+    expect(parseDegrees("+.5", "lat")).toEqual({ value: 0.5 });
+    expect(parseDegrees("75 °", "bearing")).toEqual({ value: 75 });
+    expect(parseDegrees("-90", "lat")).toEqual({ value: -90 });
+    expect(parseDegrees("180", "lon")).toEqual({ value: 180 });
+    // Range errors.
+    expect(parseDegrees("90.1", "lat")).toEqual({ problem: expect.stringMatching(/−90 to 90/) });
+    expect(parseDegrees("-180.5", "lon")).toEqual({ problem: expect.stringMatching(/−180 to 180/) });
+    expect(parseDegrees("360", "bearing")).toEqual({ problem: expect.stringMatching(/less than 360/) });
+    // A decimal comma is explained, never read as 391 or as a pair.
+    expect(parseDegrees("39,1", "lat")).toEqual({ problem: expect.stringMatching(/use a point for decimals/) });
+    // Unsupported formats.
+    for (const t of ["", "N39.1", "39 6 15", "39°06'", "1e2", "0x10", "39.1, -95.6", "Infinity", "--1", "39."]) {
+      const r = parseDegrees(t, "lat");
+      if (t === "39.") expect(r).toEqual({ value: 39 });
+      else expect(r, t).toHaveProperty("problem");
+    }
+  });
+
+  it("reads a pasted latitude, longitude pair, and never half of a malformed one (#140)", () => {
+    expect(parseCoordinatePair("39.1, -95.6")).toEqual({ lat: 39.1, lon: -95.6 });
+    expect(parseCoordinatePair("39.1,-95.6")).toEqual({ lat: 39.1, lon: -95.6 });
+    expect(parseCoordinatePair(" 39.1° -95.6° ")).toEqual({ lat: 39.1, lon: -95.6 });
+    expect(parseCoordinatePair("39.1; -95.6")).toEqual({ lat: 39.1, lon: -95.6 });
+    // Not a pair: an ordinary single value is pasted into the box as usual.
+    expect(parseCoordinatePair("39.10432")).toBeNull();
+    expect(parseCoordinatePair("-95.6°")).toBeNull();
+    expect(parseCoordinatePair("")).toBeNull();
+    // A decimal comma, or a pair of whole degrees? Refused as ambiguous.
+    expect(parseCoordinatePair("39,1")).toHaveProperty("problem");
+    // Malformed or out of range: a problem, no values.
+    for (const t of ["95, 39", "39.1, -195.6", "39 6 15", "N39.1 W95.6", "39,1, -95,6", "39.1, abc"]) {
+      const r = parseCoordinatePair(t);
+      expect(r, t).toHaveProperty("problem");
+      expect(r, t).not.toHaveProperty("lat");
+    }
+  });
+
+  it("chooses a scale bar that fits inside the plan (#144)", () => {
+    expect(scaleBarMetres(13.6)).toBe(2);
+    expect(scaleBarMetres(150)).toBe(20);
+    expect(scaleBarMetres(408)).toBe(100);
+    expect(scaleBarMetres(4)).toBe(1);
+    expect(scaleBarMetres(0.9)).toBeCloseTo(0.2, 10);
+    for (const w of [5, 13.6, 40, 118, 150, 408, 1000]) {
+      const m = scaleBarMetres(w);
+      expect(m).toBeLessThanOrEqual(w / 4);
+      expect(m).toBeGreaterThan(w / 4 / 2.5);
+    }
+  });
+
+  it("bounds the corner key and keeps its proportions (#144)", () => {
+    for (const [l, w] of [[10, 10], [10, 300], [300, 10], [109.728, 48.768], [105, 68]] as const) {
+      const k = cornerKeyBox(l, w);
+      expect(k.width).toBeLessThanOrEqual(192 + 1e-9);
+      expect(k.height).toBeLessThanOrEqual(160 + 1e-9);
+      expect(k.W / k.H).toBeCloseTo(l / w, 9);
+    }
+    // The football key keeps its former size.
+    expect(cornerKeyBox(109.728, 48.768).width).toBeCloseTo(192, 6);
+  });
+
+  it("labels field choices so venue and field never run together (#142)", () => {
+    const labels = fieldChoiceLabels([
+      { id: "fld_b", name: "Side · Main", venueName: "Choice", synthetic: true },
+      { id: "fld_a", name: "Main", venueName: "Choice · Side", synthetic: true },
+      { id: "fld_c", name: "Main (synthetic)", venueName: "Real", synthetic: false },
+      { id: "fld_d", name: "Main", venueName: "Real (synthetic)", synthetic: false },
+    ]);
+    expect(labels.get("fld_b")).toBe("“Side · Main” at “Choice” — synthetic venue");
+    expect(labels.get("fld_a")).toBe("“Main” at “Choice · Side” — synthetic venue");
+    expect(new Set(labels.values()).size).toBe(4);
+    // Names built to collide even with quotes get a stable suffix by id.
+    const odd = fieldChoiceLabels([
+      { id: "fld_2", name: "X” at “Y", venueName: "Z", synthetic: false },
+      { id: "fld_1", name: "X", venueName: "Y” at “Z", synthetic: false },
+    ]);
+    expect(odd.get("fld_1")).toMatch(/\(choice 1 of 2\)$/);
+    expect(odd.get("fld_2")).toMatch(/\(choice 2 of 2\)$/);
   });
 
   it("averages fixes and keeps the median reported accuracy (not divided by √n)", () => {

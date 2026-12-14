@@ -13,7 +13,7 @@ import {
   type MetricsWindow,
 } from "@kinetics/metrics";
 import type { SessionSummary } from "@kinetics/telemetry";
-import { sessionOnDataTimeline } from "./athletes";
+import { sessionOnDataTimeline, type SimClocks } from "./athletes";
 import * as repo from "./repo";
 
 /*
@@ -84,6 +84,7 @@ export async function sessionEntries(
   q: { vHsr?: string; vSprint?: string },
   t: number,
   maxRows = MAX_TEAM_ROWS,
+  sim: SimClocks | null = null,
 ): Promise<
   | { status: number; error: string }
   | { session: SessionSummary; windows: MetricsWindow[]; params: MetricParams; entries: HistoryEntry[]; truncated: boolean; completeBefore: Date | null; t: number }
@@ -94,9 +95,10 @@ export async function sessionEntries(
   if ("error" in params) return { status: 400, error: params.error };
   const stored = await repo.getSession(pool, id);
   if (!stored) return { status: 404, error: "session_not_found" };
-  const session = await sessionOnDataTimeline(pool, stored);
+  const tl = await sessionOnDataTimeline(pool, stored, sim);
+  const session = tl.session;
   const [devices, events] = await Promise.all([repo.listDevices(pool, id), repo.listEvents(pool, id)]);
-  const windows = windowsOf(session, events, t);
+  const windows = windowsOf(session, events, tl.nowMs(t));
   const from = new Date(Date.parse(windows[0]!.from) - 5_000);
   const to = new Date(Date.parse(windows[0]!.to) + 5_000);
   const { byDevice, truncated, completeBefore } = await repo.samplesBetween(pool, id, from, to, maxRows);
@@ -106,12 +108,12 @@ export async function sessionEntries(
   return { session, windows, params, entries, truncated, completeBefore, t };
 }
 
-export function registerTeamRoutes(app: FastifyInstance, deps: { pool: Pool; now: () => Date }) {
+export function registerTeamRoutes(app: FastifyInstance, deps: { pool: Pool; now: () => Date; sim?: SimClocks | null }) {
   const { pool, now } = deps;
 
   //   One session: every athlete in every window, for the team report.
   app.get("/v1/sessions/:id/team", ownedSession("viewer"), async (req, reply) => {
-    const r = await sessionEntries(pool, req.params as { id: string }, req.query as { vHsr?: string; vSprint?: string }, now().getTime());
+    const r = await sessionEntries(pool, req.params as { id: string }, req.query as { vHsr?: string; vSprint?: string }, now().getTime(), MAX_TEAM_ROWS, deps.sim);
     if ("error" in r) return reply.code(r.status).send({ error: r.error });
     const { session, windows, params, entries, truncated, t } = r;
     const res: TeamSessionResponse = { version: TEAM_VERSION, metricsVersion: METRICS_VERSION, computedAt: new Date(t).toISOString(), session, windows, params, entries, truncated };
@@ -144,10 +146,11 @@ export function registerTeamRoutes(app: FastifyInstance, deps: { pool: Pool; now
         omitted++;
         continue;
       }
-      const session = await sessionOnDataTimeline(pool, stored);
+      const tl = await sessionOnDataTimeline(pool, stored, deps.sim);
+      const session = tl.session;
       const [allDevices, events] = await Promise.all([repo.listDevices(pool, stored.id), repo.listEvents(pool, stored.id)]);
       const devices = allDevices.filter((d) => repo.deviceInTeam(d, filter));
-      const windows = windowsOf(session, events, t);
+      const windows = windowsOf(session, events, tl.nowMs(t));
       const seen = new Set<string>();
       for (const w of windows) {
         const a = activityOf(w);

@@ -46,6 +46,7 @@ export class LabError extends Error {
 export const LAB_MAX_ACTIVE_RUNS = 2;
 
 interface Active {
+  sessionId: string;
   clock: SimClock;
   ac: AbortController;
   roster: PhantomSpec[];
@@ -71,6 +72,8 @@ export interface LabManagerOptions {
 
 export class LabManager {
   baseUrl: string | null;
+  /** Told when a run's session was ended (the app tells live viewers). */
+  onClosed: ((closed: repo.RunClosed) => void) | null = null;
   private readonly active = new Map<string, Active>();
   /** Runs being set up (counted against the limit before they are active). */
   private starting = 0;
@@ -84,16 +87,19 @@ export class LabManager {
   }
 
   /** The run's way into the API: an internal token of the actor's account, coach role at most. */
-  private async target(actor: LabActor, name: string): Promise<{ baseUrl: string; token: string; tokenId: string }> {
+  private async target(actor: LabActor, name: string): Promise<{ baseUrl: string; token: string; tokenId: string; name: string }> {
     if (!this.baseUrl) throw new LabError(503, "lab_not_ready", "the server is not listening yet");
     const { token, secret } = await auth.createApiToken(this.pool, {
       orgId: actor.orgId, accountId: actor.accountId, name: `Simulation Lab: ${name}`.slice(0, 80), role: "coach",
       expiresAt: new Date(Date.now() + 7 * 86_400_000), internal: true,
     });
-    return { baseUrl: this.baseUrl, token: secret, tokenId: token.id };
+    return { baseUrl: this.baseUrl, token: secret, tokenId: token.id, name: token.name };
   }
 
-  /** On startup: runs a previous process left active cannot continue, and their tokens are revoked. */
+  /**
+   * On startup: runs a previous process left active cannot continue, and their tokens are revoked. Runs whose
+   * closing did not complete (their session is still open) are closed (audit #270).
+   */
   async recover() {
     await auth.revokeInternalTokens(this.pool);
     return repo.interruptOrphans(this.pool);
@@ -166,7 +172,7 @@ export class LabManager {
 
     const clock = new SimClock({ startMs: simStartMs, rate: input.rate });
     const ac = new AbortController();
-    const act: Active = { clock, ac, roster, devices: new Map(), simStartMs, maxRate, ending: null, done: Promise.resolve() };
+    const act: Active = { sessionId: session.id, clock, ac, roster, devices: new Map(), simStartMs, maxRate, ending: null, done: Promise.resolve() };
     this.active.set(row.id, act);
     act.done = (async () => {
       let results: PhantomResult[] = [];
@@ -194,15 +200,18 @@ export class LabManager {
       const simElapsedS = Math.min(durationS, Math.max(0, (clock.now() - simStartMs) / 1000));
       this.active.delete(row.id);
       const status: LabRunStatus = error ? "failed" : (act.ending ?? "completed");
-      await postSessionEvent(target, session.id, {
-        kind: "drill_end", t: new Date(simStartMs + simElapsedS * 1000).toISOString(), label: drill, source: "simulator",
-      }).catch((e: Error) => this.log.warn(`lab ${row.id}: could not record the end of the drill: ${e.message}`));
+      // The drill's end, the session's end (audited) and the run's status commit together, directly in the database
+      // (audit #270): at shutdown this server no longer answers its own HTTP requests.
       try {
-        await fetch(`${target.baseUrl}/v1/sessions/${session.id}/end`, { method: "POST", headers: { authorization: `Bearer ${target.token}` } });
+        const closed = await repo.closeRun(this.pool, row.id, {
+          status, result: summarise(results, simElapsedS), error, simElapsedS,
+          actor: { kind: "token", orgId: input.actor.orgId, accountId: input.actor.accountId, tokenId: target.tokenId, name: target.name, role: "coach" },
+        });
+        if (closed) this.onClosed?.(closed);
       } catch (e) {
-        this.log.warn(`lab ${row.id}: could not end session ${session.id}: ${(e as Error).message}`);
+        // Left open: the next start closes it (recover), without repeating what was recorded.
+        this.log.error(`lab ${row.id}: could not close the run: ${(e as Error).message}`);
       }
-      await repo.finishRun(this.pool, row.id, status, summarise(results, simElapsedS), error).catch((e: Error) => this.log.error(e.message));
       await revoke();
     })();
     return this.view(row);
@@ -288,6 +297,14 @@ export class LabManager {
   async get(id: string): Promise<LabRun | null> {
     const row = await repo.getRun(this.pool, id);
     return row ? this.view(row) : null;
+  }
+
+  /** The simulated clock of the run recording into this session, while it is active (null otherwise). */
+  simClockOf(sessionId: string): { nowMs: number; rate: number; paused: boolean } | null {
+    for (const a of this.active.values()) {
+      if (a.sessionId === sessionId) return { nowMs: a.clock.now(), rate: a.clock.rate, paused: a.clock.paused };
+    }
+    return null;
   }
 
   async list(orgId: string): Promise<LabRun[]> {

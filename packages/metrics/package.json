@@ -8,7 +8,8 @@
   },
   "scripts": {
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "bench": "vitest run --config vitest.bench.config.ts --silent=false"
   },
   "dependencies": {
     "@kinetics/field": "workspace:*",
