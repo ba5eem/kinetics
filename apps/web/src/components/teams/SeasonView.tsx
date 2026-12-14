@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState, useTransition } from "react";
-import type { RosterEntry, SeasonDetail } from "@kinetics/telemetry";
+import type { ExistingAthlete, RosterEntry, SeasonDetail } from "@kinetics/telemetry";
 import { addToRoster, deleteSeason, fillSynthetic, removeFromRoster, startSeasonSession, updateRoster } from "@/app/teams/actions";
 import { CoachOnly, useCanEdit } from "@/components/account/CoachOnly";
 import { getJson } from "@/lib/api";
@@ -21,6 +21,16 @@ interface Row { displayName: string; jersey: string; positions: string; deviceId
 const rowOf = (e: RosterEntry): Row => ({ displayName: e.displayName, jersey: e.jersey ?? "", positions: e.positions.join(", "), deviceId: e.deviceId ?? "", status: e.status });
 const blank = { schoolRef: "", displayName: "", jersey: "", positions: "", deviceId: "" };
 
+/**
+ * A roster edit in progress, with the versions it was based on (audit #109, #111): the entry's version, and the
+ * shared athlete record's version and name. A name change renames the athlete on every roster that shares them,
+ * so with more than one roster it needs a second, explicit press.
+ */
+interface Editing { athleteId: string; row: Row; version: number; athleteVersion: number; name: string; rosters: number; confirmRename: boolean }
+const editingOf = (e: RosterEntry): Editing => ({
+  athleteId: e.athleteId, row: rowOf(e), version: e.version, athleteVersion: e.athleteVersion, name: e.displayName, rosters: e.rosters, confirmRename: false,
+});
+
 /** P07-M02: a season's roster, device assignments, practices and games. */
 export function SeasonView({ id }: { id: string }) {
   const router = useRouter();
@@ -28,7 +38,9 @@ export function SeasonView({ id }: { id: string }) {
   const [detail, setDetail] = useState<SeasonDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
-  const [editing, setEditing] = useState<{ athleteId: string; row: Row } | null>(null);
+  const [editing, setEditing] = useState<Editing | null>(null);
+  // Audit #111: the school ID typed is already known under another name; the coach chooses which name stands.
+  const [known, setKnown] = useState<ExistingAthlete | null>(null);
   const [add, setAdd] = useState(blank);
   const [fill, setFill] = useState("11");
   const [start, setStart] = useState({ kind: "practice" as "practice" | "game", name: "", opponent: "", fieldId: "" });
@@ -49,12 +61,22 @@ export function SeasonView({ id }: { id: string }) {
 
   if (!detail) return <main className="p-6">{error ? <ErrorText>{error}</ErrorText> : <p>Loading season…</p>}</main>;
   const { team, season, roster, sessions } = detail;
-  const act = (fn: () => Promise<{ ok: true } | { ok: false; error: string }>, done?: string) =>
+  /** Applies a conflict's stored entry to the draft: newer versions, the coach's typed values kept. */
+  const rebase = (current: unknown) => {
+    const c = current as Partial<RosterEntry> | undefined;
+    if (!c || typeof c.version !== "number") return;
+    setEditing((ed) => (ed ? { ...ed, version: c.version!, athleteVersion: c.athleteVersion ?? ed.athleteVersion, name: c.displayName ?? ed.name, rosters: c.rosters ?? ed.rosters, confirmRename: false } : ed));
+  };
+  const act = (fn: () => Promise<{ ok: true } | { ok: false; error: string; code?: string }>, done?: string) =>
     run(async () => {
       setError(null);
       setStatus(null);
       const r = await fn();
-      if (!r.ok) return setError(r.error);
+      if (!r.ok) {
+        // A conflict (audit #109, #111): show what is stored now; drafts in progress stay.
+        if (r.code && /_changed$|_needs_confirmation$|_name_differs$/.test(r.code)) await load();
+        return setError(r.error);
+      }
       await load();
       if (done) setStatus(done);
     });
@@ -95,7 +117,14 @@ export function SeasonView({ id }: { id: string }) {
                   editing?.athleteId === e.athleteId ? (
                     <tr key={e.athleteId} data-testid="roster-row" className="align-top">
                       <td className="p-1"><input aria-label="Jersey number" inputMode="numeric" maxLength={3} className={cell + " num"} style={fieldStyle} value={editing.row.jersey} onChange={(x) => setEditing({ ...editing, row: { ...editing.row, jersey: x.target.value } })} /></td>
-                      <td className="p-1"><input aria-label="Name" maxLength={60} className={cell} style={fieldStyle} value={editing.row.displayName} onChange={(x) => setEditing({ ...editing, row: { ...editing.row, displayName: x.target.value } })} /></td>
+                      <td className="p-1">
+                        <input aria-label="Name" maxLength={60} className={cell} style={fieldStyle} value={editing.row.displayName} onChange={(x) => setEditing({ ...editing, confirmRename: false, row: { ...editing.row, displayName: x.target.value } })} />
+                        {editing.rosters > 1 && editing.row.displayName.trim() !== editing.name && (
+                          <p className="text-xs pt-1" style={{ color: "var(--text-2)" }}>
+                            Shared with {editing.rosters - 1} other {editing.rosters === 2 ? "roster" : "rosters"}: saving renames “{editing.name}” there too.
+                          </p>
+                        )}
+                      </td>
                       <td className="p-1 num">{e.schoolRef}</td>
                       <td className="p-1"><input aria-label="Positions" className={cell} style={fieldStyle} value={editing.row.positions} onChange={(x) => setEditing({ ...editing, row: { ...editing.row, positions: x.target.value } })} /></td>
                       <td className="p-1"><input aria-label="Device ID" maxLength={64} className={cell + " num"} style={fieldStyle} value={editing.row.deviceId} onChange={(x) => setEditing({ ...editing, row: { ...editing.row, deviceId: x.target.value } })} /></td>
@@ -111,19 +140,26 @@ export function SeasonView({ id }: { id: string }) {
                           className={secondaryCls}
                           style={{ borderColor: "var(--border)" }}
                           disabled={pending}
-                          data-tip="Save: store this athlete's name, number, positions, device and status"
+                          aria-live="polite"
+                          data-tip={editing.confirmRename ? `Rename everywhere: press again to rename this athlete on all ${editing.rosters} rosters` : "Save: store this athlete's name, number, positions, device and status"}
                           onClick={() => {
                             const r = editing.row;
+                            const renamed = r.displayName.trim() !== editing.name;
+                            if (renamed && editing.rosters > 1 && !editing.confirmRename) return setEditing({ ...editing, confirmRename: true });
                             act(async () => {
                               const out = await updateRoster(season.id, e.athleteId, {
-                                displayName: r.displayName.trim(), jersey: r.jersey.trim() || null, positions: parsePositions(r.positions), deviceId: r.deviceId.trim() || null, status: r.status,
+                                version: editing.version,
+                                ...(renamed ? { displayName: r.displayName.trim(), athleteVersion: editing.athleteVersion } : {}),
+                                jersey: r.jersey.trim() || null, positions: parsePositions(r.positions), deviceId: r.deviceId.trim() || null, status: r.status,
                               });
                               if (out.ok) setEditing(null);
+                              // Changed by someone else meanwhile: the draft stays, now based on what is stored (shown in the error and the reloaded roster).
+                              else if (out.current) rebase(out.current);
                               return out;
                             }, "Saved.");
                           }}
                         >
-                          Save
+                          {editing.confirmRename ? "Rename everywhere" : "Save"}
                         </button>
                         <button type="button" className={secondaryCls} style={{ borderColor: "var(--border)" }} onClick={() => setEditing(null)} data-tip="Cancel: leave this athlete unchanged">Cancel</button>
                       </td>
@@ -138,13 +174,14 @@ export function SeasonView({ id }: { id: string }) {
                       <td className="p-1">{e.status === "active" ? "Active" : "Inactive"}</td>
                       {canEdit && (
                         <td className="p-1 flex flex-wrap gap-1">
-                          <button type="button" className={secondaryCls} style={{ borderColor: "var(--border)" }} onClick={() => setEditing({ athleteId: e.athleteId, row: rowOf(e) })} data-tip={`Edit: change ${e.displayName}'s name, number, positions, device or status`}>Edit</button>
+                          <button type="button" className={secondaryCls} style={{ borderColor: "var(--border)" }} onClick={() => setEditing(editingOf(e))} data-tip={`Edit: change ${e.displayName}'s name, number, positions, device or status`}>Edit</button>
                           <ConfirmButton
                             label="Remove"
                             confirmLabel="Press again"
                             tip={`Remove: take ${e.displayName} off this season's roster; their other seasons and session records stay`}
                             disabled={pending}
-                            onConfirm={() => act(() => removeFromRoster(season.id, e.athleteId), "Removed from the roster.")}
+                            armedFor={e.version}
+                            onConfirm={() => act(() => removeFromRoster(season.id, e.athleteId, e.version), "Removed from the roster.")}
                           />
                         </td>
                       )}
@@ -164,10 +201,12 @@ export function SeasonView({ id }: { id: string }) {
               const problem = schoolRefProblem(add.schoolRef);
               if (problem) return setError(problem);
               act(async () => {
+                setKnown(null);
                 const r = await addToRoster(season.id, {
                   schoolRef: add.schoolRef.trim(), displayName: add.displayName.trim(), jersey: add.jersey.trim() || null, positions: parsePositions(add.positions), deviceId: add.deviceId.trim() || null,
                 });
                 if (r.ok) setAdd(blank);
+                else if (r.code === "athlete_name_differs" && r.current) setKnown(r.current as ExistingAthlete);
                 return r;
               }, "Added to the roster.");
             }}
@@ -191,6 +230,42 @@ export function SeasonView({ id }: { id: string }) {
               Add athlete
             </button>
           </form>
+          {known && known.schoolRef === add.schoolRef.trim() && (
+            <div role="group" aria-label="Name for a known school ID" className="flex flex-wrap items-center gap-2 text-sm">
+              <span>
+                School ID <b className="num">{known.schoolRef}</b> is already “{known.displayName}” ({known.rosters} {known.rosters === 1 ? "roster" : "rosters"}). Add them as:
+              </span>
+              <button
+                type="button" className={secondaryCls} style={{ borderColor: "var(--border)" }} disabled={pending}
+                data-tip={`Keep “${known.displayName}”: add the known athlete under the name they already have`}
+                onClick={() => act(async () => {
+                  const r = await addToRoster(season.id, {
+                    schoolRef: known.schoolRef, displayName: known.displayName, jersey: add.jersey.trim() || null, positions: parsePositions(add.positions), deviceId: add.deviceId.trim() || null, existing: "keep",
+                  });
+                  if (r.ok) { setAdd(blank); setKnown(null); }
+                  else if (r.code === "athlete_changed" && r.current) setKnown(r.current as ExistingAthlete);
+                  return r;
+                }, "Added to the roster.")}
+              >
+                Keep “{known.displayName}”
+              </button>
+              <button
+                type="button" className={secondaryCls} style={{ borderColor: "var(--border)" }} disabled={pending || !add.displayName.trim()}
+                data-tip={`Rename everywhere: add them and rename “${known.displayName}” to “${add.displayName.trim()}” on every roster`}
+                onClick={() => act(async () => {
+                  const r = await addToRoster(season.id, {
+                    schoolRef: known.schoolRef, displayName: add.displayName.trim(), jersey: add.jersey.trim() || null, positions: parsePositions(add.positions), deviceId: add.deviceId.trim() || null,
+                    existing: "rename", athleteVersion: known.athleteVersion,
+                  });
+                  if (r.ok) { setAdd(blank); setKnown(null); }
+                  else if (r.code === "athlete_changed" && r.current) setKnown(r.current as ExistingAthlete);
+                  return r;
+                }, "Added to the roster and renamed.")}
+              >
+                Rename to “{add.displayName.trim()}” everywhere
+              </button>
+            </div>
+          )}
           <div className="flex flex-wrap items-end gap-2">
             <Field label="Synthetic athletes" htmlFor="fill-count" className="w-40">
               <input id="fill-count" type="number" min={1} max={60} className={inputCls + " num"} style={fieldStyle} value={fill} onChange={(e) => setFill(e.target.value)} />
@@ -281,9 +356,14 @@ export function SeasonView({ id }: { id: string }) {
             confirmLabel="Press again to delete"
             tip="Delete season: delete this season's roster and the attendance recorded in its sessions; the sessions, their recordings, notes and substitutions stay"
             disabled={pending}
+            armedFor={season.revision}
             onConfirm={() => run(async () => {
-              const r = await deleteSeason(season.id);
-              if (!r.ok) return setError(r.error);
+              const r = await deleteSeason(season.id, season.revision);
+              if (!r.ok) {
+                // Changed since it was shown (audit #112): show the season as it is now.
+                if (r.code === "season_changed") await load();
+                return setError(r.error);
+              }
               router.push(`/teams/${team.id}`);
             })}
           />

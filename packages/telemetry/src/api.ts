@@ -70,8 +70,13 @@ export interface SessionDevice {
   athleteId: string;
   athleteLabel: string;
   marker: string;
-  /** Team or unit, e.g. "Offense" (null = not given). */
+  /**
+   * Team or unit, e.g. "Offense" (null = not given). A device bound to a managed team's roster carries the team's
+   * full name as it was when the device registered (up to 80 characters).
+   */
   team: string | null;
+  /** Audit #110: the managed team's stable id for a device bound to its roster; null or absent otherwise. */
+  teamId?: string | null;
   /** Playing position, e.g. "QB" (null = not given). */
   playingPosition: string | null;
   capabilities: DeviceCapabilities;
@@ -147,6 +152,12 @@ export interface IngestResponse {
   sessionEnded?: true;
   /** With `sessionEnded`: samples in the batch measured after the end, refused and not stored. */
   afterEnd?: number;
+  /**
+   * With `sessionEnded` (audit #228): samples measured before the device's authorized interval began (its
+   * registration in the session, less 5 minutes for clock skew), refused and not stored. Every sample of the
+   * batch is counted exactly once: `accepted + duplicates + afterEnd + beforeStart` = the batch size.
+   */
+  beforeStart?: number;
 }
 
 export interface LiveDeviceState extends SessionDevice {

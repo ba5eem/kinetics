@@ -34,6 +34,7 @@ nonisolated struct KeychainError: LocalizedError, Equatable, Sendable {
     var errorDescription: String? {
         if isLocked { return "the phone is locked; unlock it and try again" }
         if isSimulatorRestriction { return "this build has no Keychain access (Simulator or unsigned test host)" }
+        if status == errSecItemNotFound { return "this phone no longer holds the pass for this recording" }
         return "Keychain error \(status)"
     }
 }
@@ -92,7 +93,15 @@ nonisolated enum CredentialStore {
 nonisolated struct KeychainStateStore: DurableStateStore {
     let join: ActiveJoin
 
+    /// Writes only into this enrollment's own item: never re-creates a pass that was cleared, and never writes over
+    /// another enrollment's pass (a late write from a recording that is over, #226).
     func save(_ state: DurableRecordingState) throws {
+        let current: ActiveJoin?
+        do { current = try CredentialStore.load() } catch CredentialLoadError.unavailable(let e) { throw e }
+        guard let current, current.credential.sessionId == join.credential.sessionId,
+              current.credential.deviceId == join.credential.deviceId else {
+            throw KeychainError(status: errSecItemNotFound)
+        }
         var saved = join
         saved.recording = state
         saved.nextSeq = state.reservedSeq

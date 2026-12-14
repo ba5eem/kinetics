@@ -140,7 +140,7 @@ test("accessibility and layout at every form factor (axe, 44 px targets, no side
   const vnField = await (await request.post(`${API}/v1/venues/${vnVenue.id}/fields`, { headers: auth, data: { name: "Main field", kind: "american_football" } })).json();
   await request.post(`${API}/v1/venues/${vnVenue.id}/fields`, { headers: auth, data: { name: "Pitch", kind: "soccer" } });
   const vnPoints = CORNERS.map((corner) => ({ corner, ...fieldToGeo({ ...cornerXY(corner, DEFAULT_SIZE.american_football), ...(corner === "C" ? { y: DEFAULT_SIZE.american_football.widthM + 3 } : {}) }, field), source: "synthetic", accuracyM: corner === "A" ? 2.5 : null }));
-  expect((await request.put(`${API}/v1/fields/${vnField.id}/calibration`, { headers: auth, data: { method: "corners", points: vnPoints } })).status()).toBe(200);
+  expect((await request.put(`${API}/v1/fields/${vnField.id}/calibration`, { headers: auth, data: { method: "corners", points: vnPoints, expectedRevision: vnField.calibrationRevision } })).status()).toBe(200);
   const [tmA, tmB] = tmFill.roster as { athleteId: string }[];
   await request.put(`${API}/v1/sessions/${tmGame.id}/attendance/${tmA!.athleteId}`, { headers: auth, data: { status: "present" } });
   await request.put(`${API}/v1/sessions/${tmGame.id}/attendance/${tmB!.athleteId}`, { headers: auth, data: { status: "late" } });

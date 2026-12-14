@@ -118,6 +118,52 @@ describe("playbook API (P06-M03)", () => {
     expect((await app.inject({ method: "GET", url: `/v1/playbook/plays/${ids[0]}` })).statusCode).toBe(200);
   });
 
+  it("boundary coordinates round-trip through POST, GET and PUT unchanged (#60)", async () => {
+    const c = await collection();
+    const d = play("Edges");
+    const W = 48.768;
+    d.players[0]!.y = W;
+    d.players[1]!.y = -W;
+    d.players[2]!.x = 60 * 0.9144;
+    d.players[3]!.x = -25 * 0.9144;
+    d.actions[0]!.points = [{ x: 10, y: W }, { x: 12, y: -W }];
+    d.notesOnField = [{ id: "n1", x: 1, y: W, text: "right edge" }, { id: "n2", x: 1, y: -W, text: "left edge" }];
+    const r = await post(`/v1/playbook/collections/${c.id}/plays`, { document: d });
+    expect(r.statusCode).toBe(201);
+    const p: StoredPlay = r.json();
+    const got: StoredPlay = (await app.inject({ method: "GET", url: `/v1/playbook/plays/${p.id}` })).json();
+    expect(got.document).toEqual(p.document);
+    const u = await put(`/v1/playbook/plays/${p.id}`, { document: got.document, version: got.version });
+    expect(u.statusCode).toBe(200);
+    expect((u.json() as StoredPlay).document).toEqual(got.document);
+    // Outside the domain stays refused.
+    const bad = { ...got.document, notesOnField: [{ id: "n1", x: 1, y: 48.78, text: "off" }] };
+    const b = await put(`/v1/playbook/plays/${p.id}`, { document: bad, version: 2 });
+    expect(b.statusCode).toBe(400);
+    expect(b.json().problems).toEqual(["notesOnField[0]: outside the play area."]);
+  });
+
+  it("refuses duplicate note ids; a stored duplicate is repaired on read so each note edits alone (#61)", async () => {
+    const c = await collection();
+    const d = play("Notes");
+    d.notesOnField = [{ id: "n1", x: 1, y: 1, text: "one" }, { id: "n1", x: 2, y: 2, text: "two" }];
+    const r = await post(`/v1/playbook/collections/${c.id}/plays`, { document: d });
+    expect(r.statusCode).toBe(400);
+    expect(r.json().problems).toEqual(["notesOnField[1]: id n1 is already used by notesOnField[0]; give each note its own id."]);
+    const ok: StoredPlay = (await post(`/v1/playbook/collections/${c.id}/plays`, { document: { ...d, notesOnField: [d.notesOnField[0]] } })).json();
+    const upd = await put(`/v1/playbook/plays/${ok.id}`, { document: d, version: 1 });
+    expect(upd.statusCode).toBe(400);
+    // A document stored before the check (written directly, as old data would be).
+    await pool.query("UPDATE play SET document = $2 WHERE id = $1", [ok.id, { ...ok.document, notesOnField: d.notesOnField }]);
+    const got: StoredPlay = (await app.inject({ method: "GET", url: `/v1/playbook/plays/${ok.id}` })).json();
+    expect(got.document.notesOnField).toEqual([{ id: "n1", x: 1, y: 1, text: "one" }, { id: "n2", x: 2, y: 2, text: "two" }]);
+    // Edit only the second note and save; the first is untouched.
+    const edited = { ...got.document, notesOnField: got.document.notesOnField.map((n) => (n.id === "n2" ? { ...n, text: "two edited" } : n)) };
+    const s = await put(`/v1/playbook/plays/${ok.id}`, { document: edited, version: got.version });
+    expect(s.statusCode).toBe(200);
+    expect((s.json() as StoredPlay).document.notesOnField.map((n) => n.text)).toEqual(["one", "two edited"]);
+  });
+
   it("deletes only the play state that was confirmed: a moved or edited play is kept (audit #51)", async () => {
     const a = await collection("A");
     const b = await collection("B");

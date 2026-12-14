@@ -45,9 +45,12 @@ export interface TeamSessionsResponse {
   metricsVersion: string;
   computedAt: string;
   params: MetricParams;
-  /** The team label filtered on, or null for every athlete in the sessions. */
+  /** The team label filtered on (a managed team's current name), or null for every athlete in the sessions. */
   team: string | null;
-  teams: { team: string; sessions: number; athletes: number }[];
+  /** Audit #110: the managed team filtered on, by its stable id, or null. */
+  teamId: string | null;
+  /** Teams to filter on: managed teams have a `teamId` (filter with `teamId=`), free-form labels do not (`team=`). */
+  teams: { team: string; teamId: string | null; sessions: number; athletes: number }[];
   /** "session", or "drill:<label>" (first drill with that label in each session). */
   activity: string;
   /** Activities found in the sessions read, with how many sessions have each. */
@@ -117,15 +120,20 @@ export function registerTeamRoutes(app: FastifyInstance, deps: { pool: Pool; now
 
   //   Across sessions: team = a team label (omit for everyone); activity = "session" or "drill:<label>".
   app.get("/v1/team/sessions", viewer, async (req, reply) => {
-    const q = req.query as { team?: string; activity?: string; vHsr?: string; vSprint?: string };
+    const q = req.query as { team?: string; teamId?: string; activity?: string; vHsr?: string; vSprint?: string };
     const team = q.team === undefined || q.team === "" ? null : q.team;
     if (team !== null && (team.length > 40 || /[\u0000-\u001f]/.test(team))) return reply.code(400).send({ error: "invalid_team" });
+    // Audit #110: a managed team is chosen by its stable id; `team` names a free-form label of devices without one.
+    const teamId = q.teamId === undefined || q.teamId === "" ? null : q.teamId;
+    if (teamId !== null && !/^[A-Za-z0-9_-]{1,64}$/.test(teamId)) return reply.code(400).send({ error: "invalid_team_id" });
+    if (teamId !== null && team !== null) return reply.code(400).send({ error: "invalid_team" });
+    const filter: repo.TeamFilter = teamId !== null ? { teamId } : team !== null ? { team } : null;
     const activity = q.activity ?? "session";
     if (activity !== "session" && !/^drill:.{0,80}$/.test(activity)) return reply.code(400).send({ error: "invalid_activity" });
     const params = thresholds(q);
     if ("error" in params) return reply.code(400).send(params);
     const t = now().getTime();
-    const [teams, candidates] = await Promise.all([repo.listTeamLabels(pool, orgOf(req)), repo.sessionsWithTeam(pool, orgOf(req), team, MAX_TEAM_SESSIONS + 1)]);
+    const [teams, candidates] = await Promise.all([repo.listTeamLabels(pool, orgOf(req)), repo.sessionsWithTeam(pool, orgOf(req), filter, MAX_TEAM_SESSIONS + 1)]);
     let omitted = Math.max(0, candidates.length - MAX_TEAM_SESSIONS);
     let budget = MAX_TEAM_ROWS;
     const sessions: TeamSessionsResponse["sessions"] = [];
@@ -138,7 +146,7 @@ export function registerTeamRoutes(app: FastifyInstance, deps: { pool: Pool; now
       }
       const session = await sessionOnDataTimeline(pool, stored);
       const [allDevices, events] = await Promise.all([repo.listDevices(pool, stored.id), repo.listEvents(pool, stored.id)]);
-      const devices = team === null ? allDevices : allDevices.filter((d) => d.team === team);
+      const devices = allDevices.filter((d) => repo.deviceInTeam(d, filter));
       const windows = windowsOf(session, events, t);
       const seen = new Set<string>();
       for (const w of windows) {
@@ -167,7 +175,8 @@ export function registerTeamRoutes(app: FastifyInstance, deps: { pool: Pool; now
       metricsVersion: METRICS_VERSION,
       computedAt: new Date(t).toISOString(),
       params,
-      team,
+      team: teamId !== null ? (teams.find((x) => x.teamId === teamId)?.team ?? null) : team,
+      teamId,
       teams,
       activity,
       activities: [...activities.entries()]

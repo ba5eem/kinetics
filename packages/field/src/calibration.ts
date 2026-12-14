@@ -89,6 +89,12 @@ export interface CalibrationFit {
   scale: number;
   /** Spread of the known field positions: the largest distance between two of them, metres. */
   spanM: number;
+  /**
+   * Root-mean-square distance of the measured positions from their centroid, divided by the same for the known
+   * positions. Independent of the fitted rotation: 0 when every measured position is the same, about 1 for good
+   * points (and for swapped corners). Below {@link MIN_SPREAD_RATIO} the bearing is undefined.
+   */
+  spreadRatio: number;
 }
 
 /** The reasons a set of points cannot be fitted. */
@@ -173,12 +179,14 @@ export function fitCalibration(points: ReferencePoint[]): CalibrationFit {
   const fy = fitted.reduce((a, p) => a + p.y, 0) / k;
   let num = 0;
   let den = 0;
+  let measured = 0;
   points.forEach((p, i) => {
     num += (fitted[i]!.x - fx) * (p.x - cx) + (fitted[i]!.y - fy) * (p.y - cy);
     den += (p.x - cx) ** 2 + (p.y - cy) ** 2;
+    measured += (fitted[i]!.x - fx) ** 2 + (fitted[i]!.y - fy) ** 2;
   });
 
-  return { calibration, residualsM, rmsM, maxResidualM: Math.max(...residualsM), scale: num / den, spanM };
+  return { calibration, residualsM, rmsM, maxResidualM: Math.max(...residualsM), scale: num / den, spanM, spreadRatio: Math.sqrt(measured / den) };
 }
 
 /**
@@ -187,10 +195,34 @@ export function fitCalibration(points: ReferencePoint[]): CalibrationFit {
  */
 export const TYPICAL_PHONE_ACCURACY_M = 4.9;
 
-export type FitQuality = "unchecked" | "consistent" | "check_points";
+/**
+ * The smallest measured spread, as a fraction of the known spread ({@link CalibrationFit.spreadRatio}), at which the
+ * measured positions are taken to define a bearing. Below it the measured positions are (nearly) in one place: they
+ * carry no usable direction, the fitted rotation is arbitrary (identical positions give atan2(0, 0) = 0°), and the
+ * fit must not be used. A screening threshold chosen for this check (a tenth of the known spread), not a figure from
+ * a source. It looks only at how far apart the measured positions are, so swapped corners (same spread, wrong
+ * shape) or a short practice field entered as a full one (about half the spread) are still fitted and are flagged by
+ * the residuals and the scale check instead.
+ */
+export const MIN_SPREAD_RATIO = 0.1;
 
-/** Whether the residuals are within typical phone accuracy. Two points cannot be checked. */
-export function fitQuality(fit: Pick<CalibrationFit, "rmsM" | "maxResidualM">): FitQuality {
+/** Why a fit below {@link MIN_SPREAD_RATIO} cannot be used. */
+export const NO_BEARING_MESSAGE =
+  "the measured positions are (almost) in the same place, so they cannot determine which way the field points; measure each corner where it is";
+
+/** Whether a fit's measured positions are spread enough to define its bearing (see {@link MIN_SPREAD_RATIO}). */
+export const bearingDefined = (fit: Pick<CalibrationFit, "spreadRatio">): boolean =>
+  Number.isFinite(fit.spreadRatio) && fit.spreadRatio >= MIN_SPREAD_RATIO;
+
+/**
+ * `no_bearing`: the measured positions cannot determine the bearing; the fit is a diagnostic only and is never
+ * saved or used for sessions.
+ */
+export type FitQuality = "unchecked" | "consistent" | "check_points" | "no_bearing";
+
+/** Whether the residuals are within typical phone accuracy. Two points cannot be checked. A fit without a defined bearing is `no_bearing` first. */
+export function fitQuality(fit: Pick<CalibrationFit, "rmsM" | "maxResidualM"> & Partial<Pick<CalibrationFit, "spreadRatio">>): FitQuality {
+  if (fit.spreadRatio !== undefined && !bearingDefined({ spreadRatio: fit.spreadRatio })) return "no_bearing";
   if (fit.rmsM === null) return "unchecked";
   return fit.maxResidualM <= TYPICAL_PHONE_ACCURACY_M ? "consistent" : "check_points";
 }
@@ -209,4 +241,49 @@ export const axisBearing = (bearingDeg: number): number => (((bearingDeg % 180) 
 /** Where each corner of a calibrated field lies (WGS84). */
 export function cornerPositions(g: Pick<FieldGeometry, "lengthM" | "widthM">, cal: FieldCalibration): Record<Corner, GeoPoint> {
   return Object.fromEntries(CORNERS.map((c) => [c, fieldToGeo(cornerXY(c, g), cal)])) as Record<Corner, GeoPoint>;
+}
+
+/**
+ * The latitude band in which the local projection of {@link geoToField} is used, degrees (#133). The projection
+ * divides by cos(latitude) and assumes the meridians are parallel across the field, so it degrades toward the
+ * poles and fails at them. Measured against GeographicLib's WGS84 geodesics (2026-12-14, `calibration.test.ts`):
+ * at 80° a football field's corners are within 1 cm, the largest custom area (300 m × 300 m) within 10 cm; at 89°
+ * those errors are 7 cm and 0.9 m. 80° includes Longyearbyen, Svalbard (about 78.2° N) and leaves out the polar caps,
+ * where a field crossing a pole cannot be a flat rectangle in this projection.
+ */
+export const MAX_FIELD_LAT_DEG = 80;
+
+/** Largest difference allowed between a corner and its round trip through WGS84 (field → geo → field), metres. */
+export const ROUND_TRIP_TOLERANCE_M = 0.001;
+
+/**
+ * Why a calibration cannot be used for a field of this size, or null when it can (#133): the origin, the bearing and
+ * every corner must be finite, the origin and every corner within {@link MAX_FIELD_LAT_DEG} of the equator, and each
+ * corner must come back to its field position within {@link ROUND_TRIP_TOLERANCE_M}. Nothing is clamped: a position
+ * outside the band is refused, never moved into it.
+ */
+export function calibrationProblem(cal: FieldCalibration, g: Pick<FieldGeometry, "lengthM" | "widthM">): string | null {
+  const band = `${MAX_FIELD_LAT_DEG}° S to ${MAX_FIELD_LAT_DEG}° N`;
+  if (![cal.originLat, cal.originLon, cal.bearingDeg].every(Number.isFinite)) return "the fitted position is not a valid position; check the coordinates";
+  if (Math.abs(cal.originLat) > MAX_FIELD_LAT_DEG) {
+    return `corner A would be at latitude ${cal.originLat.toFixed(5)}°, outside the latitudes Kinetics can map a field at (${band}); check the coordinates (a missing minus sign, latitude and longitude swapped, a typo)`;
+  }
+  const corners = cornerPositions(g, cal);
+  for (const c of CORNERS) {
+    const p = corners[c];
+    if (!Number.isFinite(p.lat) || !Number.isFinite(p.lon) || Math.abs(p.lat) > MAX_FIELD_LAT_DEG) {
+      return `corner ${c} would be at latitude ${Number.isFinite(p.lat) ? `${p.lat.toFixed(5)}°` : "(undefined)"}, outside the latitudes Kinetics can map a field at (${band})`;
+    }
+    const back = geoToField(p, cal);
+    const want = cornerXY(c, g);
+    if (!(Math.hypot(back.x - want.x, back.y - want.y) <= ROUND_TRIP_TOLERANCE_M)) return `corner ${c} does not map back onto the field; check the coordinates`;
+  }
+  return null;
+}
+
+/** Why measured positions are outside the band the projection is used in, or null (#133). */
+export function referencePointsProblem(points: readonly GeoPoint[]): string | null {
+  const far = points.find((p) => !(Math.abs(p.lat) <= MAX_FIELD_LAT_DEG));
+  if (!far) return null;
+  return `a measured position is at latitude ${far.lat}°, outside the latitudes Kinetics can map a field at (${MAX_FIELD_LAT_DEG}° S to ${MAX_FIELD_LAT_DEG}° N); check the coordinates (a missing minus sign, latitude and longitude swapped, a typo)`;
 }

@@ -4,6 +4,7 @@ import { ATTENDANCE, athleteName, attendanceSummary, parsePositions, schoolRefPr
 
 const entry = (athleteId: string, jersey: string | null = null): RosterEntry => ({
   athleteId, schoolRef: athleteId, displayName: `Athlete ${athleteId}`, jersey, positions: [], deviceId: null, status: "active", synthetic: true,
+  version: 1, athleteVersion: 1, rosters: 1,
 });
 
 describe("teams screen helpers", () => {
@@ -41,6 +42,10 @@ describe("teams screen helpers", () => {
   it("explains refusals in plain language, falling back to the general text", () => {
     expect(teamErrorText(409, { error: "device_already_assigned" })).toMatch(/already wears this device/);
     expect(teamErrorText(403, { error: "forbidden" })).toMatch(/coach role/);
+    // P08-R01 conflicts (audit #109, #111, #112).
+    expect(teamErrorText(409, { error: "roster_changed" })).toMatch(/Someone else changed/);
+    expect(teamErrorText(409, { error: "athlete_name_differs" })).toMatch(/already known under another name/);
+    expect(teamErrorText(409, { error: "season_changed" })).toMatch(/season changed/);
     expect(teamErrorText(500, { error: "x" })).toMatch(/500: x/);
   });
 });

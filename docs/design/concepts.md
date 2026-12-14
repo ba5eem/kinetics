@@ -1,11 +1,21 @@
 # P02-M02 — Three functional design concepts
 
-_Written 2026-12-11. Status: awaiting the owner's selection._
+_Written 2026-12-11. Status: **historical comparison.** The owner approved P02-M02 on 2026-12-11 and selected **A + B**
+([D-022](../../DECISIONS.md#d-022--p02-m02-design-concept-previews)); the refined A + B design was approved as P02-M03
+([D-023](../../DECISIONS.md#d-023--p02-m03-refined-live-session-design-a--b), [`live-session.md`](live-session.md)). No
+further selection is needed for these concepts. The comparison, recommendation and limitations below are kept as they
+were written before that choice._
 
 All three concepts are **working previews on the real pipeline**: phantom devices → production ingestion API → PostgreSQL → WebSocket → the page. None of them uses mock data inside the page. They share one live-state reducer (`apps/web/src/lib/live-state.ts`, unit-tested) so they show exactly the same facts; only presentation differs.
 
-- Open any in-progress session from the home page → **Design concepts**, or go to `/concepts/<sessionId>/instrument | tactical | lab`.
-- Every concept has the same header: session name, **SYNTHETIC DATA** label, **CONCEPT X · NAME · PREVIEW** label, links between concepts (they keep the theme), a link back to the walking-skeleton view, a **Light / Dark / Outdoor** theme switch (kept in `?theme=` and remembered on the device), and live/stale/offline counts with the socket state.
+- **How to reach them (current navigation):** on the home page, find an in-progress session and choose **Design preview**.
+  It opens the refined A + B preview of that live session (`/concepts/<sessionId>/live`, P02-M03). Its footer,
+  "Design previews", links to **A Coaching instrument**, **B Tactical board** and **C Session lab** for the same session
+  (and back to **A+B Refined live session**); the theme is kept. Direct addresses: `/concepts/<sessionId>/instrument |
+  tactical | lab | live`; `/concepts/<sessionId>` opens the refined preview. Ended sessions have no Design preview
+  button: the previews need live telemetry. This path is checked by the e2e test `e2e/tests/concepts.spec.ts`. (In the
+  original P02-M02 build the home-page button was called "Design concepts".)
+- Every concept has the same header: session name, **SYNTHETIC DATA** label, **CONCEPT X · NAME · PREVIEW** label, a **Light / Dark / Outdoor** theme switch (kept in `?theme=` and remembered on the device), and live/stale/offline counts with the socket state. The links between the previews (they keep the theme) and the **Live view** link back to the session's working live screen are in the page footer (moved there from the header in P02-M03).
 - Every concept keeps the established rules: unknown is shown as "—", never 0; positions step from sample to sample (no interpolation, no marker animation, D-007); status is never colour-only (filled vs hollow-dashed marker, glyph ✕ ◌ ? …, text label); no rankings, scores, predictions or medical language.
 - Direction D (D-013/D-014, `docs/design/README.md`) is the baseline all three are compared against. Each concept is a different answer to "what does the coach look at first?".
 
@@ -111,7 +121,7 @@ Screenshots: 22 synthetic phantoms with injected faults (`pnpm simulate`, faults
 | Outdoor (screenshots) | Clearest | Good markers, busy trails | Good; locator numbers small |
 | vs Direction D | Keeps D's tower; quieter field | Keeps D's rich field; drops the list | New direction; D's field becomes a locator |
 
-**Recommendation (for the owner to decide):** a combination led by **A**, taking **B's rich field and larger markers** and **B's trails as an option** (off by default), with C's small multiples reserved for replay/review (P04). That is closest to Direction D as approved, keeps an always-visible list of problems, and fits an iPad without scrolling.
+**Recommendation (as written before the owner's choice; the owner selected A + B, D-022):** a combination led by **A**, taking **B's rich field and larger markers** and **B's trails as an option** (off by default), with C's small multiples reserved for replay/review (P04). That is closest to Direction D as approved, keeps an always-visible list of problems, and fits an iPad without scrolling.
 
 ## Limitations of these previews
 - History (sparklines, traces, trails) starts when the page opens; there is no backfill from stored telemetry yet.

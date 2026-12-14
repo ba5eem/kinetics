@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { YARD_M } from "@kinetics/field";
-import { sideOfTeam, type ActionComparison, type Assignment, type PlayerComparison, type PlayRep, type PlayRepResponse, type RepAthlete } from "@kinetics/metrics";
+import { sideOfTeam, snapStartCheck, type ActionComparison, type Assignment, type PlayerComparison, type PlayRep, type PlayRepResponse, type RepAthlete } from "@kinetics/metrics";
 import { playTiming, type PlayDoc } from "@kinetics/playbook";
 import { deleteRep, updateRep, type Placement } from "@/app/sessions/play-rep-actions";
 import { getJson } from "@/lib/api";
@@ -24,6 +24,7 @@ import {
   repName,
   spotAcrossText,
   spotLineText,
+  startText,
   statusText,
   timeDiffText,
   trailOf,
@@ -193,10 +194,10 @@ export function RepView({ sessionId, repId }: { sessionId: string; repId: string
               {rep.assignments.length} of {rep.document.players.length} drawn players have a device.
             </p>
 
-            {noStarts(c) && (
+            {noStarts(c, data.params) && (
               <p className="text-sm font-semibold" role="note" data-testid="rep-no-starts">
-                ⚠ No drawn route or block started within a second of this snap: it may not be the snap of this play (a huddle breaking, a
-                walk back, another drill). Check the snap below or in the replay.
+                ⚠ None of the routes or blocks drawn to start at the snap started from standing within a second of this snap: it may not be the snap of this
+                play (a huddle breaking, a walk back, another drill). Check the snap below or in the replay.
               </p>
             )}
             <section className="card p-3 flex flex-col gap-2" aria-labelledby="rv-field">
@@ -443,16 +444,13 @@ function TimeBar({ fromS, toS, t, setT }: { fromS: number; toS: number; t: numbe
 // ---------------------------------------------------------------------------------------------
 // Results
 
-/** True when routes or blocks were compared and none of them started near the snap. */
-function noStarts(c: PlayRepResponse["comparison"]): boolean {
-  const acts = c.players.filter((p) => p.status === "compared").flatMap((p) => p.actions.filter((a) => a.kind !== "motion" && a.samples > 0));
-  return acts.length > 0 && acts.every((a) => a.startedS === null);
-}
-
-function startText(a: ActionComparison): string {
-  if (a.kind === "motion") return "—";
-  if (a.startedS === null) return "not seen (already moving, or no start within 1 s of the drawing)";
-  return `${fromSnapText(a.startedS)} (${timeDiffText(a.startedS - a.plannedStartS)})`;
+/**
+ * True when routes or blocks drawn to start at the snap were compared and none of them started from
+ * standing within `startWindowS` of the snap. Later (delayed) movements never count (#79).
+ */
+function noStarts(c: PlayRepResponse["comparison"], params: PlayRepResponse["params"]): boolean {
+  const k = snapStartCheck(c, params);
+  return k.tested > 0 && k.startedNearSnap === 0;
 }
 
 function PointsCell({ a, u }: { a: ActionComparison; u: number | null }) {

@@ -1,6 +1,10 @@
 # P08-M02 — iPhone athlete app: three design concepts
 
-_2026-12-13 · Status: direction chosen by the owner ("Go with your recommendation, continue"); refined design in §7 awaits explicit design approval. Production UI waits for that approval (CLAUDE.md design process)._
+_2026-12-13 · Status: **approved.** The owner chose the recommended direction on 2026-12-13 ("Go with your
+recommendation, continue") and approved the refined design (§7, working preview **`/athlete-app/refined`**, which
+`/athlete-app` opens) with P08-M02 on 2026-12-13 ("Approved, continue"): [D-046](../../DECISIONS.md#d-046--p08-m02-iphone-athlete-app-design-guided-steps-with-a-pass-card-and-a-full-screen-recording-state),
+[ROADMAP P08-M02](../../ROADMAP.md#p08-m02--ios-application-design). It is the design the iOS app builds on. §1–§6 are the **initial comparison** written
+before that choice and are kept as history; where the previews changed since, the text says so._
 
 The athlete app does one job: record this phone during one authorized session, and nothing else (`docs/ios/architecture.md` §2). These concepts design the whole workflow from the roadmap:
 
@@ -82,7 +86,7 @@ One question per screen, with a five-part step bar (Code · You · Sharing · Lo
 ![Concept B, light theme: no pass yet, review your pass, location prompt, match number, joined pass, recording offline, Lock Screen, receipt](../screenshots/p08-m02-b-pass.webp)
 
 The session is a pass card, like a boarding pass. The header shows the organization and session, the main field shows the athlete and number, and the card says what it is valid until.
-- **One review screen** holds who, where and what is shared. It has a four-line summary of the disclosure with the full text one tap away, plus two checkboxes ("I am …", "I agree").
+- **One review screen** holds who, where and what is shared. Who: with an invitation the card names the athlete; with a session code the person first chooses their name from the roster list ("Choose your name. Your coach will check it before you join."). Then a checkbox "I am <name>." and a four-line summary of the disclosure, with the full text one tap away, and a checkbox "I agree to share this during this session". **Join** stays off until a name is known and both boxes are ticked; choosing another name clears both (audit #188, 2026-12-14: the first build of this preview showed an invitation's "I am" box already ticked and not changeable, and had no "I am" box after choosing a name for a session code, so only the agreement box could be ticked).
 - **One button**, "Join · continue to location", opens the iOS prompt.
 - **The same card** then shows Waiting for coach → Joined → Recording (with the timer on the card) → Stopped · uploading → a **receipt** once tracking is off.
 - **The Lock Screen Live Activity** is designed as the main recording view: the phone is expected to stay in a pocket.
@@ -131,7 +135,7 @@ Built to be read at arm's length in sunlight, by the athlete and by a coach look
 | Closeness to approved Direction D | Closest | Medium | Furthest |
 | New design and engineering work in P08-M03 | Least | Medium | Medium |
 
-## 5. Recommendation
+## 5. Recommendation (as presented before the owner's choice)
 
 **A · Guided steps as the base, with two parts borrowed:**
 - **C's full-screen recording state.** The whole screen changes, with glyph and words, when readings are kept on the phone. This is the most important thing for a phone in a pocket on a field.
@@ -142,9 +146,9 @@ Reasons:
 - A is closest to the approved Direction D design.
 - C and B each have one part that is clearly better than A's equivalent.
 
-The owner may prefer otherwise: B if fewer taps matter most, or C if sideline readability matters most.
+The owner may prefer otherwise: B if fewer taps matter most, or C if sideline readability matters most. *(The owner chose this recommendation on 2026-12-13; see §7 and D-046.)*
 
-### Open items for whichever direction is chosen
+### Open items for whichever direction is chosen (as listed before the choice; their current state is at the end of §7)
 - **A "waiting for GPS" state.** Research lesson 11: the phone should not claim good positions before a fix. It is not yet in any concept; it will be added in refinement.
 - **Uploading after the session ends needs a server change.** Today `POST /v1/telemetry` refuses readings once a session has ended (409, `apps/server/src/app.ts`). So readings still on an offline phone when the coach ends the session would be lost. The concepts show the proposed behaviour (they upload); the server change is proposed for P08-M04 and is not built.
 - **QR route.** In-app scanning needs camera permission. The system Camera can open a Universal Link without it, but that needs a domain in the app's entitlements, which conflicts with self-hosting on any domain (D-045). The concepts show in-app scanning.
@@ -164,9 +168,9 @@ The owner may prefer otherwise: B if fewer taps matter most, or C if sideline re
 - Screenshots were taken from the Docker stack (`docker compose up --build` images) at 2× scale.
 - Not verified: anything on an iPhone, or in SwiftUI.
 
-## 7. Refined direction (owner's choice, 2026-12-13)
+## 7. Refined direction (owner's choice and approval, 2026-12-13) — the current design
 
-The owner chose the recommendation on 2026-12-13: "Go with your recommendation, continue". The refined design is a working preview at **`/athlete-app/refined`**, which `/athlete-app` now opens. Concepts A–C stay available for comparison.
+The owner chose the recommendation on 2026-12-13: "Go with your recommendation, continue", and approved this refined design with P08-M02 the same day ("Approved, continue", D-046). It is a working preview at **`/athlete-app/refined`**, which `/athlete-app` opens. Concepts A–C stay available as the historical comparison.
 
 ![Refined direction, light theme: the whole flow from start to the match number](../screenshots/p08-m02-refined-flow.webp)
 

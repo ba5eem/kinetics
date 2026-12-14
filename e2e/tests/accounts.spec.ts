@@ -1,5 +1,8 @@
 import { type Browser, type Page } from "@playwright/test";
-import { ADMIN, expect, test } from "./auth";
+import { SYNTHETIC_DEMO_FIELD } from "@kinetics/field";
+import { createSyntheticSession } from "@kinetics/simulator";
+import { API_PORT } from "../playwright.config";
+import { ADMIN, apiTarget, expect, test } from "./auth";
 
 /**
  * P07-M01 in the browser: sign-in and sign-out, accounts and roles made by an administrator,
@@ -60,6 +63,18 @@ test("an administrator adds a viewer, who can look but not change anything", asy
   await expect(viewer.getByTestId("collection-create")).toHaveCount(0);
   await viewer.goto("/admin");
   await expect(viewer.getByRole("alert").filter({ hasText: /./ })).toContainText("Administration is for administrators");
+  // #168: a session without devices offers a viewer no enrollment link and no simulator command, only who connects
+  // devices; the enrollment page, if opened by its address, explains the role it needs and shows no consent or device detail.
+  const session = await createSyntheticSession(apiTarget(`http://127.0.0.1:${API_PORT}`), { field: SYNTHETIC_DEMO_FIELD, roster: [], name: `E2E viewer navigation ${Date.now()}` });
+  await viewer.goto(`/sessions/${session.id}`);
+  await expect(viewer.getByTestId("waiting-for-devices")).toContainText("A coach or administrator connects devices");
+  await expect(viewer.getByTestId("command-line")).toHaveCount(0);
+  await expect(viewer.getByRole("link", { name: "Invite athletes’ devices" })).toHaveCount(0);
+  await expect(viewer.getByRole("link", { name: "Replay (stored data)" })).toBeVisible();
+  await expect(viewer.getByTestId("session-enroll-link")).toHaveCount(0);
+  await viewer.goto(`/sessions/${session.id}/enroll`);
+  await expect(viewer.getByRole("alert").filter({ hasText: /./ })).toContainText("Devices and enrollment is for coaches and administrators");
+  await expect(viewer.getByRole("link", { name: "Back to the session" })).toBeVisible();
   // The API refuses the viewer's changes whatever the page shows.
   const r = await viewer.request.post("/v1/playbook/collections", { data: { name: "not allowed" } });
   expect(r.status()).toBe(403);

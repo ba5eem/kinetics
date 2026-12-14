@@ -8,6 +8,7 @@ import { tx } from "./db";
 import {
   PLAYBOOK_LIMITS,
   normalizePlay,
+  repairNoteIds,
   validatePlay,
   type CollectionResponse,
   type PlayCollection,
@@ -74,7 +75,8 @@ const toPlay = (r: PlayRow): StoredPlay => ({
   collectionId: r.collection_id,
   position: r.position,
   version: r.version,
-  document: r.document,
+  // Plays saved before note ids had to be unique are repaired on read (text and positions kept).
+  document: repairNoteIds(r.document),
   createdAt: r.created_at.toISOString(),
   updatedAt: r.updated_at.toISOString(),
 });

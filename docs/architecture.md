@@ -1,6 +1,14 @@
 # Architecture and Domain Research
 
-Status: **P00-M01 draft — awaiting owner approval.** Nothing in this document is implemented yet.
+Status: **P00-M01 research and initial architecture proposal, written 2026-12-11 before any code existed.** The owner
+approved P00-M01 on 2026-12-11 ([ROADMAP P00-M01](../ROADMAP.md#p00-m01--initial-domain-discovery); the architecture
+choices were accepted as [D-003](../DECISIONS.md#d-003--modular-monolith-with-one-server-process) and
+[D-004](../DECISIONS.md#d-004--monorepo-layout)). The walking skeleton of §7 was built and approved in P01-M01
+([ROADMAP P01-M01](../ROADMAP.md#p01-m01--first-live-athlete), implementation choices in
+[D-016](../DECISIONS.md#d-016--p01-m01-walking-skeleton-implementation-choices)). Later milestones extended the design;
+the dated notes in §6 (e.g. §6.6, §6.8) point to them. Sections 2–5 and the parts of §6 without such a note keep the
+original 2026-12-11 proposal: **Assumption** items there stay assumptions until a later milestone or document records
+them as verified — the current state of each milestone is in [ROADMAP.md](../ROADMAP.md) and [NEXT.md](../NEXT.md).
 Research conducted 2026-12-11. Labels used throughout:
 
 - **Fact [Sn]** — stated by a source listed in §8 (abstract-level unless noted).
@@ -120,10 +128,10 @@ Metric definitions live in `docs/metrics.md`.
 
 One deployable server process + PostgreSQL + the Next.js web app. No broker, cache or time-series extension until benchmarks (P10-M02) justify one.
 
-### 6.2 Repository layout (to be created in P01-M01)
+### 6.2 Repository layout (proposed for P01-M01; created there)
 
 ```
-apps/web/              Next.js coaching app (the current root scaffold moves here)
+apps/web/              Next.js coaching app (the root scaffold was moved here in P01-M01)
 apps/server/           Fastify: ingestion, query API, WebSocket hub, migrations
 packages/telemetry/    Versioned telemetry schema (zod) + TS types; shared by all
 packages/field/        Field geometry and geographic↔field coordinate transforms
@@ -133,7 +141,7 @@ docker-compose.yml     postgres + server + web
 pnpm-workspace.yaml
 ```
 
-Candidate versions checked against the npm registry on 2026-12-11 (to be pinned in P01-M01): fastify 5.12.x, @fastify/websocket 11.3.x, pg 8.23.x, zod 4.6.x, vitest 5.1.x, @playwright/test 1.66.x, Next.js 16.5.x, React 19.3.x. Local pnpm is 10.28.0 (latest 12.29.0) — confirm compatibility before upgrading.
+Candidate versions checked against the npm registry on 2026-12-11 (pinned in P01-M01; the versions in use now are in the package manifests and `pnpm-lock.yaml`): fastify 5.12.x, @fastify/websocket 11.3.x, pg 8.23.x, zod 4.6.x, vitest 5.1.x, @playwright/test 1.66.x, Next.js 16.5.x, React 19.3.x. Local pnpm is 10.28.0 (latest 12.29.0) — confirm compatibility before upgrading.
 
 ### 6.3 Rates are independent
 | Rate | Who sets it | Initial value |
@@ -181,7 +189,7 @@ Docker Compose with three services (postgres, server, web). Target: runs on an e
 
 ---
 
-## 7. Walking skeleton plan (P01-M01 — implemented 2026-12-11; see NEXT.md)
+## 7. Walking skeleton plan (P01-M01 — the 2026-12-11 plan, implemented and approved the same day; see [ROADMAP P01-M01](../ROADMAP.md#p01-m01--first-live-athlete))
 
 1. Convert the repo to a pnpm workspace; move the existing Next.js scaffold to `apps/web`.
 2. `packages/telemetry`: v0 schema (minimal subset: deviceId, sessionId, seq, t, lat, lon, hAcc, synthetic).

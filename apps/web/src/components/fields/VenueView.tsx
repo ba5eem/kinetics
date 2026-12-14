@@ -84,8 +84,8 @@ export function VenueView({ id }: { id: string }) {
                   </td>
                   <td className="py-1 pr-3">{KIND_TEXT[f.kind]} · {sizeText(f.kind, f.lengthM, f.widthM)}</td>
                   <td className="py-1 pr-3"><CalibrationBadge field={f} /></td>
-                  <td className="py-1 pr-3">{f.calibration ? axisText(f.calibration.bearingDeg) : "—"}</td>
-                  <td className="py-1 pr-3 num">{f.usableForSessions ? `Usable · ${f.sessionCount}` : f.calibration ? "Not drawn yet" : "Calibrate first"}</td>
+                  <td className="py-1 pr-3">{f.calibration && f.calibration.quality !== "no_bearing" ? axisText(f.calibration.bearingDeg) : "—"}</td>
+                  <td className="py-1 pr-3 num">{f.usableForSessions ? `Usable · ${f.sessionCount}` : f.calibration?.quality === "no_bearing" ? "Calibrate again" : f.calibration ? "Not drawn yet" : "Calibrate first"}</td>
                 </tr>
               ))}
             </tbody>
@@ -157,9 +157,14 @@ export function VenueView({ id }: { id: string }) {
                 confirmLabel="Press again to delete"
                 tip="Delete venue: delete this venue and its fields; sessions keep the field position they started with"
                 disabled={pending}
+                armedFor={venue.revision}
                 onConfirm={() => run(async () => {
-                  const r = await deleteVenue(venue.id);
-                  if (!r.ok) return setError(r.error);
+                  const r = await deleteVenue(venue.id, venue.revision);
+                  if (!r.ok) {
+                    // Audit #132: changed since it was shown; show the venue as it is now.
+                    if (r.code === "venue_changed") await load();
+                    return setError(r.error);
+                  }
                   router.push("/venues");
                 })}
               />

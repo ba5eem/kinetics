@@ -109,6 +109,7 @@ interface DeviceRow {
   athlete_label: string;
   athlete_marker: string;
   team: string | null;
+  team_id: string | null;
   playing_position: string | null;
   capabilities: DeviceCapabilities;
   expected_interval_s: number;
@@ -123,6 +124,7 @@ const toDevice = (r: DeviceRow): SessionDevice => ({
   athleteLabel: r.athlete_label,
   marker: r.athlete_marker,
   team: r.team,
+  teamId: r.team_id ?? null,
   playingPosition: r.playing_position,
   capabilities: r.capabilities,
   expectedIntervalS: r.expected_interval_s,
@@ -132,16 +134,19 @@ const toDevice = (r: DeviceRow): SessionDevice => ({
 
 export type RegisterResult = { device: SessionDevice } | { conflict: "device" | "athlete" };
 
-/** Registers a device for a session, bound to one athlete. Device and athlete must each be unregistered. */
-export async function registerDevice(pool: Pool | PoolClient, sessionId: string, d: RegisterDevice): Promise<RegisterResult> {
+/**
+ * Registers a device for a session, bound to one athlete. Device and athlete must each be unregistered.
+ * `teamId`: the managed team whose roster the device is bound to (audit #110), or null.
+ */
+export async function registerDevice(pool: Pool | PoolClient, sessionId: string, d: RegisterDevice, teamId: string | null = null): Promise<RegisterResult> {
   try {
     const { rows } = await pool.query<DeviceRow>(
       `INSERT INTO session_device (session_id, device_id, athlete_id, athlete_label, athlete_marker, capabilities,
-         expected_interval_s, synthetic, team, playing_position)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *`,
+         expected_interval_s, synthetic, team, playing_position, team_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING *`,
       [
         sessionId, d.deviceId, d.athleteId, d.athleteLabel, d.marker, JSON.stringify(d.capabilities), d.expectedIntervalS, d.synthetic,
-        d.team, d.playingPosition,
+        d.team, d.playingPosition, teamId,
       ],
     );
     return { device: toDevice(rows[0]!) };
@@ -198,27 +203,63 @@ export interface InsertResult {
   /** Of those, the ones that arrived after a newer sample from this device was already stored. */
   late: Set<number>;
   counters: DeviceCounters;
+  /**
+   * The session's end as it stood when these samples were stored (audit #227), or null while it runs. Read under
+   * a lock that ending the session waits for, so it is the authoritative cutoff for this batch.
+   */
+  endedAt: Date | null;
+  /** After the end: samples measured after it, refused (not stored). */
+  afterEnd: number;
+  /** After the end: samples measured before the device's authorized interval began (audit #228), refused. */
+  beforeStart: number;
 }
+
+/**
+ * How far a device clock may be behind the server's when a late upload's readings are checked against the start
+ * of the device's authorized interval (audit #228): the same 5 minutes the API allows a clock to be ahead.
+ */
+export const LATE_UPLOAD_CLOCK_SKEW_MS = 5 * 60 * 1000;
 
 /**
  * Inserts samples in one transaction; duplicates (same session, device, seq) are ignored.
  * The device row is locked so that late detection and counters are exact even
  * when batches for one device arrive concurrently.
+ *
+ * The session row is share-locked first (audit #227): ending the session waits for this batch, and this batch
+ * waits for an end in progress, so the cutoff applied here is the one that committed. Once the session has ended,
+ * only readings inside the device's authorized interval are stored (audit #228): measured no earlier than when the
+ * device was registered in the session (less LATE_UPLOAD_CLOCK_SKEW_MS for clock skew) and no later than the end.
  */
 export async function insertSamples(
   pool: Pool,
   sessionId: string,
   deviceId: string,
   receivedAt: Date,
-  samples: SampleRow[],
+  all: SampleRow[],
 ): Promise<InsertResult> {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    const { rows: lock } = await client.query<{ max_device_time: Date | null }>(
-      "SELECT max_device_time FROM session_device WHERE session_id = $1 AND device_id = $2 FOR UPDATE",
+    const { rows: ses } = await client.query<{ ended_at: Date | null }>("SELECT ended_at FROM session WHERE id = $1 FOR SHARE", [sessionId]);
+    const { rows: lock } = await client.query<{ max_device_time: Date | null; registered_at: Date }>(
+      "SELECT max_device_time, registered_at FROM session_device WHERE session_id = $1 AND device_id = $2 FOR UPDATE",
       [sessionId, deviceId],
     );
+    const endedAt = ses[0]?.ended_at ?? null;
+    let samples = all;
+    let afterEnd = 0;
+    let beforeStart = 0;
+    if (endedAt && lock[0]) {
+      const end = endedAt.getTime();
+      const start = lock[0].registered_at.getTime() - LATE_UPLOAD_CLOCK_SKEW_MS;
+      samples = all.filter((s) => {
+        const t = s.deviceTime.getTime();
+        if (t > end) afterEnd++;
+        else if (t < start) beforeStart++;
+        else return true;
+        return false;
+      });
+    }
     const before = lock[0]?.max_device_time?.getTime() ?? null;
     // Under the device lock no other batch can store this device's samples, so the sequence numbers
     // already stored are exact. Duplicates (resends, or a repeated sequence within this batch: the first
@@ -280,6 +321,9 @@ export async function insertSamples(
       accepted: fresh.filter((s) => inserted.has(s.seq)),
       late,
       counters: { accepted: Number(c[0]!.accepted_count), duplicates: Number(c[0]!.duplicate_count), late: Number(c[0]!.late_count) },
+      endedAt,
+      afterEnd,
+      beforeStart,
     };
   } catch (e) {
     await client.query("ROLLBACK").catch(() => {});
@@ -543,24 +587,40 @@ export async function deviceSamplesBetween(
   return { samples: rows.map(toStored), truncated };
 }
 
-/** Team labels recorded on session devices (P05-M03), with how many sessions each appears in. */
-export async function listTeamLabels(pool: Pool, orgId: string, limit = 200): Promise<{ team: string; sessions: number; athletes: number }[]> {
-  const { rows } = await pool.query<{ team: string; sessions: string; athletes: string }>(
-    `SELECT d.team, count(DISTINCT d.session_id) AS sessions, count(DISTINCT d.athlete_id) AS athletes
-     FROM session_device d JOIN session s ON s.id = d.session_id WHERE d.team IS NOT NULL AND s.org_id = $2
-     GROUP BY d.team ORDER BY d.team LIMIT $1`,
+/**
+ * Teams recorded on session devices (P05-M03), with how many sessions and athletes each has. Devices bound to a
+ * managed team's roster are grouped by the team's stable id (audit #110) and named by its current name (or, once
+ * the team is deleted, by the name they recorded); other devices by the free-form label they sent.
+ */
+export async function listTeamLabels(pool: Pool, orgId: string, limit = 200): Promise<{ team: string; teamId: string | null; sessions: number; athletes: number }[]> {
+  const { rows } = await pool.query<{ team_id: string | null; label: string; sessions: string; athletes: string }>(
+    `SELECT d.team_id, COALESCE(max(tm.name), max(d.team)) AS label, count(DISTINCT d.session_id) AS sessions, count(DISTINCT d.athlete_id) AS athletes
+     FROM session_device d JOIN session s ON s.id = d.session_id
+     LEFT JOIN team tm ON tm.id = d.team_id AND tm.org_id = s.org_id
+     WHERE (d.team IS NOT NULL OR d.team_id IS NOT NULL) AND s.org_id = $2
+     GROUP BY d.team_id, CASE WHEN d.team_id IS NULL THEN d.team END
+     ORDER BY label, d.team_id NULLS FIRST LIMIT $1`,
     [limit, orgId],
   );
-  return rows.map((r) => ({ team: r.team, sessions: Number(r.sessions), athletes: Number(r.athletes) }));
+  return rows.map((r) => ({ team: r.label, teamId: r.team_id, sessions: Number(r.sessions), athletes: Number(r.athletes) }));
 }
 
-/** Sessions, newest first, that have at least one device (with the team label, when given). */
-export async function sessionsWithTeam(pool: Pool, orgId: string, team: string | null, limit: number): Promise<SessionSummary[]> {
+/** A team filter: a managed team (by id), a free-form label of devices without one, or none. */
+export type TeamFilter = { teamId: string } | { team: string } | null;
+/** Whether a device belongs to the team filter (see listTeamLabels). */
+export const deviceInTeam = (d: Pick<SessionDevice, "team" | "teamId">, f: TeamFilter) =>
+  f === null || ("teamId" in f ? d.teamId === f.teamId : !d.teamId && d.team === f.team);
+
+/** Sessions, newest first, that have at least one device (of the team, when given). */
+export async function sessionsWithTeam(pool: Pool, orgId: string, f: TeamFilter, limit: number): Promise<SessionSummary[]> {
+  const teamId = f && "teamId" in f ? f.teamId : null;
+  const label = f && "team" in f ? f.team : null;
   const { rows } = await pool.query<SessionRow>(
     `${SESSION_SELECT}
-     WHERE s.org_id = $3 AND EXISTS (SELECT 1 FROM session_device d WHERE d.session_id = s.id AND ($1::text IS NULL OR d.team = $1))
+     WHERE s.org_id = $3 AND EXISTS (SELECT 1 FROM session_device d WHERE d.session_id = s.id
+       AND ($1::text IS NULL OR (d.team_id IS NULL AND d.team = $1)) AND ($4::text IS NULL OR d.team_id = $4))
      ORDER BY s.started_at DESC, s.id LIMIT $2`,
-    [team, limit, orgId],
+    [label, limit, orgId, teamId],
   );
   return rows.map(toSession);
 }

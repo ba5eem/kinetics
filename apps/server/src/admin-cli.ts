@@ -15,7 +15,8 @@ import { migrate } from "./migrate";
  *   list-orgs       organizations, their number of accounts, and data without an administrator
  * Each change and its audit event commit together (audit #87).
  * Generated passwords are printed once; the person must change them after signing in.
- * In Docker: docker compose exec server pnpm admin <command> …
+ * In Docker: docker compose exec server node_modules/.bin/tsx src/admin-cli.ts <command> …
+ * Without Docker: pnpm --filter @kinetics/server admin <command> … from the repository root (or pnpm admin inside apps/server).
  */
 
 const USAGE = `Usage:

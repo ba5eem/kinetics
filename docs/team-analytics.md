@@ -62,11 +62,13 @@ Load is not summarised: it needs each athlete's maximum heart rate, which the co
 - **Selection:** a team label (or every athlete), an activity (whole sessions or one drill, by name), a position group, a metric, and the way of measuring.
 - **Sessions read:** the 12 newest sessions with that team label (`MAX_TEAM_SESSIONS`). For a drill, its first occurrence in each session is used. The page says how many sessions were read, how many had the activity, and how many older ones were not read.
 - **One point per session**, oldest first, per way of measuring (never mixed): median, IQR, 95 % interval and n. No line is fitted and no trend is claimed.
-- **Caveats against the previous session.** The point is drawn hollow with "!" and the table says why when:
+- **Sessions without values stay (#13).** A session in which athletes of the series took part but none has a value keeps its row: n = 0 of the total, the missing count, and no median, interval or range (never a zero). The chart marks it "no values" without a dot. A series with no value in any session is kept the same way (for example a metric the devices cannot measure).
+- **Caveats against the previous session with values.** Each point is compared with the previous session of the same series that has at least one value; the table names that session. The point is drawn hollow with "!" and the table says why when:
   - the window length differs by more than 20 % (totals and rates);
   - there are fewer than half as many athletes;
   - fewer than 75 % of the athletes are in common (of the larger of the two sessions);
-  - there are too few athletes for an interval.
+  - there are too few athletes for an interval;
+  - sessions without values lie in between (the comparison skips them, and says how many).
   
   The 20 % and 75 % limits are assumptions, like the P05-M02 limits.
 - **Participation:** for each athlete in roster order, in how many of the sessions they had movement data, and in how many with full coverage.
@@ -75,10 +77,10 @@ Load is not summarised: it needs each athlete's maximum heart rate, which the co
 
 - `GET /v1/sessions/:id/team?vHsr=&vSprint=` returns `{ version, metricsVersion, computedAt, session, windows, params, entries, truncated }`. `entries` has one entry per device and window. Errors: 400 `invalid_session_id`, invalid thresholds (as for the metrics endpoint, including `sprint_below_hsr`); 404 `session_not_found`.
 - `GET /v1/team/sessions?team=&activity=` returns `{ version, metricsVersion, computedAt, params, team, teams, activity, activities, sessions, entries, sessionsOmitted }`.
-  - `teams` lists every team label with its session and athlete counts.
+  - `teams` lists every team with its session and athlete counts. A managed team (devices bound to a season's roster) is one group under its stable `teamId`, labelled with its current full name, whatever it was called when each session ran; devices without a roster keep their free-form label (`teamId: null`). Choose a managed team with `teamId=`, a free-form label with `team=` (not both). P08-R01 #110.
   - `entries` holds one window per device of that team in each session read.
   - `sessions` lists each session read, with `found` (whether it had the activity) and `truncated`.
-  - Errors: 400 `invalid_team` (over 40 characters) and `invalid_activity`.
+  - Errors: 400 `invalid_team` (over 40 characters, or both `team` and `teamId`), `invalid_team_id` and `invalid_activity`.
 
 Both are computed on request within the P05-M01 sample budget. When a session has more samples than one request reads, its newest samples are left out and the response says so.
 

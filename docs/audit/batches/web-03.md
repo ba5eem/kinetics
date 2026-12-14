@@ -21,6 +21,11 @@ and no Docker stack was started.
 | #75 | Medium | fixed | A player withheld from the comparison keeps the recorded path and its accuracy band; with unknown accuracy there is no band and the status says so; a player with no drawn movement says no recorded path is shown. | `execution-view.test.ts` (`statusText`); e2e `execution.spec.ts` (withheld at 7 m, unknown accuracy, still defender) |
 | #80 | Medium | fixed | Adjustments made while Apply is in flight are kept: after the reload the draft is rebased field by field (`rebaseDraft`, three-way) and the status says they are not applied yet; a failed save or a version conflict reloads with the draft kept. | `execution-view.test.ts` (`rebaseDraft`); e2e `execution.spec.ts` (delayed POST/GET, aborted save, conflict from a third editor; versions checked) |
 
+After merging the session branch (spacing wording of #40), the #39 moment readout words the nearest distance as the
+charts do (`spacingMomentText(..., nearestOf)`). Final run after the merge: `pnpm lint`, `pnpm typecheck`, e2e `tsc`
+clean; `pnpm test` with a local PostgreSQL: field 47, telemetry 69, playbook 20, metrics 199, simulator 137, web 372,
+server 213 — all passed.
+
 ## Conservative choices (for the owner to confirm)
 - #52: a draft or a note being typed is kept across Field/Card switches (with a Discard in the Card view) rather than cancelled.
 - #53: the last pre-snap motion is fixed in time (it ends at the snap by definition); its start moves only by changing its speed or path.

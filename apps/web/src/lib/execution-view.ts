@@ -1,5 +1,5 @@
 import { FIELD_WIDTH_M, FIELD_LENGTH_M, YARD_M } from "@kinetics/field";
-import { gapRuleS, type AttackDir, type ExecutionComparison, type PlayerComparison, type PlayRep, type RepAthlete, type SnapSuggestion } from "@kinetics/metrics";
+import { gapRuleS, type ActionComparison, type AttackDir, type ExecutionComparison, type PlacementFit, type PlacementSummary, type PlayerComparison, type PlayRep, type RepAthlete, type SnapSuggestion } from "@kinetics/metrics";
 import { HASH_Y_M, playTiming, positionsAt, type PlayDoc, type PlayPoint, type PlayTiming } from "@kinetics/playbook";
 
 /*
@@ -48,6 +48,27 @@ export function timeDiffText(d: number | null): string {
 export function fromSnapText(s: number): string {
   if (Math.abs(s) < 0.05) return "snap";
   return `${s > 0 ? "+" : "−"}${Math.abs(s).toFixed(1)} s`;
+}
+
+/** When a drawn route or block started, or why no start is given (#79). */
+export function startText(a: Pick<ActionComparison, "kind" | "startedS" | "startEvidence" | "plannedStartS">): string {
+  if (a.kind === "motion") return "—";
+  if (a.startedS !== null) return `${fromSnapText(a.startedS)} (${timeDiffText(a.startedS - a.plannedStartS)})`;
+  if (a.startEvidence === "moving") return "already moving at the drawn start (continuing an earlier movement): no new start to time";
+  return "no start from standing within 1 s of the drawing";
+}
+
+/**
+ * How many athletes started at a suggested snap, and how many of them have a position to match (#78).
+ * Starts come from speed, so a device without positions can start; it cannot be matched to a drawn player.
+ */
+export function snapStartersText(s: Pick<SnapSuggestion, "started" | "of" | "devicesAtSnap">): string {
+  if (s.started === null || s.of === null) return "your snap time";
+  const base = `${s.started} of ${s.of} athletes with data started moving together`;
+  const n = s.devicesAtSnap.length;
+  if (n >= s.of) return base;
+  if (n === 0) return `${base} (timing from speed only: none has a stored position at this moment)`;
+  return `${base} (${n} of the ${s.of} ${n === 1 ? "has" : "have"} a stored position at this moment)`;
 }
 
 /** True when a distance is no larger than its possible error. */
@@ -276,4 +297,40 @@ export function rebaseDraft(current: RepDraft, from: RepDraft, saved: RepDraft):
     dir: ballSame ? saved.dir : current.dir,
     assignments,
   };
+}
+
+/**
+ * The fitted spot and direction that saving `assignmentsToSave` gives: the suggestion's own fit, or its
+ * fit without the unconfirmed defenders when they are left out. This is what the finder shows and what
+ * the save asks the API to confirm (#71). Null when nothing would be fitted.
+ */
+export function placementToSave(s: SnapSuggestion, players: readonly DrawnPlayer[], confirmed: boolean): PlacementSummary | null {
+  const sg = s.suggestion;
+  if (!sg) return null;
+  const leftOut = !confirmed && unconfirmedDefenders(s, players).length > 0;
+  if (!leftOut) return { spot: sg.spot, dir: sg.dir, dirFrom: sg.dirFrom, uncertaintyM: sg.spotUncertaintyM };
+  return assignmentsToSave(s, players, false).length ? sg.withoutUnconfirmed : null;
+}
+
+/** How the direction was decided, for the finder; empty when the data decided it clearly. */
+export function dirFromText(from: PlacementFit["dirFrom"]): string {
+  switch (from) {
+    case "none":
+      return " (not determined by the positions: check it in the comparison)";
+    case "coach":
+      return " (as you chose)";
+    default:
+      return "";
+  }
+}
+
+/** The ball and direction of a fit, as the finder writes them. */
+export const placementText = (p: Pick<PlacementSummary, "spot" | "dir" | "dirFrom">) =>
+  `ball ${spotLineText(p.spot, p.dir)}, ${spotAcrossText(p.spot, p.dir)}, ${dirText(p.dir)}${dirFromText(p.dirFrom)}`;
+
+/** Why a snap has no automatic match, and what the coach can do (#76). */
+export function noMatchText(s: SnapSuggestion): string {
+  if (s.devicesAtSnap.length === 0)
+    return "No athlete has a stored position at this moment, so nothing can be matched or compared. Choose another window, or another moment in the replay.";
+  return `${s.devicesAtSnap.length === 1 ? "Only 1 device has" : `${s.devicesAtSnap.length} devices have`} a position at this moment: not enough to match athletes to drawn players automatically. Choose who wore ${s.devicesAtSnap.length === 1 ? "it" : "them"} and the direction below.`;
 }

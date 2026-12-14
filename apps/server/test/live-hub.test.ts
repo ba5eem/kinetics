@@ -37,6 +37,16 @@ describe("LiveHub", () => {
     expect(updates()[0]!.counters).toEqual(counters(3, 1, 0));
   });
 
+  it("ignores a publication that arrives after the session was ended (audit #227)", () => {
+    const { hub, got } = setup();
+    hub.publish("s", "d", 1, [sample(1, 1000)], counters(1));
+    hub.endSession("s", new Date(2000).toISOString());
+    got.length = 0;
+    hub.publish("s", "d", 1, [sample(2, 1500)], counters(2));
+    expect(got).toEqual([]);
+    expect(hub.deviceState("s", "d")).toBeNull();
+  });
+
   it("does not show late (out-of-order) samples as current, but still reports counters", () => {
     const { hub, updates } = setup();
     hub.publish("s", "d", 1, [sample(10, 10_000)], counters(1));

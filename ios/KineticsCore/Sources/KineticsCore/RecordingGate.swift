@@ -26,7 +26,8 @@ public enum StopReason: String, Equatable, Codable, Sendable {
 public enum SendOutcome: Equatable, Sendable {
     case accepted(accepted: Int, duplicates: Int)
     /// P08-M04: the session had ended; the server stored what was measured before the end (`accepted` +
-    /// `duplicates`) and refused `afterEnd` samples measured after it. Stop recording; keep uploading.
+    /// `duplicates`) and refused `afterEnd` samples: measured after the end, or (audit #228) before this device's
+    /// authorized interval began (the server's `afterEnd` + `beforeStart`). Stop recording; keep uploading.
     case acceptedSessionEnded(accepted: Int, duplicates: Int, afterEnd: Int)
     /// Network error, 5xx, 429 or a proxy problem: keep the samples and try again later.
     case retry
@@ -48,11 +49,13 @@ public enum SendClassifier {
             guard submitted > 0, let body, let r = try? JSONDecoder().decode(IngestResponse.self, from: body),
                   r.accepted >= 0, r.duplicates >= 0 else { return .unconfirmed }
             if r.sessionEnded == true {
-                guard let afterEnd = r.afterEnd, afterEnd >= 0,
-                      r.accepted + r.duplicates + afterEnd == submitted else { return .unconfirmed }
-                return .acceptedSessionEnded(accepted: r.accepted, duplicates: r.duplicates, afterEnd: afterEnd)
+                let beforeStart = r.beforeStart ?? 0
+                guard let afterEnd = r.afterEnd, afterEnd >= 0, beforeStart >= 0,
+                      r.accepted + r.duplicates + afterEnd + beforeStart == submitted else { return .unconfirmed }
+                return .acceptedSessionEnded(accepted: r.accepted, duplicates: r.duplicates, afterEnd: afterEnd + beforeStart)
             }
-            guard r.afterEnd == nil || r.afterEnd == 0, r.accepted + r.duplicates == submitted else { return .unconfirmed }
+            guard r.afterEnd == nil || r.afterEnd == 0, r.beforeStart == nil || r.beforeStart == 0,
+                  r.accepted + r.duplicates == submitted else { return .unconfirmed }
             return .accepted(accepted: r.accepted, duplicates: r.duplicates)
         case 400, 413, 422: return .stop(.rejectedByServer)
         case 401, 403: return .stop(.credentialRefused)
@@ -214,12 +217,43 @@ public enum RecordingRestoration {
     }
 }
 
+/// A queue that cannot be planned into requests (#177): reported before anything is sent, never resolved by sort
+/// order.
+public enum BatchPlanError: Error, Equatable, Sendable {
+    /// Sequence numbers outside `Sample.seqRange`: the server would refuse the whole request.
+    case sequenceOutOfRange([Int])
+    /// The same sequence number with different contents. The server keeps the first sample it stores for a seq and
+    /// discards later ones as duplicates, so both cannot survive: the caller must decide, not the upload order.
+    case conflictingDuplicates([Int])
+    /// Samples the wire format cannot carry (`Sample.wireProblem`: an invalid time or coordinate pair).
+    case invalidSamples([Int])
+}
+
 /// Splits queued samples into requests the server accepts: at most `Contract.maxSamplesPerBatch`, in seq order.
+///
+/// Rules for one queue (#177): an identical repeat of a sample (same seq, same contents) is sent once, which is
+/// what resending an already-sent batch means and stays safe; the same seq with different contents is a conflict
+/// and nothing is planned; a seq outside the wire range is refused before upload. All three are checked across the
+/// whole queue, so a batch split cannot hide a conflict.
 public enum BatchPlanner {
     public static func batches(sessionId: String, deviceId: String, samples: [Sample],
-                               maxPerBatch: Int = 100) -> [TelemetryBatch] {
+                               maxPerBatch: Int = 100) throws(BatchPlanError) -> [TelemetryBatch] {
         let size = max(1, min(maxPerBatch, Contract.maxSamplesPerBatch))
-        let ordered = samples.sorted { $0.seq < $1.seq }
+        let outOfRange = samples.map(\.seq).filter { !Sample.seqRange.contains($0) }
+        if !outOfRange.isEmpty { throw .sequenceOutOfRange(Array(Set(outOfRange)).sorted()) }
+        let invalid = samples.filter { $0.wireProblem != nil }.map(\.seq)
+        if !invalid.isEmpty { throw .invalidSamples(Array(Set(invalid)).sorted()) }
+        var bySeq: [Int: Sample] = [:]
+        var conflicts = Set<Int>()
+        for s in samples {
+            if let seen = bySeq[s.seq] {
+                if seen != s { conflicts.insert(s.seq) }
+            } else {
+                bySeq[s.seq] = s
+            }
+        }
+        if !conflicts.isEmpty { throw .conflictingDuplicates(conflicts.sorted()) }
+        let ordered = bySeq.values.sorted { $0.seq < $1.seq }
         return stride(from: 0, to: ordered.count, by: size).map {
             TelemetryBatch(sessionId: sessionId, deviceId: deviceId, samples: Array(ordered[$0..<min($0 + size, ordered.count)]))
         }

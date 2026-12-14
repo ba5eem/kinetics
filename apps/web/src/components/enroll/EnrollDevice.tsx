@@ -118,7 +118,8 @@ export function EnrollDevice() {
         if (r.status !== 200 || !d) return setStep({ s: "closed", message: enrollErrorText(r.status, d) });
         if (d.status === "enrolled") setStep({ s: "enrolled", claimed: d });
         else if (d.status === "denied") setStep({ s: "closed", message: "The coach did not approve this device. Nothing was shared." });
-        else if (d.status === "expired") setStep({ s: "closed", message: "The coach did not approve in time. Enter the session code again if you still need to join." });
+        else if (d.status === "expired") setStep({ s: "closed", message: "This join expired before it was completed (not approved in time, or approved but not collected in time, or the session ended). Nothing was shared. Enter the session code again if you still need to join." });
+        else if (d.status === "cancelled") setStep({ s: "closed", message: "The coach cancelled this join, or it can no longer go ahead (no current consent, or no longer on the roster). Nothing was shared." });
         else if (d.status === "collected") setStep({ s: "closed", message: "This join was already completed on another page." });
       } catch { /* keep asking */ }
     }, 2000);

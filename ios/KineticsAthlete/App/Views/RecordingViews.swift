@@ -118,7 +118,8 @@ struct RecordingView: View {
         let words: [FixRejection: String] = [.reducedAccuracy: "approximate", .simulatedBySoftware: "simulated",
                                              .invalidCoordinate: "invalid", .accuracyOutOfRange: "too inaccurate",
                                              .notNewer: "out of order", .beforeStart: "from before Start",
-                                             .stale: "too old"]
+                                             .stale: "too old", .invalidTime: "with an invalid time",
+                                             .sequenceExhausted: "beyond the sequence limit"]
         return FixRejection.allCases.compactMap { r in s.rejected[r].map { "\($0) \(words[r] ?? r.rawValue)" } }
             .joined(separator: ", ")
     }
@@ -160,10 +161,20 @@ struct DoneView: View {
                 }
             }
             Label("Tracking is off. Kinetics is not using your location.", systemImage: "location.slash")
-            Text("Nothing from this session is kept on this phone. Ask your coach to see, export or delete your data.")
-                .foregroundStyle(.secondary)
+            if model.storageErased == false {
+                // Never claim the files are gone before their deletion was confirmed (#230).
+                Label(model.storageProblem ?? "Readings from this session could not be deleted from this phone yet.",
+                      systemImage: "exclamationmark.triangle")
+                    .accessibilityIdentifier("erase-failed")
+            } else {
+                Text("Nothing from this session is kept on this phone. Ask your coach to see, export or delete your data.")
+                    .foregroundStyle(.secondary)
+            }
         } actions: {
-            BigButton("Join another session") { model.reset() }
+            if model.storageErased == false {
+                BigButton("Try deleting again") { model.retryErase() }
+            }
+            BigButton("Join another session", kind: model.storageErased == false ? .secondary : .primary) { model.reset() }
         }
     }
 }

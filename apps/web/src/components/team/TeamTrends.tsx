@@ -8,7 +8,7 @@ import { getJson } from "@/lib/api";
 import { DASH } from "@/lib/format";
 import { fmtDuration } from "@/lib/metrics-view";
 import { fmtDate, fmtShortDate } from "@/lib/athlete-view";
-import { CARE_TEXT, fmtCi, fmtMedianIqr, fmtRange, fmtTeam, teamLabel, teamReportPath, teamUnit, toDisplay } from "@/lib/team-view";
+import { CARE_TEXT, trendAthletesText, trendBaselineText, fmtCi, fmtMedianIqr, fmtRange, fmtTeam, teamLabel, teamReportPath, teamUnit, toDisplay } from "@/lib/team-view";
 import { useTheme } from "../concepts/shared";
 import { HR_DISCLAIMER } from "../HrProvenance";
 import { SessionTrendChart } from "./charts";
@@ -26,7 +26,9 @@ interface TeamSessionsResponse {
   computedAt: string;
   params: MetricParams;
   team: string | null;
-  teams: { team: string; sessions: number; athletes: number }[];
+  teamId: string | null;
+  /** Managed teams have a stable id (audit #110); free-form device labels do not. */
+  teams: { team: string; teamId: string | null; sessions: number; athletes: number }[];
   activity: string;
   activities: { id: string; label: string; sessions: number }[];
   sessions: { id: string; name: string; startedAt: string; synthetic: boolean; found: boolean; truncated: boolean }[];
@@ -37,7 +39,9 @@ interface TeamSessionsResponse {
 export function TeamTrends() {
   const params = useSearchParams();
   const [theme, setTheme] = useTheme();
-  const [team, setTeam] = useState(params.get("team") ?? "");
+  // "id:<teamId>" for a managed team (audit #110: long names and renames never merge or split it), "label:<label>"
+  // for a free-form label, "" for every athlete.
+  const [team, setTeam] = useState(params.get("teamId") ? `id:${params.get("teamId")}` : params.get("team") ? `label:${params.get("team")}` : "");
   const [activity, setActivity] = useState("session");
   const [metricId, setMetricId] = useState("distance.rate");
   const [position, setPosition] = useState("all");
@@ -49,7 +53,8 @@ export function TeamTrends() {
   useEffect(() => {
     const ac = new AbortController();
     const q = new URLSearchParams({ activity });
-    if (team) q.set("team", team);
+    if (team.startsWith("id:")) q.set("teamId", team.slice(3));
+    else if (team.startsWith("label:")) q.set("team", team.slice(6));
     const t = setTimeout(() => setBusy(true), 0);
     getJson<TeamSessionsResponse>(`/v1/team/sessions?${q}`, ac.signal).then(
       (d) => {
@@ -85,12 +90,14 @@ export function TeamTrends() {
   const fmt = (v: number) => fmtTeam(v, si);
   const anySimHr = entries.some((e) => e.quality.hrProvenance === "synthetic" || e.quality.hrProvenance === "mixed");
   const anySynthetic = data?.sessions.some((x) => x.synthetic) ?? false;
-  const groupName = position === "all" ? (team || "every athlete") : `${team ? `${team} · ` : ""}${positionsHere.find((g) => g.id === position)?.label ?? position}`;
+  // The name shown: the server's (a managed team's current name), else the label chosen.
+  const teamName = team === "" ? "" : (data?.team ?? (team.startsWith("label:") ? team.slice(6) : ""));
+  const groupName = position === "all" ? (teamName || "every athlete") : `${teamName ? `${teamName} · ` : ""}${positionsHere.find((g) => g.id === position)?.label ?? position}`;
   const activityName = data?.activities.find((a) => a.id === activity)?.label ?? (activity === "session" ? "Whole sessions" : activity.replace(/^drill:/, "Drill: "));
 
   return (
     <div className="concept min-h-full flex-1" data-theme={theme} data-testid="team-trends">
-      <TeamHeader title="Team across sessions" sub={team || "everyone"} synthetic={anySynthetic} theme={theme} setTheme={setTheme} />
+      <TeamHeader title="Team across sessions" sub={teamName || "everyone"} synthetic={anySynthetic} theme={theme} setTheme={setTheme} />
       <div className="px-4 pb-4 flex flex-col gap-3">
         {anySimHr && (
           <p role="note" className="text-xs" style={{ color: "var(--text-2)" }}>
@@ -109,7 +116,7 @@ export function TeamTrends() {
             <select className="min-h-11 max-w-full rounded-full px-3 text-sm font-semibold" style={selectStyle} value={team} onChange={(e) => setTeam(e.target.value)} data-testid="trend-team" data-tip="Team: athletes with this team label in each session, or every athlete">
               <option value="">Every athlete</option>
               {(data?.teams ?? []).map((t) => (
-                <option key={t.team} value={t.team}>
+                <option key={t.teamId ?? `label:${t.team}`} value={t.teamId ? `id:${t.teamId}` : `label:${t.team}`}>
                   {t.team} ({t.sessions} sessions, {t.athletes} athletes)
                 </option>
               ))}
@@ -141,7 +148,7 @@ export function TeamTrends() {
               <select className="min-h-11 max-w-full rounded-full px-3 text-sm font-semibold" style={selectStyle} value={s?.comparison ?? ""} onChange={(e) => setCmp(e.target.value)} data-testid="trend-comparison" data-tip="Measured with: sessions measured with different kinds of device are never on one chart; choose which to show">
                 {series.map((x) => (
                   <option key={x.comparison} value={x.comparison}>
-                    {x.comparisonLabel} ({x.points.length} sessions)
+                    {x.comparisonLabel} ({x.withValues} of {x.points.length} sessions with values)
                   </option>
                 ))}
               </select>
@@ -164,12 +171,15 @@ export function TeamTrends() {
               {teamLabel(metricId)} · {groupName} · {activityName}
             </h2>
             {!s ? (
-              <p className="px-4 pb-3 text-sm muted">No session has a value for this metric with these choices.</p>
+              <p className="px-4 pb-3 text-sm muted">No session has an athlete for this metric with these choices.</p>
             ) : (
               <>
-                <p className="px-4 text-xs muted">{s.comparisonLabel}. Median (dot), middle half of the athletes (bar), 95 % interval for the median (whiskers), athletes with a value (n). A hollow dot with “!” means compare with care. No line is fitted.</p>
+                <p className="px-4 text-xs muted">{s.comparisonLabel}. Median (dot), middle half of the athletes (bar), 95 % interval for the median (whiskers), athletes with a value (n). A hollow dot with “!” means compare with care. A session where no athlete has a value shows “no values” and no dot. No line is fitted.</p>
+                {s.withValues === 0 && (
+                  <p className="px-4 pt-1 text-sm" data-testid="trend-all-missing">No athlete has a value for this metric in any of these sessions: there is no median to show. The table lists each session with its missing count.</p>
+                )}
                 <SessionTrendChart
-                  data={s.points.map((pt) => ({ key: pt.sessionId, date: fmtShortDate(pt.t), detail: pt.sessionName, stat: pt.stat, care: pt.care.map((c) => CARE_TEXT[c]) }))}
+                  data={s.points.map((pt) => ({ key: pt.sessionId, date: fmtShortDate(pt.t), detail: pt.sessionName, stat: pt.stat, care: pt.care.map((c) => CARE_TEXT[c]), missingText: `${pt.missing} of ${pt.total} missing` }))}
                   toDisplay={(v) => toDisplay(v, si)}
                   unit={unit}
                   fmt={fmt}
@@ -177,7 +187,7 @@ export function TeamTrends() {
                 />
                 <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Values per session">
                   <table className="w-full text-sm" data-testid="trend-table">
-                    <caption className="text-left px-3 pt-2 pb-1 text-xs muted">Newest first. Caveats compare each session with the one before it.</caption>
+                    <caption className="text-left px-3 pt-2 pb-1 text-xs muted">Newest first. Caveats compare each session with the previous session that has values, named in the row; sessions without values are listed but never compared.</caption>
                     <thead className="text-xs muted">
                       <tr style={{ borderBottom: "var(--border-w) solid var(--border)" }}>
                         <th scope="col" className="text-left px-3 py-1.5">Session</th>
@@ -198,11 +208,14 @@ export function TeamTrends() {
                             </Link>
                           </th>
                           <td className="px-2 py-1.5 num text-right whitespace-nowrap">{fmtDuration(pt.durationS)}</td>
-                          <td className="px-2 py-1.5 num text-right whitespace-nowrap">{pt.stat.n} of {pt.total}{pt.missing ? ` (${pt.missing} missing)` : ""}</td>
+                          <td className="px-2 py-1.5 num text-right whitespace-nowrap">{trendAthletesText(pt)}</td>
                           <td className="px-2 py-1.5 num text-right whitespace-nowrap">{fmtMedianIqr(pt.stat, si)}</td>
                           <td className="px-2 py-1.5 num text-right whitespace-nowrap">{fmtCi(pt.stat, si)}</td>
                           <td className="px-2 py-1.5 num text-right whitespace-nowrap">{fmtRange(pt.stat, si)}</td>
-                          <td className="px-3 py-1.5 text-xs">{pt.care.filter((c) => c !== "no_interval").map((c) => `! ${CARE_TEXT[c]}`).join(" · ") || DASH}</td>
+                          <td className="px-3 py-1.5 text-xs">
+                            {pt.care.filter((c) => c !== "no_interval").map((c) => `! ${CARE_TEXT[c]}`).join(" · ") || DASH}
+                            {trendBaselineText(pt, fmtDate) && <span className="block muted" data-testid="trend-baseline">{trendBaselineText(pt, fmtDate)}</span>}
+                          </td>
                         </tr>
                       ))}
                     </tbody>
@@ -249,8 +262,8 @@ export function TeamTrends() {
 
         <section aria-label="Notes" className="text-xs muted max-w-4xl flex flex-col gap-1">
           <p>
-            <b>Teams</b> are the team names recorded on each session&apos;s devices; two sessions are the same team when the names match exactly. Team
-            records with rosters come with P07-M02.
+            <b>Teams</b> are your organization&apos;s teams (devices assigned on a team&apos;s roster, grouped by the team itself, so a
+            renamed team stays one team), and team labels other devices recorded, where two sessions are the same team when the labels match exactly.
           </p>
           <p>
             <b>Per-minute rates</b> depend on how long the window is: shorter windows show higher rates at the same effort, so compare sessions or

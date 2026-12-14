@@ -59,6 +59,13 @@ test("spatial analytics: heatmap, regions, spacing, routes and links with the re
   await expect(page.getByTestId("spacing-row")).toHaveCount(6);
   const yd = (m: number) => `${(m / 0.9144).toFixed(0)} yd`;
   await expect(page.locator('[data-testid="spacing-row"][data-key="widthM"]')).toContainText(yd(sp.summary!.widthM.median));
+  // "Nearest" names the same population in the summary, the chart and the athletes table (#40):
+  // teammates only for one known team, athletes when teams are mixed or unknown.
+  const nearest = sp.nearestOf === "teammate" ? "Nearest teammate" : "Nearest athlete";
+  expect(sp.nearestOf).toBe(new Set(api.athletes.map((a) => a.team)).size === 1 && api.athletes[0]!.team !== null ? "teammate" : "athlete");
+  await expect(page.locator('[data-testid="spacing-row"][data-key="nearestM"]')).toContainText(nearest);
+  await expect(page.getByTestId("athlete-nearest-head")).toHaveText(nearest);
+  await expect(page.getByTestId("spacing-charts")).toContainText(nearest);
   const chart = page.getByTestId("spacing-chart").first().locator("svg");
   await chart.hover();
   await expect(page.getByTestId("spacing-hover")).toContainText("athletes on the field");
@@ -173,7 +180,7 @@ test("spacing charts: one moment read by keyboard, mouse and touch, in every the
     });
   const stepText = (i: number) => {
     const sp = groupSpacing(api!.athletes, api!.params);
-    return spacingMomentText(sp.steps[i] ?? null, i, sp.steps.length, api!.params.stepS * 1000);
+    return spacingMomentText(sp.steps[i] ?? null, i, sp.steps.length, api!.params.stepS * 1000, sp.nearestOf);
   };
   /** Screen x of snapshot i on the first chart (the charts' plot starts 48 px in and ends 16 px before the right edge). */
   const xOf = async (p: Page, i: number) => {

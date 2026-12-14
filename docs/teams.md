@@ -50,12 +50,12 @@ Every route declares its access and, where it names a record, the record's owner
 |---|---|---|
 | `GET /v1/teams` | viewer | The organization's teams. |
 | `POST /v1/teams` | coach | `{ name, level?, synthetic: true }`. |
-| `GET/PUT/DELETE /v1/teams/:id` | viewer / coach / coach | Team and its seasons. |
+| `GET/PUT/DELETE /v1/teams/:id` | viewer / coach / coach | Team and its seasons. Teams carry a `revision`; `DELETE ?revision=` deletes only the team as reviewed (409 `team_changed` with `current` otherwise, P08-R01 #112). |
 | `POST /v1/teams/:id/seasons` | coach | `{ name, startsOn, endsOn? }`. |
-| `GET/PUT/DELETE /v1/seasons/:id` | viewer / coach / coach | Season, team, roster and its sessions with attendance counts. The read is audited. |
-| `POST /v1/seasons/:id/roster` | coach | `{ schoolRef, displayName, jersey?, positions?, deviceId? }`; a known school identifier adds the same athlete. |
+| `GET/PUT/DELETE /v1/seasons/:id` | viewer / coach / coach | Season, team, roster and its sessions with attendance counts. The read is audited. `DELETE ?revision=` as for teams (409 `season_changed`). |
+| `POST /v1/seasons/:id/roster` | coach | `{ schoolRef, displayName, jersey?, positions?, deviceId?, existing?, athleteVersion? }`; a known school identifier adds the same athlete. If the name differs from the one on record: 409 `athlete_name_differs` with `current` (the known athlete) unless `existing` is `keep` (their name stays) or `rename` (renamed everywhere; needs `athleteVersion`, 409 `athlete_changed` if stale). P08-R01 #111. |
 | `POST /v1/seasons/:id/roster/synthetic` | coach | `{ count }`: synthetic athletes on the next free phantom devices. |
-| `PUT/DELETE /v1/seasons/:id/roster/:athleteId` | coach | Change or remove a roster entry. |
+| `PUT/DELETE /v1/seasons/:id/roster/:athleteId` | coach | Change or remove a roster entry. Entries carry `version`, `athleteVersion` and `rosters` (how many rosters share the athlete's name). `PUT` needs `version` (409 `roster_changed` with `current` if stale, #109); `displayName` is optional, and a different one renames the athlete on every roster and needs `athleteVersion` (409 `shared_name_change_needs_confirmation` / `athlete_changed`, #111). `DELETE ?version=` likewise. |
 | `DELETE /v1/roster-athletes/:id` | **admin** | Delete an athlete's record (see §2). |
 | `POST /v1/sessions` | coach | Now also `kind`, `seasonId`, `opponent`. |
 | `GET /v1/sessions/:id/sheet` | viewer | Participants (`roster`, with `onRoster` and `late`), `notInSession` (finished sessions: on the roster now, not participants), attendance, devices in the session, notes, substitutions, drills. The read is audited. |
@@ -64,7 +64,7 @@ Every route declares its access and, where it names a record, the record's owner
 | `POST /v1/sessions/:id/notes`, `DELETE …/notes/:noteId` | coach | |
 | `POST /v1/sessions/:id/substitutions`, `DELETE …/substitutions/:subId` | coach | Games only; time defaults to now, never more than 5 min ahead. |
 
-Audit actions added: `team.create`, `team.update`, `team.delete`, `season.create`, `season.update`, `season.delete`, `season.read`, `roster.add`, `roster.update`, `roster.remove`, `roster.synthetic_fill`, `athlete.delete`, `sheet.read`, `attendance.record`, `note.create`, `note.delete`, `substitution.create`, `substitution.delete`, `participant.add`. Audit entries hold ids, never names, school identifiers or note text (tested).
+Audit actions added: `team.create`, `team.update`, `team.delete`, `season.create`, `season.update`, `season.delete`, `season.read`, `roster.add`, `roster.update`, `roster.remove`, `roster.synthetic_fill`, `athlete.delete`, `sheet.read`, `attendance.record`, `note.create`, `note.delete`, `substitution.create`, `substitution.delete`, `participant.add`. Audit entries hold ids, never names, school identifiers or note text (tested). Every change commits in one transaction with its audit event: if the event cannot be written, nothing changes (P08-R01 #87, tested by failure injection).
 
 ## 5. Limitations
 

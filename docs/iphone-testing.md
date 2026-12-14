@@ -24,7 +24,7 @@ Then start Kinetics with that address:
 KINETICS_HTTPS_HOST=192.168.1.20 docker compose --profile https up --build
 ```
 
-This publishes the web app at `https://192.168.1.20:8443` on your local network (the other ports stay on `127.0.0.1`). Anyone on the same network can reach the sign-in page, but only someone who signs in as a coach can create a session or register a device. Use a home network you trust, and stop it when you are done (`docker compose --profile https down`).
+This publishes the web app at `https://192.168.1.20:8443` on your local network (the other ports stay on `127.0.0.1`). Anyone on the same network can reach the sign-in page, but only someone who signs in as a coach can create a session or register a device. Use a home network you trust, and stop it when you are done (`docker compose --profile https down`). On a new install, do the first-run setup on the computer first ([README](../README.md#quick-start-docker), Quick start step 1: setup code from `docker compose logs server`, then your organization and administrator), so nobody else on the network reaches an unclaimed setup page.
 
 If you change `KINETICS_HTTPS_HOST`, run the same command again; Caddy issues a new certificate for the new address.
 
@@ -75,8 +75,8 @@ Please write down (a short note is fine):
 Do not send the stored location data itself; the notes are enough. Afterwards you can delete everything with `docker compose down -v`.
 
 ## Alternative: a tunnel instead of the local certificate
-A tunnelling service (for example Cloudflare Tunnel or Tailscale Funnel) can give the web app a public HTTPS address with a normal certificate, which avoids step 2. That **exposes your local Kinetics to the internet**, which counts as a public deployment under the project rules: ask the owner for approval first, use it only for the duration of the test, and remember the read pages have no login until P07.
+A tunnelling service (for example Cloudflare Tunnel or Tailscale Funnel) can give the web app a public HTTPS address with a normal certificate, which avoids step 2. That **exposes your local Kinetics to the internet**, which counts as a public deployment under the project rules: ask the owner for approval first and use it only for the duration of the test. Since P07-M01 every page and API call needs a sign-in, except sign-in, first-run setup and the device enrollment page, but Kinetics has had no security review for internet exposure: finish first-run setup before the tunnel is opened (until an administrator exists, anyone holding the setup code could create one), use synthetic data and your own location only, and close the tunnel afterwards.
 
 ## What this test does not show
-- It does not test background tracking, Apple Watch, heart rate or the native iOS app (P05).
+- It does not test background tracking, Apple Watch, heart rate or the native iOS app (P08).
 - One phone on one person cannot show accuracy relative to a reference; it is a working-path check, not a validation of tracking accuracy.

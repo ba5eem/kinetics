@@ -50,6 +50,11 @@ public enum FixRejection: String, Equatable, Sendable, CaseIterable {
     case beforeStart
     /// Measured too long before it was delivered (`RecordingEngine.Config.maxFixAge`): an old cached position.
     case stale
+    /// The fix's time is not finite or outside the years the wire format can carry (#175).
+    case invalidTime
+    /// The next sequence number is outside what the server accepts (`Sample.seqRange`, #177). Nothing more can
+    /// be recorded with this enrollment.
+    case sequenceExhausted
 }
 
 public enum FixMapping {
@@ -62,6 +67,8 @@ public enum FixMapping {
     public static func sample(from fix: LocationFix, seq: Int, previous: Date?, battery: Double? = nil,
                               hr: (bpm: Double, source: String)? = nil,
                               simulatorBuild: Bool = false) -> Result<Sample, FixRejectionError> {
+        guard Sample.seqRange.contains(seq) else { return .failure(.init(.sequenceExhausted)) }
+        guard WireTime.format(fix.timestamp) != nil else { return .failure(.init(.invalidTime)) }
         guard fix.horizontalAccuracy >= 0, fix.latitude.isFinite, fix.longitude.isFinite,
               abs(fix.latitude) <= 90, abs(fix.longitude) <= 180 else { return .failure(.init(.invalidCoordinate)) }
         if fix.isSimulatedBySoftware && !simulatorBuild { return .failure(.init(.simulatedBySoftware)) }

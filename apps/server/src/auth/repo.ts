@@ -452,17 +452,20 @@ export async function resolveApiToken(pool: Pool, secret: string): Promise<Princ
 
 // ── Device credentials ──────────────────────────────────────────────────────
 
-/** Issues a credential for one device in one session, revoking any earlier one for that device. It expires after `hours`. */
+/**
+ * Issues a credential for one device in one session, revoking any earlier one for that device. It expires after
+ * `hours`, or at `notAfter` if that is earlier (audit #151: the end of the consent it relies on).
+ */
 export async function issueDeviceCredential(
   pool: Pool | PoolClient,
-  c: { orgId: string; sessionId: string; deviceId: string; issuedBy: string; hours: number },
+  c: { orgId: string; sessionId: string; deviceId: string; issuedBy: string; hours: number; notAfter?: Date | null },
 ): Promise<{ credential: string; expiresAt: string }> {
   const secret = newSecret("kd");
   await pool.query("UPDATE device_credential SET revoked_at = now() WHERE session_id = $1 AND device_id = $2 AND revoked_at IS NULL", [c.sessionId, c.deviceId]);
   const { rows } = await pool.query<{ expires_at: Date }>(
     `INSERT INTO device_credential (token_hash, org_id, session_id, device_id, issued_by, expires_at)
-     VALUES ($1, $2, $3, $4, $5, now() + make_interval(hours => $6)) RETURNING expires_at`,
-    [digest(secret), c.orgId, c.sessionId, c.deviceId, c.issuedBy, c.hours],
+     VALUES ($1, $2, $3, $4, $5, LEAST(now() + make_interval(hours => $6), $7::timestamptz)) RETURNING expires_at`,
+    [digest(secret), c.orgId, c.sessionId, c.deviceId, c.issuedBy, c.hours, c.notAfter ?? null],
   );
   return { credential: secret, expiresAt: rows[0]!.expires_at.toISOString() };
 }

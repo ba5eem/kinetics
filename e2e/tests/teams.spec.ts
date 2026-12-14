@@ -121,7 +121,11 @@ test("attendance shows only what the server acknowledged: removed athletes, refu
   const session = await post("/v1/sessions", { name: `E2E attendance ${stamp}`, synthetic: true, field, kind: "practice", seasonId: season.id, opponent: null });
   const sheetUrl = `/v1/sessions/${session.id}/sheet`;
   const otherCoach = (athleteId: string, status: string | null) => req.put(`/v1/sessions/${session.id}/attendance/${athleteId}`, { headers: bearer(), data: { status } });
-  const removeFromRoster = async (athleteId: string) => expect((await req.delete(`/v1/seasons/${season.id}/roster/${athleteId}`, { headers: bearer() })).status()).toBe(204);
+  // Removal names the entry's version (audit #109).
+  const versionOf = async (athleteId: string) =>
+    ((await (await req.get(`/v1/seasons/${season.id}`)).json()) as { roster: { athleteId: string; version: number }[] }).roster.find((r) => r.athleteId === athleteId)!.version;
+  const removeFromRoster = async (athleteId: string) =>
+    expect((await req.delete(`/v1/seasons/${season.id}/roster/${athleteId}?version=${await versionOf(athleteId)}`, { headers: bearer() })).status()).toBe(204);
   /** The summary line the page must show for the record the API has now. */
   const apiSummary = async () => {
     const sh = (await (await req.get(sheetUrl)).json()) as { roster: { athleteId: string }[]; attendance: Record<string, string> };
@@ -192,7 +196,8 @@ test("a finished game's record keeps who took part when the roster changes; a la
   const game = await json(page.request.post("/v1/sessions", { headers: bearer(), data: { name: "Changes game", synthetic: true, field: SYNTHETIC_DEMO_FIELD, seasonId: season.id, kind: "game" } }));
   await json(page.request.put(`/v1/sessions/${game.id}/attendance/${leaver.athleteId}`, { headers: bearer(), data: { status: "present" } }));
   await json(page.request.post(`/v1/sessions/${game.id}/end`, { headers: bearer() }));
-  expect((await page.request.delete(`/v1/seasons/${season.id}/roster/${leaver.athleteId}`, { headers: bearer() })).status()).toBe(204);
+  // Removal names the entry's version (audit #109).
+  expect((await page.request.delete(`/v1/seasons/${season.id}/roster/${leaver.athleteId}?version=${leaver.version}`, { headers: bearer() })).status()).toBe(204);
   await add("E2E-N", "Synthetic Newcomer", "11");
 
   await page.goto(`/sessions/${game.id}/sheet`);

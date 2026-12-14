@@ -3,7 +3,7 @@
 import { useMemo, useRef, useState, type PointerEvent } from "react";
 import type { GroupSpacing, SpacingKey, SpatialResponse } from "@kinetics/metrics";
 import { fmtElapsed } from "@/lib/replay";
-import { spacingMomentText, thinSeries, yardLineText, yd } from "@/lib/spatial-view";
+import { nearestText, spacingMomentText, thinSeries, yardLineText, yd } from "@/lib/spatial-view";
 import { niceTicks, useWidth } from "../athlete/charts";
 
 /*
@@ -44,14 +44,17 @@ export function SpacingCharts({ data, spacing }: { data: SpatialResponse; spacin
       : [];
   const valid = (i: number | null) => (i !== null && i >= 0 && i < n ? i : null);
   const shown = valid(hover) ?? valid(chosen);
-  const text = shown === null ? null : spacingMomentText(spacing.steps[shown] ?? null, shown, n, stepMs);
+  const near = nearestText(spacing.nearestOf);
+  // The nearest panel's wording follows who "nearest" is among (#40).
+  const panels = PANELS.map((x) => (x.key === "nearestM" ? { ...x, title: `${near.label} (median)` } : x));
+  const text = shown === null ? null : spacingMomentText(spacing.steps[shown] ?? null, shown, n, stepMs, spacing.nearestOf);
   const choose = (i: number) => {
     setChosen(i);
     setHover(null);
   };
   return (
     <div ref={ref} className="flex flex-col gap-1" data-testid="spacing-charts" data-moment={shown ?? ""}>
-      {PANELS.map((p) => (
+      {panels.map((p) => (
         <Panel key={p.key} panel={p} spacing={spacing} w={w} n={n} stepMs={stepMs} shown={shown} setHover={setHover} choose={choose} drills={drills} />
       ))}
       {n > 0 && (
@@ -69,7 +72,7 @@ export function SpacingCharts({ data, spacing }: { data: SpatialResponse; spacin
             onFocus={() => valid(chosen) === null && choose(0)}
             className="flex-1 min-h-11"
             aria-label="Moment shown in the spacing charts"
-            aria-valuetext={valid(chosen) === null ? "No moment chosen yet" : spacingMomentText(spacing.steps[chosen!] ?? null, chosen!, n, stepMs)}
+            aria-valuetext={valid(chosen) === null ? "No moment chosen yet" : spacingMomentText(spacing.steps[chosen!] ?? null, chosen!, n, stepMs, spacing.nearestOf)}
             data-testid="spacing-time"
             data-tip="Moment: drag, or use the arrow keys (one snapshot per press; Home and End for the first and last), to read every chart at that second"
           />

@@ -30,6 +30,12 @@ const ERRORS: Record<string, string> = {
   field_not_found: "The field no longer exists.",
   field_not_calibrated: "This field is not calibrated yet.",
   field_kind_not_supported: "Sessions can use American football fields only, for now.",
+  roster_changed: "Someone else changed this athlete's roster entry since you opened it. The latest is shown; review it and try again.",
+  athlete_changed: "Someone else changed this athlete's shared record since you opened it. The latest is shown; review it and try again.",
+  shared_name_change_needs_confirmation: "This name is shared with other rosters: confirm the rename to change it everywhere.",
+  athlete_name_differs: "This school ID is already known under another name. Choose whether to keep that name or rename the athlete everywhere.",
+  team_changed: "The team changed since you opened it. The latest is shown; review it and delete again if you still want to.",
+  season_changed: "The season changed since you opened it. The latest is shown; review it and delete again if you still want to.",
 };
 
 /** Plain-language text for an API refusal on these screens. */

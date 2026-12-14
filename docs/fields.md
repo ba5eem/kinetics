@@ -1,6 +1,6 @@
 # Venues, fields and GPS-to-field calibration (P07-M03)
 
-Status: **implemented in P07-M03, approved by the owner 2026-12-13** (D-043). Code: `packages/field/src/calibration.ts` (geometry and fit), `apps/server/src/fields.ts` (API), `apps/server/migrations/010_fields.sql`, screens `/venues`, `/venues/:id`, `/fields/:id` (`design/fields.md`). Tests: `packages/field/src/calibration.test.ts`, `apps/server/test/fields.test.ts`, `apps/server/test/security.test.ts`, `apps/web/src/lib/fields.test.ts`, `e2e/tests/fields.spec.ts`, `e2e/tests/a11y.spec.ts`.
+Status: **implemented in P07-M03, approved by the owner 2026-12-13** ([D-043](../DECISIONS.md#d-043--p07-m03-venues-fields-and-gps-to-field-calibration), [ROADMAP P07-M03](../ROADMAP.md#p07-m03--field-configuration)). Code: `packages/field/src/calibration.ts` (geometry and fit), `apps/server/src/fields.ts` (API), `apps/server/migrations/010_fields.sql`, screens `/venues`, `/venues/:id`, `/fields/:id` (`design/fields.md`). Tests: `packages/field/src/calibration.test.ts`, `apps/server/test/fields.test.ts`, `apps/server/test/security.test.ts`, `apps/web/src/lib/fields.test.ts`, `e2e/tests/fields.spec.ts`, `e2e/tests/a11y.spec.ts`.
 
 ## 1. What it does
 
@@ -46,9 +46,14 @@ For American football, A and D are the back line of one end zone; B and C the ba
 | `rmsM` | root mean square of the residuals; **null with two points** (the fit is then exact in direction and cannot check itself) | m |
 | `maxResidualM` | largest residual | m |
 | `scale` | best-fitting scale (check only) | — |
-| `quality` | `consistent`: every residual ≤ 4.9 m; `check_points`: one is larger; `unchecked`: two points, or entered by hand | — |
+| `spreadRatio` | RMS distance of the measured positions from their centroid ÷ the same for the known positions (independent of the rotation; 0 when all measured positions coincide) | — |
+| `quality` | `no_bearing`: `spreadRatio` < 0.1, the bearing is undefined (checked first); `consistent`: every residual ≤ 4.9 m; `check_points`: one is larger; `unchecked`: two points, or entered by hand | — |
 
 The 4.9 m threshold is GPS.gov's figure for a typical smartphone under open sky [S49]. It is a screen threshold, not a guarantee: a fit with residuals under it can still be off by that much everywhere (a shared bias moves the whole field and leaves no residual, which the tests show).
+
+**Undefined bearing (#130):** when the measured positions are (almost) in one place, for example corners A and B both entered at the same coordinate, their spread carries no direction and the fitted rotation is arbitrary (atan2(0, 0) = 0°). A fit with `spreadRatio` below 0.1 (a screening threshold chosen for this check, not a sourced figure) is `no_bearing`: a dry run returns it with its residuals and scale so the coach can see why, but saving it is refused (`422 calibration_failed`) and leaves any saved fit unchanged. A fit saved before this check is re-examined from its stored corners: it shows as `no_bearing`, is not usable for sessions, is not offered in the field picker, and starting a session on it returns `field_not_calibrated`. Swapped corners (same spread, wrong shape) and a short practice field entered as a full one (about half the spread) are not affected; the residuals and the scale check flag them.
+
+**Projection domain (P08-R01, audit #133):** the local projection divides by cos(latitude) and treats the meridians across a field as parallel, so it degrades toward the poles and fails at them. Kinetics maps a field only when corner A **and every corner of the rectangle** lie between **80° S and 80° N** (`MAX_FIELD_LAT_DEG`), all values are finite, and each corner maps back onto its field position within 1 mm (`ROUND_TRIP_TOLERANCE_M`). Measured positions outside the band are refused before fitting, and the fitted or entered calibration is checked the same way, for a preview (dry run) and for a save alike: `422 outside_projection_domain` with a message naming the corner and its latitude; nothing is saved and any saved fit stays. Nothing is clamped into the band. Measured against GeographicLib (2026-12-14, `calibration.test.ts`): at 80° a football field's corners are within 1 cm and the largest custom area (300 m × 300 m) within 10 cm; at 89° the errors would be about 7 cm and 0.9 m. The band includes Longyearbyen, Svalbard (about 78.2° N, a town with a school; that no school lies further north is not confirmed); a field crossing a pole is outside it. Fields across the antimeridian (±180°) are supported. A calibration saved before this check that is outside the band is not usable for sessions, not offered in the field picker, and starting a session on it returns `field_not_calibrated`.
 
 **Refused:** fewer than two points; known positions under 10 m apart (cannot happen with distinct corners); a position outside WGS84 ranges; a corner given twice; synthetic positions on a real venue or real ones on a synthetic venue.
 
@@ -79,14 +84,14 @@ Kinetics does not check any field against competition rules: it records a size, 
 |---|---|---|
 | `GET /v1/venues` | viewer | venues with fields and calibrations |
 | `POST /v1/venues` | coach | `{name, notes?, synthetic}` |
-| `GET/PUT/DELETE /v1/venues/:id` | viewer / coach / coach | delete removes its fields; sessions keep their copied calibration |
+| `GET/PUT/DELETE /v1/venues/:id` | viewer / coach / coach | delete removes its fields; sessions keep their copied calibration. Venues carry a `revision`; `DELETE ?revision=` deletes only the venue as reviewed (409 `venue_changed`, P08-R01 #132) |
 | `POST /v1/venues/:id/fields` | coach | `{name, kind, lengthM?, widthM?}`; American football size is fixed |
 | `GET /v1/fields` | viewer | calibrated American football fields, for pickers |
-| `GET/PUT/DELETE /v1/fields/:id` | viewer / coach / coach | rename only; size cannot change |
-| `PUT /v1/fields/:id/calibration` | coach | `{method: "corners", points[2..4], dryRun?}` or `{method: "manual", originLat, originLon, bearingDeg, source, dryRun?}` |
+| `GET/PUT/DELETE /v1/fields/:id` | viewer / coach / coach | rename only; size cannot change. `DELETE ?revision=<calibrationRevision>` (409 `calibration_changed`, #132) |
+| `PUT /v1/fields/:id/calibration` | coach | `{method: "corners", points[2..4], dryRun?, expectedRevision}` or `{method: "manual", originLat, originLon, bearingDeg, source, dryRun?, expectedRevision}`; `expectedRevision` (the field's `calibrationRevision`, 0 before the first) is required to save; a newer calibration is never replaced silently: 409 `calibration_changed` with the field as it is (#131) |
 | `POST /v1/sessions` | coach | now takes `field` **or** `fieldId` (exactly one) |
 
-Every route names its access and the owner of the record in its path; another organization's venue or field answers 404 and is audited as `access.other_organization`. Audit actions: `venue.create`, `venue.update`, `venue.delete`, `field.create`, `field.update`, `field.delete`, `field.calibrate` (method, point count and quality; **never coordinates**).
+Every route names its access and the owner of the record in its path; another organization's venue or field answers 404 and is audited as `access.other_organization`. Each change commits together with its audit event (P08-R01 #87). Audit actions: `venue.create`, `venue.update`, `venue.delete`, `field.create`, `field.update`, `field.delete`, `field.calibrate` (method, point count and quality; **never coordinates**).
 
 ## 7. Sources
 

@@ -90,6 +90,19 @@ function Residuals({ c }: { c: FieldCalibrationRecord }) {
 function CalibrationSummary({ field, c, title }: { field: VenueField; c: FieldCalibrationRecord; title: string }) {
   const q = qualityText(c);
   const scale = scaleText(c.scale);
+  if (c.quality === "no_bearing") {
+    // The fitted bearing is arbitrary here: show the diagnostics, never a field drawn at that bearing.
+    return (
+      <div className="flex flex-col gap-3">
+        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm" data-testid="calibration-summary">
+          <dt style={{ color: "var(--text-2)" }}>Fit</dt>
+          <dd><span aria-hidden="true" className="font-bold">{q.symbol}</span> <b>{q.label}</b>: {q.detail}</dd>
+          {c.scale !== null && (<><dt style={{ color: "var(--text-2)" }}>Size check</dt><dd className="num">Measured corners span {(c.scale * 100).toFixed(1)} % of the field&apos;s size.</dd></>)}
+        </dl>
+        <Residuals c={c} />
+      </div>
+    );
+  }
   return (
     <div className="flex flex-wrap gap-5">
       <FieldPlan lengthM={field.lengthM} widthM={field.widthM} calibration={c} label={`${title}: ${field.name} drawn north up. ${axisText(c.bearingDeg)}; the length points ${bearingText(c.bearingDeg)} from corner A.`} />
@@ -168,7 +181,7 @@ export function FieldView({ id }: { id: string }) {
       if (!manual.lat.trim() || !Number.isFinite(lat) || Math.abs(lat) > 90) return "Corner A latitude: decimal degrees, −90 to 90.";
       if (!manual.lon.trim() || !Number.isFinite(lon) || Math.abs(lon) > 180) return "Corner A longitude: decimal degrees, −180 to 180.";
       if (!manual.bearing.trim() || !Number.isFinite(bearing) || bearing < 0 || bearing >= 360) return "Bearing: degrees from true north, 0 to less than 360.";
-      return { method: "manual", originLat: lat, originLon: lon, bearingDeg: bearing, source: manual.source, dryRun };
+      return { method: "manual", originLat: lat, originLon: lon, bearingDeg: bearing, source: manual.source, dryRun, expectedRevision: field.calibrationRevision };
     }
     const points = [];
     for (const c of CORNERS) {
@@ -183,7 +196,7 @@ export function FieldView({ id }: { id: string }) {
       points.push({ corner: c, lat, lon, source: r.source, accuracyM: acc });
     }
     if (points.length < 2) return "Give at least two corners (all four is best: they check each other).";
-    return { method: "corners", points, dryRun };
+    return { method: "corners", points, dryRun, expectedRevision: field.calibrationRevision };
   };
 
   const submit = (dryRun: boolean) => {
@@ -193,7 +206,12 @@ export function FieldView({ id }: { id: string }) {
     if (typeof input === "string") return setError(input);
     run(async () => {
       const r = await calibrateField(field.id, input);
-      if (!r.ok) return setError(r.error);
+      if (!r.ok) {
+        // Audit #131: someone else calibrated meanwhile. Show what is stored now; keep the coach's entries, and
+        // base a new save on the revision now shown, so replacing it is a deliberate second save.
+        if (r.code === "calibration_changed" && r.current) setField(r.current as VenueField);
+        return setError(r.error);
+      }
       if (!r.data.saved) {
         setPreview(r.data.calibration);
         setStatus("Fit checked, not saved yet.");
@@ -222,7 +240,9 @@ export function FieldView({ id }: { id: string }) {
         {KIND_TEXT[field.kind]} · {sizeText(field.kind, field.lengthM, field.widthM)} ·{" "}
         {field.usableForSessions
           ? `sessions can start on it (${field.sessionCount} so far)`
-          : field.calibration
+          : field.calibration?.quality === "no_bearing"
+            ? "its saved corners cannot fix the bearing; calibrate it again before sessions can use it"
+            : field.calibration
             ? "calibrated; sessions cannot use it yet (the coaching field draws American football only)"
             : "calibrate it before sessions can use it"}
       </p>
@@ -397,9 +417,13 @@ export function FieldView({ id }: { id: string }) {
             confirmLabel="Press again to delete"
             tip="Delete field: delete this field and its calibration; sessions keep the field position they started with"
             disabled={pending}
+            armedFor={field.calibrationRevision}
             onConfirm={() => run(async () => {
-              const r = await deleteField(field.id);
-              if (!r.ok) return setError(r.error);
+              const r = await deleteField(field.id, field.calibrationRevision);
+              if (!r.ok) {
+                if (r.code === "calibration_changed" && r.current) setField(r.current as VenueField);
+                return setError(r.error);
+              }
               router.push(`/venues/${venue.id}`);
             })}
           />

@@ -28,7 +28,21 @@ const ERRORS: Record<string, string> = {
   enrollment_not_found: "This code no longer exists.",
   consent_not_found: "This consent record no longer exists.",
   device_not_registered: "That device is not in this session.",
+  request_cancelled: "This join was cancelled.",
+  consent_overlaps: "This period overlaps consent already on record for this athlete. Review it below: replace it, or change the dates.",
 };
+
+/**
+ * Why Devices and enrollment does not open (`GET /v1/sessions/:id/enrollment`, coach role; audit #168).
+ * A viewer is told the role it needs and why, without any consent or device detail.
+ */
+export function enrollmentLoadError(message: string): string {
+  if (message.startsWith("404")) return "This session does not exist, or belongs to another organization.";
+  if (message.startsWith("403")) {
+    return "Devices and enrollment is for coaches and administrators: it shows consent records and athletes' devices. Your role cannot open it; ask an administrator for the coach role.";
+  }
+  return `Cannot load enrollment (${message}).`;
+}
 
 export function enrollErrorText(status: number, body: unknown): string {
   const code = (body as { error?: string } | null)?.error;
@@ -49,6 +63,8 @@ export const CREDENTIAL_LABEL: Record<CredentialState, { code: string; label: st
   expired: { code: "◌", label: "Permission expired" },
   revoked: { code: "✕", label: "Removed" },
   none: { code: "–", label: "No permission yet" },
+  // Audit #268: after the end, a device may still upload what it measured before the end, until this expires or it is removed.
+  upload_only: { code: "↑", label: "Upload only (what it measured before the end)" },
 };
 
 export const METHOD_LABEL: Record<DeviceRegistration["method"], string> = {

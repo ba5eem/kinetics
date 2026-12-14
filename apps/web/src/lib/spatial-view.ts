@@ -3,6 +3,7 @@ import {
   GRID_YARDS,
   gridLimit,
   type GridYards,
+  type GroupSpacing,
   type SpacingStep,
   type SpacingWithheld,
   type SpatialAthleteRow,
@@ -113,6 +114,20 @@ export const fmtYd = (m: number | null, digits = 0) => (m === null ? "—" : `${
 export const fmtSqYd = (m2: number) => `${Math.round(m2 / (YARD_M * YARD_M)).toLocaleString("en-US")} sq yd`;
 export const fmtAcc = (m: number | null) => (m === null ? "not reported" : `${m < 10 ? m.toFixed(1) : Math.round(m)} m`);
 
+/**
+ * An accuracy next to the cutoff it is judged against, with enough decimals that the two read differently
+ * when they differ (4.573 m against 4.572 m, 5.004 m against 5 m), and as equal when they are equal (#37).
+ */
+export function fmtAccAgainst(m: number | null, cutoffM: number): string {
+  if (m === null) return "not reported";
+  if (m === cutoffM || Math.abs(m - cutoffM) <= 1e-9 * Math.max(1, cutoffM)) return fmtAcc(m);
+  for (let d = 1; d <= 4; d++) {
+    const a = m.toFixed(d);
+    if (a !== cutoffM.toFixed(d) && Number(a) !== Number(cutoffM.toFixed(d))) return `${Number(a)} m`;
+  }
+  return `${m.toFixed(4)} m`;
+}
+
 export function fmtSeconds(s: number): string {
   if (s < 60) return `${Math.round(s)} s`;
   const m = Math.floor(s / 60);
@@ -158,8 +173,23 @@ export const WITHHELD_TEXT: Record<SpacingWithheld, string> = {
   accuracy_unknown: "Spacing is not shown: at least one athlete's device did not report its accuracy, so the possible error of distances between athletes is unknown.",
 };
 
-export const withheldText = (w: SpacingWithheld, p: SpatialParams) =>
-  WITHHELD_TEXT[w].replace("{limit}", `${p.spacingMaxAccuracyM} m`).replace("{double}", `${2 * p.spacingMaxAccuracyM} m (${Math.round(yd(2 * p.spacingMaxAccuracyM))} yd)`);
+export const withheldText = (w: SpacingWithheld, p: SpatialParams, worstHAccM: number | null = null) =>
+  WITHHELD_TEXT[w].replace("{limit}", `${p.spacingMaxAccuracyM} m`).replace("{double}", `${2 * p.spacingMaxAccuracyM} m (${Math.round(yd(2 * p.spacingMaxAccuracyM))} yd)`) +
+  (w === "accuracy_too_low" && worstHAccM !== null ? ` The worst here is ${fmtAccAgainst(worstHAccM, p.spacingMaxAccuracyM)}.` : "");
+
+/**
+ * Who "nearest" is among, in the words of every spacing label (#40): teammates only when the group is one
+ * known team; otherwise athletes (Everyone with two teams, or unassigned athletes).
+ */
+export function nearestText(nearestOf: GroupSpacing["nearestOf"]): { label: string; short: string; tip: string } {
+  return nearestOf === "teammate"
+    ? { label: "Nearest teammate", short: "nearest teammate", tip: "each athlete's distance to the nearest teammate (everyone shown is on one team); the middle value" }
+    : {
+        label: "Nearest athlete",
+        short: "nearest athlete",
+        tip: "each athlete's distance to the nearest other athlete shown, whatever their team (the group mixes teams or includes athletes without one); the middle value",
+      };
+}
 
 /** Options for the grid control: finer grids than the accuracy allows say why. */
 export function gridOptions(athletes: readonly SpatialAthleteRow[]): { id: `${GridYards}`; label: string; unavailable: string | null; tip: string }[] {
@@ -172,7 +202,7 @@ export function gridOptions(athletes: readonly SpatialAthleteRow[]): { id: `${Gr
         ? null
         : lim.unknown > 0 && g === 5
           ? `${lim.unknown} athlete${lim.unknown === 1 ? "" : "s"} without reported accuracy`
-          : `accuracy ${fmtAcc(lim.worstHAccM)} is wider than ${g}-yard squares`,
+          : `accuracy ${fmtAccAgainst(lim.worstHAccM, g * YARD_M)} is wider than ${g}-yard squares (${fmtAccAgainst(g * YARD_M, lim.worstHAccM ?? g * YARD_M)})`,
     tip: `${g}-yard squares`,
   }));
 }
@@ -185,7 +215,10 @@ export function gridUsed(asked: GridYards | null, athletes: readonly SpatialAthl
 
 export function gridExplanation(athletes: readonly SpatialAthleteRow[]): string {
   const lim = gridLimit(athletes);
-  const worst = lim.worstHAccM === null ? "not reported" : `${fmtAcc(lim.worstHAccM)} (${yd(lim.worstHAccM).toFixed(1)} yd)`;
+  // Near a cutoff, enough decimals to show which side of it the accuracy is on (#37).
+  const finer = GRID_YARDS.filter((g) => g < lim.finest);
+  const cutoff = (finer.length ? finer[finer.length - 1]! : lim.finest) * YARD_M;
+  const worst = lim.worstHAccM === null ? "not reported" : `${fmtAccAgainst(lim.worstHAccM, cutoff)} (${yd(lim.worstHAccM).toFixed(1)} yd)`;
   const unknown = lim.unknown ? ` ${lim.unknown} athlete${lim.unknown === 1 ? "'s device" : "s' devices"} did not report accuracy, so 5-yard squares are not offered.` : "";
   return `Squares are never narrower than the worst typical reported accuracy among these athletes: ${worst}. Finest grid allowed: ${lim.finest} yd.${unknown}`;
 }
@@ -240,12 +273,13 @@ export function activeRoutes(chosen: readonly string[], athletes: readonly Pick<
 
 /**
  * The spacing values at one per-second snapshot, as one sentence (#39): what the charts' readout and the
- * time control's accessible value say. `i` is the snapshot's index, `n` how many there are. A snapshot
+ * time control's accessible value say. `i` is the snapshot's index, `n` how many there are; `nearestOf`
+ * words the nearest distance as the charts do (#40). A snapshot
  * that did not count says so; nothing is filled in from its neighbours.
  */
-export function spacingMomentText(step: SpacingStep | null, i: number, n: number, stepMs: number): string {
+export function spacingMomentText(step: SpacingStep | null, i: number, n: number, stepMs: number, nearestOf: GroupSpacing["nearestOf"]): string {
   const where = n > 1 && i === 0 ? " (first snapshot)" : n > 1 && i === n - 1 ? " (last snapshot)" : "";
   const at = `At ${fmtElapsed(i * stepMs)}${where}`;
   if (!step) return `${at}: no snapshot, too few athletes on the field (values not available).`;
-  return `${at}: ${step.n} athletes on the field · width ${fmtYd(step.widthM)} · depth ${fmtYd(step.depthM)} · nearest teammate ${fmtYd(step.nearestM, 1)} · centre ${yardLineText(step.centroidX)}`;
+  return `${at}: ${step.n} athletes on the field · width ${fmtYd(step.widthM)} · depth ${fmtYd(step.depthM)} · ${nearestText(nearestOf).short} ${fmtYd(step.nearestM, 1)} · centre ${yardLineText(step.centroidX)}`;
 }

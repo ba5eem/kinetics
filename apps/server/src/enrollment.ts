@@ -5,6 +5,7 @@ import { z } from "zod";
 import {
   claimSchema,
   CODE_ALPHABET,
+  COLLECT_TTL_MINUTES,
   codeShapeOk,
   createEnrollmentSchema,
   formatCode,
@@ -37,6 +38,7 @@ import { digest, newId, newSecret } from "./auth/crypto";
 import * as auth from "./auth/repo";
 import type { Principal } from "./auth/repo";
 import type { LiveHub } from "./live-hub";
+import { tx } from "./db";
 import * as repo from "./repo";
 
 /**
@@ -82,18 +84,34 @@ const matchCode = () => String(randomInt(0, 10_000)).padStart(4, "0");
 
 // ── Rows ────────────────────────────────────────────────────────────────────
 
+/**
+ * Consent dates are calendar dates in UTC (audit #151): "today" is the UTC date, and a record covers its last day
+ * until 24:00 UTC. The same rule decides eligibility (current), the end of device permissions, and what screens show,
+ * whatever the database session's time zone.
+ */
+const TODAY = "(now() AT TIME ZONE 'UTC')::date";
+/** SQL: whether the consent record (columns of alias `c`, or unqualified with "") is current. */
+const isCurrent = (c: string) => {
+  const p = c ? `${c}.` : "";
+  return `(${p}withdrawn_at IS NULL AND ${p}superseded_at IS NULL AND ${p}given_on <= ${TODAY} AND (${p}expires_on IS NULL OR ${p}expires_on >= ${TODAY}))`;
+};
+/** SQL: the instant a record's last covered day ends (null when open-ended). */
+const endsAt = (c: string) => `((${c ? `${c}.` : ""}expires_on + 1)::timestamp AT TIME ZONE 'UTC')`;
+
 interface ConsentRow {
   id: string; athlete_id: string | null; given_by: ConsentRecord["givenBy"]; method: ConsentRecord["method"]; given_on: string; expires_on: string | null;
   note: string | null; recorded_by: string; recorded_at: Date; withdrawn_at: Date | null; withdrawn_by: string | null; synthetic: boolean; current: boolean;
+  superseded_at: Date | null; superseded_by: string | null; ends_at: Date | null;
 }
 const CONSENT_SELECT = `SELECT id, athlete_id, given_by, method, to_char(given_on, 'YYYY-MM-DD') AS given_on, to_char(expires_on, 'YYYY-MM-DD') AS expires_on,
-  note, recorded_by, recorded_at, withdrawn_at, withdrawn_by, synthetic,
-  (withdrawn_at IS NULL AND given_on <= current_date AND (expires_on IS NULL OR expires_on >= current_date)) AS current
+  note, recorded_by, recorded_at, withdrawn_at, withdrawn_by, superseded_at, superseded_by, synthetic,
+  ${isCurrent("")} AS current, ${endsAt("")} AS ends_at
   FROM consent_record`;
 const toConsent = (r: ConsentRow): ConsentRecord => ({
   id: r.id, athleteId: r.athlete_id, givenBy: r.given_by, method: r.method, givenOn: r.given_on, expiresOn: r.expires_on, note: r.note,
   recordedBy: r.recorded_by, recordedAt: r.recorded_at.toISOString(), withdrawnAt: r.withdrawn_at?.toISOString() ?? null, withdrawnBy: r.withdrawn_by,
-  synthetic: r.synthetic, current: r.current,
+  supersededAt: r.superseded_at?.toISOString() ?? null, supersededBy: r.superseded_by,
+  synthetic: r.synthetic, current: r.current, endsAt: r.ends_at?.toISOString() ?? null,
 });
 
 interface EnrollmentRow {
@@ -112,20 +130,20 @@ const toEnrollment = (r: EnrollmentRow): Enrollment => ({
 interface RequestRow {
   id: string; enrollment_id: string; session_id: string; athlete_id: string | null; label: string; marker: string; match_code: string;
   client_kind: EnrollmentRequest["clientKind"]; client_label: string; capabilities: RegisterDevice["capabilities"]; expected_interval_s: number;
-  disclosure_version: string; adult_self_test: boolean; status: "pending" | "approved" | "denied" | "collected"; device_id: string | null;
-  created_at: Date; expires_at: Date; expired: boolean;
+  disclosure_version: string; adult_self_test: boolean; status: "pending" | "approved" | "denied" | "collected" | "cancelled" | "expired"; device_id: string | null;
+  created_at: Date; expires_at: Date; expired: boolean; collect_by: Date | null;
 }
 const toRequest = (r: RequestRow): EnrollmentRequest => ({
   id: r.id, athleteId: r.athlete_id, label: r.label, marker: r.marker, matchCode: r.match_code, clientKind: r.client_kind, clientLabel: r.client_label,
   status: r.status === "pending" && r.expired ? "expired" : r.status, createdAt: r.created_at.toISOString(), expiresAt: r.expires_at.toISOString(),
+  collectBy: r.status === "approved" ? r.collect_by?.toISOString() ?? null : null,
 });
 
 /** Active roster athletes of the season, with their current consent and the device enrolled for them in this session. */
 async function rosterFor(db: Db, seasonId: string, sessionId: string): Promise<EnrollmentRosterAthlete[]> {
   const { rows } = await db.query<{ athlete_id: string; display_name: string; jersey: string | null; synthetic: boolean; device_id: string | null; consent_id: string | null }>(
     `SELECT e.athlete_id, a.display_name, e.jersey, a.synthetic, d.device_id,
-       (SELECT c.id FROM consent_record c WHERE c.athlete_id = e.athlete_id
-          AND c.withdrawn_at IS NULL AND c.given_on <= current_date AND (c.expires_on IS NULL OR c.expires_on >= current_date)
+       (SELECT c.id FROM consent_record c WHERE c.athlete_id = e.athlete_id AND ${isCurrent("c")}
           ORDER BY c.recorded_at DESC LIMIT 1) AS consent_id
      FROM roster_entry e JOIN roster_athlete a ON a.id = e.athlete_id
      LEFT JOIN session_device d ON d.session_id = $2 AND d.athlete_id = e.athlete_id
@@ -155,11 +173,66 @@ async function rosterAthlete(db: Db, seasonId: string, athleteId: string) {
 
 async function currentConsentId(db: Db, athleteId: string): Promise<string | null> {
   const { rows } = await db.query<{ id: string }>(
-    `SELECT id FROM consent_record WHERE athlete_id = $1 AND withdrawn_at IS NULL AND given_on <= current_date
-       AND (expires_on IS NULL OR expires_on >= current_date) ORDER BY recorded_at DESC LIMIT 1`,
+    `SELECT id FROM consent_record c WHERE athlete_id = $1 AND ${isCurrent("c")} ORDER BY recorded_at DESC LIMIT 1`,
     [athleteId],
   );
   return rows[0]?.id ?? null;
+}
+
+/**
+ * Audit #151: how long a device may hold a permission on the strength of consent. A roster athlete's device: until
+ * the end of their current consent (null = open-ended), or not at all without one. A participant's device: while
+ * the consent they gave on it stands. A device a coach registered without consent: no consent limit (null).
+ */
+export async function consentLimit(db: Db, sessionId: string, deviceId: string): Promise<{ notAfter: Date | null } | { refused: "consent_missing" }> {
+  const { rows } = await db.query<{ consent_id: string | null; athlete_id: string | null; withdrawn: boolean }>(
+    `SELECT g.consent_id, c.athlete_id, (c.withdrawn_at IS NOT NULL OR c.superseded_at IS NOT NULL) AS withdrawn
+     FROM device_registration g LEFT JOIN consent_record c ON c.id = g.consent_id WHERE g.session_id = $1 AND g.device_id = $2`,
+    [sessionId, deviceId],
+  );
+  const g = rows[0];
+  if (!g?.consent_id) return { notAfter: null };
+  if (g.athlete_id === null) return g.withdrawn ? { refused: "consent_missing" } : { notAfter: null };
+  return athleteConsentLimit(db, g.athlete_id);
+}
+
+/** Audit #151: the end of a roster athlete's current consent (null = open-ended), or a refusal without one. */
+async function athleteConsentLimit(db: Db, athleteId: string): Promise<{ notAfter: Date | null } | { refused: "consent_missing" }> {
+  const { rows } = await db.query<{ n: string; open: boolean | null; until: Date | null }>(
+    `SELECT count(*) AS n, bool_or(c.expires_on IS NULL) AS open, max(${endsAt("c")}) AS until FROM consent_record c WHERE c.athlete_id = $1 AND ${isCurrent("c")}`,
+    [athleteId],
+  );
+  const r = rows[0]!;
+  if (Number(r.n) === 0) return { refused: "consent_missing" };
+  return { notAfter: r.open ? null : r.until };
+}
+
+/**
+ * Audit #152: releases the device registration kept for an approved join that never collected its credential
+ * (no credential was issued, so no data can exist). Inside the caller's transaction.
+ */
+async function releaseReservation(c: Db, sessionId: string, deviceId: string | null): Promise<void> {
+  if (!deviceId) return;
+  await c.query(
+    `DELETE FROM session_device d WHERE d.session_id = $1 AND d.device_id = $2
+       AND NOT EXISTS (SELECT 1 FROM device_credential k WHERE k.session_id = d.session_id AND k.device_id = d.device_id)
+       AND NOT EXISTS (SELECT 1 FROM telemetry_sample t WHERE t.session_id = d.session_id AND t.device_id = d.device_id)`,
+    [sessionId, deviceId],
+  );
+}
+
+/**
+ * Audit #152: approved joins whose device did not collect in time, or whose session has ended, expire and release
+ * their reservation, so an abandoned join never blocks a legitimate retry. Inside the caller's transaction.
+ */
+async function expireUncollected(c: Db, sessionId: string): Promise<void> {
+  const { rows } = await c.query<{ id: string; device_id: string | null }>(
+    `UPDATE enrollment_request r SET status = 'expired' FROM session s
+     WHERE r.session_id = $1 AND s.id = r.session_id AND r.status = 'approved' AND (r.collect_by <= now() OR s.ended_at IS NOT NULL)
+     RETURNING r.id, r.device_id`,
+    [sessionId],
+  );
+  for (const r of rows) await releaseReservation(c, sessionId, r.device_id);
 }
 
 const initials = (name: string) =>
@@ -198,7 +271,7 @@ async function enrollDevice(
     reg = {
       deviceId: assigned ?? `dev_${randomBytes(6).toString("base64url")}`,
       athleteId: a.athlete_id, athleteLabel: a.display_name, marker: a.jersey ?? initials(a.display_name),
-      team: a.team_name.slice(0, 40), playingPosition: a.positions[0] ?? null,
+      team: a.team_name, playingPosition: a.positions[0] ?? null,
       capabilities: e.device.capabilities, expectedIntervalS: e.device.expectedIntervalS, synthetic: s.synthetic,
     };
   } else {
@@ -216,7 +289,7 @@ async function enrollDevice(
       capabilities: e.device.capabilities, expectedIntervalS: e.device.expectedIntervalS, synthetic: s.synthetic,
     };
   }
-  const r = await repo.registerDevice(c, s.id, reg);
+  const r = await repo.registerDevice(c, s.id, reg, e.person.athleteId !== null ? s.team!.id : null);
   if ("conflict" in r) return { status: 409, error: r.conflict === "athlete" ? "athlete_already_registered" : "device_already_registered" };
   await c.query(
     `INSERT INTO device_registration (session_id, device_id, method, enrollment_id, client_kind, client_label, disclosure_version,
@@ -225,21 +298,6 @@ async function enrollDevice(
     [s.id, reg.deviceId, e.method, e.enrollmentId, e.device.clientKind, e.device.clientLabel, e.disclosureVersion, e.acknowledgedAt, consentId, e.approvedBy],
   );
   return { device: r.device, deviceId: reg.deviceId };
-}
-
-async function tx<T>(pool: Pool, fn: (c: PoolClient) => Promise<T>): Promise<T> {
-  const c = await pool.connect();
-  try {
-    await c.query("BEGIN");
-    const out = await fn(c);
-    await c.query("COMMIT");
-    return out;
-  } catch (e) {
-    await c.query("ROLLBACK").catch(() => {});
-    throw e;
-  } finally {
-    c.release();
-  }
 }
 
 /** Rolls the transaction back with an HTTP answer. */
@@ -251,6 +309,7 @@ class Refusal extends Error {
 
 export async function sessionEnrollment(pool: Pool, session: SessionSummary, credentialHours: number): Promise<SessionEnrollmentView> {
   const id = session.id;
+  await tx(pool, (c) => expireUncollected(c, id));
   const [enrollments, requests, devices, roster] = await Promise.all([
     pool.query<EnrollmentRow>(`${ENROLLMENT_SELECT} WHERE session_id = $1 ORDER BY created_at DESC LIMIT 200`, [id]),
     pool.query<RequestRow>("SELECT *, expires_at <= now() AS expired FROM enrollment_request WHERE session_id = $1 ORDER BY created_at DESC LIMIT 200", [id]),
@@ -279,23 +338,43 @@ export async function sessionEnrollment(pool: Pool, session: SessionSummary, cre
     enrollments: enrollments.rows.map(toEnrollment),
     requests: requests.rows.map(toRequest),
     devices: devices.rows.map((d) => {
-      const credential: CredentialState = d.cred_expires === null ? "none" : d.cred_revoked ? "revoked" : d.cred_expired || session.endedAt ? "expired" : "active";
+      // Audit #268: after the end, a credential that has neither expired nor been revoked still lets the device upload
+      // what it measured before the end: "upload_only", with its real expiry, and the coach can still remove it.
+      const credential: CredentialState =
+        d.cred_expires === null ? "none" : d.cred_revoked ? "revoked" : d.cred_expired ? "expired" : session.endedAt ? "upload_only" : "active";
       return {
         deviceId: d.device_id, athleteId: d.athlete_id, label: d.athlete_label, marker: d.athlete_marker, method: d.method ?? "coach",
         clientKind: d.client_kind, clientLabel: d.client_label, disclosureVersion: d.disclosure_version,
         disclosureAcknowledgedAt: d.disclosure_acknowledged_at?.toISOString() ?? null, identityConfirmedAt: d.identity_confirmed_at?.toISOString() ?? null,
         consentId: d.consent_id, approvedBy: d.approved_by, enrolledAt: (d.enrolled_at ?? d.registered_at).toISOString(),
-        credential, credentialExpiresAt: credential === "active" ? d.cred_expires!.toISOString() : null,
+        credential, credentialExpiresAt: credential === "active" || credential === "upload_only" ? d.cred_expires!.toISOString() : null,
       };
     }),
     roster,
   };
 }
 
+/**
+ * Revokes every outstanding credential that relies on a consent: all devices of the roster athlete `athleteId`, or
+ * the devices registered with the consent `consentId`, in running and ended sessions alike (audit #268). Returns how many.
+ */
+async function revokeAthleteCredentials(c: Db, athleteId: string | null, consentId: string | null): Promise<number> {
+  const r = await c.query(
+    `UPDATE device_credential k SET revoked_at = now()
+     FROM session_device d LEFT JOIN device_registration g ON g.session_id = d.session_id AND g.device_id = d.device_id
+     WHERE k.session_id = d.session_id AND k.device_id = d.device_id AND k.revoked_at IS NULL AND k.expires_at > now()
+       AND (($1::text IS NOT NULL AND d.athlete_id = $1) OR ($2::text IS NOT NULL AND g.consent_id = $2))`,
+    [athleteId, consentId],
+  );
+  return r.rowCount ?? 0;
+}
+
 export function registerEnrollmentRoutes(app: FastifyInstance, ctx: Ctx) {
   const { pool, parse, hub, config } = ctx;
   const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
   const audit = auth.audit.bind(null, pool);
+  // Changes commit together with their audit event (audit #87).
+  const auditIn = auth.audit;
   const coachOwnedEnrollment = { config: { access: "coach" as const, owner: { kind: "enrollment" as const, param: "id", error: "enrollment_not_found" } } };
   const coachOwnedConsent = { config: { access: "coach" as const, owner: { kind: "consent" as const, param: "id", error: "consent_not_found" } } };
   const coachOwnedAthlete = { config: { access: "coach" as const, owner: { kind: "roster_athlete" as const, param: "id", error: "athlete_not_found" } } };
@@ -325,6 +404,8 @@ export function registerEnrollmentRoutes(app: FastifyInstance, ctx: Ctx) {
     const p = memberOf(req);
     let athleteId: string | null = null;
     let participant: { label: string; marker: string } | null = null;
+    // An abandoned approved join must not block inviting the athlete again (audit #152).
+    await tx(pool, (c) => expireUncollected(c, s.id));
     if (body.kind === "invite") {
       if (body.athleteId !== undefined) {
         if (!s.team) return reply.code(422).send({ error: "not_a_season_session" });
@@ -342,14 +423,17 @@ export function registerEnrollmentRoutes(app: FastifyInstance, ctx: Ctx) {
     }
     const code = newCode(body.kind === "invite" ? INVITE_CODE_LENGTH : SESSION_CODE_LENGTH);
     const id = newId("enr");
-    const { rows } = await pool.query<EnrollmentRow>(
-      `INSERT INTO enrollment (id, org_id, session_id, kind, code_hash, athlete_id, participant_label, participant_marker, created_by, expires_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now() + make_interval(mins => $10)) RETURNING *, false AS expired`,
-      [id, p.orgId, s.id, body.kind, digest(code), athleteId, participant?.label ?? null, participant?.marker ?? null, auth.actorLabel(p), body.ttlMinutes],
-    );
-    await audit({
-      orgId: p.orgId, actor: p, action: body.kind === "invite" ? "enroll.invite" : "enroll.session_code", outcome: "ok", targetType: "session", targetId: s.id,
-      detail: { enrollment: id, minutes: body.ttlMinutes, ...(athleteId ? { athlete: athleteId } : {}) },
+    const { rows } = await tx(pool, async (c) => {
+      const ins = await c.query<EnrollmentRow>(
+        `INSERT INTO enrollment (id, org_id, session_id, kind, code_hash, athlete_id, participant_label, participant_marker, created_by, expires_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now() + make_interval(mins => $10)) RETURNING *, false AS expired`,
+        [id, p.orgId, s.id, body.kind, digest(code), athleteId, participant?.label ?? null, participant?.marker ?? null, auth.actorLabel(p), body.ttlMinutes],
+      );
+      await auditIn(c, {
+        orgId: p.orgId, actor: p, action: body.kind === "invite" ? "enroll.invite" : "enroll.session_code", outcome: "ok", targetType: "session", targetId: s.id,
+        detail: { enrollment: id, minutes: body.ttlMinutes, ...(athleteId ? { athlete: athleteId } : {}) },
+      });
+      return ins;
     });
     const out: CreatedEnrollment = { enrollment: toEnrollment(rows[0]!), code: formatCode(code), path: `/enroll#${formatCode(code)}` };
     return reply.code(201).send(out);
@@ -359,15 +443,19 @@ export function registerEnrollmentRoutes(app: FastifyInstance, ctx: Ctx) {
     const id = (req.params as { id: string }).id;
     if (!ID_RE.test(id)) return reply.code(400).send({ error: "invalid_enrollment_id" });
     const p = memberOf(req);
-    const { rows } = await pool.query<EnrollmentRow>(
-      `UPDATE enrollment SET revoked_at = COALESCE(revoked_at, now()) WHERE id = $1 AND org_id = $2 RETURNING *, expires_at <= now() AS expired`,
-      [id, p.orgId],
-    );
-    if (!rows[0]) return reply.code(404).send({ error: "enrollment_not_found" });
-    // Joins still waiting on this code are refused with it.
-    await pool.query("UPDATE enrollment_request SET status = 'denied', decided_by = $2, decided_at = now() WHERE enrollment_id = $1 AND status = 'pending'", [id, auth.actorLabel(p)]);
-    await audit({ orgId: p.orgId, actor: p, action: "enroll.revoke", outcome: "ok", targetType: "enrollment", targetId: id });
-    return toEnrollment(rows[0]);
+    const row = await tx(pool, async (c) => {
+      const { rows } = await c.query<EnrollmentRow>(
+        `UPDATE enrollment SET revoked_at = COALESCE(revoked_at, now()) WHERE id = $1 AND org_id = $2 RETURNING *, expires_at <= now() AS expired`,
+        [id, p.orgId],
+      );
+      if (!rows[0]) return null;
+      // Joins still waiting on this code are refused with it.
+      await c.query("UPDATE enrollment_request SET status = 'denied', decided_by = $2, decided_at = now() WHERE enrollment_id = $1 AND status = 'pending'", [id, auth.actorLabel(p)]);
+      await auditIn(c, { orgId: p.orgId, actor: p, action: "enroll.revoke", outcome: "ok", targetType: "enrollment", targetId: id });
+      return rows[0];
+    });
+    if (!row) return reply.code(404).send({ error: "enrollment_not_found" });
+    return toEnrollment(row);
   });
 
   const decide = (approve: boolean) => async (req: FastifyRequest, reply: FastifyReply) => {
@@ -388,8 +476,10 @@ export function registerEnrollmentRoutes(app: FastifyInstance, ctx: Ctx) {
         if (r.expired) throw new Refusal(410, "request_expired");
         if (!approve) {
           await c.query("UPDATE enrollment_request SET status = 'denied', decided_by = $2, decided_at = now() WHERE id = $1", [r.id, auth.actorLabel(p)]);
+          await auditIn(c, { orgId: p.orgId, actor: p, action: "enroll.deny", outcome: "ok", targetType: "session", targetId: s.id, detail: { request: requestId } });
           return { request: { ...toRequest(r), status: "denied" as const }, device: null };
         }
+        await expireUncollected(c, s.id); // a reservation abandoned by an earlier join is released first (audit #152)
         if (s.endedAt) throw new Refusal(409, "session_ended");
         const e = await enrollDevice(c, {
           session: s, orgId: p.orgId, person: { athleteId: r.athlete_id, label: r.label, marker: r.marker }, method: "session_code", enrollmentId: r.enrollment_id,
@@ -397,11 +487,16 @@ export function registerEnrollmentRoutes(app: FastifyInstance, ctx: Ctx) {
           disclosureVersion: r.disclosure_version, acknowledgedAt: r.created_at, approvedBy: auth.actorLabel(p),
         });
         if ("error" in e) throw new Refusal(e.status, e.error);
-        await c.query("UPDATE enrollment_request SET status = 'approved', device_id = $2, decided_by = $3, decided_at = now() WHERE id = $1", [r.id, e.deviceId, auth.actorLabel(p)]);
-        return { request: { ...toRequest(r), status: "approved" as const }, device: e.device };
+        // Audit #152: approved, awaiting collection: the device has COLLECT_TTL_MINUTES to collect its credential.
+        const { rows: done } = await c.query<RequestRow>(
+          `UPDATE enrollment_request SET status = 'approved', device_id = $2, decided_by = $3, decided_at = now(), collect_by = now() + make_interval(mins => $4)
+           WHERE id = $1 RETURNING *, expires_at <= now() AS expired`,
+          [r.id, e.deviceId, auth.actorLabel(p), COLLECT_TTL_MINUTES],
+        );
+        await auditIn(c, { orgId: p.orgId, actor: p, action: "enroll.approve", outcome: "ok", targetType: "session", targetId: s.id, detail: { request: requestId, device: e.deviceId } });
+        return { request: toRequest(done[0]!), device: e.device };
       });
       if (out.device) hub.announce({ type: "device_registered", sessionId: s.id, device: out.device });
-      await audit({ orgId: p.orgId, actor: p, action: approve ? "enroll.approve" : "enroll.deny", outcome: "ok", targetType: "session", targetId: s.id, detail: { request: requestId, ...(out.device ? { device: out.device.deviceId } : {}) } });
       return out.request;
     } catch (e) {
       if (e instanceof Refusal) return reply.code(e.status).send({ error: e.code });
@@ -411,6 +506,39 @@ export function registerEnrollmentRoutes(app: FastifyInstance, ctx: Ctx) {
   app.post("/v1/sessions/:id/enrollment-requests/:requestId/approve", ownedSession("coach"), decide(true));
   app.post("/v1/sessions/:id/enrollment-requests/:requestId/deny", ownedSession("coach"), decide(false));
 
+  // Audit #152: the coach cancels a join that is waiting for a decision or, once approved, for its device to collect
+  // the credential. The registration kept for it is released. Terminal states stay terminal (409).
+  app.post("/v1/sessions/:id/enrollment-requests/:requestId/cancel", ownedSession("coach"), async (req, reply) => {
+    const s = await sessionOf(req, reply);
+    if (!s) return;
+    const requestId = (req.params as { requestId: string }).requestId;
+    if (!ID_RE.test(requestId)) return reply.code(400).send({ error: "invalid_request_id" });
+    const p = memberOf(req);
+    try {
+      return await tx(pool, async (c) => {
+        await expireUncollected(c, s.id);
+        const { rows } = await c.query<RequestRow>(
+          "SELECT *, expires_at <= now() AS expired FROM enrollment_request WHERE id = $1 AND session_id = $2 FOR UPDATE",
+          [requestId, s.id],
+        );
+        const r = rows[0];
+        if (!r) throw new Refusal(404, "request_not_found");
+        if (r.status === "pending" && r.expired) throw new Refusal(409, "request_expired");
+        if (r.status !== "pending" && r.status !== "approved") throw new Refusal(409, `request_${r.status}`);
+        const { rows: done } = await c.query<RequestRow>(
+          "UPDATE enrollment_request SET status = 'cancelled', decided_by = $2, decided_at = now() WHERE id = $1 RETURNING *, expires_at <= now() AS expired",
+          [r.id, auth.actorLabel(p)],
+        );
+        await releaseReservation(c, s.id, r.device_id);
+        await auditIn(c, { orgId: p.orgId, actor: p, action: "enroll.cancel", outcome: "ok", targetType: "session", targetId: s.id, detail: { request: r.id, was: r.status } });
+        return toRequest(done[0]!);
+      });
+    } catch (e) {
+      if (e instanceof Refusal) return reply.code(e.status).send({ error: e.code });
+      throw e;
+    }
+  });
+
   // Removes a device from tracking: its credentials stop working at once. Its data and registration stay.
   app.post("/v1/sessions/:id/devices/:deviceId/revoke", ownedSession("coach"), async (req, reply) => {
     const s = await sessionOf(req, reply);
@@ -418,9 +546,13 @@ export function registerEnrollmentRoutes(app: FastifyInstance, ctx: Ctx) {
     const deviceId = (req.params as { deviceId: string }).deviceId;
     if (!ID_RE.test(deviceId)) return reply.code(400).send({ error: "invalid_device_id" });
     if (!(await repo.getDevice(pool, s.id, deviceId))) return reply.code(404).send({ error: "device_not_registered" });
-    const n = await auth.revokeDeviceCredentials(pool, s.id, deviceId);
     const p = memberOf(req);
-    await audit({ orgId: p.orgId, actor: p, action: "device.revoke", outcome: "ok", targetType: "device", targetId: `${s.id}/${deviceId}`, detail: { credentials: n } });
+    // Also after the session ended: a device may still hold an upload-only permission then (audit #268).
+    const n = await tx(pool, async (c) => {
+      const k = await auth.revokeDeviceCredentials(c, s.id, deviceId);
+      await auditIn(c, { orgId: p.orgId, actor: p, action: "device.revoke", outcome: "ok", targetType: "device", targetId: `${s.id}/${deviceId}`, detail: { credentials: k } });
+      return k;
+    });
     return { deviceId, revoked: n };
   });
 
@@ -441,47 +573,69 @@ export function registerEnrollmentRoutes(app: FastifyInstance, ctx: Ctx) {
     const body = parse(recordConsentSchema, req.body, reply);
     if (!body) return;
     const p = memberOf(req);
-    const { rows: a } = await pool.query<{ synthetic: boolean }>("SELECT synthetic FROM roster_athlete WHERE id = $1 AND org_id = $2", [id, p.orgId]);
-    if (!a[0]) return reply.code(404).send({ error: "athlete_not_found" });
-    // A synthetic athlete's consent is synthetic, and only a synthetic athlete's can be.
-    if (a[0].synthetic !== (body.method === "synthetic")) return reply.code(422).send({ error: "synthetic_mismatch" });
     const cid = newId("cns");
-    const { rows } = await pool.query<ConsentRow>(
-      `WITH ins AS (INSERT INTO consent_record (id, org_id, athlete_id, given_by, method, given_on, expires_on, note, recorded_by, synthetic)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *)
-       ${CONSENT_SELECT.replace("FROM consent_record", "FROM ins")}`,
-      [cid, p.orgId, id, body.givenBy, body.method, body.givenOn, body.expiresOn, body.note, auth.actorLabel(p), a[0].synthetic],
-    );
-    await audit({ orgId: p.orgId, actor: p, action: "consent.record", outcome: "ok", targetType: "roster_athlete", targetId: id, detail: { consent: cid, givenBy: body.givenBy, method: body.method } });
-    return reply.code(201).send(toConsent(rows[0]!));
+    // Audit #150: one open record per period. The athlete row lock serializes concurrent and duplicate submissions
+    // (and withdrawals), so two overlapping grants can never both be stored, and none can stay behind unseen.
+    try {
+      const out = await tx(pool, async (c) => {
+        const { rows: a } = await c.query<{ synthetic: boolean }>("SELECT synthetic FROM roster_athlete WHERE id = $1 AND org_id = $2 FOR UPDATE", [id, p.orgId]);
+        if (!a[0]) throw new Refusal(404, "athlete_not_found");
+        // A synthetic athlete's consent is synthetic, and only a synthetic athlete's can be.
+        if (a[0].synthetic !== (body.method === "synthetic")) throw new Refusal(422, "synthetic_mismatch");
+        const { rows: overlap } = await c.query<ConsentRow>(
+          `${CONSENT_SELECT} WHERE athlete_id = $1 AND withdrawn_at IS NULL AND superseded_at IS NULL
+             AND given_on <= COALESCE($3::date, 'infinity'::date) AND COALESCE(expires_on, 'infinity'::date) >= $2::date
+           ORDER BY recorded_at`,
+          [id, body.givenOn, body.expiresOn],
+        );
+        if (overlap.length && !body.supersede) return { overlaps: overlap.map(toConsent) };
+        await c.query(
+          "INSERT INTO consent_record (id, org_id, athlete_id, given_by, method, given_on, expires_on, note, recorded_by, synthetic) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+          [cid, p.orgId, id, body.givenBy, body.method, body.givenOn, body.expiresOn, body.note, auth.actorLabel(p), a[0].synthetic],
+        );
+        if (overlap.length) await c.query("UPDATE consent_record SET superseded_at = now(), superseded_by = $2 WHERE id = ANY($1::text[])", [overlap.map((o) => o.id), cid]);
+        // Replaced by a grant that is not current yet: the athlete has no current consent, so their devices stop.
+        const revoked = (await currentConsentId(c, id)) ? 0 : await revokeAthleteCredentials(c, id, null);
+        await auditIn(c, {
+          orgId: p.orgId, actor: p, action: "consent.record", outcome: "ok", targetType: "roster_athlete", targetId: id,
+          detail: { consent: cid, givenBy: body.givenBy, method: body.method, ...(overlap.length ? { superseded: overlap.map((o) => o.id), credentialsRevoked: revoked } : {}) },
+        });
+        return { created: toConsent((await c.query<ConsentRow>(`${CONSENT_SELECT} WHERE id = $1`, [cid])).rows[0]!) };
+      });
+      if ("overlaps" in out) return reply.code(409).send({ error: "consent_overlaps", current: out.overlaps });
+      return reply.code(201).send(out.created);
+    } catch (e) {
+      if (e instanceof Refusal) return reply.code(e.status).send({ error: e.code });
+      throw e;
+    }
   });
 
-  // Withdrawing consent stops that athlete's devices in every session still running.
+  // Withdrawing consent stops that athlete's devices at once (audit #150, #268): athlete-wide, every open record of
+  // theirs (current, overlapping or future) is withdrawn, so no other grant can take its place unseen; history stays.
+  // Every outstanding permission goes, in running and in ended sessions (an ended session's devices may still hold
+  // an upload-only permission). A participant's on-device consent covers the device registered with it.
   app.post("/v1/consents/:id/withdraw", coachOwnedConsent, async (req, reply) => {
     const id = (req.params as { id: string }).id;
     if (!ID_RE.test(id)) return reply.code(400).send({ error: "invalid_consent_id" });
     const p = memberOf(req);
     const out = await tx(pool, async (c) => {
-      const { rows } = await c.query<{ athlete_id: string | null }>(
-        "UPDATE consent_record SET withdrawn_at = COALESCE(withdrawn_at, now()), withdrawn_by = COALESCE(withdrawn_by, $3) WHERE id = $1 AND org_id = $2 RETURNING athlete_id",
-        [id, p.orgId, auth.actorLabel(p)],
+      const { rows: found } = await c.query<{ athlete_id: string | null }>("SELECT athlete_id FROM consent_record WHERE id = $1 AND org_id = $2", [id, p.orgId]);
+      if (!found[0]) return null;
+      const athleteId = found[0].athlete_id;
+      if (athleteId) await c.query("SELECT 1 FROM roster_athlete WHERE id = $1 FOR UPDATE", [athleteId]);
+      const { rows: withdrawn } = await c.query<{ id: string }>(
+        `UPDATE consent_record SET withdrawn_at = now(), withdrawn_by = $3
+         WHERE org_id = $2 AND withdrawn_at IS NULL AND (id = $1 OR ($4::text IS NOT NULL AND athlete_id = $4 AND superseded_at IS NULL))
+         RETURNING id`,
+        [id, p.orgId, auth.actorLabel(p), athleteId],
       );
-      if (!rows[0]) return null;
-      // A participant's on-device consent covers the device registered with it; an athlete's covers all their devices.
-      const r = await c.query(
-        `UPDATE device_credential k SET revoked_at = now()
-         FROM session_device d JOIN session s ON s.id = d.session_id
-         LEFT JOIN device_registration g ON g.session_id = d.session_id AND g.device_id = d.device_id
-         WHERE k.session_id = d.session_id AND k.device_id = d.device_id AND k.revoked_at IS NULL AND s.ended_at IS NULL
-           AND (($2::text IS NOT NULL AND d.athlete_id = $2) OR g.consent_id = $1)`,
-        [id, rows[0].athlete_id],
-      );
-      return { revoked: r.rowCount ?? 0 };
+      const revoked = await revokeAthleteCredentials(c, athleteId, id);
+      await auditIn(c, { orgId: p.orgId, actor: p, action: "consent.withdraw", outcome: "ok", targetType: "consent", targetId: id, detail: { credentialsRevoked: revoked, records: withdrawn.length } });
+      return { revoked, records: withdrawn.map((w) => w.id) };
     });
     if (!out) return reply.code(404).send({ error: "consent_not_found" });
-    await audit({ orgId: p.orgId, actor: p, action: "consent.withdraw", outcome: "ok", targetType: "consent", targetId: id, detail: { credentialsRevoked: out.revoked } });
     const { rows } = await pool.query<ConsentRow>(`${CONSENT_SELECT} WHERE id = $1`, [id]);
-    return { consent: toConsent(rows[0]!), credentialsRevoked: out.revoked };
+    return { consent: toConsent(rows[0]!), credentialsRevoked: out.revoked, withdrawnRecords: out.records };
   });
 
   // ── Devices: opening a code, enrolling, waiting for approval ──────────────
@@ -559,6 +713,7 @@ export function registerEnrollmentRoutes(app: FastifyInstance, ctx: Ctx) {
         const f = await findCode(c, body.code, true);
         if ("error" in f) throw new Refusal(f.status, f.error);
         const { e, session } = f;
+        await expireUncollected(c, session.id); // an abandoned approved join does not block this one (audit #152)
         // Sessions without a season are adult developer tests (or synthetic): the participant confirms they are an adult testing on themselves.
         if (!session.team && !session.synthetic && !body.adultSelfTest) throw new Refusal(422, "adult_self_test_required");
         const ack = new Date();
@@ -572,12 +727,16 @@ export function registerEnrollmentRoutes(app: FastifyInstance, ctx: Ctx) {
           });
           if ("error" in r) throw new Refusal(r.status, r.error);
           await c.query("UPDATE enrollment SET used_at = now() WHERE id = $1", [e.id]);
-          const cred = await auth.issueDeviceCredential(c, { orgId: e.org_id, sessionId: session.id, deviceId: r.deviceId, issuedBy: `enrollment:${e.id}`, hours: config.deviceCredentialHours });
+          // Never beyond the consent it relies on (audit #151).
+          const limit = await consentLimit(c, session.id, r.deviceId);
+          if ("refused" in limit) throw new Refusal(422, limit.refused);
+          const cred = await auth.issueDeviceCredential(c, { orgId: e.org_id, sessionId: session.id, deviceId: r.deviceId, issuedBy: `enrollment:${e.id}`, hours: config.deviceCredentialHours, notAfter: limit.notAfter });
           const d = r.device;
           const claimed: ClaimedCredential = {
             status: "enrolled", sessionId: session.id, sessionName: session.name, deviceId: r.deviceId, label: d.athleteLabel, marker: d.marker,
             synthetic: session.synthetic, credential: cred.credential, expiresAt: cred.expiresAt,
           };
+          await auditIn(c, { orgId: e.org_id, actor: null, label: `device:${claimed.deviceId}`, action: "enroll.claim", outcome: "ok", targetType: "device", targetId: `${claimed.sessionId}/${claimed.deviceId}`, detail: { enrollment: e.id, client: body.device.clientKind } });
           return { kind: "enrolled" as const, claimed, device: d, orgId: e.org_id, enrollmentId: e.id };
         }
         // A session code: the person chose themselves (or gave their name); the coach approves the join.
@@ -604,14 +763,13 @@ export function registerEnrollmentRoutes(app: FastifyInstance, ctx: Ctx) {
             JSON.stringify(body.device.capabilities), body.device.expectedIntervalS, body.disclosureVersion, body.adultSelfTest, REQUEST_TTL_MINUTES],
         );
         const pending: PendingClaim = { status: "pending", requestId, token, matchCode: code, expiresAt: rows[0]!.expires_at.toISOString() };
+        await auditIn(c, { orgId: e.org_id, actor: null, label: "device (waiting for approval)", action: "enroll.request", outcome: "ok", targetType: "session", targetId: session.id, detail: { enrollment: e.id, request: requestId, client: body.device.clientKind } });
         return { kind: "pending" as const, pending, orgId: e.org_id, enrollmentId: e.id, sessionId: session.id };
       });
       if (out.kind === "enrolled") {
         hub.announce({ type: "device_registered", sessionId: out.claimed.sessionId, device: out.device });
-        await audit({ orgId: out.orgId, actor: null, label: `device:${out.claimed.deviceId}`, action: "enroll.claim", outcome: "ok", targetType: "device", targetId: `${out.claimed.sessionId}/${out.claimed.deviceId}`, detail: { enrollment: out.enrollmentId, client: body.device.clientKind } });
         return reply.code(201).send(out.claimed);
       }
-      await audit({ orgId: out.orgId, actor: null, label: "device (waiting for approval)", action: "enroll.request", outcome: "ok", targetType: "session", targetId: out.sessionId, detail: { enrollment: out.enrollmentId, request: out.pending.requestId, client: body.device.clientKind } });
       return reply.code(202).send(out.pending);
     } catch (e) {
       if (e instanceof Refusal) return reply.code(e.status).send({ error: e.code });
@@ -632,11 +790,23 @@ export function registerEnrollmentRoutes(app: FastifyInstance, ctx: Ctx) {
       if (!r) return null;
       if (r.status === "pending") return { result: r.expired ? { status: "expired" } : { status: "pending", expiresAt: r.expires_at.toISOString(), matchCode: r.match_code } };
       if (r.status !== "approved") return { result: { status: r.status } };
-      // Approved: the credential is issued to this poll, once.
-      const session = await repo.getSession(pool, r.session_id);
-      if (!session || session.endedAt || !r.device_id) return { result: { status: "expired" } };
-      const cred = await auth.issueDeviceCredential(c, { orgId: r.org_id, sessionId: r.session_id, deviceId: r.device_id, issuedBy: `enrollment:${r.enrollment_id}`, hours: config.deviceCredentialHours });
+      // Approved: the credential is issued to this poll, once, after reconciling what may have changed since the
+      // approval (audit #152): too late to collect, the session ended, the device's registration is gone, or (a roster
+      // athlete) their consent or active roster place is gone. Otherwise it ends: expired or cancelled, the reservation released.
+      const end = async (status: "expired" | "cancelled") => {
+        await c.query("UPDATE enrollment_request SET status = $2 WHERE id = $1", [r.id, status]);
+        await releaseReservation(c, r.session_id, r.device_id);
+        return { result: { status } };
+      };
+      const session = await repo.getSession(c, r.session_id);
+      if (!session || session.endedAt || !r.device_id || (r.collect_by !== null && r.collect_by.getTime() <= Date.now())) return end("expired");
+      if (!(await repo.getDevice(c, r.session_id, r.device_id))) return end("cancelled");
+      if (r.athlete_id && session.team && !(await rosterAthlete(c, session.team.seasonId, r.athlete_id))) return end("cancelled");
+      const limit = await consentLimit(c, r.session_id, r.device_id);
+      if ("refused" in limit) return end("cancelled");
+      const cred = await auth.issueDeviceCredential(c, { orgId: r.org_id, sessionId: r.session_id, deviceId: r.device_id, issuedBy: `enrollment:${r.enrollment_id}`, hours: config.deviceCredentialHours, notAfter: limit.notAfter });
       await c.query("UPDATE enrollment_request SET status = 'collected' WHERE id = $1", [r.id]);
+      await auditIn(c, { orgId: r.org_id, actor: null, label: `device:${r.device_id}`, action: "enroll.collect", outcome: "ok", targetType: "device", targetId: `${r.session_id}/${r.device_id}` });
       return {
         orgId: r.org_id, deviceId: r.device_id, sessionId: r.session_id,
         result: {
@@ -646,9 +816,6 @@ export function registerEnrollmentRoutes(app: FastifyInstance, ctx: Ctx) {
       };
     });
     if (!out) return reply.code(404).send({ error: "request_not_found" });
-    if (out.deviceId) {
-      await audit({ orgId: out.orgId!, actor: null, label: `device:${out.deviceId}`, action: "enroll.collect", outcome: "ok", targetType: "device", targetId: `${out.sessionId}/${out.deviceId}` });
-    }
     return out.result;
   });
 }

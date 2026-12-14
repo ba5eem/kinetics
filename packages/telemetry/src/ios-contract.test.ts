@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { MAX_SAMPLES_PER_BATCH, TELEMETRY_SCHEMA_ID, telemetryBatchSchema } from "./schema";
+import { z } from "zod";
+import { MAX_SAMPLES_PER_BATCH, TELEMETRY_SCHEMA_ID, sampleSchema, telemetryBatchSchema } from "./schema";
 import contract from "../../../ios/KineticsCore/Tests/KineticsCoreTests/Fixtures/contract.json";
 import batch from "../../../ios/KineticsCore/Tests/KineticsCoreTests/Fixtures/batch.json";
 import claimInvite from "../../../ios/KineticsCore/Tests/KineticsCoreTests/Fixtures/claim-invite.json";
 import claimSessionCode from "../../../ios/KineticsCore/Tests/KineticsCoreTests/Fixtures/claim-session-code.json";
+import times from "../../../ios/KineticsCore/Tests/KineticsCoreTests/Fixtures/times.json";
+import samples from "../../../ios/KineticsCore/Tests/KineticsCoreTests/Fixtures/samples.json";
 import { claimSchema, CODE_ALPHABET, INVITE_CODE_LENGTH, SESSION_CODE_LENGTH, TRACKING_DISCLOSURE } from "./enrollment";
 
 /**
@@ -36,5 +39,29 @@ describe("iOS contract fixtures", () => {
     const r = claimSchema.safeParse(fixture(name));
     expect(r.success, JSON.stringify(r.error?.issues)).toBe(true);
     expect(r.data!.device.clientKind).toBe("ios_app");
+  });
+
+  // #176: the Swift parser accepts exactly these strings; the server's schema must agree.
+  it.each(times.valid)("accepts the wire time %s", (t) => {
+    expect(z.iso.datetime({ offset: true }).safeParse(t).success).toBe(true);
+    expect(sampleSchema.shape.t.safeParse(t).success).toBe(true);
+  });
+  it.each(times.invalid)("refuses the wire time %j", (t) => {
+    expect(sampleSchema.shape.t.safeParse(t).success).toBe(false);
+  });
+
+  // #177, #179: sequence bounds and coordinate pairs, the same cases the Swift model decodes or refuses.
+  it.each(Object.entries(samples.valid))("accepts the %s sample", (_, sample) => {
+    const r = sampleSchema.safeParse(sample);
+    expect(r.success, JSON.stringify(r.error?.issues)).toBe(true);
+  });
+  it.each(Object.entries(samples.invalid))("refuses the %s sample", (_, sample) => {
+    expect(sampleSchema.safeParse(sample).success).toBe(false);
+  });
+  it("agrees on the sequence bounds", () => {
+    expect(samples.valid.largestSafeSeq.seq).toBe(Number.MAX_SAFE_INTEGER);
+    expect(samples.valid.geographic.seq).toBe(0);
+    expect(samples.invalid.seqAboveSafe.seq).toBe(Number.MAX_SAFE_INTEGER + 1);
+    expect(samples.invalid.negativeSeq.seq).toBe(-1);
   });
 });
