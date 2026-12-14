@@ -8,7 +8,7 @@ import { addToRoster, deleteSeason, fillSynthetic, removeFromRoster, startSeason
 import { CoachOnly, useCanEdit } from "@/components/account/CoachOnly";
 import { getJson } from "@/lib/api";
 import { fmtTime } from "@/lib/format";
-import { ATTENDANCE, KIND_LABEL, parsePositions, schoolRefProblem, seasonDates } from "@/lib/teams";
+import { ATTENDANCE, KIND_LABEL, parsePositions, positionsText, positionsToSend, schoolRefProblem, seasonDates } from "@/lib/teams";
 import { Card, ErrorText, Field, fieldStyle, inputCls, primaryCls, secondaryCls } from "../lab/ui";
 import { SyntheticChip } from "../SyntheticChip";
 import { ConfirmButton } from "./ConfirmButton";
@@ -18,7 +18,7 @@ import { FieldPicker } from "../fields/FieldPicker";
 const cell = "min-h-11 rounded-lg border px-2 w-full";
 
 interface Row { displayName: string; jersey: string; positions: string; deviceId: string; status: "active" | "inactive" }
-const rowOf = (e: RosterEntry): Row => ({ displayName: e.displayName, jersey: e.jersey ?? "", positions: e.positions.join(", "), deviceId: e.deviceId ?? "", status: e.status });
+const rowOf = (e: RosterEntry): Row => ({ displayName: e.displayName, jersey: e.jersey ?? "", positions: positionsText(e.positions), deviceId: e.deviceId ?? "", status: e.status });
 const blank = { schoolRef: "", displayName: "", jersey: "", positions: "", deviceId: "" };
 const sameDraft = (a: typeof blank, b: typeof blank) => (Object.keys(blank) as (keyof typeof blank)[]).every((k) => a[k] === b[k]);
 const sameRow = (a: Row, b: Row) => a.displayName === b.displayName && a.jersey === b.jersey && a.positions === b.positions && a.deviceId === b.deviceId && a.status === b.status;
@@ -28,9 +28,9 @@ const sameRow = (a: Row, b: Row) => a.displayName === b.displayName && a.jersey 
  * shared athlete record's version and name. A name change renames the athlete on every roster that shares them,
  * so with more than one roster it needs a second, explicit press.
  */
-interface Editing { athleteId: string; row: Row; version: number; athleteVersion: number; name: string; rosters: number; confirmRename: boolean }
+interface Editing { athleteId: string; row: Row; version: number; athleteVersion: number; name: string; rosters: number; confirmRename: boolean; positions: string[] }
 const editingOf = (e: RosterEntry): Editing => ({
-  athleteId: e.athleteId, row: rowOf(e), version: e.version, athleteVersion: e.athleteVersion, name: e.displayName, rosters: e.rosters, confirmRename: false,
+  athleteId: e.athleteId, row: rowOf(e), positions: e.positions, version: e.version, athleteVersion: e.athleteVersion, name: e.displayName, rosters: e.rosters, confirmRename: false,
 });
 
 /** P07-M02: a season's roster, device assignments, practices and games. */
@@ -155,7 +155,7 @@ export function SeasonView({ id }: { id: string }) {
                               const out = await updateRoster(season.id, e.athleteId, {
                                 version: sent.version,
                                 ...(renamed ? { displayName: r.displayName.trim(), athleteVersion: sent.athleteVersion } : {}),
-                                jersey: r.jersey.trim() || null, positions: parsePositions(r.positions), deviceId: r.deviceId.trim() || null, status: r.status,
+                                jersey: r.jersey.trim() || null, positions: positionsToSend(r.positions, sent.positions), deviceId: r.deviceId.trim() || null, status: r.status,
                               });
                               if (out.ok) setEditing((cur) => (cur && cur.athleteId === sent.athleteId && sameRow(cur.row, sent.row) ? null : cur));
                               // Changed by someone else meanwhile: the draft stays, now based on what is stored (shown in the error and the reloaded roster).
@@ -174,7 +174,7 @@ export function SeasonView({ id }: { id: string }) {
                       <td className="p-1 num font-semibold">{e.jersey ?? "—"}</td>
                       <td className="p-1">{e.displayName}</td>
                       <td className="p-1 num">{e.schoolRef}</td>
-                      <td className="p-1">{e.positions.join(", ") || "—"}</td>
+                      <td className="p-1">{positionsText(e.positions) || "—"}</td>
                       <td className="p-1 num">{e.deviceId ?? "none"}</td>
                       <td className="p-1">{e.status === "active" ? "Active" : "Inactive"}</td>
                       {canEdit && (
@@ -227,7 +227,7 @@ export function SeasonView({ id }: { id: string }) {
             <Field label="No." htmlFor="add-jersey" className="w-20" hint="optional">
               <input id="add-jersey" readOnly={pending} inputMode="numeric" maxLength={3} className={inputCls + " num"} style={fieldStyle} value={add.jersey} onChange={(e) => setAdd({ ...add, jersey: e.target.value })} />
             </Field>
-            <Field label="Positions" htmlFor="add-pos" className="w-32" hint="e.g. WR, KR">
+            <Field label="Positions" htmlFor="add-pos" className="w-32" hint="e.g. WR, KR (WR/KR is one code)">
               <input id="add-pos" readOnly={pending} className={inputCls} style={fieldStyle} value={add.positions} onChange={(e) => setAdd({ ...add, positions: e.target.value })} />
             </Field>
             <Field label="Device" htmlFor="add-device" className="w-36" hint="optional">

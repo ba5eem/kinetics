@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RosterEntry } from "@kinetics/telemetry";
-import { ATTENDANCE, athleteName, attendanceSummary, parsePositions, rosterLabels, schoolRefProblem, seasonDates, teamErrorText, todayIso } from "./teams";
+import { ATTENDANCE, athleteName, attendanceSummary, parsePositions, positionsText, positionsToSend, rosterLabels, schoolRefProblem, seasonDates, teamErrorText, todayIso } from "./teams";
 
 const entry = (athleteId: string, jersey: string | null = null): RosterEntry => ({
   athleteId, schoolRef: athleteId, displayName: `Athlete ${athleteId}`, jersey, positions: [], deviceId: null, status: "active", synthetic: true,
@@ -8,9 +8,29 @@ const entry = (athleteId: string, jersey: string | null = null): RosterEntry => 
 });
 
 describe("teams screen helpers", () => {
-  it("parses positions typed with commas, spaces or slashes", () => {
+  it("parses positions separated by commas or spaces; a slash belongs to the code (audit #117)", () => {
     expect(parsePositions("qb, p / kr")).toEqual(["QB", "P", "KR"]);
     expect(parsePositions("  ")).toEqual([]);
+    expect(parsePositions("WR/KR")).toEqual(["WR/KR"]);
+    expect(parsePositions("wr, kr")).toEqual(["WR", "KR"]);
+    expect(parsePositions("wr/kr, Ls")).toEqual(["WR/KR", "LS"]);
+  });
+
+  it("round-trips stored codes, and keeps them when the field is unchanged (audit #117)", () => {
+    for (const ps of [["WR/KR"], ["WR", "KR"], ["QB", "P/K", "H", "LS"], ["DB+", "S-1"], []]) {
+      expect(parsePositions(positionsText(ps))).toEqual(ps);
+      expect(positionsToSend(positionsText(ps), ps)).toEqual(ps);
+    }
+    // Only a changed field is parsed again; order is kept.
+    expect(positionsToSend("WR/KR, RS", ["WR/KR"])).toEqual(["WR/KR", "RS"]);
+    expect(positionsToSend("ls, qb, p/k, h", ["QB"])).toEqual(["LS", "QB", "P/K", "H"]);
+  });
+
+  it("labels a combined code and two positions differently (audit #117)", () => {
+    const twin = (id: string, ref: string, positions: string[]): RosterEntry => ({ ...entry(id, "8"), schoolRef: ref, displayName: "Synthetic Twin", positions });
+    const labels = rosterLabels([twin("a", "S-0001", ["WR/KR"]), twin("b", "S-0002", ["WR", "KR"])]);
+    expect(labels.get("a")).not.toBe(labels.get("b"));
+    expect(labels.get("b")).toContain("WR, KR");
   });
 
   it("refuses email addresses and odd characters as school IDs", () => {

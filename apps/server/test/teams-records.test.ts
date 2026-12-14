@@ -58,3 +58,18 @@ describe("roster binding keeps missing roster values unknown (audit #116)", () =
     expect(by).toEqual({ "dev-none": ["JLP", null], "dev-jersey": ["12", null], "dev-pos": ["AK", "CB"], "dev-full": ["7", "QB"], "dev-free": ["9", "WR"] });
   });
 });
+
+describe("position codes round-trip (audit #117)", () => {
+  it("keeps combined codes, case-normalized, in order, and registration takes the first one", async () => {
+    const s = await season();
+    const add = await call("POST", `/v1/seasons/${s}/roster`, org.coach, { schoolRef: "P-1", displayName: "Pat Combined", positions: ["wr/kr", "Ls", "qb", "P"], deviceId: "dev-p" });
+    expect(add.json().positions).toEqual(["WR/KR", "LS", "QB", "P"]);
+    const e = add.json();
+    // Saving it back unchanged (as the web app does for an untouched field) keeps the list.
+    const put = await call("PUT", `/v1/seasons/${s}/roster/${e.athleteId}`, org.coach, { version: e.version, jersey: "3", positions: e.positions, deviceId: "dev-p", status: "active" });
+    expect(put.statusCode).toBe(200);
+    expect(put.json().positions).toEqual(["WR/KR", "LS", "QB", "P"]);
+    const practice = (await call("POST", "/v1/sessions", org.coach, { name: "Pos practice", synthetic: true, field: SYNTHETIC_DEMO_FIELD, kind: "practice", seasonId: s })).json().id as string;
+    expect((await call("POST", `/v1/sessions/${practice}/devices`, org.coach, device("dev-p"))).json().playingPosition).toBe("WR/KR");
+  });
+});

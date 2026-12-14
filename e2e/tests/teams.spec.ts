@@ -413,3 +413,30 @@ test("keyboard attendance keeps focus in the athlete's group through saves, clea
   await expect(page.locator(":focus")).toHaveAttribute("name", `att-${ids[1]}`);
   await page.unroute(sheetPage);
 });
+
+test("saving a roster row keeps every position code and its order, combined codes included (audit #117)", async ({ page }) => {
+  const { stamp, post, season } = await fixture(page, "positions");
+  const combined = await post(`/v1/seasons/${season.id}/roster`, { schoolRef: `PC1${stamp}`, displayName: "Synthetic Combined", jersey: "4", positions: ["WR/KR"] });
+  const four = await post(`/v1/seasons/${season.id}/roster`, { schoolRef: `PC2${stamp}`, displayName: "Synthetic Four", jersey: "5", positions: ["ls", "QB", "p/k", "H"] });
+  const stored = async (athleteId: string) =>
+    ((await (await page.request.get(`/v1/seasons/${season.id}`, { headers: bearer() })).json()) as { roster: { athleteId: string; positions: string[] }[] }).roster.find((e) => e.athleteId === athleteId)!.positions;
+  expect(await stored(four.athleteId)).toEqual(["LS", "QB", "P/K", "H"]);
+  await page.goto(`/seasons/${season.id}`);
+  // Unchanged save, and a save changing only another field: the codes stay as they were.
+  for (const [athleteId, ref] of [[combined.athleteId, `PC1${stamp}`], [four.athleteId, `PC2${stamp}`]] as const) {
+    const before = await stored(athleteId);
+    await page.getByTestId("roster-row").filter({ hasText: ref }).getByRole("button", { name: "Edit" }).click();
+    await page.getByLabel("Jersey number").fill("44");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByLabel("Jersey number")).toHaveCount(0);
+    expect(await stored(athleteId)).toEqual(before);
+  }
+  // Typing two positions with a comma gives two; a slash keeps one combined code.
+  await page.getByTestId("roster-row").filter({ hasText: `PC1${stamp}` }).getByRole("button", { name: "Edit" }).click();
+  await page.getByLabel("Positions").fill("wr/kr, rs");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByLabel("Jersey number")).toHaveCount(0);
+  expect(await stored(combined.athleteId)).toEqual(["WR/KR", "RS"]);
+  await page.reload();
+  await expect(page.getByTestId("roster-row").filter({ hasText: `PC1${stamp}` })).toContainText("WR/KR, RS");
+});

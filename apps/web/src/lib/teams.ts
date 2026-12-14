@@ -45,12 +45,27 @@ export function teamErrorText(status: number, json: unknown): string {
   return apiErrorText(status, json);
 }
 
-/** "qb, p / KR" → ["QB", "P", "KR"]; blanks dropped. Validation (length, count, repeats) is the API's. */
+/**
+ * Positions as typed: codes are separated by commas or spaces; a slash belongs to a code (audit #117), so "WR/KR"
+ * is one combined code and "WR, KR" two positions. A slash standing alone or at a code's edge is dropped
+ * ("qb, p / kr" → ["QB", "P", "KR"]). Validation (length, count, repeats) is the API's.
+ */
 export function parsePositions(text: string): string[] {
   return text
-    .split(/[,\s/]+/)
-    .map((p) => p.trim().toUpperCase())
+    .split(/[,\s]+/)
+    .map((p) => p.trim().replace(/^\/+|\/+$/g, "").toUpperCase())
     .filter(Boolean);
+}
+
+/** The positions field's text for stored codes: parsePositions(positionsText(ps)) gives `ps` back. */
+export const positionsText = (ps: readonly string[]) => ps.join(", ");
+
+/**
+ * What to send for the positions field (audit #117): the stored list, untouched, when the field still shows it;
+ * otherwise what the coach typed.
+ */
+export function positionsToSend(text: string, stored: readonly string[]): string[] {
+  return text === positionsText(stored) ? [...stored] : parsePositions(text);
 }
 
 /** "S-1001" is a school identifier; anything shaped like an email address is refused before sending. */
@@ -91,7 +106,7 @@ export function rosterLabels(entries: readonly Pick<RosterEntry, "athleteId" | "
       while (n < ref.length && refs.some((r, j) => j !== i && r.endsWith(ref.slice(-n)))) n++;
       const unique = !refs.some((r, j) => j !== i && r.endsWith(ref.slice(-n)));
       const tail = n >= ref.length ? ref : `…${ref.slice(-n)}`;
-      const parts = [e.positions.length ? e.positions.join("/") : null, unique ? `ID ${tail}` : `${i + 1} of ${group.length}`].filter(Boolean);
+      const parts = [e.positions.length ? positionsText(e.positions) : null, unique ? `ID ${tail}` : `${i + 1} of ${group.length}`].filter(Boolean);
       out.set(e.athleteId, `${athleteName(e)} (${parts.join(", ")})`);
     });
   }
