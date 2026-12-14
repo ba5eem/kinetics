@@ -3,84 +3,180 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Kinetics by Cyclebyte — coming soon</title>
-  <meta name="description" content="Free, open-source athlete movement tracking for school and amateur teams. Self-hosted: your school keeps the data. In development.">
+  <title>Kinetics by Cyclebyte — Under Development</title>
+  <meta name="description" content="Free, open-source sports intelligence and live athlete movement tracking for school and amateur teams. Self-hosted: your school keeps the data. Currently under development.">
   <meta name="color-scheme" content="light dark">
-  <meta property="og:title" content="Kinetics by Cyclebyte — coming soon">
-  <meta property="og:description" content="Free, open-source athlete movement tracking for school and amateur teams. Self-hosted: your school keeps the data.">
-  <meta property="og:image" content="assets/live-field-synthetic.webp">
+  <meta property="og:title" content="Kinetics by Cyclebyte — Under Development">
+  <meta property="og:description" content="Free, open-source sports intelligence for school and amateur teams. Self-hosted on your own hardware. Under active development.">
+  <meta property="og:image" content="assets/play-execution-synthetic.webp">
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <header class="top wrap">
-    <span class="brand">Kinetics <span class="by">by Cyclebyte</span></span>
-    <a class="btn ghost" href="https://github.com/ba5eem/kinetics">Source on GitHub</a>
+    <a class="brand" href="#">
+      <span class="mark" aria-hidden="true"></span>
+      Kinetics <span class="by">by Cyclebyte</span>
+    </a>
+    <nav class="top-nav" aria-label="Primary">
+      <span class="status-badge"><span class="dot" aria-hidden="true"></span>Under development</span>
+      <a class="btn ghost" href="https://github.com/ba5eem/kinetics">Source on GitHub</a>
+    </nav>
   </header>
 
   <main>
     <section class="hero wrap">
-      <div>
-        <p class="pill">Coming soon · free · open source · self-hosted</p>
+      <div class="hero-copy">
+        <p class="pill">Under development · free · open source · self-hosted</p>
         <h1>Every athlete's movement, live — on a school budget.</h1>
         <p class="lead">
-          Kinetics shows coaches where their athletes are, how fast they move and how far they go during practice,
-          then lets them replay it afterwards. Built for high schools and amateur teams that can't pay for
-          professional tracking systems. Your school runs it and keeps the data.
+          Kinetics is a free, self-hosted sports intelligence platform for high schools and amateur teams.
+          Watch live field movement, replay sessions, draw plays, compare planned routes against execution,
+          and pair iPhones with affordable Bluetooth heart-rate straps — while your school keeps every byte of data.
         </p>
         <div class="actions">
-          <a class="btn primary" href="https://github.com/ba5eem/kinetics">Follow the build on GitHub</a>
-          <a class="btn ghost" href="https://github.com/ba5eem/kinetics/wiki">Read the roadmap</a>
+          <a class="btn primary" href="https://github.com/ba5eem/kinetics">Explore on GitHub</a>
+          <a class="btn ghost" href="https://github.com/ba5eem/kinetics/blob/claude/dreamy-brahmagupta-i1q8do/ROADMAP.md">View roadmap</a>
         </div>
+        <p class="cmd-note">Try locally with synthetic data: <code>docker compose up --build</code></p>
       </div>
-      <figure class="shot">
-        <img src="assets/live-field-synthetic.webp" width="1400" height="727"
-             alt="The Kinetics live view: 22 numbered athlete markers on an American football field, one shown as stale after a dropped connection.">
-        <figcaption><span class="chip">SYNTHETIC</span> Today's early build with 22 simulated athletes sent through the real telemetry pipeline. No real athlete data.</figcaption>
+      <figure class="shot hero-shot">
+        <img src="assets/play-execution-synthetic.webp" width="2732" height="2000"
+             alt="Kinetics planned versus executed play overlay on an American football field, comparing drawn routes with recorded synthetic athlete paths and accuracy bands.">
+        <figcaption>
+          <span class="chip">SYNTHETIC</span>
+          Planned play overlaid on recorded movement trails and accuracy bands. Simulated athletes only — no real student data.
+        </figcaption>
       </figure>
     </section>
 
+    <section class="wrap notice-wrap" aria-label="Development status">
+      <div class="notice">
+        <div>
+          <p class="notice-kicker">Project status · paused at Phase 8</p>
+          <h2>Under active development — not yet ready for real athletes.</h2>
+        </div>
+        <p>
+          The web coaching platform, PostgreSQL telemetry pipeline, Simulation Lab, digital playbook, venue calibration,
+          and native Swift iOS/watchOS codebase are built and verified in Docker and Simulators. Physical-device field
+          testing (iPhone, Bluetooth chest straps, Apple Watch) and school pilot readiness remain ahead before any
+          real-world deployment.
+        </p>
+      </div>
+    </section>
+
     <section class="wrap">
-      <h2>What it will do</h2>
+      <div class="section-head">
+        <h2>What's built so far</h2>
+        <p class="sub">Real vertical slices running locally in Docker today — shown below with labelled synthetic data.</p>
+      </div>
+      <div class="gallery">
+        <article class="card">
+          <figure class="card-media">
+            <img src="assets/live-coaching-synthetic.webp" width="2560" height="3174" loading="lazy"
+                 alt="Live coaching view showing 11 numbered athletes on a football field with speed sparklines, status indicators, and light, dark, and outdoor display modes.">
+          </figure>
+          <div class="card-body">
+            <p class="card-tag"><span class="chip">SYNTHETIC</span> Live &amp; Replay</p>
+            <h3>Live sideline field &amp; session replay</h3>
+            <p>Stream athlete positions over WebSocket with speed, coverage, and spacing overlays, high-contrast outdoor mode, drill markers, and full-session timeline scrubbing.</p>
+          </div>
+        </article>
+
+        <article class="card">
+          <figure class="card-media">
+            <img src="assets/playbook-editor-synthetic.webp" width="2732" height="2742" loading="lazy"
+                 alt="Digital playbook editor showing a Trips motion corner play drawn on a football field with a synchronized movement timeline below.">
+          </figure>
+          <div class="card-body">
+            <p class="card-tag"><span class="chip">SYNTHETIC</span> Playbook</p>
+            <h3>Digital playbook &amp; execution review</h3>
+            <p>Sketch formations, pre-snap motions, blocks, and routes on a synchronized timeline, then compare each rep against the recorded field paths.</p>
+          </div>
+        </article>
+
+        <article class="card">
+          <figure class="card-media card-media-wide">
+            <img src="assets/ios-athlete-simulator.webp" width="2324" height="1200" loading="lazy"
+                 alt="Native iOS athlete app running in the iOS Simulator showing Bluetooth heart-rate strap pairing, live recording banner, and offline recovery.">
+          </figure>
+          <div class="card-body">
+            <p class="card-tag"><span class="chip">SIMULATOR</span> Native iOS &amp; Sensors</p>
+            <h3>iPhone app, BLE straps &amp; Apple Watch</h3>
+            <p>SwiftUI athlete app with QR/code enrollment, offline recording journal, standard Bluetooth Heart Rate Service support, and Apple Watch workout mirroring. Physical hardware testing pending.</p>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <section class="wrap">
+      <div class="section-head">
+        <h2>How a session works</h2>
+      </div>
       <ol class="steps">
-        <li><span class="k">01</span><h3>Plan the session</h3><p>Set up the field and the drills. Only non-contact periods are tracked with phones.</p></li>
-        <li><span class="k">02</span><h3>Athletes join</h3><p>From an iPhone, and Apple Watch where available. Tracking stops when the session ends.</p></li>
-        <li><span class="k">03</span><h3>Watch it live</h3><p>Every athlete on the field, on a laptop or iPad, with a high-contrast mode for sunny sidelines.</p></li>
-        <li><span class="k">04</span><h3>Replay and review</h3><p>Play back the stored session, compare each athlete with their own history, export your data.</p></li>
+        <li>
+          <span class="k">01</span>
+          <h3>Calibrate &amp; plan</h3>
+          <p>Set up your venue field corners, rosters, and plays. Only non-contact outdoor periods are tracked with phones.</p>
+        </li>
+        <li>
+          <span class="k">02</span>
+          <h3>Athletes enroll</h3>
+          <p>Join with a short session code or QR scan and explicit consent. Tracking ends automatically when the session stops.</p>
+        </li>
+        <li>
+          <span class="k">03</span>
+          <h3>Coach live</h3>
+          <p>Observe the squad on a laptop or iPad with high-contrast outdoor readability and clear stale-signal indicators.</p>
+        </li>
+        <li>
+          <span class="k">04</span>
+          <h3>Replay &amp; review</h3>
+          <p>Scrub stored telemetry, inspect play execution, review spatial heatmaps, and export your school's data.</p>
+        </li>
       </ol>
     </section>
 
     <section class="wrap">
-      <h2>Honest numbers</h2>
-      <p class="sub">Phones and watches aren't professional trackers. Kinetics shows accuracy next to every reading,
-        leaves unknown values blank instead of guessing, and never presents measurements as medical advice.</p>
-      <p class="warn">Never wear phones or consumer watches in contact or collision drills.</p>
+      <div class="honest">
+        <div>
+          <h2>Honest numbers, clear limits</h2>
+          <p class="sub">
+            Consumer phones and watches are not professional optical or RTK trackers. Kinetics keeps every reading in SI units,
+            displays reported accuracy alongside positions, records unknown values as blank rather than zero, and separates
+            synthetic data from real measurements everywhere.
+          </p>
+        </div>
+        <p class="warn">
+          Safety first: never wear phones or consumer watches in contact or collision drills. Kinetics is not a medical device
+          and makes no injury, concussion, or clinical claims.
+        </p>
+      </div>
     </section>
 
     <section class="wrap">
       <div class="dark">
-        <h2>Your school owns the data. We never see it.</h2>
+        <div>
+          <h2>Your school owns the data. We never see it.</h2>
+          <p class="dark-sub">Built for public schools and amateur programs with zero vendor lock-in.</p>
+        </div>
         <ul>
-          <li><b>Runs on your own computer.</b> One Docker command. No Cyclebyte cloud or account required.</li>
-          <li><b>No phoning home.</b> No analytics, ads, trackers or selling data. This page has none either.</li>
-          <li><b>Session-only tracking.</b> Location is recorded only during an authorized session.</li>
-          <li><b>Free, for good.</b> No subscriptions, premium tiers or in-app purchases.</li>
+          <li><b>Runs on your own hardware.</b> One Docker Compose command. No Cyclebyte cloud or mandatory account.</li>
+          <li><b>No phoning home.</b> No ads, behavioral analytics, third-party trackers, or data monetization. This site has none either.</li>
+          <li><b>Session-only tracking.</b> Location and sensor data are recorded only during authorized sessions with revocable credentials.</li>
+          <li><b>Free and open source.</b> No subscriptions, paywalls, or premium tiers — software built for accessibility, not revenue.</li>
         </ul>
       </div>
-    </section>
-
-    <section class="wrap status">
-      <h2>Where it stands</h2>
-      <p class="sub">Kinetics is in early development and <b>not yet ready for real athletes</b>. Working today, with
-        simulated athletes: live tracking of a full squad, handling of dropped and late data, session recording and replay, and an
-        early iPhone browser test for developers. Next: designing the coaching interface. Progress is published openly
-        on GitHub.</p>
     </section>
   </main>
 
   <footer class="wrap">
-    <span>Kinetics by Cyclebyte · free software for school and amateur sport</span>
-    <span>Not a medical device. No predictions or betting.</span>
+    <span>Kinetics by Cyclebyte · free, open-source software for school and amateur sport</span>
+    <span class="footer-links">
+      <a href="https://github.com/ba5eem/kinetics">GitHub</a>
+      <span aria-hidden="true">·</span>
+      <span>Under development · not a medical device</span>
+    </span>
   </footer>
 </body>
 </html>
