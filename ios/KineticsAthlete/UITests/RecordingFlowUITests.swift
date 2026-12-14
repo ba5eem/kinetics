@@ -46,8 +46,8 @@ final class RecordingFlowUITests: XCTestCase {
         let sessionId = try required("KINETICS_SESSION")
         _ = try required("KINETICS_API"); _ = try required("KINETICS_TOKEN")
         let app = XCUIApplication()
-        // The simulated strap goes out of range once, 25 s after connecting, to exercise reconnection (P08-M05).
-        app.launchEnvironment["KINETICS_SIM_STRAP_DROP_AFTER"] = "25"
+        // The simulated strap goes out of range once, 40 s after connecting (after strap/watch checks and into recording), to exercise reconnection (P08-M05).
+        app.launchEnvironment["KINETICS_SIM_STRAP_DROP_AFTER"] = "40"
         phase("launch")
         app.launch()
 
@@ -120,7 +120,7 @@ final class RecordingFlowUITests: XCTestCase {
         XCTAssertGreaterThan(after, before + 5, "recording did not continue in the background (\(before) → \(after))")
         // The strap went out of range for 4 s and came back by itself: a gap with no heart rate (unknown, never 0),
         // then readings again. Checked from the server while the app is still in the background.
-        XCTAssertTrue(waitUntil(20) { self.hasReconnectionGap(((try? self.samples(sessionId)) ?? []).map(\.hr)) },
+        XCTAssertTrue(waitUntil(35) { self.hasReconnectionGap(((try? self.samples(sessionId)) ?? []).map(\.hr)) },
                       "no reconnection after the strap was lost: \(((try? self.samples(sessionId)) ?? []).map(\.hr))")
 
         phase("interruption offline")
