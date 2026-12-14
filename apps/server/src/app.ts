@@ -512,7 +512,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       .send(snap.stream(format));
   });
 
-  registerAuthRoutes(app, { pool, config: authConfig, parse, accessChange: (key, change) => hub.revalidate(key, change) });
+  registerAuthRoutes(app, { pool, config: authConfig, parse, now, accessChange: (key, change) => hub.revalidate(key, change) });
   registerAthleteRoutes(app, { pool, now, sim });
   registerTeamRoutes(app, { pool, now, sim });
   registerObservationRoutes(app, { pool, now, maxRows: deps.maxMetricsRows, sim });

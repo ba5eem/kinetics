@@ -38,12 +38,24 @@ export function safeNext(next: string | null | undefined): string {
 export const NO_ANSWER = "Kinetics did not answer (check the connection), so it is not known whether the change was saved.";
 
 /** Messages for the API's sign-in and account errors. */
-export function authErrorText(status: number, data: { error?: string; message?: string; retryAfterS?: number } | null): string {
+/** "about 5 minutes", "1 minute", "45 seconds": the time left in a pause, rounded up. */
+export function waitText(seconds: number): string {
+  if (seconds < 60) return seconds === 1 ? "1 second" : `${Math.max(1, Math.ceil(seconds))} seconds`;
+  const m = Math.ceil(seconds / 60);
+  return m === 1 ? "1 minute" : `${m} minutes`;
+}
+
+export function authErrorText(status: number, data: { error?: string; message?: string; retryAfterS?: number; scope?: "username" | "setup" } | null): string {
   switch (data?.error) {
     case "invalid_credentials":
       return "The username or password is not right.";
     case "too_many_attempts":
-      return `Too many failed attempts for this username. Wait ${Math.round((data.retryAfterS ?? 900) / 60)} minutes and try again, or ask an administrator.`;
+      // The pause lasts until the oldest counted failure leaves the 15-minute window (audit #92). It applies to a
+      // username whether or not an account has it, or, for setup, to the whole install.
+      if (data.scope === "setup") {
+        return `Too many wrong setup codes were tried on this server. Setup is paused for everyone; try again in ${data.retryAfterS ? waitText(data.retryAfterS) : "a few minutes"}.`;
+      }
+      return `Too many failed sign-in attempts with this username. Try again in ${data.retryAfterS ? waitText(data.retryAfterS) : "a few minutes"}, or ask an administrator.`;
     case "weak_password":
       return data.message ?? "Choose a longer password.";
     case "invalid_setup_code":

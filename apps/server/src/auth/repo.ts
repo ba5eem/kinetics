@@ -530,12 +530,14 @@ export interface AuditEntry {
   targetType?: string;
   targetId?: string;
   detail?: Record<string, unknown>;
+  /** When it happened (default: the database's now()). Sign-in and setup pass the clock their lockout reads (audit #92). */
+  at?: Date;
 }
 
 export async function audit(db: Db, e: AuditEntry): Promise<void> {
   await db.query(
-    "INSERT INTO audit_event (org_id, actor_id, actor_label, action, outcome, target_type, target_id, detail) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
-    [e.orgId, actorId(e.actor), e.label ?? actorLabel(e.actor), e.action, e.outcome, e.targetType ?? null, e.targetId ?? null, JSON.stringify(e.detail ?? {})],
+    "INSERT INTO audit_event (org_id, actor_id, actor_label, action, outcome, target_type, target_id, detail, at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, COALESCE($9::timestamptz, now()))",
+    [e.orgId, actorId(e.actor), e.label ?? actorLabel(e.actor), e.action, e.outcome, e.targetType ?? null, e.targetId ?? null, JSON.stringify(e.detail ?? {}), e.at ?? null],
   );
 }
 
@@ -566,21 +568,26 @@ export async function listAudit(pool: Pool, orgId: string, opts: { before?: stri
 }
 
 /** Failed sign-ins for a username within the window (the lockout counts these). */
-export async function recentFailedSignIns(pool: Pool, username: string, windowS: number): Promise<number> {
-  const { rows } = await pool.query<{ n: string }>(
-    "SELECT count(*) AS n FROM audit_event WHERE action = 'auth.signin' AND target_id = $1 AND outcome <> 'ok' AND at > now() - make_interval(secs => $2)",
-    [username, windowS],
+/**
+ * Lockout (audit #92, docs/security.md): `max` failed attempts within the last `windowS` seconds pause further
+ * attempts. Only `failed` outcomes count: a request refused during a pause (`denied`) is audited but does not widen
+ * the window. Returns null when attempts are allowed, else the seconds until the oldest failure that keeps the count
+ * at `max` leaves the window (then one more attempt is allowed).
+ */
+export async function lockoutRemaining(
+  db: Db,
+  q: { action: "auth.signin" | "auth.setup"; username: string | null; max: number; windowS: number; now: Date },
+): Promise<number | null> {
+  const { rows } = await db.query<{ at: Date }>(
+    `SELECT at FROM audit_event
+     WHERE action = $1 AND ($2::text IS NULL OR target_id = $2) AND outcome = 'failed'
+       AND at > $3::timestamptz - make_interval(secs => $4) AND at <= $3::timestamptz
+     ORDER BY at DESC LIMIT $5`,
+    [q.action, q.username, q.now, q.windowS, q.max],
   );
-  return Number(rows[0]!.n);
-}
-
-/** Failed setup-code attempts within the window (any). */
-export async function recentFailedSetups(pool: Pool, windowS: number): Promise<number> {
-  const { rows } = await pool.query<{ n: string }>(
-    "SELECT count(*) AS n FROM audit_event WHERE action = 'auth.setup' AND outcome <> 'ok' AND at > now() - make_interval(secs => $1)",
-    [windowS],
-  );
-  return Number(rows[0]!.n);
+  if (rows.length < q.max) return null;
+  const freesAt = rows[q.max - 1]!.at.getTime() + q.windowS * 1000;
+  return Math.max(1, Math.ceil((freesAt - q.now.getTime()) / 1000));
 }
 
 // ── Ownership ───────────────────────────────────────────────────────────────

@@ -53,3 +53,32 @@ describe("setup-code length from configuration to first run (audit #91)", () => 
     expect(() => loadConfig({ DATABASE_URL: url, KINETICS_SETUP_CODE: "E".repeat(SETUP_CODE_MAX + 1) })).toThrow(/12 to 40/);
   });
 });
+
+describe("setup-code lockout (audit #92)", () => {
+  it("pauses setup for the whole install after 10 wrong codes in 15 minutes, reports the time left, and recovers", async () => {
+    await resetDb(pool);
+    const clock = { t: Date.UTC(2026, 11, 1, 12) };
+    const app = await buildApp({ pool, config: { WEB_ORIGIN: "http://localhost:3000", LOG_LEVEL: "silent" }, auth: { setupCode: "RIGHT-CODE-0001", scrypt: TEST_SCRYPT }, now: () => new Date(clock.t) });
+    try {
+      const setup = (code: string) =>
+        app.inject({ method: "POST", url: "/v1/auth/setup", payload: { code, organizationName: "Setup High", username: "first.admin", displayName: "First", password: TEST_PASSWORD } });
+      const t0 = clock.t;
+      for (let i = 0; i < 10; i++) {
+        clock.t = t0 + i * 30_000;
+        expect((await setup("WRONG-CODE-0000")).statusCode).toBe(403);
+      }
+      clock.t = t0 + 300_000;
+      const paused = await setup("RIGHT-CODE-0001");
+      expect(paused.statusCode).toBe(429);
+      expect(paused.json()).toEqual({ error: "too_many_attempts", scope: "setup", retryAfterS: 600 });
+      clock.t = t0 + 900_000 - 1;
+      expect((await setup("RIGHT-CODE-0001")).statusCode).toBe(429);
+      clock.t = t0 + 900_000;
+      expect((await setup("RIGHT-CODE-0001")).statusCode).toBe(201);
+      const { rows } = await pool.query<{ outcome: string; n: string }>("SELECT outcome, count(*) AS n FROM audit_event WHERE action = 'auth.setup' GROUP BY outcome ORDER BY outcome");
+      expect(rows.map((r) => [r.outcome, Number(r.n)])).toEqual([["denied", 2], ["failed", 10], ["ok", 1]]);
+    } finally {
+      await app.close();
+    }
+  });
+});
