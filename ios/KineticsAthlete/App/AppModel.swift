@@ -35,6 +35,9 @@ final class AppModel {
         case recording
         /// The receipt.
         case done
+        /// The joined pass cannot be used any more (it expired before Start, or its expiry cannot be read): no
+        /// sensor is on, the pass is gone, and the person can join again (#207).
+        case passEnded(String)
         /// The pass or the recording kept on this phone exists but cannot be read now (for example before the
         /// first unlock after a restart). Nothing is erased, recorded or sent until a retry reads it, or the person
         /// discards it (#224).
@@ -49,9 +52,20 @@ final class AppModel {
     var serverText: String = UserDefaults.standard.string(forKey: "server") ?? ""
     var codeText: String = ""
     var error: String?
-    private(set) var lookup: CodeLookup?
-    private(set) var code = ""
+    /// The looked-up code: code and server answer together, changed only by a new lookup (#182).
+    private(set) var review: EnrollmentReview?
+    var lookup: CodeLookup? { review?.lookup }
+    var code: String { review?.code ?? "" }
     private(set) var server: ServerAddress?
+    /// One claim at a time; only the current attempt's answer changes the screen (#213).
+    private var claims = ClaimAttempts()
+    /// The deadline of the join request waiting for the coach (#214).
+    private(set) var waitingUntil: Date?
+    /// Tags the current wait, so an answer for a cancelled or replaced wait changes nothing (#214).
+    private var waitGeneration = 0
+    /// Restarts of Core Location's stream after it ended by itself (#209), and what the screen says meanwhile.
+    private var locationRecovery = LocationStreamRecovery()
+    private(set) var locationNotice: String?
     // Changing who is joining clears the disclosure answers given for someone else (#205).
     var chosenAthlete: String? { didSet { identityEdited() } }
     var participantLabel = "" { didSet { identityEdited() } }
@@ -89,8 +103,10 @@ final class AppModel {
     let strap = StrapController()
     /// Optional heart rate from an Apple Watch (P08-M07).
     let watch = WatchController()
-    /// Whether the Lock Screen Live Activity is shown (or why not).
+    /// Whether the Lock Screen Live Activity is shown (or why not), from ActivityKit's own state (#215).
     var lockScreen: String { activity.shown }
+    /// What the joined screen may promise about the Lock Screen (#215).
+    var lockScreenPromise: String { LockScreenIndicator.joinedPromise(activitiesEnabled: LiveActivityController.activitiesEnabled) }
     private var session: RecordingSession?
     private var journal: RecordingJournal?
     private var pollTask: Task<Void, Never>?
@@ -151,6 +167,7 @@ final class AppModel {
                 try? await Task.sleep(for: .seconds(wait + 0.5))
                 guard !Task.isCancelled else { return }
                 self?.updateSensors()
+                self?.checkPassStillUsable() // an expired pass leaves the joined screen (#207)
             }
         }
     }
@@ -180,6 +197,7 @@ final class AppModel {
     /// deadline or a permission change that happened while it was suspended takes effect now.
     func reconcileOnResume() {
         updateSensors()
+        checkPassStillUsable()
         guard let session else { return }
         let authorization = Self.authorization(permission.state)
         Task {
@@ -331,11 +349,18 @@ final class AppModel {
             return
         }
         server = address
-        code = EnrollmentCode.normalize(codeText)
+        let code = EnrollmentCode.normalize(codeText)
         step = .lookingUp
         do {
             let found = try await KineticsClient(server: address).lookup(code: code)
-            lookup = found
+            guard step == .lookingUp else { return } // the person left meanwhile
+            // The text the person reads must name everything this app sends, battery included (#212).
+            let missing = found.disclosure.missingMentions(for: enrollingDevice.capabilities)
+            guard missing.isEmpty else {
+                step = .codeProblem("This server's description of what is shared does not mention \(missing.joined(separator: ", ")), which this app sends. Ask your coach to update the Kinetics server.")
+                return
+            }
+            review = EnrollmentReview(code: code, lookup: found)
             UserDefaults.standard.set(address.base.absoluteString, forKey: "server")
             resetAnswers()
             step = .identity
@@ -355,6 +380,8 @@ final class AppModel {
         case "session_ended": "This session has ended. Nothing was shared."
         case "too_many_attempts": "Too many tries. Wait a minute, then try again."
         case "network": "Could not reach the server. Check the address and your connection."
+        case APIError.invalidPendingReply, APIError.unexpectedResponse:
+            "The server's answer could not be used by this app (\(e.code)). Ask your coach; the server and the app may need updating."
         default: "The server could not use this code (\(e.code)). Ask your coach."
         }
     }
@@ -366,13 +393,8 @@ final class AppModel {
 
     /// Who the disclosure is being read for, as it will be sent.
     var consentIdentity: DisclosureConsent.Identity? {
-        guard let l = lookup else { return nil }
-        let participants = l.kind == .session_code && l.mode == .participants
-        return DisclosureConsent.Identity(code: code, disclosureVersion: l.disclosure.version,
-                                          athleteId: l.kind == .session_code && l.mode == .roster ? chosenAthlete : nil,
-                                          label: participants ? participantLabel : "",
-                                          marker: participants ? participantMarker : "",
-                                          confirmedInvitee: l.kind == .invite && confirmedIdentity)
+        review?.identity(athleteId: chosenAthlete, label: participantLabel, marker: participantMarker,
+                         confirmedInvitee: confirmedIdentity)
     }
 
     private func identityEdited() {
@@ -398,7 +420,7 @@ final class AppModel {
         }
     }
 
-    var needsAdultSelfTest: Bool { lookup.map { $0.mode == .participants && !$0.synthetic } ?? false }
+    var needsAdultSelfTest: Bool { review?.needsAdultSelfTest ?? false }
     var disclosureReady: Bool {
         guard let id = consentIdentity else { return false }
         return consent.isValid(for: id, needsAdultSelfTest: needsAdultSelfTest)
@@ -431,7 +453,7 @@ final class AppModel {
 
     func continueToPermissions() {
         switch permission.state {
-        case .allowed: Task { await claim() }
+        case .allowed: requestClaim()
         case .approximate: step = .permissions(.approximate)
         case .denied: step = .permissions(.denied)
         case .notAsked: step = .permissions(.explain)
@@ -442,7 +464,7 @@ final class AppModel {
         permission.request { [weak self] state in
             guard let self else { return }
             switch state {
-            case .allowed: Task { await self.claim() }
+            case .allowed: self.requestClaim()
             case .approximate: self.step = .permissions(.approximate)
             case .denied, .notAsked: self.step = .permissions(.denied)
             }
@@ -473,40 +495,61 @@ final class AppModel {
     }
 
     private var enrollingDevice: EnrollingDevice {
-        EnrollingDevice(clientKind: .ios_app,
-                        clientLabel: "\(device.model) · Kinetics app\(Self.simulatorBuild ? " (Simulator)" : "")",
-                        capabilities: .init(position: true, speed: true, heading: true, hr: true, battery: !Self.simulatorBuild),
-                        expectedIntervalS: 1)
+        EnrollingDevice.iPhoneApp(model: device.model, simulatorBuild: Self.simulatorBuild)
     }
 
-    func claim() async {
-        guard let l = lookup, let server else { return }
-        // The answers must still belong to the person being submitted (#205).
-        guard disclosureReady else { consent.clear(); step = .disclosure; return }
-        step = .claiming
-        var participant: Participant?
-        if l.kind == .session_code && l.mode == .participants {
-            participant = Participant(label: participantLabel.trimmingCharacters(in: .whitespaces),
-                                      marker: participantMarker.trimmingCharacters(in: .whitespaces))
+    /// The one transition into claiming (#213). The permission prompt's answer and a return from Settings can both
+    /// get here: the first sets `claiming` at once, before any work is scheduled, and later calls do nothing. Only
+    /// the current attempt's answer changes the screen; one that arrives after Cancel or a newer attempt is ignored.
+    private func requestClaim() {
+        switch step {
+        case .disclosure, .permissions: break
+        default: return
         }
-        let request = ClaimRequest(code: code, disclosureVersion: l.disclosure.version, adultSelfTest: adultSelfTest,
-                                   athleteId: l.kind == .session_code && l.mode == .roster ? chosenAthlete : nil,
-                                   participant: participant, device: enrollingDevice)
+        guard let review, let server, let identity = consentIdentity else { return }
+        // Built from what the person reviewed and confirmed: this code, this person, this disclosure (#182, #205).
+        let reviewed: ReviewedEnrollment
         do {
-            handle(try await KineticsClient(server: server).claim(request))
-        } catch let e as APIError {
-            step = .closed(e.code == "disclosure_changed"
-                ? "The coach's server has a newer description of what is shared. Start again to read it."
-                : Self.problemText(e))
+            reviewed = try ReviewedEnrollment(review: review, identity: identity, consent: consent)
         } catch {
-            step = .closed(Self.problemText(APIError(status: nil, code: "network")))
+            consent.clear()
+            step = .disclosure
+            return
+        }
+        guard let tag = claims.begin() else { return }
+        step = .claiming
+        let device = enrollingDevice
+        Task {
+            let result: Result<ClaimOutcome, APIError>
+            do {
+                result = .success(try await KineticsClient(server: server).claim(reviewed, device: device))
+            } catch let e as APIError {
+                result = .failure(e)
+            } catch {
+                result = .failure(APIError(status: nil, code: "network"))
+            }
+            guard self.claims.complete(tag), self.step == .claiming else { return }
+            switch result {
+            case .success(let outcome):
+                self.handleClaim(outcome)
+            case .failure(let e):
+                self.step = .closed(e.code == "disclosure_changed"
+                    ? "The coach's server has a newer description of what is shared. Start again to read it."
+                    : Self.problemText(e))
+            }
         }
     }
 
-    private func handle(_ outcome: ClaimOutcome) {
+    private func handleClaim(_ outcome: ClaimOutcome) {
         switch outcome {
         case .enrolled(let credential):
             guard let server, let lookup else { return }
+            // A pass that is already over, or whose end cannot be read, never reaches the Start button (#207).
+            if let problem = credential.usability(now: Date()).problem {
+                stopWaiting()
+                step = .closed(problem)
+                return
+            }
             let saved = ActiveJoin(server: server.base, organization: lookup.organization, teamName: lookup.teamName,
                                    credential: credential)
             join = saved
@@ -516,35 +559,62 @@ final class AppModel {
                 // Start refuses without a saved state, and says why (#206); log the cause now.
                 log.error("pass not saved: \(String(describing: error), privacy: .public)")
             }
-            pollTask?.cancel(); pollTask = nil
+            stopWaiting()
             step = .joined
-        case .pending(let token, let match, _):
-            step = .waiting(match: match)
-            if let token { poll(token) }
-        case .denied: step = .closed("Your coach did not approve this phone. Nothing was shared.")
-        case .expired: step = .closed("The coach did not approve in time. Enter the session code again if you still need to join.")
-        case .collected: step = .closed("This join was already completed.")
+        case .pending:
+            // Only an initial claim answers pending here; the client has checked its token and deadline (#181).
+            guard let wait = ApprovalWait(pending: outcome) else {
+                step = .closed(Self.problemText(APIError(status: 202, code: APIError.invalidPendingReply)))
+                return
+            }
+            waitingUntil = wait.deadline
+            step = .waiting(match: wait.matchCode)
+            startWaiting(wait)
+        case .denied:
+            stopWaiting()
+            step = .closed("Your coach did not approve this phone. Your location was never shared. The coach's server keeps the request (the name you chose and this phone's type), like every join request.")
+        case .expired:
+            stopWaiting()
+            step = .closed("The coach did not approve in time. Enter the session code again if you still need to join.")
+        case .collected:
+            stopWaiting()
+            step = .closed("This join was already completed.")
         }
     }
 
-    private func poll(_ token: String) {
+    /// Polls for the coach's decision until the server's deadline (#214): backs off after failures, ends on a
+    /// permanent error with an explanation, and ignores the answer of a wait that was cancelled or replaced.
+    private func startWaiting(_ wait: ApprovalWait) {
         pollTask?.cancel()
+        guard let server else { return }
+        waitGeneration += 1
+        let generation = waitGeneration
+        let client = KineticsClient(server: server)
         pollTask = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(2))
-                guard let self, let server = self.server, case .waiting = self.step else { return }
-                if let outcome = try? await KineticsClient(server: server).poll(token: token) {
-                    if case .pending = outcome { continue }
-                    self.handle(outcome)
-                    return
-                }
+            let decision = await ApprovalWait.run(wait, client: client, now: { Date() },
+                                                  sleep: { try await Task.sleep(for: .seconds($0)) })
+            guard let self, generation == self.waitGeneration, case .waiting = self.step else { return }
+            self.pollTask = nil
+            switch decision {
+            case .finished(let outcome): self.handleClaim(outcome)
+            case .expired:
+                self.step = .closed("The coach did not approve in time. Enter the session code again if you still need to join.")
+            case .failed(let text): self.step = .closed(text)
+            case .cancelled, .keepWaiting: break
             }
         }
     }
 
-    func cancelJoin() {
+    private func stopWaiting() {
+        waitGeneration += 1
         pollTask?.cancel(); pollTask = nil
-        lookup = nil
+        waitingUntil = nil
+    }
+
+    func cancelJoin() {
+        stopWaiting()
+        claims.cancelAll() // a claim still on its way changes nothing (#213)
+        review = nil
         step = .start
     }
 
@@ -554,9 +624,33 @@ final class AppModel {
     /// synthetic session (labelled synthetic on every sample).
     var canRecordHere: Bool { isSynthetic == Self.simulatorBuild }
 
+    /// The pass can still start a recording now (#207). The Start button is enabled only then.
+    var passUsable: Bool { join?.credential.usability(now: Date()).isUsable ?? false }
+
+    /// While joined: a pass that expired (or never had a readable expiry) leaves for the "pass ended" screen.
+    private func checkPassStillUsable() {
+        guard step == .joined, let join, let problem = join.credential.usability(now: Date()).problem else { return }
+        passUnusable(problem)
+    }
+
+    /// The pass cannot be used (#207): nothing is started, Bluetooth is off, the pass and any leftover files are
+    /// removed, and the screen says why with a way to join again.
+    private func passUnusable(_ problem: String) {
+        log.notice("pass unusable at Start")
+        passTimer?.cancel(); passTimer = nil
+        stopEverything()
+        join = nil
+        error = nil
+        CredentialStore.clear()
+        eraseLeftovers()
+        step = .passEnded(problem) // `step`'s observer turns Bluetooth off: no valid pass
+    }
+
     func startRecording() {
         guard let join, let server, canRecordHere, !starting else { return }
         guard !join.durable.isStopped else { return } // stopped for good with this pass (#170)
+        // At or after the pass's expiry, or with an expiry that cannot be read, nothing starts (#207).
+        if let problem = join.credential.usability(now: Date()).problem { passUnusable(problem); return }
         starting = true
         error = nil
         Task {
@@ -565,6 +659,8 @@ final class AppModel {
             // location services (#204). Offline: start; the next answer from the server stops it if needed.
             let check = await KineticsClient(server: server).checkSession(credential: join.credential.credential)
             guard step == .joined else { return } // the person left meanwhile
+            // The pass may have expired while the server was asked (#207).
+            if let problem = join.credential.usability(now: Date()).problem { passUnusable(problem); return }
             if case .stop(let reason) = check {
                 log.notice("not started: \(String(describing: reason), privacy: .public)")
                 status = RecordingEngine.Status(phase: .stopped(reason))
@@ -576,7 +672,10 @@ final class AppModel {
             config.simulatorBuild = Self.simulatorBuild
             let durable = join.durable
             guard var engine = RecordingEngine(credential: join.credential, startingSeq: durable.reservedSeq,
-                                               config: config) else { return }
+                                               config: config) else {
+                passUnusable(PassUsability.invalidExpiry.problem ?? "")
+                return
+            }
             engine.setOnline(device.online, now: Date())
             engine.setBattery(device.battery)
             // Its own, verified directory before location starts; nothing is recorded where protection or backup
@@ -619,6 +718,8 @@ final class AppModel {
         self.journal = journal
         storageErased = nil
         interrupted = false
+        locationRecovery = LocationStreamRecovery()
+        locationNotice = nil
         status = engine.status
         engineRecording = engine.isRecording
         step = .recording
@@ -650,6 +751,8 @@ final class AppModel {
         guard let session else { return }
         switch event {
         case .fix(let fix):
+            locationRecovery.delivered() // the stream works: a later end may be restarted again
+            locationNotice = nil
             Task {
                 await session.fix(fix, hr: self.heartRate())
                 await self.refresh()
@@ -662,7 +765,35 @@ final class AppModel {
                 self.schedulePump()
             }
         case .stationary, .unavailable:
-            break
+            break // temporary: the stream continues, and the band says "Waiting for GPS" after 10 s
+        case .ended(let failure):
+            // The stream ended by itself (#209): the recorder released everything. Restart a few times while
+            // recording, then stop visibly; a stop the app asked for never gets here.
+            log.notice("location stream ended: \(failure ?? "finished", privacy: .public)")
+            switch locationRecovery.streamEnded(recording: engineRecording == true) {
+            case .ignore:
+                break
+            case .restart(let delay):
+                locationNotice = locationRecovery.notice
+                restartLocation(after: delay, for: session)
+            case .stop:
+                locationNotice = nil
+                sensorsOff()
+                Task {
+                    await session.stop(.locationUnavailable)
+                    await self.refresh()
+                    self.schedulePump()
+                }
+            }
+        }
+    }
+
+    /// Starts Core Location again after `delay`, only for the same recording and only while it is still recording.
+    private func restartLocation(after delay: TimeInterval, for current: RecordingSession) {
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard let self, self.session === current, self.engineRecording == true, !self.recorder.isRunning else { return }
+            self.recorder.start { [weak self] event in self?.locationEvent(event) }
         }
     }
 
@@ -748,7 +879,8 @@ final class AppModel {
     func finishNow() {
         guard let session else { finishRecording(); return }
         sensorsOff()
-        pumpTask?.cancel(); pumpTask = nil
+        // An upload on its way is not cancelled: its answer settles whether those readings reached the server, and
+        // the receipt never calls them deleted without being sent while that is unknown (#208).
         Task {
             await session.finish()
             await refresh()
@@ -760,7 +892,8 @@ final class AppModel {
         guard step == .recording else { return }
         log.notice("finished: phase=\(String(describing: self.status.phase))")
         ticker?.cancel(); ticker = nil
-        pumpTask?.cancel(); pumpTask = nil
+        // A pump still waiting for an answer is left to finish: the session is retired, so it sends nothing more,
+        // and the answer only settles the receipt's counts (#208).
         sensorsOff()
         // The recording is over: its journal refuses every later write at once, whatever its actor still does,
         // and the actor ignores later answers and ticks (#226).
@@ -817,7 +950,10 @@ final class AppModel {
         engineRecording = nil
         storageErased = nil
         join = nil
-        lookup = nil
+        review = nil
+        stopWaiting()
+        claims.cancelAll()
+        locationNotice = nil
         interrupted = false
         resumed = false
         storageProblem = nil

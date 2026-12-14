@@ -19,10 +19,12 @@ struct RecordingView: View {
                 Text(RecordingText.detail(s))
                     .font(.headline)
                     .accessibilityIdentifier("band-detail")
+                // Counts while recording; frozen at the stop once stopped, however long the upload takes (#211).
                 TimelineView(.periodic(from: .now, by: 1)) { context in
-                    Text(Format.clock(s.startedAt.map { context.date.timeIntervalSince($0) } ?? 0))
+                    Text(RecordingText.elapsed(s, now: context.date).map { Format.clock($0) } ?? "—")
                         .font(.system(size: 64, weight: .bold).monospacedDigit())
-                        .accessibilityLabel("Time since start")
+                        .accessibilityLabel(s.phase.isActive ? "Time since start" : "Time recorded")
+                        .accessibilityIdentifier("elapsed")
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -40,13 +42,20 @@ struct RecordingView: View {
                             .padding(.vertical, 10)
                             .accessibilityIdentifier("resumed")
                     }
+                    if let notice = model.locationNotice {
+                        Label(notice, systemImage: "location.slash")
+                            .font(.subheadline)
+                            .padding(.vertical, 10)
+                            .accessibilityIdentifier("location-notice")
+                    }
                     if let problem = model.storageProblem {
                         Label(problem, systemImage: "exclamationmark.triangle")
                             .font(.subheadline)
                             .padding(.vertical, 10)
                             .accessibilityIdentifier("storage-problem")
                     }
-                    StatusRow(label: "Position", value: position(s))
+                    StatusRow(label: "Position", value: RecordingText.position(s))
+                        .accessibilityIdentifier("row-position")
                     StatusRow(label: "Connection", value: RecordingText.connection(s))
                         .accessibilityIdentifier("row-connection")
                     if s.phase.isActive { StrapRow(showing: $strapShown) }
@@ -109,16 +118,12 @@ struct RecordingView: View {
         switch tone { case .ok: Color(uiColor: .systemBackground); case .warn: Palette.warnText; case .stopped: .primary }
     }
 
-    private func position(_ s: RecordingEngine.Status) -> String {
-        guard let acc = s.accuracy, case .recording = s.phase else { return "Searching" }
-        return "± \(Int(acc.rounded())) m"
-    }
-
     private func rejected(_ s: RecordingEngine.Status) -> String {
         let words: [FixRejection: String] = [.reducedAccuracy: "approximate", .simulatedBySoftware: "simulated",
                                              .invalidCoordinate: "invalid", .accuracyOutOfRange: "too inaccurate",
                                              .notNewer: "out of order", .beforeStart: "from before Start",
-                                             .stale: "too old", .invalidTime: "with an invalid time",
+                                             .stale: "too old", .future: "timed in the future",
+                                             .invalidTime: "with an invalid time",
                                              .sequenceExhausted: "beyond the sequence limit"]
         return FixRejection.allCases.compactMap { r in s.rejected[r].map { "\($0) \(words[r] ?? r.rawValue)" } }
             .joined(separator: ", ")
@@ -157,6 +162,11 @@ struct DoneView: View {
                     Text("\(Format.readings(s.sent)) sent to your coach.").accessibilityIdentifier("done-sent")
                     if s.discarded > 0 {
                         Text("\(Format.readings(s.discarded)) were deleted from this phone without being sent.")
+                    }
+                    if s.unconfirmed > 0 {
+                        // On their way when the person left: never called deleted without being sent (#208).
+                        Text("\(Format.readings(s.unconfirmed)) were being sent when you left. Your coach's server may have received them; Kinetics did not get its answer.")
+                            .accessibilityIdentifier("done-unconfirmed")
                     }
                 }
             }
