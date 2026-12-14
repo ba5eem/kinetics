@@ -70,8 +70,13 @@ export interface SessionDevice {
   athleteId: string;
   athleteLabel: string;
   marker: string;
-  /** Team or unit, e.g. "Offense" (null = not given). */
+  /**
+   * Team or unit, e.g. "Offense" (null = not given). A device bound to a managed team's roster carries the team's
+   * full name as it was when the device registered (up to 80 characters).
+   */
   team: string | null;
+  /** Audit #110: the managed team's stable id for a device bound to its roster; null or absent otherwise. */
+  teamId?: string | null;
   /** Playing position, e.g. "QB" (null = not given). */
   playingPosition: string | null;
   capabilities: DeviceCapabilities;

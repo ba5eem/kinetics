@@ -176,11 +176,12 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     if (session.endedAt) return reply.code(409).send({ error: "session_ended" });
     if (body.synthetic !== session.synthetic) return reply.code(422).send({ error: "synthetic_mismatch" });
     // A device assigned on the season's roster is bound to that athlete (P07-M02).
-    const device = session.team ? (await bindToRoster(pool, session.team.seasonId, body)).device : body;
+    const bound = session.team ? await bindToRoster(pool, session.team.seasonId, body) : { device: body, teamId: null };
+    const device = bound.device;
     // Registration, its credential and the audit event commit together: a failed audit write leaves no
     // half-registered device, so the coach can simply try again (audit #87).
     const out = await tx(pool, async (c) => {
-      const r = await repo.registerDevice(c, id, device);
+      const r = await repo.registerDevice(c, id, device, bound.teamId);
       if ("conflict" in r) return r; // the failed insert ended the transaction: its COMMIT rolls back
       await recordCoachRegistration(c, id, r.device.deviceId, memberOf(req));
       return { ...r, ...(await authorizeDevice(c, req, id, r.device.deviceId)) };

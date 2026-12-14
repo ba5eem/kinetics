@@ -109,6 +109,7 @@ interface DeviceRow {
   athlete_label: string;
   athlete_marker: string;
   team: string | null;
+  team_id: string | null;
   playing_position: string | null;
   capabilities: DeviceCapabilities;
   expected_interval_s: number;
@@ -123,6 +124,7 @@ const toDevice = (r: DeviceRow): SessionDevice => ({
   athleteLabel: r.athlete_label,
   marker: r.athlete_marker,
   team: r.team,
+  teamId: r.team_id ?? null,
   playingPosition: r.playing_position,
   capabilities: r.capabilities,
   expectedIntervalS: r.expected_interval_s,
@@ -132,16 +134,19 @@ const toDevice = (r: DeviceRow): SessionDevice => ({
 
 export type RegisterResult = { device: SessionDevice } | { conflict: "device" | "athlete" };
 
-/** Registers a device for a session, bound to one athlete. Device and athlete must each be unregistered. */
-export async function registerDevice(pool: Pool | PoolClient, sessionId: string, d: RegisterDevice): Promise<RegisterResult> {
+/**
+ * Registers a device for a session, bound to one athlete. Device and athlete must each be unregistered.
+ * `teamId`: the managed team whose roster the device is bound to (audit #110), or null.
+ */
+export async function registerDevice(pool: Pool | PoolClient, sessionId: string, d: RegisterDevice, teamId: string | null = null): Promise<RegisterResult> {
   try {
     const { rows } = await pool.query<DeviceRow>(
       `INSERT INTO session_device (session_id, device_id, athlete_id, athlete_label, athlete_marker, capabilities,
-         expected_interval_s, synthetic, team, playing_position)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *`,
+         expected_interval_s, synthetic, team, playing_position, team_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING *`,
       [
         sessionId, d.deviceId, d.athleteId, d.athleteLabel, d.marker, JSON.stringify(d.capabilities), d.expectedIntervalS, d.synthetic,
-        d.team, d.playingPosition,
+        d.team, d.playingPosition, teamId,
       ],
     );
     return { device: toDevice(rows[0]!) };
@@ -582,24 +587,40 @@ export async function deviceSamplesBetween(
   return { samples: rows.map(toStored), truncated };
 }
 
-/** Team labels recorded on session devices (P05-M03), with how many sessions each appears in. */
-export async function listTeamLabels(pool: Pool, orgId: string, limit = 200): Promise<{ team: string; sessions: number; athletes: number }[]> {
-  const { rows } = await pool.query<{ team: string; sessions: string; athletes: string }>(
-    `SELECT d.team, count(DISTINCT d.session_id) AS sessions, count(DISTINCT d.athlete_id) AS athletes
-     FROM session_device d JOIN session s ON s.id = d.session_id WHERE d.team IS NOT NULL AND s.org_id = $2
-     GROUP BY d.team ORDER BY d.team LIMIT $1`,
+/**
+ * Teams recorded on session devices (P05-M03), with how many sessions and athletes each has. Devices bound to a
+ * managed team's roster are grouped by the team's stable id (audit #110) and named by its current name (or, once
+ * the team is deleted, by the name they recorded); other devices by the free-form label they sent.
+ */
+export async function listTeamLabels(pool: Pool, orgId: string, limit = 200): Promise<{ team: string; teamId: string | null; sessions: number; athletes: number }[]> {
+  const { rows } = await pool.query<{ team_id: string | null; label: string; sessions: string; athletes: string }>(
+    `SELECT d.team_id, COALESCE(max(tm.name), max(d.team)) AS label, count(DISTINCT d.session_id) AS sessions, count(DISTINCT d.athlete_id) AS athletes
+     FROM session_device d JOIN session s ON s.id = d.session_id
+     LEFT JOIN team tm ON tm.id = d.team_id AND tm.org_id = s.org_id
+     WHERE (d.team IS NOT NULL OR d.team_id IS NOT NULL) AND s.org_id = $2
+     GROUP BY d.team_id, CASE WHEN d.team_id IS NULL THEN d.team END
+     ORDER BY label, d.team_id NULLS FIRST LIMIT $1`,
     [limit, orgId],
   );
-  return rows.map((r) => ({ team: r.team, sessions: Number(r.sessions), athletes: Number(r.athletes) }));
+  return rows.map((r) => ({ team: r.label, teamId: r.team_id, sessions: Number(r.sessions), athletes: Number(r.athletes) }));
 }
 
-/** Sessions, newest first, that have at least one device (with the team label, when given). */
-export async function sessionsWithTeam(pool: Pool, orgId: string, team: string | null, limit: number): Promise<SessionSummary[]> {
+/** A team filter: a managed team (by id), a free-form label of devices without one, or none. */
+export type TeamFilter = { teamId: string } | { team: string } | null;
+/** Whether a device belongs to the team filter (see listTeamLabels). */
+export const deviceInTeam = (d: Pick<SessionDevice, "team" | "teamId">, f: TeamFilter) =>
+  f === null || ("teamId" in f ? d.teamId === f.teamId : !d.teamId && d.team === f.team);
+
+/** Sessions, newest first, that have at least one device (of the team, when given). */
+export async function sessionsWithTeam(pool: Pool, orgId: string, f: TeamFilter, limit: number): Promise<SessionSummary[]> {
+  const teamId = f && "teamId" in f ? f.teamId : null;
+  const label = f && "team" in f ? f.team : null;
   const { rows } = await pool.query<SessionRow>(
     `${SESSION_SELECT}
-     WHERE s.org_id = $3 AND EXISTS (SELECT 1 FROM session_device d WHERE d.session_id = s.id AND ($1::text IS NULL OR d.team = $1))
+     WHERE s.org_id = $3 AND EXISTS (SELECT 1 FROM session_device d WHERE d.session_id = s.id
+       AND ($1::text IS NULL OR (d.team_id IS NULL AND d.team = $1)) AND ($4::text IS NULL OR d.team_id = $4))
      ORDER BY s.started_at DESC, s.id LIMIT $2`,
-    [team, limit, orgId],
+    [label, limit, orgId, teamId],
   );
   return rows.map(toSession);
 }

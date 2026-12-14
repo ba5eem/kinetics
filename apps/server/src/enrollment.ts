@@ -198,7 +198,7 @@ async function enrollDevice(
     reg = {
       deviceId: assigned ?? `dev_${randomBytes(6).toString("base64url")}`,
       athleteId: a.athlete_id, athleteLabel: a.display_name, marker: a.jersey ?? initials(a.display_name),
-      team: a.team_name.slice(0, 40), playingPosition: a.positions[0] ?? null,
+      team: a.team_name, playingPosition: a.positions[0] ?? null,
       capabilities: e.device.capabilities, expectedIntervalS: e.device.expectedIntervalS, synthetic: s.synthetic,
     };
   } else {
@@ -216,7 +216,7 @@ async function enrollDevice(
       capabilities: e.device.capabilities, expectedIntervalS: e.device.expectedIntervalS, synthetic: s.synthetic,
     };
   }
-  const r = await repo.registerDevice(c, s.id, reg);
+  const r = await repo.registerDevice(c, s.id, reg, e.person.athleteId !== null ? s.team!.id : null);
   if ("conflict" in r) return { status: 409, error: r.conflict === "athlete" ? "athlete_already_registered" : "device_already_registered" };
   await c.query(
     `INSERT INTO device_registration (session_id, device_id, method, enrollment_id, client_kind, client_label, disclosure_version,
