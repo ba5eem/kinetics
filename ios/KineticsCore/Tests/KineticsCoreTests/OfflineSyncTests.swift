@@ -57,7 +57,8 @@ import Testing
         #expect(e.nextBatch(now: t0.addingTimeInterval(6))?.samples.map(\.seq) == [3, 4, 5])
         e.handle(.acceptedSessionEnded(accepted: 2, duplicates: 0, afterEnd: 1), now: t0.addingTimeInterval(6))
         #expect(e.status.sent == 5 && e.status.discarded == 1 && e.status.queued == 0)
-        #expect(RecordingText.upload(e.status) == "All 5 readings uploaded")
+        // One of the six was measured after the end and refused: never "All 5 readings uploaded" (#235).
+        #expect(RecordingText.upload(e.status) == "5 of 6 uploaded · 1 not sent")
         #expect(e.nextBatch(now: t0.addingTimeInterval(9)) == nil)
     }
 

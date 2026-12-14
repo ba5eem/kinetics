@@ -7,6 +7,10 @@ here="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$here"
 : "${FIXTURE_ENV:?set FIXTURE_ENV to the output file of ui-test-fixture.sh}"
 set -a; . "$FIXTURE_ENV"; set +a
+# Every fixture value is required: a missing one would make the walks that need it fail, never skip (#217, #234).
+for v in KINETICS_API KINETICS_TOKEN KINETICS_SESSION KINETICS_CODE KINETICS_SESSION_STOP KINETICS_CODE_STOP; do
+  [ -n "${!v:-}" ] || { echo "fixture is missing $v" >&2; exit 1; }
+done
 
 xcodegen generate
 
@@ -38,11 +42,19 @@ mkdir -p build/screenshots
 set +e
 TEST_RUNNER_KINETICS_API="$KINETICS_API" TEST_RUNNER_KINETICS_CODE="$KINETICS_CODE" \
 TEST_RUNNER_KINETICS_TOKEN="$KINETICS_TOKEN" TEST_RUNNER_KINETICS_SESSION="$KINETICS_SESSION" \
+TEST_RUNNER_KINETICS_CODE_STOP="$KINETICS_CODE_STOP" TEST_RUNNER_KINETICS_SESSION_STOP="$KINETICS_SESSION_STOP" \
 xcodebuild test -project KineticsAthlete.xcodeproj -scheme KineticsAthlete -destination "id=$udid" \
   -resultBundlePath build/Results.xcresult -skipPackagePluginValidation > build/xcodebuild.log 2>&1
 status=$?
 set -e
-grep -E "error:|Test Case|Test Suite|\*\* (BUILD|TEST)|Executed|skipped" build/xcodebuild.log | grep -v "^\s*$" | tail -80 || true
+grep -E "error:|Test Case|Test Suite|\*\* (BUILD|TEST)|Executed|skipped|KINETICS-PHASE" build/xcodebuild.log | grep -v "^\s*$" | tail -80 || true
+# The required walks must have run and passed: xcodebuild's own status does not say that a test was skipped or
+# never started (#237). Per-test results come from the result bundle, else from the log.
+xcrun xcresulttool get test-results tests --path build/Results.xcresult > build/test-results.json 2>/dev/null \
+  || rm -f build/test-results.json
+check_args=(--log build/xcodebuild.log --summary build/result-summary.txt)
+[ -s build/test-results.json ] && check_args+=(--xcresult-json build/test-results.json)
+python3 scripts/check-ui-results.py "${check_args[@]}" || status=1
 xcrun xcresulttool export attachments --path build/Results.xcresult --output-path build/screenshots || true
 xcrun simctl location "$udid" clear || true
 # Diagnostics: the app's own log lines and any crash or hang report of the app.

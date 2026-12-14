@@ -153,6 +153,9 @@ jobs:
           echo "::add-mask::$(sed -n 's/^KINETICS_TOKEN=//p' "$RUNNER_TEMP/fixture.env")"
       - name: Build and test in the iOS Simulator
         run: FIXTURE_ENV="$RUNNER_TEMP/fixture.env" ios/KineticsAthlete/scripts/ci-simulator.sh
+      - name: Required walks summary
+        if: always()
+        run: cat ios/KineticsAthlete/build/result-summary.txt >> "$GITHUB_STEP_SUMMARY" || true
       - name: Screenshots and test results
         if: always()
         uses: actions/upload-artifact@v4
@@ -160,6 +163,7 @@ jobs:
           name: ios-app-simulator
           path: |
             ios/KineticsAthlete/build/screenshots
+            ios/KineticsAthlete/build/result-summary.txt
             ios/KineticsAthlete/build/xcodebuild.log
             ios/KineticsAthlete/build/app.log
             ios/KineticsAthlete/build/system.log

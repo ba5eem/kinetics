@@ -10,7 +10,9 @@ import KineticsCore
 /// Nothing is written unless the directory's protection and backup exclusion were read back and confirmed, and each
 /// file's protection class is checked after it is created or replaced (#230). There is no fallback location: when
 /// Application Support is not available, the app says so and does not record.
-enum RecordingStorage {
+///
+/// Not tied to the main actor: the app reads a kept recording back in a background task at launch (#233).
+nonisolated enum RecordingStorage {
     /// The root of all recordings, or an error when Application Support cannot be used.
     static func root() throws -> URL {
         do {

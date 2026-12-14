@@ -214,4 +214,64 @@ final class AdapterTests: XCTestCase {
         broken.expiresAt = "soon"
         XCTAssertEqual(broken.usability(now: deadline), .invalidExpiry)
     }
+
+    // MARK: - P08-R01 batch ios-04
+
+    /// #232, #233: a kept recording whose pass expired is read back through the app's protected storage, off the
+    /// main actor, in each saved state (interrupted, stopped on the phone, late upload). None may record or send;
+    /// each finishes with what was left counted as not sent, and its files can be erased.
+    func testAnExpiredKeptRecordingFinishesInEverySavedStateThroughTheAppStorage() async throws {
+        let credential = try JSONDecoder().decode(DeviceCredential.self, from: Data("""
+            {"sessionId":"ses_expired","sessionName":"Test","deviceId":"dev_expired","label":"Sim","marker":"7",
+             "synthetic":true,"credential":"kd_not_a_real_credential","expiresAt":"2020-01-01T00:00:00.000Z"}
+            """.utf8))
+        let expiry = try XCTUnwrap(credential.expiry)
+        let t0 = expiry.addingTimeInterval(-600)
+        var config = RecordingEngine.Config()
+        config.simulatorBuild = true
+        config.maxPerBatch = 1
+        for state in ["active", "stopped", "late upload"] {
+            try RecordingStorage.eraseAll()
+            let journal = try RecordingStorage.freshJournal(for: credential)
+            var engine = RecordingEngine(sessionId: "ses_expired", deviceId: "dev_expired", credentialExpiry: expiry,
+                                         synthetic: true, config: config)
+            XCTAssertTrue(engine.start(now: t0))
+            engine.setOnline(false, now: t0)
+            for s in 0..<4 {
+                engine.ingest(LocationFix(timestamp: t0.addingTimeInterval(Double(s)), latitude: 21.26, longitude: -157.91,
+                                          horizontalAccuracy: 5, isSimulatedBySoftware: true), now: t0.addingTimeInterval(Double(s)))
+            }
+            var durable = DurableRecordingState(recording: .active(since: t0), reservedSeq: 600)
+            switch state {
+            case "stopped":
+                engine.stop(.stoppedByPerson, now: t0.addingTimeInterval(5))
+                durable.recording = .stopped(.stoppedByPerson)
+            case "late upload":
+                engine.setOnline(true, now: t0.addingTimeInterval(5))
+                _ = engine.nextBatch(now: t0.addingTimeInterval(5))
+                engine.handle(.acceptedSessionEnded(accepted: 1, duplicates: 0, afterEnd: 0), now: t0.addingTimeInterval(5))
+                durable.recording = .stopped(.sessionEnded)
+            default:
+                break
+            }
+            let waiting = engine.pending.count
+            XCTAssertGreaterThan(waiting, 0, state)
+            try journal.persist(engine.takeChanges(), snapshot: engine.snapshot, pending: engine.pending)
+
+            let savedDurable = durable
+            let savedConfig = config
+            let kept = try await Task.detached {
+                try AppModel.readKeptRecording(credential: credential, durable: savedDurable, config: savedConfig)
+            }.value
+            let recovered = try XCTUnwrap(kept.recovered, state)
+            XCTAssertFalse(recovered.resumesRecording, state)
+            XCTAssertTrue(recovered.isFinished, state)
+            var restored = recovered.engine
+            XCTAssertNil(restored.nextBatch(now: Date()), state)
+            XCTAssertEqual(restored.status.queued, 0, state)
+            XCTAssertEqual(restored.status.discarded, waiting, state)
+            try kept.journal.erase()
+            XCTAssertFalse(FileManager.default.fileExists(atPath: kept.journal.directory.path), state)
+        }
+    }
 }
