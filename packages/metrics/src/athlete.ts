@@ -1,5 +1,5 @@
 import type { DeviceCapabilities, SessionDevice, SessionEvent, SessionSummary, StoredSample } from "@kinetics/telemetry";
-import { athleteMetrics, DEFAULT_PARAMS, gapRuleS, hrSeries, type AthleteMetrics, type MetricParams, type MetricValue, type Sprint } from "./metrics";
+import { athleteMetrics, below, DEFAULT_PARAMS, gapRuleS, hrSeries, type AthleteMetrics, type MetricParams, type MetricValue, type Sprint } from "./metrics";
 import { median, prepare, speedSeries } from "./series";
 import type { MetricsWindow } from "./session";
 
@@ -240,7 +240,7 @@ export function compareMetric(a: HistoryEntry, b: HistoryEntry, id: string): { v
     if (longer > 0 && Math.abs(a.durationS - b.durationS) / longer > DURATION_TOLERANCE) reasons.push("duration");
   }
   const cov = HR_IDS.has(id) ? [a.quality.hrCoverage ?? 0, b.quality.hrCoverage ?? 0] : [a.quality.coverage, b.quality.coverage];
-  if (Math.min(...cov) < COMPARE_MIN_COVERAGE) reasons.push("coverage");
+  if (below(Math.min(...cov), COMPARE_MIN_COVERAGE)) reasons.push("coverage");
   if (!HR_IDS.has(id) && [va, vb].some((v) => v?.flags.includes("low_rate"))) reasons.push("low_rate");
   const verdict: Verdict = reasons.some((r) => BLOCKING.has(r)) ? "not_comparable" : reasons.length ? "caution" : "comparable";
   return { verdict, reasons };

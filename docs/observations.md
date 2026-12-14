@@ -75,6 +75,7 @@ Errors: 400 `invalid_session_id` or invalid thresholds; 404 `session_not_found`.
 
 ## Tests
 
+- Thresholds are inclusive and compared with the floating-point tolerance described in `metrics.md` (P08-R01, audit #17): an exact 5 % or 0.3 m/s drop fires, and exactly 5 Hz or exactly 90 % coverage is eligible.
 - `packages/metrics/src/observations.test.ts`: every threshold boundary, the halves rule, the not-checked reasons, the evidence, and a run from generated 10 Hz samples.
 - `apps/server/test/api.test.ts`: the API response, ordering, checks and errors.
 - `apps/web/src/lib/observation-view.test.ts`: sentences, units, links, no causal wording.

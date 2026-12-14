@@ -195,3 +195,69 @@ describe("from stored samples", () => {
     expect(observe(flat, windows).observations).toEqual([]);
   });
 });
+
+describe("inclusive thresholds through computed inputs (P08-R01 #17)", () => {
+  const VEST = { position: true, speed: true, heading: true, hr: false, battery: true };
+  const s: SessionSummary = { id: "s1", name: "Practice", sport: "american_football", synthetic: true, purpose: "synthetic_demo", startedAt: new Date(T0).toISOString(), endedAt: null, field: { originLat: 0, originLon: 0, bearingDeg: 0 }, kind: "other", opponent: null, team: null, venueField: null };
+  const windows = [win("session", "session", 0, 40), win("d1", "drill", 0, 40, "Accelerations")];
+  /** 40 s, three-second efforts at 2, 12, 22 and 32 s with the given speeds, 2 m/s otherwise. */
+  const efforts = (hz: number, peaks: number[]) => {
+    const device: SessionDevice = { deviceId: "d1", athleteId: "a1", athleteLabel: "Synthetic 1", marker: "1", team: null, playingPosition: "WR", capabilities: VEST, expectedIntervalS: 1 / hz, synthetic: true, counters: { accepted: 0, duplicates: 0, late: 0 } };
+    const speed = (t: number) => {
+      const i = Math.floor((t - 2) / 10);
+      return t >= 2 && i < peaks.length && t - 2 - 10 * i < 3 ? peaks[i]! : 2;
+    };
+    const es = historyEntries({ session: s, device, samples: gen({ hz, durationS: 40, speed, deviceSpeed: true }), windows, params: DEFAULT_PARAMS, hrMaxBpm: null, truncated: false });
+    return { es, ...observe(es, windows) };
+  };
+
+  it("exactly 5 Hz is not a low rate, and the decline is checked and found", () => {
+    const { es, observations, checks } = efforts(5, [9, 9, 8, 8]);
+    expect(es[0]!.quality.effectiveHz).toBe(5);
+    expect(es[0]!.metrics.find((m) => m.id === "distance")!.flags).not.toContain("low_rate");
+    expect(observations.filter((o) => o.rule === "data.low_rate")).toHaveLength(0);
+    expect(observations.filter((o) => o.rule === "sprint.peak_decline")).toHaveLength(1);
+    expect(check(checks, "data.low_rate")).toMatchObject({ checked: 1, fired: 0, notChecked: [] });
+    expect(check(checks, "sprint.peak_decline")).toMatchObject({ checked: 1, fired: 1, notChecked: [] });
+  });
+
+  it("an exact 5 % drop at 10 Hz fires; a drop just under 5 % does not", () => {
+    const exact = efforts(10, [9, 9, 8.55, 8.55]);
+    expect(exact.observations.filter((o) => o.rule === "sprint.peak_decline")).toHaveLength(1);
+    expect(check(exact.checks, "sprint.peak_decline")).toMatchObject({ checked: 1, fired: 1 });
+    const ev = Object.fromEntries(exact.observations.find((o) => o.rule === "sprint.peak_decline")!.evidence.map((e) => [e.key, e.value]));
+    expect(ev.dropShare).toBeCloseTo(0.05, 9);
+    expect(efforts(10, [9, 9, 8.54999, 8.54999]).observations.filter((o) => o.rule === "sprint.peak_decline")).toHaveLength(1);
+    const under = efforts(10, [9, 9, 8.5501, 8.5501]);
+    expect(under.observations.filter((o) => o.rule === "sprint.peak_decline")).toHaveLength(0);
+    expect(check(under.checks, "sprint.peak_decline")).toMatchObject({ checked: 1, fired: 0 });
+  });
+
+  it("values immediately above and below each boundary", () => {
+    const fires = (rule: string, q: Partial<Quality>) => observe([entry({ marker: 1, q })], [WHOLE]).observations.some((o) => o.rule === rule);
+    expect(fires("data.partial", { coverage: 0.9 - 1e-6 })).toBe(true);
+    expect(fires("data.partial", { coverage: 0.9 * (1 - 1e-15) })).toBe(false); // floating-point error only
+    expect(fires("data.partial", { coverage: 0.9 + 1e-6 })).toBe(false);
+    expect(fires("data.low_rate", { effectiveHz: 5 - 1e-6 })).toBe(true);
+    expect(fires("data.low_rate", { effectiveHz: 4.9999999999999964 })).toBe(false); // what 200 samples / Σ 0.2 s gave
+    expect(fires("data.low_rate", { effectiveHz: 5 + 1e-6 })).toBe(false);
+    expect(fires("hr.partial", { hrCoverage: 0.9 - 1e-6, hrProvenance: "measured" })).toBe(true);
+    expect(fires("hr.partial", { hrCoverage: 0.9, hrProvenance: "measured" })).toBe(false);
+    const decline = (peaks: number[], q: Partial<Quality> = {}) =>
+      observe([entry({ marker: 1 }), entry({ marker: 1, window: DRILL, peaks, q })], [WHOLE, DRILL]).observations.some((o) => o.rule === "sprint.peak_decline");
+    // Absolute limit 0.3 m/s (6 % here): 5 − 4.7 is 0.2999999999999998 in floating point.
+    expect(decline([5, 5, 4.7, 4.7])).toBe(true);
+    expect(decline([5, 5, 4.7001, 4.7001])).toBe(false);
+    expect(decline([5, 5, 4.6999, 4.6999])).toBe(true);
+    // Eligibility: 90 % coverage and 5 Hz are inclusive; just under is not checked.
+    expect(decline([9, 9, 8, 8], { coverage: 0.9 })).toBe(true);
+    expect(decline([9, 9, 8, 8], { coverage: 0.9 - 1e-6 })).toBe(false);
+    expect(decline([9, 9, 8, 8], { effectiveHz: 4.9999999999999964 })).toBe(true);
+    expect(decline([9, 9, 8, 8], { effectiveHz: 4.99 })).toBe(false);
+  });
+
+  it("group coverage counts exactly 90 % as full", () => {
+    const es = [1, 2, 3, 4].map((m) => entry({ marker: m, q: { coverage: m <= 3 ? 0.9 * (1 - 1e-15) : 0.5 } }));
+    expect(observe(es, [WHOLE]).observations.filter((o) => o.rule === "group.few_full")).toHaveLength(0);
+  });
+});

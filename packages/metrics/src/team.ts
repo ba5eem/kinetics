@@ -1,5 +1,5 @@
 import { activityOf, DURATION_TOLERANCE, groupOf, type HistoryEntry } from "./athlete";
-import type { MetricValue, NullReason } from "./metrics";
+import { atLeast, below, type MetricValue, type NullReason } from "./metrics";
 import type { MetricsWindow } from "./session";
 
 /*
@@ -275,10 +275,10 @@ export function participationOf(entries: readonly HistoryEntry[]): Participation
   return {
     registered: entries.length,
     withData: cov.filter((c) => c > 0).length,
-    fullCoverage: cov.filter((c) => c >= FULL_COVERAGE).length,
+    fullCoverage: cov.filter((c) => atLeast(c, FULL_COVERAGE)).length,
     medianCoverage: quantile([...cov].sort((a, b) => a - b), 0.5),
     gaps: entries
-      .filter((e) => e.quality.coverage < FULL_COVERAGE)
+      .filter((e) => below(e.quality.coverage, FULL_COVERAGE))
       .map((e) => ({ key: `${e.key}/${e.athleteId}`, athleteId: e.athleteId, marker: e.marker, athleteLabel: e.athleteLabel, coverage: e.quality.coverage }))
       .sort(byMarker),
   };
@@ -392,7 +392,7 @@ export function attendance(entries: readonly HistoryEntry[], sessions: number): 
     const a = by.get(e.athleteId) ?? { athleteId: e.athleteId, marker: e.marker, athleteLabel: e.athleteLabel, positions: new Set<string>(), present: new Set<string>(), full: new Set<string>() };
     if (e.playingPosition) a.positions.add(e.playingPosition);
     if (e.quality.coverage > 0) a.present.add(e.sessionId);
-    if (e.quality.coverage >= FULL_COVERAGE) a.full.add(e.sessionId);
+    if (atLeast(e.quality.coverage, FULL_COVERAGE)) a.full.add(e.sessionId);
     by.set(e.athleteId, a);
   }
   return [...by.values()]

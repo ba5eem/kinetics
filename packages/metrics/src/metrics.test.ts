@@ -177,6 +177,23 @@ describe("movement metrics", () => {
     });
   });
 
+  it("inclusive rate and coverage limits hold for computed values (#17)", () => {
+    // Exactly 5 Hz over 40 s: 200 samples in 40 s of covered time.
+    const r5 = run(gen({ hz: 5, durationS: 40, speed: () => 3 }), { to: T0 + 40_000, expectedIntervalS: 0.2 });
+    expect(r5.quality.effectiveHz).toBe(5);
+    expect(m(r5, "distance").flags).not.toContain("low_rate");
+    // Exactly 90 % coverage (a 4 s hole in 40 s) is not partial; 89.5 % is.
+    const at90 = run(gen({ hz: 5, durationS: 40, speed: () => 3, skip: (s) => s > 10.01 && s < 13.99 }), { to: T0 + 40_000, expectedIntervalS: 0.2 });
+    expect(at90.quality.coverage).toBe(0.9);
+    expect(m(at90, "distance").flags).not.toContain("partial_coverage");
+    const under = run(gen({ hz: 5, durationS: 40, speed: () => 3, skip: (s) => s > 10.01 && s < 14.19 }), { to: T0 + 40_000, expectedIntervalS: 0.2 });
+    expect(under.quality.coverage).toBeCloseTo(0.895, 9);
+    expect(m(under, "distance").flags).toContain("partial_coverage");
+    // A real sub-threshold rate still flags.
+    const r4 = run(gen({ hz: 4, durationS: 40, speed: () => 3 }), { to: T0 + 40_000, expectedIntervalS: 0.25 });
+    expect(m(r4, "distance").flags).toContain("low_rate");
+  });
+
   it("sprints: threshold, minimum duration, merging short dips, distance and peak", () => {
     // 10 Hz: sprint A 5–8 s at 8 m/s with a 0.5 s dip to 6 m/s at 6.5 s; sprint B 15–17 s at 7.5 m/s; a 0.6 s burst at 20 s (too short).
     const speed = (s: number) =>
