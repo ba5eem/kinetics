@@ -2,21 +2,42 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { sendJson } from "@/lib/api";
-import { ROLE_TEXT } from "@/lib/account";
+import { getJson, sendJson } from "@/lib/api";
+import { ROLE_TEXT, type Me } from "@/lib/account";
 import { useAccount } from "./AccountProvider";
 
 /** The signed-in person, their organization and role, on every page (P07-M01). Nothing is shown when signed out. */
 export function AccountBar() {
   const { account } = useAccount();
   const [busy, setBusy] = useState(false);
+  const [unconfirmed, setUnconfirmed] = useState(false);
   if (!account) return null;
+  // #89: sign-out is reported done only once the server confirms it (204), or, when the answer is lost or an
+  // error, once the sign-in status shows this browser is no longer signed in. Otherwise it says so and offers a retry.
   const signOut = async () => {
     setBusy(true);
-    await sendJson("POST", "/v1/auth/signout").catch(() => null);
-    // A full page load on purpose: every client state of the previous sign-in is dropped.
-    // eslint-disable-next-line @next/next/no-location-assign-relative-destination
-    window.location.assign("/signin");
+    setUnconfirmed(false);
+    let done = false;
+    try {
+      done = (await sendJson("POST", "/v1/auth/signout")).status === 204;
+    } catch {
+      // No answer: the sign-out may or may not have happened; the status check below decides.
+    }
+    if (!done) {
+      try {
+        done = (await getJson<{ account: Me | null }>("/v1/auth/status")).account === null;
+      } catch {
+        // Still unknown: report it as not confirmed.
+      }
+    }
+    if (done) {
+      // A full page load on purpose: every client state of the previous sign-in is dropped.
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+      window.location.assign("/signin?signedout=1");
+      return;
+    }
+    setBusy(false);
+    setUnconfirmed(true);
   };
   const link = "min-h-11 inline-flex items-center rounded-full px-3 font-semibold no-underline";
   return (
@@ -36,9 +57,14 @@ export function AccountBar() {
           <Link href="/admin" className={link} style={{ color: "var(--text)" }} data-testid="admin-link" data-tip="Administration: accounts and roles, API tokens and the access audit">Administration</Link>
         )}
         <button type="button" onClick={signOut} disabled={busy} className="min-h-11 rounded-full border px-4 font-semibold disabled:opacity-60" style={{ borderColor: "var(--border)", color: "var(--text)" }} data-testid="sign-out" data-tip="Sign out: end this sign-in on this device">
-          {busy ? "Signing out…" : "Sign out"}
+          {busy ? "Signing out…" : unconfirmed ? "Try sign-out again" : "Sign out"}
         </button>
       </div>
+      {unconfirmed && (
+        <p role="alert" className="max-w-6xl mx-auto px-4 pb-2 text-sm font-semibold" style={{ color: "var(--text)" }} data-testid="sign-out-unconfirmed">
+          ⚠ Sign-out is not confirmed: Kinetics did not answer or refused, and you may still be signed in on this device. Check the connection and choose “Try sign-out again”. On a shared computer, do not leave until it says you are signed out.
+        </p>
+      )}
     </nav>
   );
 }
