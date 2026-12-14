@@ -1,6 +1,6 @@
 # Audit batch packages-02 (P08-R01)
 
-TypeScript packages: playbook, field calibration, metrics (team, spatial, execution) with the server routes, web views and docs they feed. Fixed 2026-12-14 on top of `08a2989` (packages-01). Every finding was reproduced against the previous code before it was fixed; regression tests were checked to fail on the previous code and pass after.
+TypeScript packages: playbook, field calibration, metrics (team, spatial, execution) with the server routes, web views and docs they feed. Fixed 2026-12-14 on top of `08a2989` (packages-01). Every finding was reproduced against the previous code before it was fixed. The new metrics tests for spatial (19) and execution (9) were run against the previous code and failed there; all regression tests pass after.
 
 | Issue | Severity | Outcome | What was done | Tests |
 |---|---|---|---|---|
