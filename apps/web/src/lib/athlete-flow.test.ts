@@ -1,9 +1,25 @@
 import { describe, expect, it } from "vitest";
-import { DRAIN_PER_SECOND, clock, flowReducer, initialFlow, joinStepIndex, sharesNothingYet, type FlowAction, type FlowState } from "./athlete-flow";
+import {
+  DEMO,
+  DRAIN_PER_SECOND,
+  clock,
+  flowReducer,
+  initialFlow,
+  joinStepIndex,
+  joinedAs,
+  recordingStatus,
+  scenarioCode,
+  sharesNothingYet,
+  timerLabel,
+  typedCodeProblem,
+  type CodeCase,
+  type FlowAction,
+  type FlowState,
+} from "./athlete-flow";
 
 const run = (st: FlowState, ...actions: FlowAction[]) => actions.reduce(flowReducer, st);
 const toJoined = (st: FlowState) =>
-  run(st, { t: "type" }, { t: "codeRead" }, { t: "confirmIdentity" }, { t: "agree" }, { t: "askPermission" }, { t: "answer", answer: "precise" });
+  run(st, { t: "type" }, { t: "codeRead" }, { t: "confirmIdentity", who: "a22" }, { t: "agree" }, { t: "askPermission" }, { t: "answer", answer: "precise" });
 
 describe("athlete app flow (P08-M02 preview)", () => {
   it("an invitation joins without approval, in the order of the workflow", () => {
@@ -128,18 +144,198 @@ describe("join attempts (#188)", () => {
     const notMe = run(id, { t: "notMe" });
     expect(notMe.step.s).toBe("start");
     expect(notMe.attempt).toBe(s0.attempt + 1);
-    const declined = run(toIdentity(notMe), { t: "confirmIdentity" }, { t: "decline" });
+    const declined = run(toIdentity(notMe), { t: "confirmIdentity", who: "a4" }, { t: "decline" });
     expect(declined.attempt).toBe(notMe.attempt + 1);
-    const denied = run(toIdentity(declined), { t: "confirmIdentity" }, { t: "agree" }, { t: "askPermission" }, { t: "answer", answer: "denied" }, { t: "decline" });
+    const denied = run(toIdentity(declined), { t: "confirmIdentity", who: "a4" }, { t: "agree" }, { t: "askPermission" }, { t: "answer", answer: "denied" }, { t: "decline" });
     expect(denied.step.s).toBe("start");
     expect(denied.attempt).toBe(declined.attempt + 1);
-    const coachNo = run(toIdentity(denied), { t: "confirmIdentity" }, { t: "agree" }, { t: "askPermission" }, { t: "answer", answer: "precise" }, { t: "coachDeclines" }, { t: "back" });
+    const coachNo = run(toIdentity(denied), { t: "confirmIdentity", who: "a4" }, { t: "agree" }, { t: "askPermission" }, { t: "answer", answer: "precise" }, { t: "coachDeclines" }, { t: "back" });
     expect(coachNo.attempt).toBe(denied.attempt + 1);
     expect(run(coachNo, { t: "restart" }).attempt).toBe(coachNo.attempt + 1);
     expect(run(coachNo, { t: "setCode", code: "invite" }).attempt).toBe(coachNo.attempt + 1);
     // Going back within the attempt (permissions → disclosure → identity) keeps it.
-    const back = run(toIdentity(s0), { t: "confirmIdentity" }, { t: "agree" }, { t: "back" }, { t: "back" });
+    const back = run(toIdentity(s0), { t: "confirmIdentity", who: "a4" }, { t: "agree" }, { t: "back" }, { t: "back" });
     expect(back.step.s).toBe("identity");
     expect(back.attempt).toBe(s0.attempt);
+  });
+});
+
+/** Every reading recorded is accounted for exactly once (#191, #195). */
+const balanced = (st: FlowState) => expect(st.sent + st.queued + st.discarded + st.lapsed).toBe(st.recorded);
+
+describe("identity above the screens (#189)", () => {
+  it("keeps the confirmed athlete through recording and the receipt; a new attempt clears it", () => {
+    const rec = run(toJoined(initialFlow("session")), { t: "coachApproves" }, { t: "startRecording" }, { t: "tick", seconds: 5 });
+    expect(joinedAs(rec)).toMatchObject({ label: "Jordan Lee", marker: "22" });
+    const done = run(rec, { t: "stop", reason: "credentialRefused" });
+    expect(done.step.s).toBe("done");
+    expect(joinedAs(done)?.label).toBe("Jordan Lee");
+    expect(run(done, { t: "restart" }).who).toBeNull();
+    expect(run(done, { t: "setCode", code: "invite" }).who).toBeNull();
+    // An invitation is always its own athlete, whatever is sent.
+    const inv = run(initialFlow("invite"), { t: "scan" }, { t: "codeRead" }, { t: "confirmIdentity", who: "a22" });
+    expect(joinedAs(inv)?.label).toBe(DEMO.athlete);
+  });
+
+  it("a session code needs a roster name to continue; Not me forgets it", () => {
+    const id = run(initialFlow("session"), { t: "scan" }, { t: "codeRead" });
+    expect(flowReducer(id, { t: "confirmIdentity" })).toBe(id);
+    expect(flowReducer(id, { t: "confirmIdentity", who: "nobody" })).toBe(id);
+    const chosen = flowReducer(id, { t: "confirmIdentity", who: "a4" });
+    expect(chosen).toMatchObject({ step: { s: "disclosure" }, who: "a4" });
+    expect(run(chosen, { t: "decline" }).who).toBeNull();
+  });
+});
+
+describe("stopping with nothing to upload (#190)", () => {
+  it("offline with no fix at all: straight to the receipt", () => {
+    const st = run(toJoined(initialFlow("invite", false, true, false)), { t: "startRecording" }, { t: "setOnline", on: false }, { t: "tick", seconds: 60 }, { t: "stop", reason: "stoppedByPerson" });
+    expect(st.step).toEqual({ s: "done", reason: "stoppedByPerson" });
+    expect(st).toMatchObject({ elapsed: 60, recorded: 0, sent: 0, queued: 0 });
+  });
+  it("offline after every reading was acknowledged: straight to the receipt, keeping the reason and counts", () => {
+    const st = run(toJoined(initialFlow()), { t: "startRecording" }, { t: "tick", seconds: 30 }, { t: "setOnline", on: false }, { t: "stop", reason: "sessionEnded" });
+    expect(st.step).toEqual({ s: "done", reason: "sessionEnded" });
+    expect(st).toMatchObject({ recorded: 30, sent: 30, queued: 0 });
+    balanced(st);
+  });
+  it("a non-empty offline queue still waits for a connection", () => {
+    const st = run(toJoined(initialFlow()), { t: "startRecording" }, { t: "setOnline", on: false }, { t: "tick", seconds: 30 }, { t: "stop", reason: "stoppedByPerson" }, { t: "tick", seconds: 10 });
+    expect(st.step).toEqual({ s: "stopped", reason: "stoppedByPerson" });
+    expect(st.queued).toBe(30);
+  });
+});
+
+describe("the pass running out (#191)", () => {
+  const offlineRec = () => run(toJoined(initialFlow()), { t: "startRecording" }, { t: "tick", seconds: 10 }, { t: "setOnline", on: false }, { t: "tick", seconds: 60 });
+  it("before a stop: recording ends, the queue is never reported as uploaded, even after reconnecting", () => {
+    const st = run(offlineRec(), { t: "passExpires" });
+    expect(st.step).toEqual({ s: "done", reason: "credentialExpired" });
+    expect(st).toMatchObject({ sent: 10, queued: 0, lapsed: 60, passExpired: true });
+    const later = run(st, { t: "setOnline", on: true }, { t: "tick", seconds: 5 });
+    expect(later.sent).toBe(10);
+    balanced(later);
+    // The coach control and the stop reason behave the same.
+    expect(run(offlineRec(), { t: "stop", reason: "credentialExpired" })).toEqual(st);
+  });
+  it("while draining: what was uploaded stays, the rest is deleted and counted, the first stop reason is kept", () => {
+    let st = run(offlineRec(), { t: "stop", reason: "sessionEnded" }, { t: "setOnline", on: true });
+    // A larger backlog, so the expiry lands mid-upload.
+    st = { ...st, recorded: st.recorded + 1000, queued: st.queued + 1000 };
+    st = run(st, { t: "tick", seconds: 1 });
+    expect(st.step.s).toBe("stopped");
+    const sentBefore = st.sent;
+    st = run(st, { t: "passExpires" }, { t: "tick", seconds: 10 });
+    expect(st.step).toEqual({ s: "done", reason: "sessionEnded" });
+    expect(st.sent).toBe(sentBefore);
+    expect(st.lapsed).toBe(1060 - DRAIN_PER_SECOND);
+    balanced(st);
+  });
+  it("after the queue emptied: nothing changes", () => {
+    const done = run(toJoined(initialFlow()), { t: "startRecording" }, { t: "tick", seconds: 10 }, { t: "stop", reason: "stoppedByPerson" });
+    expect(done.step.s).toBe("done");
+    expect(flowReducer(done, { t: "passExpires" })).toBe(done);
+  });
+  it("removal, expiry and a normal stop stay distinct", () => {
+    const removed = run(offlineRec(), { t: "stop", reason: "credentialRefused" });
+    expect(removed).toMatchObject({ discarded: 60, lapsed: 0, passExpired: false });
+    const expired = run(offlineRec(), { t: "passExpires" });
+    expect(expired).toMatchObject({ discarded: 0, lapsed: 60 });
+    const stopped = run(offlineRec(), { t: "stop", reason: "stoppedByPerson" }, { t: "setOnline", on: true }, { t: "tick", seconds: 1 });
+    expect(stopped).toMatchObject({ discarded: 0, lapsed: 0, sent: 70, step: { s: "done", reason: "stoppedByPerson" } });
+    for (const st of [removed, expired, stopped]) balanced(st);
+  });
+});
+
+describe("typed codes (#192)", () => {
+  const cases: CodeCase[] = ["invite", "session", "wrong", "expired", "used"];
+  it("refuses malformed codes, other characters and other lengths", () => {
+    for (const bad of ["0000000", "ABCDEFG", "ABCDE", "ABCDEFGHJ", "7KQM4XPD9", "H4T9W", "H4T-9WO", "7KQM-4XP!", "", "IIIIII", "7KQM 4XP"]) {
+      for (const c of cases) expect(typedCodeProblem(c, bad, DEMO.server), `${c} ${bad}`).not.toBeNull();
+    }
+  });
+  it("accepts only the chosen case's code, normalised, and only the simulated server", () => {
+    for (const c of cases) {
+      expect(typedCodeProblem(c, scenarioCode(c), DEMO.server)).toBeNull();
+      expect(typedCodeProblem(c, scenarioCode(c).toLowerCase().replace("-", " "), ` https://${DEMO.server.toUpperCase()}/ `)).toBeNull();
+      expect(typedCodeProblem(c, scenarioCode(c), "other.school.example")).toMatch(/one simulated school server/);
+    }
+    // The session code under the invitation case (and the other way round) is refused, never resolved to the other.
+    expect(typedCodeProblem("invite", DEMO.sessionCode, DEMO.server)).toMatch(/uses the code/);
+    expect(typedCodeProblem("session", DEMO.inviteCode, DEMO.server)).toMatch(/uses the code/);
+  });
+  it("the reducer never advances on a refused typed code; the session code always needs the coach", () => {
+    const typing = run(initialFlow("invite"), { t: "type" });
+    expect(flowReducer(typing, { t: "codeRead", typed: { code: "0000000", server: DEMO.server } })).toBe(typing);
+    expect(flowReducer(typing, { t: "codeRead", typed: { code: DEMO.sessionCode, server: DEMO.server } })).toBe(typing);
+    expect(flowReducer(typing, { t: "codeRead", typed: { code: DEMO.inviteCode, server: "other.school.example" } })).toBe(typing);
+    const session = run(initialFlow("session"), { t: "type" }, { t: "codeRead", typed: { code: DEMO.sessionCode, server: DEMO.server } }, { t: "confirmIdentity", who: "a22" }, { t: "agree" }, { t: "askPermission" }, { t: "answer", answer: "precise" });
+    expect(session.step.s).toBe("waiting");
+  });
+});
+
+describe("no connection before joining (#193)", () => {
+  it("an offline lookup shows nothing from the server; retry works once online, without a second join", () => {
+    let st = run(initialFlow("invite", false, false), { t: "scan" }, { t: "codeRead" });
+    expect(st.step).toEqual({ s: "noConnection", op: "lookup", tries: 0 });
+    expect(sharesNothingYet(st)).toBe(true);
+    expect(flowReducer(st, { t: "confirmIdentity" })).toBe(st);
+    st = flowReducer(st, { t: "retry" });
+    expect(st.step).toEqual({ s: "noConnection", op: "lookup", tries: 1 });
+    st = run(st, { t: "setOnline", on: true }, { t: "retry" });
+    expect(st.step.s).toBe("identity");
+    expect(flowReducer(st, { t: "retry" })).toBe(st);
+  });
+  it("typed while offline: the same", () => {
+    const st = run(initialFlow("session", false, false), { t: "type" }, { t: "codeRead", typed: { code: DEMO.sessionCode, server: DEMO.server } });
+    expect(st.step.s).toBe("noConnection");
+  });
+  it("an offline join is not sent; Don't join returns to the start", () => {
+    const asked = run(initialFlow("invite"), { t: "scan" }, { t: "codeRead" }, { t: "confirmIdentity" }, { t: "agree" }, { t: "askPermission" }, { t: "setOnline", on: false });
+    const st = flowReducer(asked, { t: "answer", answer: "precise" });
+    expect(st.step).toEqual({ s: "noConnection", op: "claim", tries: 0 });
+    expect(flowReducer(st, { t: "startRecording" })).toBe(st);
+    expect(run(st, { t: "decline" }).step.s).toBe("start");
+    expect(run(st, { t: "setOnline", on: true }, { t: "retry" }).step.s).toBe("joined");
+  });
+  it("an approval given while the phone is offline reaches it only when it reconnects, once", () => {
+    const waiting = toJoined(initialFlow("session"));
+    let st = run(waiting, { t: "setOnline", on: false }, { t: "coachApproves" });
+    expect(st).toMatchObject({ step: { s: "waiting" }, coachDecision: "approved" });
+    expect(flowReducer(st, { t: "startRecording" })).toBe(st);
+    expect(flowReducer(st, { t: "coachDeclines" })).toBe(st); // one answer per request
+    st = run(st, { t: "setOnline", on: true });
+    expect(st).toMatchObject({ step: { s: "joined" }, online: true, coachDecision: null });
+    expect(run(st, { t: "setOnline", on: false }, { t: "setOnline", on: true }).step.s).toBe("joined");
+    // Declined while offline, and cancelling while offline.
+    expect(run(waiting, { t: "setOnline", on: false }, { t: "coachDeclines" }, { t: "setOnline", on: true }).step.s).toBe("declined");
+    const cancelled = run(waiting, { t: "setOnline", on: false }, { t: "coachApproves" }, { t: "restart" });
+    expect(cancelled).toMatchObject({ step: { s: "start" }, coachDecision: null, who: null });
+    expect(run(cancelled, { t: "setOnline", on: true }).step.s).toBe("start");
+  });
+});
+
+describe("recording status and the receipt (#194, #195)", () => {
+  const rec = (gps: boolean, online = true) => run(toJoined(initialFlow("invite", false, true, gps)), { t: "startRecording" }, { t: "setOnline", on: online });
+  it("searching first, then lost: never recording, precise or sent", () => {
+    const searching = run(rec(false), { t: "tick", seconds: 60 });
+    expect(recordingStatus(searching)).toMatchObject({ kind: "searching", capturing: false, title: "Waiting for GPS" });
+    expect(recordingStatus(searching).line).not.toMatch(/Sent|precise/i);
+    expect(timerLabel(searching)).toBe("Session time 1:00; not recording: waiting for GPS");
+    const lost = run(searching, { t: "setGps", on: true }, { t: "tick", seconds: 5 }, { t: "setGps", on: false });
+    expect(recordingStatus(lost)).toMatchObject({ kind: "lost", capturing: false, backlog: null });
+    const backlog = run(rec(true, false), { t: "tick", seconds: 60 }, { t: "setGps", on: false });
+    expect(recordingStatus(backlog)).toMatchObject({ kind: "lost", capturing: false });
+    expect(recordingStatus(backlog).backlog).toMatch(/^60 readings/);
+    expect(recordingStatus(run(backlog, { t: "setGps", on: true }))).toMatchObject({ kind: "holding", capturing: true });
+    expect(recordingStatus(run(backlog, { t: "setGps", on: true }, { t: "setOnline", on: true }, { t: "tick", seconds: 1 }))).toMatchObject({ kind: "sending" });
+    expect(recordingStatus(rec(true))).toMatchObject({ kind: "starting", capturing: true });
+  });
+  it("a minute without a fix records nothing; a mixed session keeps elapsed and captured apart", () => {
+    const none = run(rec(false), { t: "tick", seconds: 60 }, { t: "stop", reason: "stoppedByPerson" });
+    expect(none).toMatchObject({ step: { s: "done" }, elapsed: 60, recorded: 0, sent: 0 });
+    const mixed = run(rec(true), { t: "tick", seconds: 20 }, { t: "setGps", on: false }, { t: "tick", seconds: 30 }, { t: "setGps", on: true }, { t: "setOnline", on: false }, { t: "tick", seconds: 10 }, { t: "stop", reason: "credentialRefused" });
+    expect(mixed).toMatchObject({ elapsed: 60, recorded: 30, sent: 20, discarded: 10 });
+    balanced(mixed);
   });
 });

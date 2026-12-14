@@ -10,7 +10,7 @@ import { Guided, GuidedActivity } from "./Guided";
 import { Pass, PassActivity } from "./Pass";
 import { Refined, RefinedActivity } from "./Refined";
 import { APP_CONCEPTS, type AppConceptId } from "./catalog";
-import { LockScreen, Phone, type ScreenProps } from "./parts";
+import { EndedActivity, LockScreen, Phone, type ScreenProps } from "./parts";
 
 /* P08-M02: one concept of the athlete app in a simulated iPhone, with preview controls that play the coach and the world. */
 
@@ -45,8 +45,10 @@ export function AthleteAppPreview({ concept }: { concept: AppConceptId }) {
   const [run, setRun] = useState(0);
   const [lock, setLock] = useState(false);
   const dispatch = useCallback((a: FlowAction) => {
-    if (a.t === "restart" || a.t === "setCode") setRun((r) => r + 1);
-    if (a.t === "restart" || a.t === "setCode" || a.t === "stop" || a.t === "finish") setLock(false);
+    if (a.t === "restart" || a.t === "setCode") {
+      setRun((r) => r + 1);
+      setLock(false);
+    }
     rawDispatch(a);
   }, []);
   const s = st.step.s;
@@ -57,13 +59,17 @@ export function AthleteAppPreview({ concept }: { concept: AppConceptId }) {
     const t = setInterval(() => rawDispatch({ t: "tick", seconds: 1 }), 1000);
     return () => clearInterval(t);
   }, [live]);
-  // The Lock Screen shows only while recording or uploading.
-  const locked = lock && live;
+  // The phone is locked while recording or uploading. #189: locking is the person's, independent of the recording:
+  // a stop, removal, expiry or the end of the upload while locked leaves the phone locked (the Lock Screen then says
+  // only that tracking is off); the receipt shows after Unlock.
+  const locked = lock && (live || s === "done");
 
   const me = APP_CONCEPTS.find((c) => c.id === concept)!;
   const { Screen, Activity } = SCREENS[concept];
-  const notWaiting = s === "waiting" ? null : "only while the phone waits for approval (session code)";
+  const notWaiting =
+    s !== "waiting" ? "only while the phone waits for approval (session code)" : st.coachDecision ? "the coach has answered; the phone hears it when it reconnects" : null;
   const notRecording = s === "recording" ? null : "only while recording";
+  const notPass = s === "joined" || s === "recording" || s === "stopped" ? null : "only while the phone holds a pass (joined, recording or uploading)";
 
   return (
     <div className="concept min-h-full flex-1" data-theme={theme} data-testid="athlete-app-preview" data-concept={concept}>
@@ -86,7 +92,7 @@ export function AthleteAppPreview({ concept }: { concept: AppConceptId }) {
         <Phone recording={s === "recording"} lock={locked} stepKey={`${locked ? "lock:" : ""}${s}`} label={`Concept ${me.letter}, ${me.name}: simulated iPhone screen`} key={`${concept}-${run}`}>
           {locked ? (
             <LockScreen onUnlock={() => setLock(false)}>
-              <Activity st={st} dispatch={dispatch} />
+              {s === "done" ? <EndedActivity /> : <Activity st={st} dispatch={dispatch} />}
             </LockScreen>
           ) : (
             // Keyed by the join attempt (#188): a new attempt starts with no name chosen, no agreement and the first disclosure card.
@@ -160,10 +166,10 @@ export function AthleteAppPreview({ concept }: { concept: AppConceptId }) {
               <Ctl onClick={() => dispatch({ t: "stop", reason: "sessionEnded" })} off={notRecording} tip="The coach ends the session: recording stops; what is left uploads" testid="aa-coach-end">Coach ends session</Ctl>
               <Ctl onClick={() => dispatch({ t: "stop", reason: "credentialRefused" })} off={notRecording} tip="The coach removes this phone: the server refuses its readings" testid="aa-coach-remove">Coach removes phone</Ctl>
               <Ctl onClick={() => dispatch({ t: "stop", reason: "permissionWithdrawn" })} off={notRecording} tip="Location is turned off for Kinetics in Settings">Location turned off</Ctl>
-              <Ctl onClick={() => dispatch({ t: "stop", reason: "credentialExpired" })} off={notRecording} tip="The phone's permission to join runs out (the time the coach set)">Pass runs out</Ctl>
+              <Ctl onClick={() => dispatch({ t: "passExpires" })} off={notPass} tip="The phone's pass runs out (the time the coach set): recording and uploading end; what is still on the phone is deleted" testid="aa-pass-expires">Pass runs out</Ctl>
             </div>
             <div className="flex flex-wrap gap-2">
-              <Ctl onClick={() => setLock(!locked)} off={live ? null : "only while recording or uploading"} tip={locked ? "Unlock the phone" : "Lock the phone: shows the Lock Screen Live Activity"} testid="aa-lock-toggle">
+              <Ctl onClick={() => setLock(!locked)} off={live || locked ? null : "only while recording or uploading"} tip={locked ? "Unlock the phone" : "Lock the phone: shows the Lock Screen Live Activity"} testid="aa-lock-toggle">
                 {locked ? "Unlock phone" : "Lock phone"}
               </Ctl>
               <Ctl onClick={() => rawDispatch({ t: "tick", seconds: 60 })} off={live ? null : "only while recording or uploading"} tip="Move the clock on by one minute" testid="aa-plus-minute">+1 minute</Ctl>
@@ -179,6 +185,8 @@ export function AthleteAppPreview({ concept }: { concept: AppConceptId }) {
             <p className="num">
               Screen: <b data-testid="aa-step">{s}</b> · recorded {st.recorded} · uploaded {st.sent} · on phone {st.queued}
               {st.discarded ? ` · deleted ${st.discarded}` : ""}
+              {st.lapsed ? ` · not sent before the pass ran out ${st.lapsed}` : ""}
+              {st.coachDecision ? ` · coach ${st.coachDecision} (phone offline)` : ""}
             </p>
           </section>
         </aside>

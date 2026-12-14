@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { DEMO, STOP_TEXT, clock } from "@/lib/athlete-flow";
+import { DEMO, INVITEE, STOP_TEXT, clock, joinedAs, recordingStatus, timerLabel } from "@/lib/athlete-flow";
 import {
   Btn,
   CODE_PROBLEM,
@@ -9,12 +9,15 @@ import {
   ConfirmSheet,
   DisclosureText,
   IosLocationPrompt,
+  NoConnection,
   PermissionProblem,
   ROSTER,
   RosterPick,
   ScanView,
   Summary,
   UploadBar,
+  WaitingConnection,
+  fitNum,
   readings,
   type ScreenProps,
 } from "./parts";
@@ -69,8 +72,9 @@ export function Glance({ st, dispatch }: ScreenProps) {
   };
   const [full, setFull] = useState(false);
   const [confirmStop, setConfirmStop] = useState(false);
-  const me = st.code === "invite" ? ROSTER[0] : ROSTER.find((r) => r.id === who);
   const step = st.step;
+  // The name being chosen on the identity screen; afterwards the athlete the flow confirmed (#189).
+  const me = step.s === "identity" ? (st.code === "invite" ? INVITEE : ROSTER.find((r) => r.id === who)) : (joinedAs(st) ?? undefined);
 
   switch (step.s) {
     case "start":
@@ -120,13 +124,19 @@ export function Glance({ st, dispatch }: ScreenProps) {
           <p className="text-[17px]">Nothing was shared.</p>
         </Big>
       );
+    case "noConnection":
+      return (
+        <Big glyph="!" tone="warn" title={step.op === "lookup" ? "No connection" : "Not joined yet"}>
+          <NoConnection st={st} dispatch={dispatch} op={step.op} tries={step.tries} />
+        </Big>
+      );
     case "identity":
       return (
         <Big
           title={st.code === "invite" ? "Is this you?" : "Pick your name"}
           actions={
             <>
-              <Btn big onClick={() => dispatch({ t: "confirmIdentity" })} disabled={!me} tip={me ? `Confirm you are ${me.label}` : "Choose your name first"} testid="aa-confirm-identity">
+              <Btn big onClick={() => dispatch({ t: "confirmIdentity", who: me?.id })} disabled={!me} tip={me ? `Confirm you are ${me.label}` : "Choose your name first"} testid="aa-confirm-identity">
                 {me ? "That’s me" : "Choose your name"}
               </Btn>
               <Btn kind="secondary" onClick={() => dispatch({ t: "notMe" })} tip="This is not you: stop here; nothing is shared">Not me</Btn>
@@ -135,14 +145,14 @@ export function Glance({ st, dispatch }: ScreenProps) {
         >
           {st.code === "invite" ? (
             <div className="flex flex-col items-center gap-1 py-4">
-              <span className="text-[120px] leading-none font-extrabold num">{DEMO.marker}</span>
+              <span className="leading-none font-extrabold num whitespace-nowrap" style={{ fontSize: fitNum(DEMO.marker, 120, 40) }}>{DEMO.marker}</span>
               <span className="text-[34px] font-extrabold text-center leading-tight" data-testid="aa-invitee">{DEMO.athlete}</span>
             </div>
           ) : (
             <RosterPick value={who} onChange={setWho} />
           )}
           <p className="text-[17px]">{DEMO.organization} · {DEMO.session}</p>
-          <p className="text-[15px] muted num">{DEMO.server}</p>
+          <p className="text-[15px] muted num [overflow-wrap:anywhere]">{DEMO.server}</p>
         </Big>
       );
     case "disclosure": {
@@ -196,7 +206,8 @@ export function Glance({ st, dispatch }: ScreenProps) {
     case "waiting":
       return (
         <Big title="Show your coach" actions={<Btn kind="secondary" onClick={() => dispatch({ t: "restart" })} tip="Cancel: do not join; nothing is shared">Cancel</Btn>}>
-          <p className="text-[128px] leading-none font-extrabold num text-center py-6" data-testid="aa-match" aria-label={`Number ${DEMO.matchCode.split("").join(" ")}`}>{DEMO.matchCode}</p>
+          <p className="leading-none font-extrabold num text-center py-6 whitespace-nowrap" style={{ fontSize: fitNum(DEMO.matchCode, 128, 40) }} data-testid="aa-match" aria-label={`Number ${DEMO.matchCode.split("").join(" ")}`}>{DEMO.matchCode}</p>
+          <WaitingConnection st={st} />
           <p className="text-[20px]" aria-live="polite">Your coach checks the same number on their screen and approves. You don’t type it.</p>
           <p className="text-[17px] muted">Nothing is shared until then.</p>
         </Big>
@@ -225,7 +236,8 @@ export function Glance({ st, dispatch }: ScreenProps) {
         </Big>
       );
     case "recording": {
-      const holding = st.queued > 0;
+      // #194: one derived state: without a position nothing claims recording, precision or delivery.
+      const r = recordingStatus(st);
       const stopSheet = confirmStop ? (
         <ConfirmSheet
           title="Stop sharing?"
@@ -240,19 +252,18 @@ export function Glance({ st, dispatch }: ScreenProps) {
       ) : null;
       return (
         <Big
-          glyph={holding ? "!" : "●"}
-          tone={holding ? "warn" : "ok"}
-          title={holding ? "Recording · on phone" : "Recording"}
+          glyph={r.glyph}
+          tone={r.tone}
+          title={r.title}
           testState
           actions={<Btn big kind="danger" onClick={() => setConfirmStop(true)} tip="Stop sharing: asks you to confirm" testid="aa-stop">■ Stop</Btn>}
           overlay={stopSheet}
         >
-          <p className="text-[88px] leading-none font-extrabold num py-4" aria-label={`Recording for ${clock(st.elapsed)}`}>{clock(st.elapsed)}</p>
-          <p className="text-[22px] font-bold" aria-live="polite">
-            {holding ? `No connection. ${readings(st.queued)} kept on this phone; they upload when it can.` : "✓ Sent to your coach"}
-          </p>
+          <p className="leading-none font-extrabold num py-4 whitespace-nowrap" style={{ fontSize: fitNum(clock(st.elapsed), 88, 40) }} aria-label={timerLabel(st)} data-testid="aa-timer">{clock(st.elapsed)}</p>
+          <p className="text-[22px] font-bold" aria-live="polite">{r.line}</p>
+          {!r.capturing && r.backlog && <p className="text-[19px] font-bold">{r.backlog}.</p>}
           <p className="text-[17px] font-semibold">
-            ➤ Location precise · {st.strap ? "♥ strap connected" : "♥ no strap (not measured)"}
+            {st.gps ? "➤ Location precise" : "➤ Searching for GPS · not recording"} · {st.strap ? "♥ strap connected" : "♥ no strap (not measured)"}
           </p>
         </Big>
       );
@@ -275,7 +286,7 @@ export function Glance({ st, dispatch }: ScreenProps) {
     case "done":
       return (
         <Big glyph="✓" title="Tracking off" testState actions={<Btn onClick={() => dispatch({ t: "restart" })} tip="Start again: join another session" testid="aa-again">Done</Btn>}>
-          <p className="text-[22px] font-bold">{st.discarded > 0 ? "Recording ended." : "Everything was uploaded."}</p>
+          <p className="text-[22px] font-bold">{st.discarded > 0 || st.lapsed > 0 ? "Recording ended." : st.recorded === 0 ? "Nothing was recorded (no GPS position)." : "Everything was uploaded."}</p>
           <Summary st={st} />
           {step.reason === "credentialRefused" && st.discarded > 0 && <p className="text-[17px]">The readings still on this phone were deleted, because the server no longer accepts them.</p>}
           <p className="text-[17px] muted">Nothing from this session is kept on this phone.</p>
@@ -284,18 +295,20 @@ export function Glance({ st, dispatch }: ScreenProps) {
   }
 }
 
-/** Lock Screen Live Activity: one word, one glyph, the time. */
+/** Lock Screen Live Activity: one word, one glyph, the time (#194: the same state as the app). */
 export function GlanceActivity({ st }: ScreenProps) {
   const rec = st.step.s === "recording";
+  const r = recordingStatus(st);
   const holding = st.queued > 0;
   return (
-    <div className="rounded-[22px] p-4 flex items-center gap-4" style={{ background: rec ? (holding ? "#fcd34d" : "#34d399") : "#f3f4f6", color: "#0b0e13" }} data-testid="aa-activity">
-      <span className="text-[40px] font-extrabold leading-none" aria-hidden="true">{rec ? (holding ? "!" : "●") : "■"}</span>
-      <span className="flex-1 flex flex-col">
-        <span className="text-[24px] font-extrabold leading-tight">{rec ? (holding ? "Recording · on phone" : "Recording") : "Stopped · uploading"}</span>
-        <span className="text-[15px] font-semibold">Kinetics · {holding ? readings(st.queued) + " waiting" : "all sent"}</span>
+    <div className="rounded-[22px] p-4 flex flex-wrap items-center gap-x-4 gap-y-1" style={{ background: rec ? (r.tone === "warn" ? "#fcd34d" : "#34d399") : "#f3f4f6", color: "#0b0e13" }} data-testid="aa-activity">
+      <span className="text-[40px] font-extrabold leading-none" aria-hidden="true">{rec ? r.glyph : "■"}</span>
+      <span className="flex-1 min-w-0 flex flex-col">
+        <span className="text-[24px] font-extrabold leading-tight">{rec ? r.title : "Stopped · uploading"}</span>
+        {rec && !r.capturing && <span className="text-[15px] font-semibold">Nothing recorded until GPS is back</span>}
+        <span className="text-[15px] font-semibold">Kinetics · {holding ? readings(st.queued) + " waiting" : st.recorded === 0 ? "nothing recorded yet" : "all sent"}</span>
       </span>
-      <span className="text-[28px] font-extrabold num">{clock(st.elapsed)}</span>
+      <span className="font-extrabold num whitespace-nowrap ml-auto" style={{ fontSize: fitNum(clock(st.elapsed), 28, 64) }} aria-label={timerLabel(st)}>{clock(st.elapsed)}</span>
     </div>
   );
 }
