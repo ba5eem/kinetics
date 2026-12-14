@@ -1,7 +1,7 @@
 import { type Browser, type Page } from "@playwright/test";
 import { SYNTHETIC_DEMO_FIELD } from "@kinetics/field";
 import { createSyntheticSession } from "@kinetics/simulator";
-import { API_PORT } from "../playwright.config";
+import { API_BASE_URL } from "../playwright.config";
 import { ADMIN, apiTarget, expect, test, visibleTestIds } from "./auth";
 
 /**
@@ -66,7 +66,7 @@ test("an administrator adds a viewer, who can look but not change anything", asy
   await expect(viewer.getByRole("alert").filter({ hasText: /./ })).toContainText("Administration is for administrators");
   // #168: a session without devices offers a viewer no enrollment link and no simulator command, only who connects
   // devices; the enrollment page, if opened by its address, explains the role it needs and shows no consent or device detail.
-  const session = await createSyntheticSession(apiTarget(`http://127.0.0.1:${API_PORT}`), { field: SYNTHETIC_DEMO_FIELD, roster: [], name: `E2E viewer navigation ${Date.now()}` });
+  const session = await createSyntheticSession(apiTarget(API_BASE_URL), { field: SYNTHETIC_DEMO_FIELD, roster: [], name: `E2E viewer navigation ${Date.now()}` });
   await viewer.goto(`/sessions/${session.id}`);
   await expect(viewer.getByTestId("waiting-for-devices")).toContainText("A coach or administrator connects devices");
   await expect(viewer.getByTestId("command-line")).toHaveCount(0);
@@ -104,12 +104,12 @@ test("an API token is shown once, works for tools, and stops working when revoke
   const row = page.getByTestId("token-row").filter({ hasText: name });
   await expect(row).not.toContainText(secret);
 
-  const tool = await playwright.request.newContext({ extraHTTPHeaders: { authorization: `Bearer ${secret}` } });
-  expect((await tool.get("http://127.0.0.1:4100/v1/sessions")).status()).toBe(200);
+  const tool = await playwright.request.newContext({ baseURL: API_BASE_URL, extraHTTPHeaders: { authorization: `Bearer ${secret}` } });
+  expect((await tool.get("/v1/sessions")).status()).toBe(200);
   await row.getByTestId("token-revoke").click();
   await row.getByTestId("token-revoke").click(); // second press confirms
   await expect(row).toContainText("Revoked");
-  expect((await tool.get("http://127.0.0.1:4100/v1/sessions")).status()).toBe(401);
+  expect((await tool.get("/v1/sessions")).status()).toBe(401);
   await tool.dispose();
 
   // The audit records it, without the secret.

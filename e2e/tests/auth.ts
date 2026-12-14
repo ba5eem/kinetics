@@ -41,6 +41,8 @@ export function visibleTestIds(page: Page): Page {
   return page;
 }
 
+import { WEB_BASE_URL } from "./endpoints";
+
 /**
  * `test` whose `request` fixture carries the coach token, for direct API calls, and whose
  * `page.getByTestId` matches visible elements only. With `cacheComponents`, Next.js keeps a page it
@@ -53,7 +55,7 @@ export const test = base.extend({
     await use(visibleTestIds(page));
   },
   request: async ({ playwright }, use) => {
-    const ctx = await playwright.request.newContext({ baseURL: `http://localhost:${process.env.E2E_WEB_PORT ?? 3100}`, extraHTTPHeaders: bearer() });
+    const ctx = await playwright.request.newContext({ baseURL: WEB_BASE_URL, extraHTTPHeaders: bearer() });
     await use(ctx);
     await ctx.dispose();
   },
