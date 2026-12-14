@@ -123,3 +123,54 @@ import Testing
         #expect(respectsTheRate(kept))
     }
 }
+
+/// #221: one result per scan, with a fake scanner's delegate events.
+@Suite struct QRScanIntakeTests {
+    let link = "https://kinetics.example.org/enroll#ABCD-EFGH"
+    let other = "https://evil.example.com/enroll#WXYZ-WXYZ"
+
+    @Test func theFirstLinkEndsTheScanAndLaterEventsChangeNothing() throws {
+        var scan = QRScanIntake()
+        #expect(scan.receive([link]) == .ignored) // not scanning yet
+        scan.begin()
+        #expect(scan.receive([]) == .ignored)
+        guard case .accepted(let server, let code) = scan.receive([link]) else { Issue.record("not accepted"); return }
+        #expect(server.base.host() == "kinetics.example.org" && code == "ABCDEFGH")
+        // Repeated delegate events, and another code appearing afterwards: no second lookup, no substitution.
+        #expect(scan.receive([link]) == .ignored)
+        #expect(scan.receive([other]) == .ignored)
+        #expect(scan.state == .finished)
+    }
+
+    @Test func twoCodesInOneFrameAreRefusedUntilOnlyOneIsInView() throws {
+        var scan = QRScanIntake()
+        scan.begin()
+        #expect(scan.receive([link, other]) == .ambiguous)
+        #expect(scan.receive([other, link, link]) == .ambiguous)
+        #expect(scan.state == .scanning)
+        // The same code twice in one callback is one code.
+        guard case .accepted(_, let code) = scan.receive([link, " \(link) "]) else { Issue.record("not accepted"); return }
+        #expect(code == "ABCDEFGH")
+    }
+
+    @Test func aCodeThatIsNotKineticsEndsTheScanOnce() {
+        var scan = QRScanIntake()
+        scan.begin()
+        #expect(scan.receive(["https://example.com/menu"]) == .notKinetics)
+        #expect(scan.receive([link]) == .ignored)
+    }
+
+    @Test func aScannerErrorIsExplainedAndCancellingOrReturningStartsAfresh() {
+        var scan = QRScanIntake()
+        scan.begin()
+        #expect(scan.failed(.cameraNotAllowed) == .unavailable(.cameraNotAllowed))
+        #expect(scan.state == .unavailable(.cameraNotAllowed))
+        #expect(scan.receive([link]) == .ignored)
+        #expect(ScannerProblem.cameraNotAllowed.text.contains("Type the code"))
+        #expect(ScannerProblem.other.text.contains("Type the code"))
+        scan.cancel()
+        #expect(scan.failed(.other) == .ignored && scan.receive([link]) == .ignored)
+        scan.begin() // back to the scanner
+        if case .accepted = scan.receive([link]) {} else { Issue.record("a fresh scan did not accept") }
+    }
+}

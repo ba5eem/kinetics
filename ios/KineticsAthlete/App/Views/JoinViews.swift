@@ -66,17 +66,22 @@ struct ScanView: View {
     var body: some View {
         VStack(spacing: 0) {
             StepBar(index: 0).padding(.vertical, 8)
-            CodeScanner { model.scanned($0) }
+            CodeScanner(onPayloads: { model.scanned($0) }, onFailure: { model.scannerFailed($0) })
                 .overlay(alignment: .bottom) {
-                    Text("Point the camera at the code on your coach's screen.")
+                    // What the scanner is doing, or why it cannot (#221): never "aim the camera" at a camera that
+                    // is not running.
+                    Label(model.scanNotice ?? "Point the camera at the code on your coach's screen.",
+                          systemImage: model.scanNotice == nil ? "qrcode.viewfinder" : "exclamationmark.triangle")
                         .font(.headline)
                         .padding(12)
                         .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
                         .padding()
+                        .accessibilityIdentifier("scan-notice")
                 }
-                .accessibilityLabel("Camera, looking for the coach's QR code")
+                .accessibilityLabel(model.scanUnavailable ? "Camera not available" : "Camera, looking for the coach's QR code")
             VStack(spacing: 8) {
-                BigButton("Type the code instead", kind: .secondary) { model.step = .type }
+                BigButton("Type the code instead", kind: model.scanUnavailable ? .primary : .secondary) { model.step = .type }
+                    .accessibilityIdentifier("scan-type-instead")
                 BigButton("Back", kind: .secondary) { model.step = .start }
             }
             .padding(16)

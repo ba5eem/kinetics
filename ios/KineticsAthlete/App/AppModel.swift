@@ -51,8 +51,19 @@ final class AppModel {
     // MARK: State the screens read
 
     var step: Step = .start {
-        didSet { if step != oldValue { updateSensors() } }
+        didSet {
+            if step != oldValue { updateSensors() }
+            // Each visit to the scanner is one scan with one result (#221).
+            if step == .scan, oldValue != .scan { scanIntake.begin(); scanNotice = nil }
+            if oldValue == .scan, step != .scan { scanIntake.cancel() }
+        }
     }
+    /// The current QR scan: the first deliberate result ends it (#221).
+    private var scanIntake = QRScanIntake()
+    /// Said on the scan screen: the scanner cannot run, or more than one code is in view (#221).
+    private(set) var scanNotice: String?
+    /// The scanner cannot run: the scan screen says why and offers typed entry (#221).
+    var scanUnavailable: Bool { if case .unavailable = scanIntake.state { true } else { false } }
     var serverText: String = UserDefaults.standard.string(forKey: "server") ?? ""
     var codeText: String = ""
     var error: String?
@@ -398,15 +409,31 @@ final class AppModel {
         return URL(string: text) ?? URL(string: "invalid:")!
     }
 
-    func scanned(_ payload: String) {
+    /// The codes one scanner callback reported (#221). One deliberate result per scan: the link is validated and
+    /// copied, the screen leaves the scanner at once, and only then is its single lookup scheduled, so a second
+    /// code (in the same frame or later) can neither start another lookup nor replace the server and code.
+    func scanned(_ payloads: [String]) {
         guard step == .scan else { return }
-        guard let link = EnrollmentCode.parseLink(payload) else {
-            step = .codeProblem("That QR code is not a Kinetics join code. Ask your coach to show the session's code.")
+        switch scanIntake.receive(payloads) {
+        case .ignored, .unavailable:
             return
+        case .ambiguous:
+            scanNotice = "More than one QR code is in view. Point the camera at your coach's code only."
+        case .notKinetics:
+            step = .codeProblem("That QR code is not a Kinetics join code. Ask your coach to show the session's code.")
+        case .accepted(let address, let code):
+            serverText = address.base.absoluteString
+            codeText = EnrollmentCode.format(code)
+            step = .lookingUp
+            Task { await lookUp(address: address, code: code) }
         }
-        serverText = link.server.base.absoluteString
-        codeText = EnrollmentCode.format(link.code)
-        Task { await lookUp() }
+    }
+
+    /// The scanner could not start or became unavailable (#221): explained, with typed entry offered.
+    func scannerFailed(_ problem: ScannerProblem) {
+        guard step == .scan, case .unavailable(let p) = scanIntake.failed(problem) else { return }
+        log.notice("scanner unavailable: \(p.rawValue, privacy: .public)")
+        scanNotice = p.text
     }
 
     func lookUp() async {
@@ -414,8 +441,12 @@ final class AppModel {
             step = .codeProblem("The server address must start with https:// (your coach can tell you the address).")
             return
         }
+        await lookUp(address: address, code: EnrollmentCode.normalize(codeText))
+    }
+
+    /// Looks up exactly this server and code (a scanned link is passed as it was validated, #221).
+    private func lookUp(address: ServerAddress, code: String) async {
         server = address
-        let code = EnrollmentCode.normalize(codeText)
         step = .lookingUp
         do {
             let found = try await KineticsClient(server: address).lookup(code: code)

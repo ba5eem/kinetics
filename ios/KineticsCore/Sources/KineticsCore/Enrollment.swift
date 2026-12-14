@@ -344,3 +344,72 @@ public struct LocationStreamRecovery: Equatable, Sendable {
         restarts == 0 ? nil : "Location updates stopped. Restarting them (attempt \(restarts) of \(Self.maxRestarts))."
     }
 }
+
+/// Why the camera scanner cannot run (#221): VisionKit's `ScanningUnavailable`, or a start that failed otherwise.
+public enum ScannerProblem: String, Equatable, Sendable {
+    case cameraNotAllowed
+    case unsupported
+    case other
+
+    /// Said on the scan screen, which keeps "Type the code instead".
+    public var text: String {
+        switch self {
+        case .cameraNotAllowed: "The camera is not allowed for Kinetics. Type the code instead, or allow the camera in Settings."
+        case .unsupported: "This iPhone cannot scan codes here. Type the code instead."
+        case .other: "The camera could not start. Type the code instead, or go back and try again."
+        }
+    }
+}
+
+/// One scan of the coach's QR code (#221): the first deliberate result ends it, so codes seen later, or two codes
+/// in one frame, can never start a second lookup or replace the server and code that are being looked up. Fed by
+/// the scanner's delegate callbacks; `begin()` starts a fresh scan (also after going back to the scanner).
+public struct QRScanIntake: Equatable, Sendable {
+    public enum State: Equatable, Sendable {
+        case idle
+        case scanning
+        /// A result was taken (a Kinetics link, or a code that is not one): nothing more is accepted.
+        case finished
+        case unavailable(ScannerProblem)
+    }
+
+    public enum Outcome: Equatable, Sendable {
+        /// Nothing to do: no code, not scanning any more, or the same codes as before.
+        case ignored
+        /// More than one different code is in view: none is taken; the person points at one.
+        case ambiguous
+        /// One code, not a Kinetics link: the scan ends.
+        case notKinetics
+        /// One Kinetics link, validated: the scan ends and this is looked up, once.
+        case accepted(server: ServerAddress, code: String)
+        /// The scanner cannot run: explained, with typed entry offered.
+        case unavailable(ScannerProblem)
+    }
+
+    public private(set) var state: State = .idle
+
+    public init() {}
+
+    public mutating func begin() { state = .scanning }
+
+    /// The person left the scanner (Back, or typing instead).
+    public mutating func cancel() { state = .idle }
+
+    /// The codes one delegate callback reported (all of them, not one at a time).
+    public mutating func receive(_ payloads: [String]) -> Outcome {
+        guard state == .scanning else { return .ignored }
+        let distinct = Set(payloads.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })
+        guard let only = distinct.first else { return .ignored }
+        guard distinct.count == 1 else { return .ambiguous }
+        state = .finished
+        guard let link = EnrollmentCode.parseLink(only) else { return .notKinetics }
+        return .accepted(server: link.server, code: link.code)
+    }
+
+    /// The scanner failed to start or became unavailable.
+    public mutating func failed(_ problem: ScannerProblem) -> Outcome {
+        guard state == .scanning else { return .ignored }
+        state = .unavailable(problem)
+        return .unavailable(problem)
+    }
+}
