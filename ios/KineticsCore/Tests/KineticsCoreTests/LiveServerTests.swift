@@ -81,6 +81,8 @@ struct LiveServerTests {
         #expect(path == "/enroll#" + EnrollmentCode.format(code))
         let link = try #require(EnrollmentCode.parseLink(base.absoluteString + path))
         #expect(link.code == EnrollmentCode.normalize(code))
+        // The same server, by the same policy as a typed address (#178).
+        #expect(link.server.base.scheme == base.scheme && link.server.base.host == base.host && link.server.base.port == base.port)
 
         let lookup = try await client.lookup(code: link.code)
         #expect(lookup.kind == .invite && lookup.mode == .participants && !lookup.synthetic)
