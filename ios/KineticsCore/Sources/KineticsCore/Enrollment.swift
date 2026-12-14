@@ -45,7 +45,7 @@ public struct ReviewedEnrollment: Equatable, Sendable {
         case noRosterChoice
         /// The roster entry is not one the lookup offered.
         case unknownRosterEntry
-        /// A name (1–60) and a marker (1–3) are both needed.
+        /// A name (1–60) and a marker (1–3) are both needed, measured as the server measures them (`ParticipantFields`).
         case participantIncomplete
     }
 
@@ -76,7 +76,8 @@ public struct ReviewedEnrollment: Equatable, Sendable {
             guard lookup.choices.contains(where: { $0.athleteId == id }) else { throw .unknownRosterEntry }
             athleteId = id
         case (.session_code, .participants):
-            guard (1...60).contains(identity.label.utf16.count), (1...3).contains(identity.marker.utf16.count) else {
+            guard ParticipantFields.problem(.label, identity.label) == nil,
+                  ParticipantFields.problem(.marker, identity.marker) == nil else {
                 throw .participantIncomplete
             }
             participant = Participant(label: identity.label, marker: identity.marker)
@@ -86,6 +87,64 @@ public struct ReviewedEnrollment: Equatable, Sendable {
         adultSelfTest = review.needsAdultSelfTest
         self.athleteId = athleteId
         self.participant = participant
+    }
+}
+
+/// The name and marker a participant types (session codes without a season), checked exactly as the server's
+/// claim schema checks them (#219): `z.string().trim().min(1).max(n)`, with JavaScript's `trim()` white space and
+/// zod 4.6's length, which counts Unicode code points (so "é" typed either way, or one emoji, is one; a flag is two).
+/// The shared fixture `Fixtures/participants.json` holds the cases both sides run.
+public enum ParticipantFields {
+    public enum Field: String, Equatable, Sendable, CaseIterable { case label, marker }
+    public enum Problem: Equatable, Sendable {
+        case blank
+        case tooLong(max: Int)
+    }
+
+    public static func maxLength(_ field: Field) -> Int { field == .label ? 60 : 3 }
+
+    /// The characters JavaScript's `String.prototype.trim` removes: WhiteSpace (tab, VT, FF, space, NBSP, BOM and
+    /// every Space_Separator) and LineTerminator (LF, CR, LS, PS). Not U+0085 or U+180E, which Swift's
+    /// `whitespacesAndNewlines` treats differently.
+    static func isJSWhiteSpace(_ u: Unicode.Scalar) -> Bool {
+        switch u.value {
+        case 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x20, 0xA0, 0x1680, 0x2000...0x200A, 0x2028, 0x2029, 0x202F, 0x205F,
+             0x3000, 0xFEFF: true
+        default: false
+        }
+    }
+
+    /// The text as the server stores it: trimmed the way JavaScript trims.
+    public static func trimmed(_ text: String) -> String {
+        let scalars = text.unicodeScalars
+        guard let first = scalars.firstIndex(where: { !isJSWhiteSpace($0) }),
+              let last = scalars.lastIndex(where: { !isJSWhiteSpace($0) }) else { return "" }
+        return String(scalars[first...last])
+    }
+
+    /// The length the server measures (code points of the trimmed text).
+    public static func length(_ text: String) -> Int { trimmed(text).unicodeScalars.count }
+
+    /// Why the server would refuse this value for `field`, or nil when it accepts it.
+    public static func problem(_ field: Field, _ text: String) -> Problem? {
+        let n = length(text)
+        if n == 0 { return .blank }
+        if n > maxLength(field) { return .tooLong(max: maxLength(field)) }
+        return nil
+    }
+
+    /// The explanation shown beside the field (and read by VoiceOver), or nil when the value is fine. A blank field
+    /// that was never typed in says nothing yet: Continue is disabled and the field's label already asks for it.
+    public static func message(_ field: Field, _ text: String, edited: Bool = true) -> String? {
+        switch problem(field, text) {
+        case nil: return nil
+        case .blank: return edited ? (field == .label ? "Enter your name." : "Enter a marker.") : nil
+        case .tooLong(let max):
+            let n = length(text)
+            return field == .label
+                ? "Use at most \(max) characters (\(n) now)."
+                : "Use at most \(max) characters (\(n) now). Some emoji and flags count as more than one."
+        }
     }
 }
 

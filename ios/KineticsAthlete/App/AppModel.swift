@@ -481,9 +481,17 @@ final class AppModel {
         case (.invite, _): return confirmedIdentity
         case (.session_code, .roster): return chosenAthlete != nil
         case (.session_code, .participants):
-            return !participantLabel.trimmingCharacters(in: .whitespaces).isEmpty
-                && !participantMarker.trimmingCharacters(in: .whitespaces).isEmpty
+            // The server's own rules (trimmed, 1–60 and 1–3 code points), before the disclosure or the location
+            // permission, so a value the claim would refuse can be corrected here (#219).
+            return ParticipantFields.problem(.label, participantLabel) == nil
+                && ParticipantFields.problem(.marker, participantMarker) == nil
         }
+    }
+
+    /// What is wrong with a typed name or marker, shown beside that field; nil while it is fine or still untouched.
+    func participantMessage(_ field: ParticipantFields.Field) -> String? {
+        let text = field == .label ? participantLabel : participantMarker
+        return ParticipantFields.message(field, text, edited: !text.isEmpty)
     }
 
     var needsAdultSelfTest: Bool { review?.needsAdultSelfTest ?? false }
@@ -498,7 +506,7 @@ final class AppModel {
         guard let l = lookup else { return nil }
         if let invitee = l.invitee { return invitee.label }
         if let id = chosenAthlete { return l.choices.first { $0.athleteId == id }?.label }
-        let typed = participantLabel.trimmingCharacters(in: .whitespaces)
+        let typed = ParticipantFields.trimmed(participantLabel)
         return typed.isEmpty ? nil : typed
     }
 
@@ -507,7 +515,7 @@ final class AppModel {
         guard let l = lookup else { return nil }
         if let invitee = l.invitee { return invitee.marker }
         if let id = chosenAthlete { return l.choices.first { $0.athleteId == id }?.jersey }
-        let typed = participantMarker.trimmingCharacters(in: .whitespaces)
+        let typed = ParticipantFields.trimmed(participantMarker)
         return typed.isEmpty ? nil : typed
     }
 

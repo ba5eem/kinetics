@@ -192,10 +192,12 @@ struct IdentityView: View {
                             }
                         }
                     case (.session_code, .participants):
-                        TextField("Your name on the field", text: $model.participantLabel)
-                            .textFieldStyle(.roundedBorder)
-                        TextField("Marker (up to 3 characters)", text: $model.participantMarker)
-                            .textFieldStyle(.roundedBorder)
+                        // Checked as the server checks them, with the reason beside the field (#219). Each field
+                        // keeps what was typed, so only the one at fault needs correcting.
+                        ParticipantField(title: "Your name on the field", text: $model.participantLabel,
+                                         message: model.participantMessage(.label), id: "participant-label")
+                        ParticipantField(title: "Marker (up to 3 characters)", text: $model.participantMarker,
+                                         message: model.participantMessage(.marker), id: "participant-marker")
                     }
                 }
                 Text("If you don't recognise this school or session, stop and ask your coach.")
@@ -204,6 +206,29 @@ struct IdentityView: View {
                 BigButton("Continue", enabled: model.identityReady) { model.step = .disclosure }
                     .accessibilityIdentifier("identity-continue")
                 BigButton("No, this isn't me", kind: .secondary) { model.cancelJoin() }
+            }
+        }
+    }
+}
+
+/// A participant's text field with its problem, if any, said in words under it and read with the field (#219).
+struct ParticipantField: View {
+    let title: String
+    @Binding var text: String
+    let message: String?
+    let id: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            TextField(title, text: $text)
+                .textFieldStyle(.roundedBorder)
+                .accessibilityIdentifier(id)
+                .accessibilityHint(message ?? "")
+            if let message {
+                Label(message, systemImage: "exclamationmark.circle")
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+                    .accessibilityIdentifier("\(id)-problem")
             }
         }
     }

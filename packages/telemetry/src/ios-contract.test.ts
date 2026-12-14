@@ -8,6 +8,7 @@ import claimSessionCode from "../../../ios/KineticsCore/Tests/KineticsCoreTests/
 import times from "../../../ios/KineticsCore/Tests/KineticsCoreTests/Fixtures/times.json";
 import samples from "../../../ios/KineticsCore/Tests/KineticsCoreTests/Fixtures/samples.json";
 import sources from "../../../ios/KineticsCore/Tests/KineticsCoreTests/Fixtures/sources.json";
+import participants from "../../../ios/KineticsCore/Tests/KineticsCoreTests/Fixtures/participants.json";
 import { claimSchema, CODE_ALPHABET, INVITE_CODE_LENGTH, SESSION_CODE_LENGTH, TRACKING_DISCLOSURE } from "./enrollment";
 
 /**
@@ -92,5 +93,20 @@ describe("iOS contract fixtures", () => {
     expect(sampleSchema.safeParse(withSource("a".repeat(sources.maxLength + 1))).success).toBe(false);
     // An astral character is one code point for the server (two UTF-16 units), as in Swift's unicodeScalars.
     expect(sampleSchema.safeParse(withSource("a".repeat(sources.maxLength - 1) + "\u{1F3C8}")).success).toBe(true);
+  });
+
+  // #219: the participant name and marker the iPhone checks before Continue (ParticipantFields) are exactly the
+  // ones the claim schema accepts.
+  const withParticipant = (label: string, marker: string) => ({ ...claimSessionCode, participant: { label, marker } });
+  it.each(participants.valid.map((c) => [c.name, c] as const))("accepts the %s participant", (_, c) => {
+    const r = claimSchema.safeParse(withParticipant(c.label, c.marker));
+    expect(r.success, JSON.stringify(r.error?.issues)).toBe(true);
+    expect(r.data!.participant).toEqual({ label: c.label.trim(), marker: c.marker.trim() });
+  });
+  it.each(participants.invalid.map((c) => [c.name, c] as const))("refuses the %s participant", (_, c) => {
+    const r = claimSchema.safeParse(withParticipant(c.label, c.marker));
+    expect(r.success).toBe(false);
+    expect(r.error!.issues.map((i) => i.path.join("."))).toEqual([`participant.${c.field}`]);
+    expect(r.error!.issues[0]!.code).toBe(c.problem === "blank" ? "too_small" : "too_big");
   });
 });
