@@ -551,13 +551,33 @@ export interface AuditEvent {
 }
 
 export async function listAudit(pool: Pool, orgId: string, opts: { before?: string; limit: number; action?: string }): Promise<AuditEvent[]> {
+  const where = ["org_id = $1"];
+  const params: unknown[] = [orgId];
+  if (opts.before !== undefined) {
+    params.push(opts.before);
+    where.push(`id < $${params.length}::bigint`);
+  }
+  if (opts.action !== undefined) {
+    const dot = opts.action.indexOf(".");
+    if (dot > 0) {
+      params.push(opts.action.slice(0, dot));
+      where.push(`split_part(action, '.', 1) = $${params.length}`);
+    }
+    // Exact category prefix like "account." is already satisfied by split_part; longer prefixes also filter with LIKE.
+    if (dot <= 0 || dot < opts.action.length - 1) {
+      const escaped = opts.action.replace(/[\\%_]/g, (m) => `\\${m}`);
+      params.push(`${escaped}%`);
+      where.push(`action LIKE $${params.length} ESCAPE '\\'`);
+    }
+  }
+  params.push(opts.limit);
   const { rows } = await pool.query<{
     id: string; at: Date; actor_label: string; action: string; outcome: AuditEvent["outcome"]; target_type: string | null; target_id: string | null; detail: Record<string, unknown>;
   }>(
     `SELECT id, at, actor_label, action, outcome, target_type, target_id, detail FROM audit_event
-     WHERE org_id = $1 AND ($2::bigint IS NULL OR id < $2) AND ($4::text IS NULL OR action LIKE $4 || '%')
-     ORDER BY id DESC LIMIT $3`,
-    [orgId, opts.before ?? null, opts.limit, opts.action ?? null],
+     WHERE ${where.join(" AND ")}
+     ORDER BY id DESC LIMIT $${params.length}`,
+    params,
   );
   return rows.map((r) => ({
     id: String(r.id), at: r.at.toISOString(), actor: r.actor_label, action: r.action, outcome: r.outcome,
