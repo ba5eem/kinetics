@@ -169,16 +169,18 @@ export function Hints() {
   }, []);
 
   return (
-    <div
-      ref={tipRef}
-      id={HINT_ID}
-      role="tooltip"
-      hidden={!tip}
-      className="hint"
-      data-testid="hint"
-      style={tip ? { left: tip.x, pointerEvents: tip.hover ? "auto" : "none", ...tip.colors, ...(tip.above ? { bottom: tip.y } : { top: tip.y }) } : undefined}
-    >
-      {tip?.text}
-    </div>
+    <aside aria-label="Control hint" hidden={!tip}>
+      <div
+        ref={tipRef}
+        id={HINT_ID}
+        role="tooltip"
+        hidden={!tip}
+        className="hint"
+        data-testid="hint"
+        style={tip ? { left: tip.x, pointerEvents: tip.hover ? "auto" : "none", ...tip.colors, ...(tip.above ? { bottom: tip.y } : { top: tip.y }) } : undefined}
+      >
+        {tip?.text}
+      </div>
+    </aside>
   );
 }

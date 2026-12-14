@@ -6,10 +6,15 @@ import {
   activeRoutes,
   windowKeyOf,
   DEFAULT_QUERY,
+  emptyFieldExplanation,
   fmtAccAgainst,
+  fmtSeconds,
   fmtShare,
   gridExplanation,
+  groupOptionValue,
+  inGroup,
   nearestText,
+  parseGroupOptionValue,
   withheldText,
   gridOptions,
   gridUsed,
@@ -180,3 +185,63 @@ describe("spacing moment readout (P08-R01 #39)", () => {
     expect(t).not.toMatch(/\d+ yd/);
   });
 });
+
+describe("spatial duration rounding, team named all, and zero-movement notes (audit #44, #45, #46)", () => {
+  it("rounds total seconds once so durations never end in :60 (audit #45)", () => {
+    expect(fmtSeconds(59.4)).toBe("59 s");
+    expect(fmtSeconds(59.5)).toBe("1:00");
+    expect(fmtSeconds(60)).toBe("1:00");
+    expect(fmtSeconds(119.5)).toBe("2:00");
+    expect(fmtSeconds(119.6)).toBe("2:00");
+    expect(fmtSeconds(179.9)).toBe("3:00");
+    expect(fmtSeconds(180)).toBe("3:00");
+  });
+
+  it("distinguishes a literal team named 'all' from Everyone in select values, filtering, and URLs (audit #46)", () => {
+    const a = { deviceId: "d1", team: "all" } as unknown as SpatialAthleteRow;
+    const b = { deviceId: "d2", team: "Blue" } as unknown as SpatialAthleteRow;
+    expect(inGroup(a, null)).toBe(true);
+    expect(inGroup(b, null)).toBe(true);
+    expect(inGroup(a, "all")).toBe(true);
+    expect(inGroup(b, "all")).toBe(false);
+    expect(parseGroupOptionValue(groupOptionValue(null))).toBeNull();
+    expect(parseGroupOptionValue(groupOptionValue("all"))).toBe("all");
+    expect(parseGroupOptionValue(groupOptionValue("Blue"))).toBe("Blue");
+    const teamUrl = spatialQuery({ ...DEFAULT_QUERY, group: "all" }, "light");
+    expect(parseSpatialQuery(teamUrl).group).toBe("all");
+    const everyoneUrl = spatialQuery({ ...DEFAULT_QUERY, group: null }, "light");
+    expect(parseSpatialQuery(everyoneUrl).group).toBeNull();
+    // Backwards-compatible saved links.
+    expect(parseSpatialQuery("group=Offense").group).toBe("Offense");
+    expect(parseSpatialQuery("group=all").group).toBeNull();
+  });
+
+  it("distinguishes measured zero movement from missing positions, off-field-only positions, and missing speed (audit #44)", () => {
+    const stationary = { onFieldS: 10, offFieldS: 0, distanceM: 0, hsrM: 0, noSpeedS: 0 } as unknown as SpatialAthleteRow;
+    const noPos = { onFieldS: 0, offFieldS: 0, distanceM: null, hsrM: null, noSpeedS: 0 } as unknown as SpatialAthleteRow;
+    const offOnly = { onFieldS: 0, offFieldS: 10, distanceM: null, hsrM: null, noSpeedS: 0 } as unknown as SpatialAthleteRow;
+    const noSpeed = { onFieldS: 10, offFieldS: 0, distanceM: null, hsrM: null, noSpeedS: 10 } as unknown as SpatialAthleteRow;
+    const partialSpeed = { onFieldS: 10, offFieldS: 0, distanceM: 0, hsrM: 0, noSpeedS: 4 } as unknown as SpatialAthleteRow;
+
+    const z = emptyFieldExplanation([stationary], "distance", SPATIAL_PARAMS);
+    expect(z.message).toMatch(/0 yd of measured distance/);
+    expect(z.showGridRule).toBe(true);
+
+    const np = emptyFieldExplanation([noPos], "distance", SPATIAL_PARAMS);
+    expect(np.message).toMatch(/no position on the playing surface/);
+    expect(np.showGridRule).toBe(false);
+
+    const oo = emptyFieldExplanation([offOnly], "distance", SPATIAL_PARAMS);
+    expect(oo.message).toMatch(/off the playing surface/);
+    expect(oo.showGridRule).toBe(false);
+
+    const ns = emptyFieldExplanation([noSpeed], "distance", SPATIAL_PARAMS);
+    expect(ns.message).toMatch(/unknown, not zero/);
+    expect(ns.showGridRule).toBe(true);
+
+    const ps = emptyFieldExplanation([partialSpeed], "distance", SPATIAL_PARAMS);
+    expect(ps.message).toMatch(/missing for part of the on-field time/);
+    expect(ps.showGridRule).toBe(true);
+  });
+});
+
