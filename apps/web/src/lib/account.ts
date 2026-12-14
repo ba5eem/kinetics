@@ -21,6 +21,9 @@ export const ROLE_TEXT: Record<Role, { name: string; can: string }> = {
   admin: { name: "Administrator", can: "everything a coach can, and manages accounts, API tokens and reads the access audit" },
 };
 
+/** Longest setup code the server accepts (apps/server/src/auth/crypto.ts SETUP_CODE_MAX; audit #91). */
+export const SETUP_CODE_MAX = 40;
+
 /** Where to go after signing in: only a path on this site, never another origin. */
 export function safeNext(next: string | null | undefined): string {
   if (!next || !next.startsWith("/") || next.startsWith("//") || next.startsWith("/\\")) return "/";

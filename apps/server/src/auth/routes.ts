@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool } from "pg";
 import { z } from "zod";
-import { hashPassword, passwordProblem, PASSWORD_MAX, sameString, verifyPassword, type ScryptParams } from "./crypto";
+import { hashPassword, passwordProblem, PASSWORD_MAX, sameString, SETUP_CODE_MAX, verifyPassword, type ScryptParams } from "./crypto";
 import { admin, memberOf, open, orgOf, SESSION_COOKIE, viaHttps, viewer } from "./access";
 import * as auth from "./repo";
 import { tx } from "../db";
@@ -31,7 +31,7 @@ const displayName = z.string().trim().min(1).max(80);
 const password = z.string().min(1).max(PASSWORD_MAX * 4);
 const role = z.enum(["admin", "coach", "viewer"]);
 
-const setupSchema = z.object({ code: z.string().trim().min(1).max(40), organizationName: z.string().trim().min(1).max(100), username, displayName, password }).strict();
+const setupSchema = z.object({ code: z.string().trim().min(1).max(SETUP_CODE_MAX), organizationName: z.string().trim().min(1).max(100), username, displayName, password }).strict();
 const signInSchema = z.object({ username: z.string().trim().toLowerCase().min(1).max(40), password }).strict();
 const changePasswordSchema = z.object({ current: password, next: password }).strict();
 const createAccountSchema = z.object({ username, displayName, role, password }).strict();

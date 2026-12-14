@@ -22,7 +22,7 @@ Athletes are not accounts. Athletes still appear only through opaque ids and lab
 
 ## 2. First run
 
-A new install has no accounts. The API prints a **setup code** at start (or uses `KINETICS_SETUP_CODE`, at least 12 characters). `/setup` takes the code, an organization name and the first administrator, creates both and signs the administrator in. Data recorded before P07-M01 is assigned to that first organization. Setup is refused once any account exists, and failed setup attempts are counted like failed sign-ins. Further organizations are made with the command-line tool on the server (`pnpm admin create-org`), which also resets a password (`reset-password`) and lists organizations (`list-orgs`).
+A new install has no accounts. The API prints a **setup code** at start (or uses `KINETICS_SETUP_CODE`, 12 to 40 characters; surrounding blanks are ignored, letter case does not matter, and the server refuses to start with a value outside that range without printing it). `/setup` takes the code, an organization name and the first administrator, creates both and signs the administrator in. Data recorded before P07-M01 is assigned to that first organization. Setup is refused once any account exists, and failed setup attempts are counted like failed sign-ins. Further organizations are made with the command-line tool on the server (`pnpm admin create-org`), which also resets a password (`reset-password`) and lists organizations (`list-orgs`).
 
 **Running the command-line tool.** It needs the server's database settings, so it runs where the server runs. Below,
 `pnpm admin <command>` is short for one of:
