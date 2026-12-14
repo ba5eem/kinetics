@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { HistoryEntry } from "@kinetics/metrics";
-import { activityOptions, differenceDirection, fmtDifference, fmtValue, groupFor, groupOptions, parseBpm, sprintRows, verdictText, windowName } from "./athlete-view";
+import { activityOptions, differenceDirection, fmtDifference, fmtValue, groupFor, groupOptions, parseBpm, sprintRows, timelineTarget, verdictText, windowName } from "./athlete-view";
 
 /* P05-M02: athlete history display helpers. */
 
@@ -95,5 +95,19 @@ describe("differenceDirection", () => {
     expect(differenceDirection(2, "m")).toBe("up");
     expect(differenceDirection(-2, "m")).toBe("down");
     expect(differenceDirection(null, "m")).toBeNull();
+  });
+});
+
+describe("timeline target (#19)", () => {
+  const es = [{ key: "ses_new/session", sessionId: "ses_new" }, { key: "ses_new/d1", sessionId: "ses_new" }];
+  it("opens the linked session directly even when the history page left it out", () => {
+    expect(timelineTarget("ses_old/session", es, "ses_new")).toEqual({ sessionId: "ses_old", inHistory: false });
+    expect(timelineTarget("ses_old/drill_7", es, "ses_new")).toEqual({ sessionId: "ses_old", inHistory: false });
+  });
+  it("keeps normal history navigation", () => {
+    expect(timelineTarget("ses_new/d1", es, "ses_new")).toEqual({ sessionId: "ses_new", inHistory: true });
+    expect(timelineTarget(null, es, "ses_new")).toEqual({ sessionId: "ses_new", inHistory: true });
+    expect(timelineTarget(null, [], null)).toEqual({ sessionId: null, inHistory: true });
+    expect(timelineTarget("/session", es, "ses_new")).toEqual({ sessionId: null, inHistory: false });
   });
 });

@@ -32,6 +32,7 @@ import {
   fmtValue,
   groupFor,
   groupOptions,
+  timelineTarget,
   labelOf,
   metricOf,
   parseBpm,
@@ -139,7 +140,8 @@ export function AthleteView({ athleteId }: { athleteId: string }) {
   const latest = entries[0];
   const anySynthetic = entries.some((e) => e.synthetic);
   const anySimHr = entries.some((e) => e.quality.hrProvenance === "synthetic" || e.quality.hrProvenance === "mixed");
-  const timelineSession = selected ? entries.find((e) => e.key === selected)?.sessionId ?? null : (scoped[0]?.sessionId ?? null);
+  // A linked session is fetched by its id even when the history page does not include it (#19).
+  const target = timelineTarget(selected, entries, scoped[0]?.sessionId ?? null);
   const P = data?.params;
 
   const saveHr = () => {
@@ -255,7 +257,7 @@ export function AthleteView({ athleteId }: { athleteId: string }) {
               <>
                 <LatestCards entries={entries} group={group} activity={activity} />
                 <TrendSection entries={entries} group={group} activity={activity} metricId={metricId} onMetric={setMetricId} selected={selected} onSelect={setSelected} />
-                <Timeline athleteId={athleteId} sessionId={timelineSession} params={applied} />
+                <Timeline athleteId={athleteId} sessionId={target.sessionId} inHistory={target.inHistory} params={applied} />
                 <Records entries={entries} group={group} onSelect={setSelected} />
                 <Compare entries={entries} scoped={scoped} a={cmp.a} b={cmp.b} onChange={setCmp} />
                 <Sprints entries={entries} group={group} sort={sprintSort} onSort={setSprintSort} />
@@ -395,9 +397,9 @@ function TrendSection(p: {
   );
 }
 
-function Timeline({ athleteId, sessionId, params }: { athleteId: string; sessionId: string | null; params: { hsr: number | null; sprint: number | null } }) {
-  const [tl, setTl] = useState<AthleteTimelineResponse | null>(null);
-  const [error, setError] = useState<string | null>(null);
+function Timeline({ athleteId, sessionId, inHistory, params }: { athleteId: string; sessionId: string | null; inHistory: boolean; params: { hsr: number | null; sprint: number | null } }) {
+  // The answer for one session; another session's answer (or error) is never shown for this one (#19).
+  const [res, setRes] = useState<{ sessionId: string; tl: AthleteTimelineResponse | null; error: string | null } | null>(null);
   useEffect(() => {
     if (!sessionId) return;
     const ac = new AbortController();
@@ -405,14 +407,15 @@ function Timeline({ athleteId, sessionId, params }: { athleteId: string; session
     if (params.hsr !== null) q.set("vHsr", mphToMps(params.hsr).toFixed(3));
     if (params.sprint !== null) q.set("vSprint", mphToMps(params.sprint).toFixed(3));
     getJson<AthleteTimelineResponse>(`/v1/athletes/${encodeURIComponent(athleteId)}/sessions/${encodeURIComponent(sessionId)}/timeline?${q}`, ac.signal).then(
-      (d) => {
-        setTl(d);
-        setError(null);
-      },
-      (e) => !ac.signal.aborted && setError(String(e)),
+      (d) => setRes({ sessionId, tl: d, error: null }),
+      (e: Error) => !ac.signal.aborted && setRes({ sessionId, tl: null, error: e.message }),
     );
     return () => ac.abort();
   }, [athleteId, sessionId, params]);
+  const mine = res && res.sessionId === sessionId ? res : null;
+  const tl = mine?.tl && mine.tl.session.id === sessionId ? mine.tl : null;
+  const error = mine?.error ?? null;
+  const unavailable = error !== null && /^(400|404)\b/.test(error);
   const from = tl ? Date.parse(tl.windows[0]!.from) : 0;
   const to = tl ? Date.parse(tl.windows[0]!.to) : 1;
   const fmtT = (ms: number) => fmtDuration(Math.max(0, (ms - from) / 1000));
@@ -424,8 +427,19 @@ function Timeline({ athleteId, sessionId, params }: { athleteId: string; session
         Speed and heart rate as the metrics use them (cleaned, averaged into {tl ? `${tl.timeline.bucketS.toFixed(1)} s` : "short"} steps for drawing). Breaks in the
         line are gaps in the data. Shaded: drills. ▲: sprints at their peak speed. Time from the session start.
       </p>
-      {error && <p role="alert" className="text-sm px-4" style={{ color: "var(--attn)" }}>The timeline could not be loaded ({error}).</p>}
-      {tl && sessionId === tl.session.id && (
+      {!inHistory && sessionId && !error && (
+        <p className="text-sm px-4 pt-1" data-testid="timeline-outside-history">
+          This session is not among the sessions read for the history above (only the most recent are read), so it is not in the charts and tables; its timeline is shown here on its own.
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="text-sm px-4" style={{ color: "var(--attn)" }} data-testid="timeline-error">
+          {unavailable
+            ? "The linked session’s timeline is not available: the session does not exist, or this athlete did not take part in it. No other session is shown in its place."
+            : `The timeline could not be loaded (${error}).`}
+        </p>
+      )}
+      {tl && (
         <div className="px-4 pt-2">
           <TimelineChart
             from={from}

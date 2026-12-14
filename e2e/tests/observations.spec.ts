@@ -88,3 +88,43 @@ test("observations: sprint peaks falling across a drill, a silent device, eviden
   await page.getByRole("link", { name: "Observations" }).click();
   await expect(page).toHaveURL(new RegExp(`/sessions/${s.id}/observations`));
 });
+
+test("a timeline link opens its session even when the history page left that session out (#19)", async ({ page, request }) => {
+  const stamp = Date.now();
+  const roster = buildRoster(1, field, 10, "none").map((r) => ({ ...r, athleteId: `e2e-obs-old-${stamp}` }));
+  const s = await createSyntheticSession(target, { field, hz: 10, name: `E2E older session ${stamp}`, roster });
+  await runPhantomSquad({ target, sessionId: s.id, roster, field, hz: 10, count: 50, startMs: Date.now() - 20_000, sleep: async () => {} });
+  expect((await request.post(`${API}/v1/sessions/${s.id}/end`, { headers })).ok()).toBe(true);
+  const athlete = roster[0]!.athleteId;
+
+  // The history response as if this session were older than the limit (or over the sample budget): omitted.
+  await page.route(`**/v1/athletes/${athlete}/history*`, async (route) => {
+    const res = await route.fetch();
+    const body = await res.json();
+    body.entries = body.entries.filter((e: { sessionId: string }) => e.sessionId !== s.id);
+    body.sessionsOmitted = 1;
+    await route.fulfill({ response: res, json: body });
+  });
+  const timelineCalls: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().includes("/timeline")) timelineCalls.push(r.url());
+  });
+  await page.goto(`/athletes/${athlete}?session=${s.id}&window=session`);
+  await expect(page.getByTestId("history-summary")).toContainText("1 older sessions not read");
+  // The timeline of the linked session is requested and drawn, with a note that it is outside the history.
+  await expect(page.getByTestId("timeline-section")).toContainText(`E2E older session ${stamp}`);
+  await expect(page.getByTestId("timeline-outside-history")).toBeVisible();
+  expect(timelineCalls.some((u) => u.includes(`/sessions/${s.id}/timeline`))).toBe(true);
+
+  // A missing or invalid target says so and shows no other session in its place.
+  await page.unroute(`**/v1/athletes/${athlete}/history*`);
+  for (const bad of ["ses_doesnotexist", "bad%20id"]) {
+    await page.goto(`/athletes/${athlete}?session=${bad}&window=session`);
+    await expect(page.getByTestId("timeline-error")).toContainText("not available");
+    await expect(page.getByTestId("timeline-section")).not.toContainText(`E2E older session ${stamp}`);
+  }
+  // Normal history navigation still works.
+  await page.goto(`/athletes/${athlete}`);
+  await expect(page.getByTestId("timeline-section")).toContainText(`E2E older session ${stamp}`);
+  await expect(page.getByTestId("timeline-outside-history")).toHaveCount(0);
+});
