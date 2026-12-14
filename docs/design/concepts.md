@@ -15,7 +15,7 @@ All three concepts are **working previews on the real pipeline**: phantom device
   tactical | lab | live`; `/concepts/<sessionId>` opens the refined preview. Ended sessions have no Design preview
   button: the previews need live telemetry. This path is checked by the e2e test `e2e/tests/concepts.spec.ts`. (In the
   original P02-M02 build the home-page button was called "Design concepts".)
-- Every concept has the same header: session name, **SYNTHETIC DATA** label, **CONCEPT X · NAME · PREVIEW** label, a **Light / Dark / Outdoor** theme switch (kept in `?theme=` and remembered on the device), and live/stale/offline counts with the socket state. The links between the previews (they keep the theme) and the **Live view** link back to the session's working live screen are in the page footer (they were in the header when first built).
+- Every concept has the same header: session name, **SYNTHETIC DATA** label, **CONCEPT X · NAME · PREVIEW** label, a **Light / Dark / Outdoor** theme switch (kept in `?theme=` and remembered on the device), and live/stale/offline counts with the socket state. The links between the previews (they keep the theme) and the **Live view** link back to the session's working live screen are in the page footer (moved there from the header in P02-M03).
 - Every concept keeps the established rules: unknown is shown as "—", never 0; positions step from sample to sample (no interpolation, no marker animation, D-007); status is never colour-only (filled vs hollow-dashed marker, glyph ✕ ◌ ? …, text label); no rankings, scores, predictions or medical language.
 - Direction D (D-013/D-014, `docs/design/README.md`) is the baseline all three are compared against. Each concept is a different answer to "what does the coach look at first?".
 
