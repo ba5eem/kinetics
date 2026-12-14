@@ -29,6 +29,16 @@ describe("iOS contract fixtures", () => {
     });
   });
 
+  // #212: the disclosure the app checks (and shows, from the lookup) is the server's, word for word, and names
+  // every measurement the iPhone sends, battery included, and what a join request shares.
+  it("pins the tracking disclosure the iPhone checks", () => {
+    expect(contract.disclosure).toEqual(TRACKING_DISCLOSURE);
+    const text = [TRACKING_DISCLOSURE.title, ...TRACKING_DISCLOSURE.items].join(" ").toLowerCase();
+    for (const word of ["location", "accuracy", "speed", "heading", "heart rate", "battery", "asking to join"]) {
+      expect(text).toContain(word);
+    }
+  });
+
   it("the app's telemetry batch is valid and keeps unknown values null", () => {
     const r = telemetryBatchSchema.safeParse(fixture("batch"));
     expect(r.success, JSON.stringify(r.error?.issues)).toBe(true);

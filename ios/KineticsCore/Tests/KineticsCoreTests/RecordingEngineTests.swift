@@ -51,7 +51,8 @@ import Testing
         #expect(RecordingText.detail(e.status) == "Position lost. Nothing is recorded until it is back.")
         e.ingest(fix(13), now: t0.addingTimeInterval(13))
         #expect(e.status.phase == .recording)
-        #expect(RecordingText.detail(e.status) == "✓ Sent to your coach")
+        // Nothing acknowledged yet: the readings are being sent, not "sent" (#211).
+        #expect(RecordingText.detail(e.status) == "Sending 3 readings. None confirmed by the server yet.")
     }
 
     @Test func aContinuedRecordingNeverReusesASequenceNumber() {
@@ -67,13 +68,14 @@ import Testing
         #expect(e.ingest(fix(0), now: t0) == .recorded(seq: 0))
         #expect(e.ingest(fix(0.4), now: t0) == .thinned)
         #expect(e.ingest(fix(1, simulated: true), now: t0) == .rejected(.simulatedBySoftware))
-        #expect(e.ingest(fix(3, acc: -1), now: t0) == .rejected(.invalidCoordinate))
-        #expect(e.ingest(fix(-5), now: t0) == .rejected(.notNewer))
-        #expect(e.ingest(fix(4), now: t0) == .recorded(seq: 1)) // seq has no gaps for rejected fixes
+        // Each fix delivered when it was measured: a fix from the future is refused since #210.
+        #expect(e.ingest(fix(3, acc: -1), now: t0.addingTimeInterval(3)) == .rejected(.invalidCoordinate))
+        #expect(e.ingest(fix(-5), now: t0.addingTimeInterval(3)) == .rejected(.notNewer))
+        #expect(e.ingest(fix(4), now: t0.addingTimeInterval(4)) == .recorded(seq: 1)) // seq has no gaps for rejected fixes
         #expect(e.status.rejected == [.simulatedBySoftware: 1, .invalidCoordinate: 1, .notNewer: 1])
         #expect(e.status.recorded == 2)
         // An approximate fix is counted too, and (since #173) means the permission is reduced: recording stops.
-        #expect(e.ingest(fix(5, reduced: true), now: t0) == .rejected(.reducedAccuracy))
+        #expect(e.ingest(fix(5, reduced: true), now: t0.addingTimeInterval(5)) == .rejected(.reducedAccuracy))
         #expect(e.status.rejected[.reducedAccuracy] == 1 && e.status.phase == .stopped(.permissionWithdrawn))
     }
 
