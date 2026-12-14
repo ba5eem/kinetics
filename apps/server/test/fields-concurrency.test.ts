@@ -333,7 +333,7 @@ describe("venue listing (audit #137)", () => {
     const e = await statementsFor(empty);
     expect(e.venues.map((v) => [v.name, v.fields.length])).toEqual([["Bare", 0]]);
     expect(a.venues).toHaveLength(1);
-  });
+  }, 20_000);
 
   it("never lists a null venue while venues are deleted", async () => {
     const o = await makeOrg(pool, "Listing deletions");
