@@ -153,3 +153,43 @@ export function tokensFromLostCreation<T extends { id: string; name: string }>(n
   }
   return out;
 }
+
+/** A token as the inventory lists it (GET /v1/admin/tokens), with what the server would allow now (audit #101). */
+export interface TokenStatusInput {
+  role: Role;
+  effectiveRole: Role;
+  ownerDisabled: boolean;
+  expiresAt: string | null;
+  revokedAt: string | null;
+  state: "active" | "expired" | "revoked";
+}
+export type TokenEffective = "active" | "expired" | "revoked" | "owner_disabled";
+
+/**
+ * The state a request with this token would meet at `serverNowMs` (the server's clock, estimated from the page's
+ * `serverTime`). Same rule as the server: revoked wins, then expiry (`expiresAt <= now` is expired), then a disabled
+ * owner. The role is the configured one capped at the owner's current role.
+ */
+export function tokenStatus(t: TokenStatusInput, serverNowMs: number): { state: TokenEffective; text: string; usable: boolean; roleText: string } {
+  const state: TokenEffective =
+    t.revokedAt !== null || t.state === "revoked" ? "revoked"
+    : t.state === "expired" || (t.expiresAt !== null && Date.parse(t.expiresAt) <= serverNowMs) ? "expired"
+    : t.ownerDisabled ? "owner_disabled"
+    : "active";
+  const text = { active: "✓ Active", expired: "⊘ Expired", revoked: "⊘ Revoked", owner_disabled: "⊘ Not working: owner disabled" }[state];
+  const roleText = t.effectiveRole === t.role
+    ? ROLE_TEXT[t.role].name
+    : `${ROLE_TEXT[t.effectiveRole].name} (set as ${ROLE_TEXT[t.role].name.toLowerCase()}; limited to the owner's current role)`;
+  return { state, text, usable: state === "active", roleText };
+}
+
+/** Milliseconds (server clock) until the next listed token expires, or null when none will. */
+export function nextTokenExpiry(tokens: readonly TokenStatusInput[], serverNowMs: number): number | null {
+  let best: number | null = null;
+  for (const t of tokens) {
+    if (t.revokedAt !== null || t.state !== "active" || t.expiresAt === null) continue;
+    const at = Date.parse(t.expiresAt);
+    if (at > serverNowMs && (best === null || at < best)) best = at;
+  }
+  return best === null ? null : best - serverNowMs;
+}

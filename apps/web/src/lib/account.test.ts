@@ -127,3 +127,29 @@ describe("token creation with a lost answer (audit #96)", () => {
     expect(tokensFromLostCreation(page, null, "Sim")).toBeNull();
   });
 });
+
+describe("token inventory state (audit #101)", () => {
+  const base = { role: "admin" as const, effectiveRole: "admin" as const, ownerDisabled: false, revokedAt: null, state: "active" as const };
+  it("follows the server's rule at the exact expiry boundary", async () => {
+    const { tokenStatus } = await import("./account");
+    const exp = Date.UTC(2026, 11, 14, 12);
+    const t = { ...base, expiresAt: new Date(exp).toISOString() };
+    expect(tokenStatus(t, exp - 1).state).toBe("active");
+    expect(tokenStatus(t, exp)).toMatchObject({ state: "expired", usable: false, text: "⊘ Expired" });
+    expect(tokenStatus({ ...t, expiresAt: null }, exp + 1e9).state).toBe("active");
+  });
+  it("shows a disabled owner and a capped role, and revoked wins", async () => {
+    const { tokenStatus } = await import("./account");
+    expect(tokenStatus({ ...base, expiresAt: null, ownerDisabled: true }, 0)).toMatchObject({ state: "owner_disabled", usable: false });
+    expect(tokenStatus({ ...base, expiresAt: null, ownerDisabled: true, revokedAt: "2026-01-01T00:00:00Z", state: "revoked" }, 0).state).toBe("revoked");
+    const capped = tokenStatus({ ...base, expiresAt: null, effectiveRole: "viewer" }, 0);
+    expect(capped.roleText).toMatch(/^Viewer \(set as administrator; limited to the owner's current role\)$/);
+    expect(tokenStatus({ ...base, expiresAt: null }, 0).roleText).toBe("Administrator");
+  });
+  it("finds when the next listed token expires", async () => {
+    const { nextTokenExpiry } = await import("./account");
+    const at = (ms: number) => new Date(ms).toISOString();
+    expect(nextTokenExpiry([{ ...base, expiresAt: at(5000) }, { ...base, expiresAt: at(3000) }, { ...base, expiresAt: at(500) }, { ...base, expiresAt: null }], 1000)).toBe(2000);
+    expect(nextTokenExpiry([{ ...base, expiresAt: null }], 0)).toBeNull();
+  });
+});

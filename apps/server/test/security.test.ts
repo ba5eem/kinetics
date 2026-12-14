@@ -497,6 +497,45 @@ describe("API tokens and accounts", () => {
     expect((await call("GET", "/v1/sessions", h)).statusCode).toBe(401);
   });
 
+  it("lists each token's effective state and role, matching what the server allows (audit #101)", async () => {
+    const f = await fixture();
+    const acc = await call("POST", "/v1/admin/accounts", f.a.admin, { username: "inv.owner", displayName: "Inventory owner", role: "admin", password: TEST_PASSWORD });
+    expect(acc.statusCode).toBe(201);
+    const owner = cookieOf(await call("POST", "/v1/auth/signin", {}, { username: "inv.owner", password: TEST_PASSWORD })).value;
+    const made = await call("POST", "/v1/admin/tokens", { cookie: `kinetics_session=${owner}` }, { name: "Inventory tool", role: "admin", expiresInDays: 30 });
+    expect(made.statusCode).toBe(201);
+    const { token, secret } = made.json() as { token: { id: string }; secret: string };
+    const h = { authorization: `Bearer ${secret}` };
+    const listed = async () => {
+      const page = (await call("GET", "/v1/admin/tokens?state=all&limit=200", f.a.admin)).json();
+      expect(Date.parse(page.serverTime)).not.toBeNaN();
+      return page.tokens.find((t: { id: string }) => t.id === token.id) as { state: string; role: string; effectiveRole: string; ownerDisabled: boolean; usable: boolean };
+    };
+    const works = async () => (await call("GET", "/v1/admin/accounts", h)).statusCode;
+    expect(await listed()).toMatchObject({ state: "active", role: "admin", effectiveRole: "admin", ownerDisabled: false, usable: true });
+    expect(await works()).toBe(200);
+    // Role lowered: the token is capped, in the inventory as on the server.
+    expect((await call("PUT", `/v1/admin/accounts/${acc.json().id}`, f.a.admin, { role: "viewer" })).statusCode).toBe(200);
+    expect(await listed()).toMatchObject({ role: "admin", effectiveRole: "viewer", usable: true });
+    expect(await works()).toBe(403);
+    expect((await call("GET", "/v1/sessions", h)).statusCode).toBe(200);
+    // Disabled: not usable, whatever its own state.
+    expect((await call("PUT", `/v1/admin/accounts/${acc.json().id}`, f.a.admin, { disabled: true })).statusCode).toBe(200);
+    expect(await listed()).toMatchObject({ state: "active", ownerDisabled: true, usable: false });
+    expect((await call("GET", "/v1/sessions", h)).statusCode).toBe(401);
+    // Re-enabled and given back the role: usable again with its own role.
+    expect((await call("PUT", `/v1/admin/accounts/${acc.json().id}`, f.a.admin, { disabled: false, role: "admin" })).statusCode).toBe(200);
+    expect(await listed()).toMatchObject({ effectiveRole: "admin", ownerDisabled: false, usable: true });
+    expect(await works()).toBe(200);
+    // Expiry boundary: at expires_at the token is expired (the server's rule is expires_at > now()).
+    await pool.query("UPDATE api_token SET expires_at = now() + interval '1 hour' WHERE id = $1", [token.id]);
+    expect((await listed()).usable).toBe(true);
+    await pool.query("UPDATE api_token SET expires_at = now() WHERE id = $1", [token.id]);
+    expect(await listed()).toMatchObject({ state: "expired", usable: false });
+    expect((await call("GET", "/v1/sessions", h)).statusCode).toBe(401);
+    expect(JSON.stringify(await listed())).not.toContain(secret);
+  });
+
   it("caps a token at its account's current role, and disabling an account stops its tokens and sign-ins", async () => {
     const f = await fixture();
     const acc = await call("POST", "/v1/admin/accounts", f.a.admin, { username: "asst.coach", displayName: "Assistant", role: "coach", password: TEST_PASSWORD });
@@ -837,7 +876,7 @@ describe("API token inventory (audit #88)", () => {
     expect(r.json().tokens.map((t: { name: string }) => t.name)).not.toContain("Lab run");
     expect(body).not.toContain(lab.secret);
     expect(body).not.toMatch(/kt_[A-Za-z0-9_-]{20,}/);
-    expect(Object.keys(r.json().tokens[0]).sort()).toEqual(["account", "createdAt", "expiresAt", "hint", "id", "lastUsedAt", "name", "revokedAt", "role", "state"]);
+    expect(Object.keys(r.json().tokens[0]).sort()).toEqual(["account", "createdAt", "effectiveRole", "expiresAt", "hint", "id", "lastUsedAt", "name", "ownerDisabled", "revokedAt", "role", "state", "usable"]);
     expect((await page(o, "state=bogus")).statusCode).toBe(400);
     expect((await page(o, "limit=201")).statusCode).toBe(400);
     expect((await page(o, `after=${lab.token.id}`)).json().error).toBe("invalid_after");
