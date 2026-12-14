@@ -36,8 +36,8 @@ struct RecordingView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     if model.resumed {
-                        Label("Continued after the app was closed. Readings kept on this phone were not lost.",
-                              systemImage: "arrow.clockwise")
+                        // Says "not lost" only when every kept record was read back (#235).
+                        Label(model.resumedText, systemImage: "arrow.clockwise")
                             .font(.subheadline)
                             .padding(.vertical, 10)
                             .accessibilityIdentifier("resumed")
@@ -49,10 +49,18 @@ struct RecordingView: View {
                             .accessibilityIdentifier("location-notice")
                     }
                     if let problem = model.storageProblem {
+                        // Happening now; clears once a later write repaired the files (#222).
                         Label(problem, systemImage: "exclamationmark.triangle")
                             .font(.subheadline)
                             .padding(.vertical, 10)
                             .accessibilityIdentifier("storage-problem")
+                    }
+                    if let loss = model.lossNotice {
+                        // A loss found at launch: shown on its own, never hidden by a current problem (#235).
+                        Label(loss, systemImage: "exclamationmark.octagon")
+                            .font(.subheadline)
+                            .padding(.vertical, 10)
+                            .accessibilityIdentifier("loss-notice")
                     }
                     StatusRow(label: "Position", value: RecordingText.position(s))
                         .accessibilityIdentifier("row-position")
@@ -162,6 +170,14 @@ struct DoneView: View {
                     Text("\(Format.readings(s.sent)) sent to your coach.").accessibilityIdentifier("done-sent")
                     if s.discarded > 0 {
                         Text("\(Format.readings(s.discarded)) were deleted from this phone without being sent.")
+                            .accessibilityIdentifier("done-discarded")
+                    }
+                    if let note = RecordingText.uploadEndedNote(s) {
+                        // Why sending ended, when not for the reason recording stopped (#232).
+                        Text(note).accessibilityIdentifier("done-upload-ended")
+                    }
+                    if let loss = model.lossNotice {
+                        Text(loss).accessibilityIdentifier("done-loss")
                     }
                     if s.unconfirmed > 0 {
                         // On their way when the person left: never called deleted without being sent (#208).

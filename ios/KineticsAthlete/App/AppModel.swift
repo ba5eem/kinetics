@@ -42,6 +42,10 @@ final class AppModel {
         /// first unlock after a restart). Nothing is erased, recorded or sent until a retry reads it, or the person
         /// discards it (#224).
         case storageUnavailable(String)
+        /// The recording kept on this phone is being read back after the app was closed (#233). The files are read,
+        /// decoded and ordered off the main thread; no sensor starts until this is done and the checks passed, and
+        /// the person can choose not to continue recording meanwhile.
+        case recovering
     }
 
     // MARK: State the screens read
@@ -87,11 +91,19 @@ final class AppModel {
     private(set) var interrupted = false
     /// The recording continued by itself from what was kept on this phone after the app was closed (P08-M04).
     private(set) var resumed = false
+    /// What the screen says about that continuation, from the same counts as the loss notice (#235).
+    private(set) var resumedText = ""
     /// How much of this phone's storage the recording uses, and any problem writing it.
     private(set) var storage = ""
+    /// A storage problem happening now (a write that failed and has not been repaired yet, or files that could
+    /// not be deleted). Clears only once a later write rebuilt the files (#222, #235).
     private(set) var storageProblem: String?
-    /// Readings lost on disk before this launch (shown with any current storage problem).
-    private var lossNotice: String?
+    /// Readings that could not be read back after the app closed: a confirmed, historical loss, shown apart from
+    /// any current storage problem and never hidden by it or by its repair (#235).
+    private(set) var lossNotice: String?
+    /// The person chose, while the kept recording was being read back, not to continue recording (#233).
+    private(set) var recoveryDeclined = false
+    private var recoveryTask: Task<Void, Never>?
 
     // MARK: Collaborators
 
@@ -122,6 +134,20 @@ final class AppModel {
     #else
     static let simulatorBuild = false
     #endif
+
+    /// UI-test instrumentation, Simulator builds only (#217): with `KINETICS_SIM_FIX_DELAY` (seconds) in the launch
+    /// environment, simulated positions are ignored for that long after Start, so the UI test can exercise "Waiting
+    /// for GPS" deterministically. Not compiled into a device build; nothing is recorded instead of the ignored
+    /// positions.
+    static func simulatorIgnoresFix(_ fix: LocationFix, startedAt: Date?) -> Bool {
+        #if targetEnvironment(simulator)
+        guard let delay = ProcessInfo.processInfo.environment["KINETICS_SIM_FIX_DELAY"].flatMap(TimeInterval.init),
+              let startedAt else { return false }
+        return fix.timestamp < startedAt.addingTimeInterval(delay)
+        #else
+        return false
+        #endif
+    }
 
     init() {
         device.onChange = { [weak self] online in
@@ -208,7 +234,9 @@ final class AppModel {
     }
 
     /// Reads the pass and the recording kept on this phone. A pass or files that exist but cannot be read now are
-    /// kept untouched (#224); only a genuinely absent or expired pass clears what is on the phone.
+    /// kept untouched (#224); only a genuinely absent pass, or one whose end cannot be read, clears what is on the
+    /// phone. An expired pass is not cleared here: its kept recording, if any, goes through the same restoration
+    /// as any other (#232), which records and sends nothing and ends with a receipt that counts what was left.
     private func restoreAtLaunch() {
         let saved: ActiveJoin?
         do {
@@ -218,7 +246,7 @@ final class AppModel {
             step = .storageUnavailable(Self.unavailableText(error))
             return
         }
-        guard let saved, let expiry = saved.credential.expiry, expiry > Date() else {
+        guard let saved, saved.credential.expiry != nil else {
             CredentialStore.clear()
             eraseLeftovers()
             return
@@ -226,17 +254,7 @@ final class AppModel {
         join = saved
         server = ServerAddress(saved.server)
         log.notice("launch with a pass")
-        if !restoreRecording(saved) {
-            if saved.durable.isStopped {
-                // Stopped for good and nothing left on the phone: this pass cannot record again (#170).
-                CredentialStore.clear()
-                join = nil
-                step = .start
-            } else {
-                interrupted = saved.durable.recording != .notStarted
-                step = .joined
-            }
-        }
+        restoreRecording(saved)
     }
 
     static func unavailableText(_ error: Error) -> String {
@@ -275,50 +293,98 @@ final class AppModel {
 
     /// The app was closed (by the person or by iOS) while recording or uploading: continue from what was kept on
     /// this phone. A recording that had not stopped starts again by itself, with the next sequence number; one that
-    /// had stopped only finishes its upload. Nothing is restored for another session or device. Returns false when
-    /// there is no recording to continue; files that cannot be read leave the storage problem screen (#224).
-    private func restoreRecording(_ saved: ActiveJoin) -> Bool {
-        let journal: RecordingJournal
-        let loaded: RecordingJournal.Loaded?
-        do {
-            // This pass's own directory, provisioned and verified; never a fallback location (#226, #230).
-            journal = try RecordingStorage.journal(for: saved.credential)
-            loaded = try journal.load()
-        } catch {
+    /// had stopped only finishes its upload; one whose pass expired ends with a receipt (#232). Nothing is restored
+    /// for another session or device. The files are read off the main thread while the screen says so (#233);
+    /// files that cannot be read leave the storage problem screen (#224).
+    private func restoreRecording(_ saved: ActiveJoin) {
+        recoveryTask?.cancel()
+        recoveryDeclined = false
+        step = .recovering
+        var config = RecordingEngine.Config()
+        config.simulatorBuild = Self.simulatorBuild
+        let credential = saved.credential
+        let durable = saved.durable
+        recoveryTask = Task { [weak self] in
+            let result: Result<KeptRecording, Error> = await Task.detached(priority: .userInitiated) {
+                do { return .success(try AppModel.readKeptRecording(credential: credential, durable: durable, config: config)) }
+                catch { return .failure(error) }
+            }.value
+            self?.recoveryRead(saved, result)
+        }
+    }
+
+    /// What the background read found: the pass's journal and the restored recording (nil: none to continue).
+    nonisolated struct KeptRecording: Sendable {
+        var journal: RecordingJournal
+        var recovered: RecoveredRecording?
+    }
+
+    /// Disk reads, decoding, ordering and the restoration decision, away from the main actor (#233).
+    nonisolated static func readKeptRecording(credential: DeviceCredential, durable: DurableRecordingState,
+                                              config: RecordingEngine.Config) throws -> KeptRecording {
+        // This pass's own directory, provisioned and verified; never a fallback location (#226, #230).
+        let journal = try RecordingStorage.journal(for: credential)
+        let recovered = try RecoveredRecording.prepare(journal: journal, sessionId: credential.sessionId,
+                                                       deviceId: credential.deviceId, durable: durable, now: Date(),
+                                                       config: config)
+        return KeptRecording(journal: journal, recovered: recovered)
+    }
+
+    /// Back on the main actor with what was read. Only now may a sensor start, after the permission check, and
+    /// only if the person did not decline meanwhile.
+    private func recoveryRead(_ saved: ActiveJoin, _ result: Result<KeptRecording, Error>) {
+        recoveryTask = nil
+        // The person discarded the pass meanwhile, or another launch path replaced it.
+        guard step == .recovering, join?.credential.credential == saved.credential.credential else { return }
+        let kept: KeptRecording
+        switch result {
+        case .failure(let error):
             log.error("recording unreadable at launch: \(String(describing: error), privacy: .public)")
             step = .storageUnavailable(Self.unavailableText(error))
-            return true
+            return
+        case .success(let k):
+            kept = k
         }
-        guard let server, let loaded,
-              loaded.snapshot.sessionId == saved.credential.sessionId,
-              loaded.snapshot.deviceId == saved.credential.deviceId,
-              loaded.snapshot.startedAt != nil else {
-            do { try journal.erase() } catch {
+        guard let server, let recovered = kept.recovered else {
+            do { try kept.journal.erase() } catch {
                 log.error("recording files not erased: \(String(describing: error), privacy: .public)")
             }
             eraseLeftovers()
-            return false
+            if saved.durable.isStopped || saved.credential.usability(now: Date()).problem != nil {
+                // Stopped for good, or the pass is over, and nothing left on the phone: this pass cannot record
+                // again (#170, #207).
+                CredentialStore.clear()
+                join = nil
+                step = .start
+            } else {
+                interrupted = saved.durable.recording != .notStarted
+                step = .joined
+            }
+            return
         }
-        eraseLeftovers(except: journal.directory)
-        var config = RecordingEngine.Config()
-        config.simulatorBuild = Self.simulatorBuild
-        let durable = saved.durable
-        // Recording continues only when both the journal and the pass say it was active (#170, #222).
-        var engine = RecordingEngine(restoring: loaded.snapshot, queue: loaded.queue, now: Date(),
-                                     durable: durable.recording, minimumNextSeq: durable.reservedSeq, config: config)
-        engine.setOnline(device.online, now: Date())
+        eraseLeftovers(except: kept.journal.directory)
+        var engine = recovered.engine
+        let now = Date()
+        // The permission as it is now, before location could start again (#173, #233).
+        engine.authorizationChanged(Self.authorization(permission.state), now: now)
+        if recoveryDeclined, engine.isRecording { engine.stop(.stoppedByPerson, now: now) }
+        engine.setOnline(device.online, now: now)
         engine.setBattery(device.battery)
-        if loaded.unreadableLines > 0 {
-            lossNotice = "\(Format.readings(loaded.unreadableLines)) could not be read back after the app closed and are lost."
-            storageProblem = lossNotice
-        }
+        lossNotice = recovered.unreadableLines > 0 ? RecordingText.lossText(recovered.unreadableLines) : nil
+        resumedText = RecordingText.recovery(resumedRecording: engine.isRecording, unreadableLines: recovered.unreadableLines)
         resumed = true
-        log.notice("restored: recording=\(engine.isRecording) waiting=\(loaded.queue.count) unreadable=\(loaded.unreadableLines)")
+        log.notice("restored: recording=\(engine.isRecording) waiting=\(recovered.restoredReadings) unreadable=\(recovered.unreadableLines) finished=\(recovered.isFinished)")
         let session = RecordingSession(engine: engine, client: KineticsClient(server: server),
-                                       credential: saved.credential.credential, journal: journal,
-                                       durable: durable, store: KeychainStateStore(join: saved))
-        begin(session, engine: engine, journal: journal, join: saved)
-        return true
+                                       credential: saved.credential.credential, journal: kept.journal,
+                                       durable: saved.durable, store: KeychainStateStore(join: saved))
+        begin(session, engine: engine, journal: kept.journal, join: saved)
+    }
+
+    /// The person chose, while the kept recording was being read, not to continue recording (#233). Readings
+    /// already taken are still sent; nothing new is measured.
+    func declineRecovery() {
+        guard step == .recovering else { return }
+        recoveryDeclined = true
     }
 
     // MARK: - Code
@@ -476,9 +542,11 @@ final class AppModel {
         if case .permissions = step { continueToPermissions() }
     }
 
-    /// The heart rate for a reading taken now: the strap's if it has a current value, else the watch's, else none.
-    func heartRate() -> (bpm: Double, source: String)? {
-        HeartRateSources.pick(strap: strap.reading(), watch: watch.reading())
+    /// The heart rate for a position measured at `measuredAt` (#242): the strap's reading of that moment if it
+    /// has one, else the watch's, else none (both bpm and source omitted). Never a reading taken later than the
+    /// position, however late Core Location delivers it.
+    func heartRate(for measuredAt: Date) -> (bpm: Double, source: String)? {
+        HeartRateSources.pick(strap: strap.reading(at: measuredAt), watch: watch.reading(at: measuredAt))
     }
 
     /// The heart-rate row's words.
@@ -705,6 +773,7 @@ final class AppModel {
                 return
             }
             resumed = false
+            resumedText = ""
             storageProblem = nil
             lossNotice = nil
             let started = await session.engine
@@ -753,8 +822,11 @@ final class AppModel {
         case .fix(let fix):
             locationRecovery.delivered() // the stream works: a later end may be restarted again
             locationNotice = nil
+            if Self.simulatorIgnoresFix(fix, startedAt: status.startedAt) { return }
+            // Chosen now, for the time the position was measured (#242).
+            let hr = heartRate(for: fix.timestamp)
             Task {
-                await session.fix(fix, hr: self.heartRate())
+                await session.fix(fix, hr: hr)
                 await self.refresh()
             }
         case .permissionWithdrawn:
@@ -832,8 +904,9 @@ final class AppModel {
         status = engine.status
         let fileProblem = await session.storageProblem
         let stateProblem = await session.stateProblem
-        // A write problem stays on screen until a later write repaired it (#222).
-        storageProblem = fileProblem ?? stateProblem ?? lossNotice
+        // A write problem stays on screen until a later write repaired it (#222); a loss found at launch is shown
+        // on its own line and stays (#235).
+        storageProblem = fileProblem ?? stateProblem
         storage = RecordingStorage.usage(journal?.bytesOnDisk ?? 0)
         // The durable state (sequence reservation, stop) was written by the session; keep the copy in memory.
         let durable = await session.durable
@@ -956,8 +1029,11 @@ final class AppModel {
         locationNotice = nil
         interrupted = false
         resumed = false
+        resumedText = ""
         storageProblem = nil
         lossNotice = nil
+        recoveryTask?.cancel(); recoveryTask = nil
+        recoveryDeclined = false
         journal = nil
         status = RecordingEngine.Status(phase: .ready)
         CredentialStore.clear()
