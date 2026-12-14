@@ -3,6 +3,7 @@ import { expect, test, token } from "./auth";
 import type { PlayRepResponse } from "@kinetics/metrics";
 import type { StoredPlay } from "@kinetics/playbook";
 import { testPlay } from "../../packages/simulator/src/football/test-play";
+import { SYNTHETIC_DEMO_FIELD } from "@kinetics/field";
 import { API_PORT } from "../playwright.config";
 
 /**
@@ -262,4 +263,92 @@ test("a lab run of a drawn play: find snaps, compare, adjust, delete", async ({ 
   expect((await request.get(`${API}/v1/sessions/${sessionId}/plays/${repId}`)).status()).toBe(404);
   const traj = await (await request.get(`${API}/v1/sessions/${sessionId}/trajectory`)).json();
   expect(traj.devices.length).toBe(22);
+});
+
+test("a play is chosen from the whole playbook: a linked play past 50 collections, search, more plays, a deleted collection, a failed read (#81)", async ({ page, request }) => {
+  const stamp = Date.now();
+  const made: string[] = [];
+  const collection = async (name: string) => {
+    const c = await (await request.post(`${API}/v1/playbook/collections`, { headers: auth, data: { name } })).json();
+    made.push(c.id);
+    return c as { id: string };
+  };
+  const addPlay = async (collectionId: string, name: string): Promise<StoredPlay> =>
+    (await request.post(`${API}/v1/playbook/collections/${collectionId}/plays`, { headers: auth, data: { document: { ...testPlay(), name } } })).json();
+  try {
+    // The linked play is in an older collection; 51 newer collections hold 204 plays, more than one page of the list.
+    const older = await collection(`E2E older ${stamp}`);
+    const linked = await addPlay(older.id, `E2E linked ${stamp}`);
+    const doomed = await collection(`E2E doomed ${stamp}`);
+    const gone = await addPlay(doomed.id, `E2E soon gone ${stamp}`);
+    for (let i = 0; i < 51; i++) {
+      const c = await collection(`E2E newer ${stamp} ${i}`);
+      for (let k = 0; k < 4; k++) await addPlay(c.id, `E2E filler ${stamp} ${i}.${k}`);
+    }
+    const session = await (await request.post(`${API}/v1/sessions`, { headers: auth, data: { name: `E2E choose ${stamp}`, synthetic: true, field: SYNTHETIC_DEMO_FIELD } })).json();
+    let summaryReads = 0;
+    let collectionReads = 0;
+    page.on("request", (r) => {
+      const u = new URL(r.url());
+      if (u.pathname === "/v1/playbook/plays") summaryReads++;
+      if (u.pathname.startsWith("/v1/playbook/collections/")) collectionReads++;
+    });
+
+    // Plays run, linked: the play is found by its id and can be used at once.
+    await page.goto(`/sessions/${session.id}/plays?play=${linked.id}`);
+    await expect(page.getByTestId("rep-play")).toHaveValue(linked.id);
+    await expect(page.getByTestId("rep-play").locator(`option[value="${linked.id}"]`).first()).toHaveText(`E2E linked ${stamp}`);
+    await expect(page.getByTestId("find-snaps")).toBeEnabled();
+    await expect(page.getByTestId("rep-play-more")).toContainText("200 shown");
+    expect(collectionReads).toBe(0); // no request per collection
+    // More plays: the older collection's play appears in its group.
+    await page.getByTestId("rep-play-more").click();
+    await expect(page.getByTestId("rep-play").locator(`optgroup[label="E2E older ${stamp}"] option[value="${linked.id}"]`)).toHaveCount(1);
+    // Search by name.
+    await page.getByTestId("rep-play-search").fill(`linked ${stamp}`);
+    await expect(page.getByTestId("rep-play").locator("option")).toHaveCount(2); // the prompt and the play
+    await page.getByTestId("rep-play-search").fill(`nothing like this ${stamp}`);
+    await expect(page.getByTestId("rep-play").locator("option").first()).toHaveText(`No play matches “nothing like this ${stamp}”`);
+
+    // A collection deleted while choosing: the play is reported as gone and cannot be used.
+    await page.getByTestId("rep-play-search").fill(`soon gone ${stamp}`);
+    await expect(page.getByTestId("rep-play").locator(`option[value="${gone.id}"]`)).toHaveCount(1);
+    const readGone = (u: URL) => u.pathname === `/v1/playbook/plays/${gone.id}`;
+    await page.route(readGone, async (route) => {
+      expect((await request.delete(`${API}/v1/playbook/collections/${doomed.id}`, { headers: auth })).status()).toBe(204);
+      await route.continue();
+    });
+    await page.getByTestId("rep-play").selectOption(gone.id);
+    await expect(page.getByTestId("rep-play-problem")).toContainText("no longer in the playbook");
+    await expect(page.getByTestId("find-snaps")).toBeDisabled();
+    await page.unroute(readGone);
+
+    // A failed read is not an empty playbook; a retry recovers. A failed later page keeps the plays shown.
+    const list = (u: URL) => u.pathname === "/v1/playbook/plays";
+    await page.route(list, (route) => route.fulfill({ status: 503, body: "" }));
+    await page.goto(`/sessions/${session.id}/plays`);
+    await expect(page.getByTestId("rep-play").locator("option").first()).toHaveText("The playbook could not be loaded");
+    await expect(page.getByTestId("rep-play-error")).toBeVisible();
+    await page.unroute(list);
+    await page.getByTestId("rep-play-retry").click();
+    await expect(page.getByTestId("rep-play").locator("option").first()).toHaveText("Choose a play…");
+    await page.route(list, (route) => (new URL(route.request().url()).searchParams.has("after") ? route.fulfill({ status: 503, body: "" }) : route.fallback()));
+    await page.getByTestId("rep-play-more").click();
+    await expect(page.getByTestId("rep-play-error")).toContainText("the 200 shown are kept");
+    await expect(page.getByTestId("rep-play").locator("option")).toHaveCount(201);
+    await page.unroute(list);
+    expect(summaryReads).toBeGreaterThan(0);
+    expect(collectionReads).toBe(0);
+
+    // The Simulation Lab: the same list; the older play is found by search and runs with its 22 players.
+    await page.goto("/lab");
+    await page.getByLabel("Scenario", { exact: true }).selectOption("play");
+    await page.getByTestId("lab-play-search").fill(`linked ${stamp}`);
+    await expect(page.getByTestId("lab-play").locator(`option[value="${linked.id}"]`)).toHaveCount(1);
+    await page.getByTestId("lab-play").selectOption(linked.id);
+    await expect(page.getByTestId("lab-preview")).toContainText("22 synthetic athletes");
+    await expect(page.getByTestId("lab-play-problem")).toHaveCount(0);
+  } finally {
+    for (const id of made) await request.delete(`${API}/v1/playbook/collections/${id}`, { headers: auth });
+  }
 });
