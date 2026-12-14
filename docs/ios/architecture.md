@@ -166,7 +166,7 @@ Relevant guidelines (October 16, 2026) [S45], and how the design meets them:
 - Storage limit: 43,200 waiting readings (12 h at 1 Hz), about 11 MB; the oldest are dropped and counted beyond it.
 - `RecordingStorage` (app): `Application Support/Recording`, excluded from backup, `completeUntilFirstUserAuthentication`; erased when done, on leave and on reset.
 - On launch, a valid pass plus a journal for it continues the recording by itself, or finishes the upload. Background relaunch by iOS after termination is not claimed.
-- Server: after a session ends, a batch is stored up to `endedAt` (202 `sessionEnded`, `afterEnd`); readings measured after the end are refused. The phone stops recording at once and uploads the rest.
+- Server: after a session ends, a batch is stored up to `endedAt` (202 `sessionEnded`, `afterEnd`); readings measured after the end are refused. Readings timestamped more than 5 minutes before the device was registered are refused too (`beforeStart`, P08-R01 #228); the acknowledgment counts both. The phone stops recording at once and uploads the rest.
 - Upload progress (`RecordingText.upload`), space used and write problems are on the recording screen.
 - Verified on Linux, against the live API, and in the iOS Simulator (end the app mid-recording, open it again). **Not verified on a device.**
 

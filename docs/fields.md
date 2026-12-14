@@ -79,14 +79,14 @@ Kinetics does not check any field against competition rules: it records a size, 
 |---|---|---|
 | `GET /v1/venues` | viewer | venues with fields and calibrations |
 | `POST /v1/venues` | coach | `{name, notes?, synthetic}` |
-| `GET/PUT/DELETE /v1/venues/:id` | viewer / coach / coach | delete removes its fields; sessions keep their copied calibration |
+| `GET/PUT/DELETE /v1/venues/:id` | viewer / coach / coach | delete removes its fields; sessions keep their copied calibration. Venues carry a `revision`; `DELETE ?revision=` deletes only the venue as reviewed (409 `venue_changed`, P08-R01 #132) |
 | `POST /v1/venues/:id/fields` | coach | `{name, kind, lengthM?, widthM?}`; American football size is fixed |
 | `GET /v1/fields` | viewer | calibrated American football fields, for pickers |
-| `GET/PUT/DELETE /v1/fields/:id` | viewer / coach / coach | rename only; size cannot change |
-| `PUT /v1/fields/:id/calibration` | coach | `{method: "corners", points[2..4], dryRun?}` or `{method: "manual", originLat, originLon, bearingDeg, source, dryRun?}` |
+| `GET/PUT/DELETE /v1/fields/:id` | viewer / coach / coach | rename only; size cannot change. `DELETE ?revision=<calibrationRevision>` (409 `calibration_changed`, #132) |
+| `PUT /v1/fields/:id/calibration` | coach | `{method: "corners", points[2..4], dryRun?, expectedRevision}` or `{method: "manual", originLat, originLon, bearingDeg, source, dryRun?, expectedRevision}`; `expectedRevision` (the field's `calibrationRevision`, 0 before the first) is required to save; a newer calibration is never replaced silently: 409 `calibration_changed` with the field as it is (#131) |
 | `POST /v1/sessions` | coach | now takes `field` **or** `fieldId` (exactly one) |
 
-Every route names its access and the owner of the record in its path; another organization's venue or field answers 404 and is audited as `access.other_organization`. Audit actions: `venue.create`, `venue.update`, `venue.delete`, `field.create`, `field.update`, `field.delete`, `field.calibrate` (method, point count and quality; **never coordinates**).
+Every route names its access and the owner of the record in its path; another organization's venue or field answers 404 and is audited as `access.other_organization`. Each change commits together with its audit event (P08-R01 #87). Audit actions: `venue.create`, `venue.update`, `venue.delete`, `field.create`, `field.update`, `field.delete`, `field.calibrate` (method, point count and quality; **never coordinates**).
 
 ## 7. Sources
 
