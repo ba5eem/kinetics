@@ -176,3 +176,56 @@ describe("drill ends on the session record match the metrics timeline (audit #12
     expect(events).toBe(13);
   });
 });
+
+describe("every season session is reachable, with a true total (audit #119)", () => {
+  it("501 sessions with equal start times: stable pages, true total, the oldest reachable, nothing repeated or skipped when a new one starts", async () => {
+    const s = await season();
+    // 501 synthetic practices; groups of five share a start time (keyset ties).
+    await pool.query(
+      `INSERT INTO session (id, name, synthetic, field_origin_lat, field_origin_lon, field_bearing_deg, started_at, ended_at, purpose, org_id, season_id, kind)
+       SELECT 'ses_pg_' || lpad(g::text, 4, '0'), 'Practice ' || g, true, 0, 0, 0,
+              timestamptz '2026-09-01T18:00:00Z' + ((g / 5) * interval '1 hour'), timestamptz '2026-09-01T18:00:00Z' + ((g / 5) * interval '1 hour') + interval '30 minutes',
+              'synthetic_demo', $2, $1, 'practice'
+       FROM generate_series(0, 500) g`,
+      [s, org.orgId],
+    );
+    const first = await call("GET", `/v1/seasons/${s}`, org.viewer);
+    const detail = first.json();
+    expect(detail.season.sessionCount).toBe(501);
+    expect(detail.sessionsTotal).toBe(501);
+    expect(detail.sessions).toHaveLength(100);
+    expect(detail.sessionsNext).toBe(detail.sessions.at(-1).id);
+    const seen: string[] = detail.sessions.map((x: { id: string }) => x.id);
+    let next: string | null = detail.sessionsNext;
+    let pages = 0;
+    const sizes: number[] = [first.body.length];
+    while (next) {
+      if (pages === 1) {
+        // A practice starts between requests: it is newer than the cursor, so it is on no later page.
+        expect((await call("POST", "/v1/sessions", org.coach, { name: "New practice", synthetic: true, field: SYNTHETIC_DEMO_FIELD, kind: "practice", seasonId: s })).statusCode).toBe(201);
+      }
+      const r = await call("GET", `/v1/seasons/${s}/sessions?after=${next}&limit=100`, org.viewer);
+      expect(r.statusCode).toBe(200);
+      sizes.push(r.body.length);
+      const page = r.json();
+      seen.push(...page.sessions.map((x: { id: string }) => x.id));
+      next = page.next;
+      pages++;
+    }
+    expect(seen).toHaveLength(501);
+    expect(new Set(seen).size).toBe(501);
+    expect(seen.at(-1)).toBe("ses_pg_0000"); // the oldest
+    // Newest first, ties by id descending: the order is total.
+    const rows = (await pool.query("SELECT id FROM session WHERE season_id = $1 AND id LIKE 'ses_pg_%' ORDER BY started_at DESC, id DESC", [s])).rows.map((r) => r.id);
+    expect(seen).toEqual(rows);
+    // The new session is first on a fresh read, and the total counts it.
+    const again = (await call("GET", `/v1/seasons/${s}`, org.viewer)).json();
+    expect([again.sessions[0].name, again.sessionsTotal]).toEqual(["New practice", 502]);
+    // A cursor from another season is refused; limits are bounded.
+    expect((await call("GET", `/v1/seasons/${s}/sessions?after=ses_unknown`, org.viewer)).json().error).toBe("invalid_after");
+    expect((await call("GET", `/v1/seasons/${s}/sessions?limit=501`, org.viewer)).statusCode).toBe(400);
+    // Measured (audit #119): each page of 100 is a bounded response, whatever the season's size.
+    expect(Math.max(...sizes.slice(1))).toBeLessThan(40_000);
+    console.info(`season detail ${sizes[0]} bytes (100 sessions + roster); further pages ${sizes.slice(1).join(", ")} bytes`);
+  });
+});

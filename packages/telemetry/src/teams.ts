@@ -197,7 +197,19 @@ export interface SeasonDetail {
   team: Team;
   season: Season;
   roster: RosterEntry[];
+  /** The newest practices and games (one page; audit #119). */
   sessions: SeasonSession[];
+  /** Every practice and game of the season. */
+  sessionsTotal: number;
+  /** Cursor for GET /v1/seasons/:id/sessions?after= (null when `sessions` holds them all). */
+  sessionsNext: string | null;
+}
+
+/** GET /v1/seasons/:id/sessions: a further page of a season's practices and games (audit #119). */
+export interface SeasonSessionsPage {
+  sessions: SeasonSession[];
+  next: string | null;
+  total: number;
 }
 
 export interface SessionNote {

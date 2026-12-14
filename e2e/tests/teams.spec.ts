@@ -486,3 +486,30 @@ test("substitution times stay within the game, in the browser's time zone (audit
   expect(t).toBeGreaterThanOrEqual(Date.parse(subs.session.startedAt) - 300_000);
   expect(t).toBeLessThanOrEqual(Date.parse(subs.session.endedAt) + 300_000);
 });
+
+test("a season with more practices than one page shows the true total and reaches the oldest (audit #119)", async ({ page }) => {
+  test.setTimeout(180_000);
+  const { stamp, post, season } = await fixture(page, "pages");
+  const ids: string[] = [];
+  for (let i = 0; i < 101; i++) {
+    const s = await post("/v1/sessions", { name: `E2E page ${stamp} ${String(i).padStart(3, "0")}`, synthetic: true, field, kind: "practice", seasonId: season.id, opponent: null });
+    ids.push(s.id);
+    await page.request.post(`/v1/sessions/${s.id}/end`, { headers: bearer() });
+  }
+  await page.goto(`/seasons/${season.id}`);
+  await expect(page.locator("#season-sessions")).toContainText("Practices and games (101)");
+  await expect(page.getByTestId("season-session")).toHaveCount(100);
+  await expect(page.getByTestId("season-sessions-range")).toContainText("newest 100 of 101");
+  const oldest = page.getByTestId("season-session").filter({ hasText: `E2E page ${stamp} 000` });
+  await expect(oldest).toHaveCount(0);
+  await page.getByTestId("season-sessions-more").click();
+  await expect(page.getByTestId("season-session")).toHaveCount(101);
+  await expect(oldest).toHaveCount(1);
+  await expect(page.getByTestId("season-sessions-more")).toHaveCount(0);
+  // A roster change reloads the newest page only, and keeps the older one shown, without repeats.
+  await page.getByLabel("School ID").fill(`PG${stamp}`);
+  await page.getByLabel("Name", { exact: true }).fill("Synthetic Pager");
+  await page.getByRole("button", { name: "Add athlete" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Added Synthetic Pager to the roster." })).toBeVisible();
+  await expect(page.getByTestId("season-session")).toHaveCount(101);
+});

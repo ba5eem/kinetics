@@ -186,6 +186,51 @@ export function sheetDrills(session: { startedAt: string; endedAt: string | null
   return out;
 }
 
+/** Practices and games per page of a season (audit #119). */
+export const SEASON_SESSIONS_PAGE = 100;
+const seasonSessionsQuerySchema = z
+  .object({ after: z.string().regex(ID_RE).optional(), limit: z.coerce.number().int().min(1).max(500).default(SEASON_SESSIONS_PAGE) })
+  .strict();
+
+/**
+ * One page of a season's practices and games, newest first by start time, then id (audit #119): a stable keyset, so
+ * equal start times and sessions started between requests neither repeat nor skip one. Attendance is counted for
+ * the page only. `total` is every session of the season; `next` the cursor for the following page (null at the end).
+ */
+export async function seasonSessionsPage(
+  db: Db,
+  seasonId: string,
+  after: string | null,
+  limit: number,
+): Promise<{ sessions: SeasonSession[]; next: string | null; total: number } | { error: "invalid_after" }> {
+  if (after !== null) {
+    const c = await db.query("SELECT 1 FROM session WHERE id = $1 AND season_id = $2", [after, seasonId]);
+    if (!c.rowCount) return { error: "invalid_after" };
+  }
+  const r = await db.query<{
+    id: string; name: string; kind: SeasonSession["kind"]; opponent: string | null; started_at: Date; ended_at: Date | null; synthetic: boolean; counts: Record<string, number> | null;
+  }>(
+    `SELECT x.id, x.name, x.kind, x.opponent, x.started_at, x.ended_at, x.synthetic,
+       (SELECT json_object_agg(status, n) FROM (SELECT status, count(*)::int AS n FROM attendance a WHERE a.session_id = x.id GROUP BY status) c) AS counts
+     FROM (SELECT * FROM session WHERE season_id = $1
+             AND ($2::text IS NULL OR (started_at, id) < (SELECT started_at, id FROM session WHERE id = $2))
+           ORDER BY started_at DESC, id DESC LIMIT $3) x
+     ORDER BY x.started_at DESC, x.id DESC`,
+    [seasonId, after, limit + 1],
+  );
+  const more = r.rows.length > limit;
+  if (more) r.rows.length = limit;
+  const total = Number((await db.query<{ n: string }>("SELECT count(*) AS n FROM session WHERE season_id = $1", [seasonId])).rows[0]!.n);
+  return {
+    sessions: r.rows.map((x) => ({
+      id: x.id, name: x.name, kind: x.kind, opponent: x.opponent, startedAt: x.started_at.toISOString(), endedAt: x.ended_at?.toISOString() ?? null, synthetic: x.synthetic,
+      attendance: Object.fromEntries(ATTENDANCE_STATUSES.map((k) => [k, x.counts?.[k] ?? 0])) as Record<AttendanceStatus, number>,
+    })),
+    next: more ? r.rows[r.rows.length - 1]!.id : null,
+    total,
+  };
+}
+
 /** A field marker for a roster athlete without a jersey: up to three initials, letters only (jerseys are digits). */
 export const rosterInitials = (name: string) =>
   name.split(/\s+/).filter(Boolean).map((w) => w[0]!.toUpperCase()).join("").slice(0, 3) || "?";
@@ -373,25 +418,28 @@ export function registerTeamsRoutes(app: FastifyInstance, ctx: Ctx) {
     const s = await getSeason(pool, id);
     if (!s) return reply.code(404).send({ error: "season_not_found" });
     const t = (await getTeam(pool, s.teamId))!;
-    const sessions = await pool.query<{
-      id: string; name: string; kind: SeasonSession["kind"]; opponent: string | null; started_at: Date; ended_at: Date | null; synthetic: boolean; counts: Record<string, number> | null;
-    }>(
-      `SELECT x.id, x.name, x.kind, x.opponent, x.started_at, x.ended_at, x.synthetic,
-         (SELECT json_object_agg(status, n) FROM (SELECT status, count(*)::int AS n FROM attendance a WHERE a.session_id = x.id GROUP BY status) c) AS counts
-       FROM session x WHERE x.season_id = $1 ORDER BY x.started_at DESC, x.id LIMIT 500`,
-      [id],
-    );
+    const page = await seasonSessionsPage(pool, id, null, SEASON_SESSIONS_PAGE);
     await log(req, "season.read", "season", id);
     const out: SeasonDetail = {
       team: t,
       season: s,
       roster: await seasonRoster(pool, id),
-      sessions: sessions.rows.map((r) => ({
-        id: r.id, name: r.name, kind: r.kind, opponent: r.opponent, startedAt: r.started_at.toISOString(), endedAt: r.ended_at?.toISOString() ?? null, synthetic: r.synthetic,
-        attendance: Object.fromEntries(ATTENDANCE_STATUSES.map((k) => [k, r.counts?.[k] ?? 0])) as Record<AttendanceStatus, number>,
-      })),
+      sessions: "error" in page ? [] : page.sessions,
+      sessionsTotal: "error" in page ? 0 : page.total,
+      sessionsNext: "error" in page ? null : page.next,
     };
     return out;
+  });
+
+  // Older practices and games of the season, a page at a time (audit #119): ?after=<last session id>&limit=1–500.
+  app.get("/v1/seasons/:id/sessions", season("viewer"), async (req, reply) => {
+    const id = param(req, reply);
+    if (!id) return;
+    const q = parse(seasonSessionsQuerySchema, req.query, reply);
+    if (!q) return;
+    const page = await seasonSessionsPage(pool, id, q.after ?? null, q.limit);
+    if ("error" in page) return reply.code(400).send({ error: page.error });
+    return page;
   });
 
   app.put("/v1/seasons/:id", season("coach"), async (req, reply) => {

@@ -137,3 +137,13 @@ describe("substitution times on the game's timeline (audit #113)", () => {
     expect(teamErrorText(422, { error: "time_required" })).toMatch(/give the time/);
   });
 });
+
+describe("season session pages (audit #119)", () => {
+  it("a reload of the newest page keeps older pages without repeats or gaps", async () => {
+    const { mergeSessionPages } = await import("./teams");
+    const ses = (id: string) => ({ id, name: id, kind: "practice" as const, opponent: null, startedAt: "2026-09-01T18:00:00Z", endedAt: null, synthetic: true, attendance: { present: 0, late: 0, excused: 0, absent: 0 } });
+    const shown = ["s5", "s4", "s3", "s2", "s1"].map(ses); // pages [s5, s4] + [s3, s2] + [s1]
+    // A new session started: the fresh newest page is [s6, s5]; s4 left it but is still shown, once.
+    expect(mergeSessionPages(["s6", "s5"].map(ses), shown).map((x) => x.id)).toEqual(["s6", "s5", "s4", "s3", "s2", "s1"]);
+  });
+});

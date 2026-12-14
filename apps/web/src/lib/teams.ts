@@ -1,4 +1,4 @@
-import type { AttendanceStatus, RosterEntry, SessionKind, SessionSheet } from "@kinetics/telemetry";
+import type { AttendanceStatus, RosterEntry, SeasonSession, SessionKind, SessionSheet } from "@kinetics/telemetry";
 import { apiErrorText } from "./lab";
 
 /** Screen helpers for teams, rosters and session records (P07-M02). Pure: unit-tested in teams.test.ts. */
@@ -170,4 +170,14 @@ export function substitutionTimeText(t: string, startedAt: string): string {
   const d = new Date(t);
   const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
   return d.toDateString() === new Date(startedAt).toDateString() ? time : `${d.toLocaleDateString([], { month: "short", day: "numeric" })} ${time}`;
+}
+
+/**
+ * The season's practices and games after a reload of its newest page (audit #119): the fresh page first, then every
+ * older session already shown that it does not hold, in the order shown. Reloading after a roster edit therefore
+ * never drops or repeats the older pages already loaded.
+ */
+export function mergeSessionPages(fresh: readonly SeasonSession[], shown: readonly SeasonSession[]): SeasonSession[] {
+  const ids = new Set(fresh.map((x) => x.id));
+  return [...fresh, ...shown.filter((x) => !ids.has(x.id))];
 }
