@@ -47,6 +47,16 @@ export interface SessionSummary {
   venueField: { id: string; name: string; venueId: string; venueName: string } | null;
 }
 
+/**
+ * Audit #278: `GET /v1/sessions?state=all|active|ended&limit=&after=` — the organization's sessions, newest first
+ * (start time, then id, so equal start times keep one stable order), a page at a time. `next` is the cursor of the
+ * following page, or null on the last page.
+ */
+export interface SessionListPage {
+  sessions: SessionSummary[];
+  next: string | null;
+}
+
 export interface DeviceCapabilities {
   position: boolean;
   speed: boolean;

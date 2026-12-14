@@ -259,7 +259,8 @@ export function EnrollDevice() {
   };
 
   return (
-    <div className="flex flex-col gap-4 p-4 max-w-md mx-auto w-full">
+    // #165: long session, organization and participant names wrap within the phone's width (overflow-wrap is inherited).
+    <div className="flex flex-col gap-4 p-4 max-w-md mx-auto w-full min-w-0 [overflow-wrap:anywhere]">
       <header className="flex flex-col gap-1">
         <h1 className="text-2xl font-bold">Kinetics · Join a session</h1>
         <p className="text-sm" style={{ color: "var(--text-2)" }}>For the device you will carry during this session.</p>
@@ -388,7 +389,7 @@ export function EnrollDevice() {
               )}
               {l.kind === "session_code" && l.mode === "participants" && (
                 <div className="flex gap-2">
-                  <label className="flex flex-col gap-1 text-sm font-semibold flex-1">
+                  <label className="flex flex-col gap-1 text-sm font-semibold flex-1 min-w-0">
                     Your name on the field
                     <input className={input} style={inputStyle} maxLength={60} value={participant.label} onChange={(e) => setParticipant({ ...participant, label: e.target.value })} />
                   </label>

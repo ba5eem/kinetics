@@ -13,6 +13,7 @@ import {
   type IngestResponse,
   type LiveDeviceState,
   type LiveMessage,
+  type SessionListPage,
   type StoredSample,
   type TrajectoryResponse,
 } from "@kinetics/telemetry";
@@ -37,6 +38,34 @@ import { consentLimit, DEFAULT_ENROLLMENT, recordCoachRegistration, registerEnro
 import { LiveHub } from "./live-hub";
 import * as repo from "./repo";
 import { tx } from "./db";
+
+/** Audit #278: the session list's query. */
+const sessionListSchema = z
+  .object({
+    after: z.string().max(200).optional(),
+    limit: z.coerce.number().int().min(1).max(100).default(20),
+    state: z.enum(["all", "active", "ended"]).default("all"),
+  })
+  .strict();
+const encodeSessionCursor = (c: repo.SessionCursor) => Buffer.from(JSON.stringify(c)).toString("base64url");
+/** A cursor this server made: a Postgres timestamp and a session id, nothing else (it is only a position). */
+function decodeSessionCursor(s: string): repo.SessionCursor | null {
+  try {
+    const v = JSON.parse(Buffer.from(s, "base64url").toString("utf8")) as unknown;
+    if (
+      Array.isArray(v) &&
+      v.length === 2 &&
+      typeof v[0] === "string" &&
+      /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(\.\d{1,6})?([+-]\d{2}(:?\d{2})?|Z)?$/.test(v[0]) &&
+      typeof v[1] === "string" &&
+      /^[A-Za-z0-9_-]{1,64}$/.test(v[1])
+    )
+      return [v[0], v[1]];
+  } catch {
+    /* not a cursor */
+  }
+  return null;
+}
 
 export interface AppDeps {
   pool: Pool;
@@ -164,7 +193,17 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     return reply.code(201).send(out.session);
   });
 
-  app.get("/v1/sessions", viewer, async (req) => ({ sessions: await repo.listSessions(pool, orgOf(req)) }));
+  // Audit #278: every session of the organization can be reached a page at a time (newest first, a stable order for
+  // equal start times); `state=active` lists those in progress, whatever their age, and `state=ended` the rest.
+  app.get("/v1/sessions", viewer, async (req, reply) => {
+    const q = parse(sessionListSchema, req.query ?? {}, reply);
+    if (!q) return;
+    const after = q.after ? decodeSessionCursor(q.after) : null;
+    if (q.after && !after) return reply.code(400).send({ error: "invalid_cursor" });
+    const page = await repo.listSessions(pool, orgOf(req), { limit: q.limit, after, state: q.state });
+    const body: SessionListPage = { sessions: page.sessions, next: page.next ? encodeSessionCursor(page.next) : null };
+    return body;
+  });
 
   app.get("/v1/sessions/:id", ownedSession("viewer"), async (req, reply) => {
     const id = sessionIdParam(req, reply);

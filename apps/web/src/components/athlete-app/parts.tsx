@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { DEMO, JOIN_REQUEST_TEXT, STOP_TEXT, clock, type FlowAction, type FlowState } from "@/lib/athlete-flow";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { DEMO, DEMO_ROSTER, JOIN_REQUEST_TEXT, STOP_TEXT, clock, normalizeServer, scenarioCode, typedCodeProblem, type FlowAction, type FlowState } from "@/lib/athlete-flow";
 
 /* P08-M02: pieces shared by the three athlete-app concepts. Design previews in a simulated phone, not the iOS app. */
 
@@ -12,6 +12,72 @@ export interface ScreenProps {
 }
 
 export const fmtCount = (n: number) => n.toLocaleString("en-US");
+
+/**
+ * #196: a font size for a line of digits that fits the phone's width. The phone's scroll area is a size container,
+ * so `100cqw` is its inner width; `gutter` is the horizontal padding (and borders) between it and the text. The
+ * width of the text is estimated per character (digits 0.66 em, separators 0.34 em, plus letter spacing), slightly
+ * wider than the fonts used, so the text never runs past the edge.
+ */
+export function fitNum(text: string, maxPx: number, gutterPx: number, trackingEm = 0): string {
+  const em = [...text].reduce((w, ch) => w + (/[0-9]/.test(ch) ? 0.66 : 0.34) + trackingEm, 0);
+  return `min(${maxPx}px, calc((100cqw - ${gutterPx}px) / ${em.toFixed(2)}))`;
+}
+
+const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/**
+ * #197: a modal dialog inside the simulated phone. While it is open everything else on the page is inert (no
+ * pointer, no keyboard, hidden from assistive technology), Tab and Shift+Tab cycle among the dialog's own controls,
+ * `initial` gets focus, Escape calls `onEscape` (when given), and focus returns to what had it before (when that is
+ * still on the page) once the dialog closes.
+ */
+export function useModal(dialog: RefObject<HTMLElement | null>, initial: RefObject<HTMLElement | null>, onEscape?: () => void) {
+  const escape = useRef(onEscape);
+  useEffect(() => {
+    escape.current = onEscape;
+  });
+  useEffect(() => {
+    const box = dialog.current;
+    if (!box) return;
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const made: Element[] = [];
+    for (let el: Element = box; el.parentElement && el !== document.body; el = el.parentElement) {
+      for (const sib of Array.from(el.parentElement.children)) {
+        if (sib === el || sib.hasAttribute("inert") || sib.tagName === "SCRIPT" || sib.tagName === "STYLE") continue;
+        sib.setAttribute("inert", "");
+        made.push(sib);
+      }
+    }
+    initial.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        escape.current?.();
+        return;
+      }
+      if (e.key !== "Tab") return;
+      const items = Array.from(box.querySelectorAll<HTMLElement>(FOCUSABLE));
+      if (items.length === 0) return;
+      const first = items[0]!;
+      const last = items[items.length - 1]!;
+      const inside = box.contains(document.activeElement);
+      if (e.shiftKey && (!inside || document.activeElement === first)) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && (!inside || document.activeElement === last)) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener("keydown", onKey, true);
+    return () => {
+      document.removeEventListener("keydown", onKey, true);
+      for (const el of made) el.removeAttribute("inert");
+      if (opener?.isConnected) opener.focus({ preventScroll: true });
+    };
+  }, [dialog, initial]);
+}
 export const readings = (n: number) => `${fmtCount(n)} reading${n === 1 ? "" : "s"}`;
 
 /** A full-width button: at least 56 px tall, the primary action of a phone screen. */
@@ -82,7 +148,8 @@ export function Phone(p: { children: ReactNode; recording: boolean; label: strin
       data-testid="aa-phone"
     >
       <StatusBar recording={p.recording} lock={p.lock} />
-      <div ref={scroller} className="flex-1 min-h-0 overflow-y-auto flex flex-col" data-testid="aa-scroll">{p.children}</div>
+      {/* A size container (#196): text sized with fitNum fits its width. */}
+      <div ref={scroller} className="flex-1 min-h-0 overflow-y-auto flex flex-col [container-type:inline-size]" data-testid="aa-scroll">{p.children}</div>
     </div>
   );
 }
@@ -103,7 +170,7 @@ function StatusBar(p: { recording: boolean; lock?: boolean }) {
 /** The demo session's card text: organization, session, team. Synthetic. */
 export function SessionFacts(p: { compact?: boolean }) {
   return (
-    <dl className={`grid grid-cols-[auto_1fr] gap-x-3 ${p.compact ? "gap-y-0.5 text-sm" : "gap-y-1 text-[15px]"}`}>
+    <dl className={`grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 [overflow-wrap:anywhere] ${p.compact ? "gap-y-0.5 text-sm" : "gap-y-1 text-[15px]"}`}>
       <dt className="muted">From</dt>
       <dd>{DEMO.organization}</dd>
       {DEMO.team && (
@@ -129,11 +196,7 @@ export function JoinRequestNote(p: { className?: string }) {
   );
 }
 
-export const ROSTER = [
-  { id: "a11", label: DEMO.athlete, marker: DEMO.marker },
-  { id: "a4", label: "Alex Kim", marker: "4" },
-  { id: "a22", label: "Jordan Lee", marker: "22" },
-] as const;
+export const ROSTER = DEMO_ROSTER;
 
 /** Session code: the person picks their own name; an invitation already names them. */
 export function RosterPick(p: { value: string; onChange: (id: string) => void }) {
@@ -207,34 +270,44 @@ export function ScanView(p: ScreenProps & { tall?: boolean }) {
   );
 }
 
-export function codeFor(st: FlowState) {
-  return st.code === "session" ? DEMO.sessionCode : st.code === "wrong" ? "7KQM-4XPF" : DEMO.inviteCode;
-}
-
-/** Typing: the server address (remembered after the first join) and the code. */
+/**
+ * Typing: the server address (remembered after the first join) and the code. #192: the code must have the shape of
+ * a Kinetics code, and the preview accepts only the chosen scenario's code and its one simulated server, so Continue
+ * (button or Enter) never moves on with anything else. The address typed is never contacted.
+ */
 export function CodeForm(p: ScreenProps) {
   const [server, setServer] = useState<string>(DEMO.server);
-  const [code, setCode] = useState(codeFor(p.st));
-  const ok = server.trim() !== "" && code.replace(/[\s-]/g, "").length >= 6;
-  const field = "min-h-14 w-full px-4 rounded-[var(--radius-card)] text-lg num";
+  const [code, setCode] = useState(scenarioCode(p.st.code));
+  const [tried, setTried] = useState(false);
+  const problem = typedCodeProblem(p.st.code, code, server);
+  const field = "min-h-14 w-full min-w-0 px-4 rounded-[var(--radius-card)] text-lg num";
   const fieldStyle = { background: "var(--surface)", border: "var(--border-w) solid var(--border)", color: "var(--text)" };
+  const ok = problem === null;
   return (
     <form
       className="flex flex-col gap-3"
+      noValidate
       onSubmit={(e) => {
         e.preventDefault();
-        if (ok) p.dispatch({ t: "codeRead" });
+        setTried(true);
+        if (ok) p.dispatch({ t: "codeRead", typed: { code, server } });
       }}
     >
       <label className="flex flex-col gap-1 text-[15px] font-semibold">
-        School&apos;s Kinetics server
-        <input className={field} style={fieldStyle} value={server} onChange={(e) => setServer(e.target.value)} autoCapitalize="none" autoCorrect="off" inputMode="url" data-tip="The address of your school's Kinetics server, from your coach" />
+        School&apos;s Kinetics server (simulated)
+        <input className={field} style={fieldStyle} value={server} onChange={(e) => setServer(e.target.value)} autoCapitalize="none" autoCorrect="off" inputMode="url" aria-invalid={tried && normalizeServer(server) !== DEMO.server ? true : undefined} data-tip="The address of your school's Kinetics server, from your coach (this preview has one simulated server and contacts none)" data-testid="aa-server" />
       </label>
       <label className="flex flex-col gap-1 text-[15px] font-semibold">
         Code from your coach
-        <input className={`${field} tracking-[0.2em] uppercase`} style={fieldStyle} value={code} onChange={(e) => setCode(e.target.value)} autoCapitalize="characters" autoCorrect="off" data-tip="The 6- or 8-character code your coach shows or reads out" data-testid="aa-code" />
+        <input className={`${field} tracking-[0.2em] uppercase`} style={fieldStyle} value={code} onChange={(e) => setCode(e.target.value)} autoCapitalize="characters" autoCorrect="off" aria-invalid={tried && !ok && normalizeServer(server) === DEMO.server ? true : undefined} aria-describedby="aa-code-rules" data-tip="The 6- or 8-character code your coach shows or reads out" data-testid="aa-code" />
       </label>
-      <p className="text-sm muted">Letters and numbers only; no 0, O, 1, I or L.</p>
+      <p id="aa-code-rules" className="text-sm muted">6 or 8 letters and numbers; no 0, O, 1, I or L.</p>
+      {tried && problem && (
+        <p role="alert" className="text-[15px]" style={{ color: "var(--warn-fg)" }} data-testid="aa-code-problem">
+          <span aria-hidden="true">! </span>
+          {problem}
+        </p>
+      )}
       <button
         type="submit"
         className="w-full min-h-14 px-4 rounded-[var(--radius-card)] font-semibold"
@@ -262,11 +335,14 @@ export const CODE_PROBLEM: Record<"wrong" | "expired" | "used", { title: string;
 export function IosLocationPrompt(p: { onAnswer: (a: "precise" | "approximate" | "denied") => void }) {
   const [precise, setPrecise] = useState(true);
   const first = useRef<HTMLButtonElement>(null);
-  useEffect(() => first.current?.focus(), []);
+  const box = useRef<HTMLDivElement>(null);
+  // #197: modal; like the system alert it stands for, it closes only with an explicit answer (Escape does nothing,
+  // so dismissing it never grants or refuses location by itself).
+  useModal(box, first);
   const btn = "min-h-11 w-full text-[17px]";
   return (
     <div className="absolute inset-0 z-10 grid place-items-center px-8" style={{ background: "rgba(0,0,0,0.45)" }}>
-      <div role="alertdialog" aria-modal="true" aria-labelledby="aa-ios-title" aria-describedby="aa-ios-body" className="w-full rounded-2xl overflow-hidden text-center" style={{ background: "#f2f2f7", color: "#000" }} data-testid="aa-ios-prompt">
+      <div ref={box} role="alertdialog" aria-modal="true" aria-labelledby="aa-ios-title" aria-describedby="aa-ios-body" className="w-full rounded-2xl overflow-hidden text-center" style={{ background: "#f2f2f7", color: "#000" }} data-testid="aa-ios-prompt">
         <p className="text-[11px] font-bold tracking-wider pt-2" style={{ color: "#6b6b70" }}>SIMULATED iOS PROMPT</p>
         <div className="px-4 pt-2 pb-3 flex flex-col gap-1">
           <h3 id="aa-ios-title" className="font-semibold text-[17px]">Allow “Kinetics” to use your location?</h3>
@@ -377,42 +453,114 @@ export function UploadBar(p: { st: FlowState }) {
       </p>
       {!st.online && (
         <p className="text-[15px]" style={{ color: "var(--warn-fg)" }}>
-          <span aria-hidden="true">! </span>No connection. The readings stay on this phone, which uploads them when it can, until {DEMO.credentialUntil}.
+          <span aria-hidden="true">! </span>No connection. The readings stay on this phone, which uploads them when it can, until the pass runs out at{" "}
+          {DEMO.credentialUntil}. Anything still here then is deleted, not uploaded.
         </p>
       )}
     </div>
   );
 }
 
-/** What happened, once tracking is off. */
+/**
+ * What happened, once tracking is off (#195, #191). Session time is not recording time: only seconds with a GPS
+ * position are recorded (one reading each). Every reading recorded is accounted for once: uploaded, deleted on the
+ * phone, or not sent before the pass ran out.
+ */
 export function Summary(p: { st: FlowState }) {
   const { st } = p;
   const reason = p.st.step.s === "done" ? p.st.step.reason : "stoppedByPerson";
   return (
-    <dl className="grid grid-cols-[1fr_auto] gap-y-1 text-[15px]" data-testid="aa-summary">
+    <dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 text-[15px]" data-testid="aa-summary">
+      <dt>Session time</dt>
+      <dd className="num text-right" data-testid="aa-summary-elapsed">{clock(st.elapsed)}</dd>
       <dt>Recorded</dt>
-      <dd className="num text-right">{clock(st.elapsed)}</dd>
+      <dd className="num text-right" data-testid="aa-summary-recorded">
+        {st.recorded === 0 ? "Nothing (no GPS position)" : `${readings(st.recorded)} · ${clock(st.recorded)} with GPS`}
+      </dd>
       <dt>Uploaded</dt>
-      <dd className="num text-right">{readings(st.sent)}</dd>
+      <dd className="num text-right" data-testid="aa-summary-sent">{readings(st.sent)}</dd>
       {st.discarded > 0 && (
         <>
           <dt>Deleted without upload</dt>
-          <dd className="num text-right">{readings(st.discarded)}</dd>
+          <dd className="num text-right" data-testid="aa-summary-deleted">{readings(st.discarded)}</dd>
+        </>
+      )}
+      {(st.lapsed > 0 || st.passExpired) && (
+        <>
+          <dt>Not sent before the pass ran out (deleted)</dt>
+          <dd className="num text-right" data-testid="aa-summary-lapsed">{readings(st.lapsed)}</dd>
         </>
       )}
       <dt>Why it stopped</dt>
       <dd className="text-right">{STOP_TEXT[reason].title}</dd>
+      {st.passExpired && reason !== "credentialExpired" && (
+        <>
+          <dt>Uploading ended</dt>
+          <dd className="text-right">The pass ran out</dd>
+        </>
+      )}
     </dl>
+  );
+}
+
+/**
+ * #193: a step that needs the school's server found no connection. Nothing was looked up or sent; the person can
+ * try again once connected, or stop.
+ */
+export function NoConnection(p: ScreenProps & { op: "lookup" | "claim"; tries: number }) {
+  return (
+    <div className="flex flex-col gap-3" data-testid="aa-no-connection">
+      <p role="alert" className="text-[17px]">
+        <span aria-hidden="true">! </span>
+        {p.op === "lookup"
+          ? "This phone cannot reach the school's server, so the code was not checked. Nothing is shown and nothing was shared."
+          : "This phone cannot reach the school's server, so the join was not sent. Nothing was shared."}
+      </p>
+      <p className="text-[15px]">Connect to Wi-Fi or mobile data, then try again.</p>
+      {p.tries > 0 && (
+        <p className="text-[15px] num" aria-live="polite" data-testid="aa-still-offline">
+          Still no connection ({p.tries} {p.tries === 1 ? "try" : "tries"}).
+        </p>
+      )}
+      <Btn onClick={() => p.dispatch({ t: "retry" })} tip="Try again: check the connection and ask the school's server again" testid="aa-retry">Try again</Btn>
+      <Btn kind="secondary" onClick={() => p.dispatch({ t: "decline" })} tip="Do not join: nothing is shared">Don&apos;t join</Btn>
+    </div>
+  );
+}
+
+/** #193: while a session-code join waits, an offline phone cannot hear the coach's answer. */
+export function WaitingConnection(p: { st: FlowState }) {
+  if (p.st.online) return null;
+  return (
+    <p role="status" className="text-[15px] rounded-[var(--radius-card)] px-3 py-2" style={{ background: "var(--warn-bg)", color: "var(--warn-fg)" }} data-testid="aa-waiting-offline">
+      <span aria-hidden="true">! </span>No connection. Your coach&apos;s answer reaches this phone when it is back online; you cannot start until then.
+    </p>
+  );
+}
+
+/**
+ * #189: the Lock Screen once the session is over: no receipt, no name, nothing more than that tracking is off.
+ * The receipt shows after Unlock.
+ */
+export function EndedActivity() {
+  return (
+    <div className="rounded-[22px] p-4 flex flex-col gap-1" style={{ background: "rgba(255,255,255,0.12)", color: "#f3f4f6" }} data-testid="aa-activity">
+      <span className="text-[13px] font-semibold">KINETICS</span>
+      <span className="text-[22px] font-bold" data-testid="aa-activity-ended">✓ Tracking is off</span>
+      <span className="text-[15px]">Unlock to see what was recorded and uploaded.</span>
+    </div>
   );
 }
 
 /** A two-step confirmation sheet at the bottom of the phone. */
 export function ConfirmSheet(p: { title: string; body: string; confirm: string; onConfirm: () => void; onCancel: () => void }) {
   const first = useRef<HTMLButtonElement>(null);
-  useEffect(() => first.current?.focus(), []);
+  const box = useRef<HTMLDivElement>(null);
+  // #197: modal; Escape is "Keep recording", and focus goes back to Stop when the sheet closes that way.
+  useModal(box, first, p.onCancel);
   return (
     <div className="absolute inset-0 z-10 flex flex-col justify-end" style={{ background: "rgba(0,0,0,0.45)" }}>
-      <div role="alertdialog" aria-modal="true" aria-labelledby="aa-sheet-title" className="rounded-t-[28px] p-5 pb-8 flex flex-col gap-3" style={{ background: "var(--surface)", borderTop: "var(--border-w) solid var(--border)" }}>
+      <div ref={box} role="alertdialog" aria-modal="true" aria-labelledby="aa-sheet-title" className="rounded-t-[28px] p-5 pb-8 flex flex-col gap-3" style={{ background: "var(--surface)", borderTop: "var(--border-w) solid var(--border)" }}>
         <h3 id="aa-sheet-title" className="text-xl font-bold">{p.title}</h3>
         <p className="text-[15px]">{p.body}</p>
         <button ref={first} type="button" className="min-h-14 rounded-[var(--radius-card)] font-semibold" style={{ border: "var(--border-w) solid var(--border)", color: "var(--text)" }} onClick={p.onCancel} data-tip="Keep recording">

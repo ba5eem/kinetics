@@ -83,9 +83,37 @@ export async function getSession(pool: Pool | PoolClient, id: string): Promise<S
   return rows[0] ? toSession(rows[0]) : null;
 }
 
-export async function listSessions(pool: Pool, orgId: string, limit = 20): Promise<SessionSummary[]> {
-  const { rows } = await pool.query<SessionRow>(`${SESSION_SELECT} WHERE s.org_id = $1 ORDER BY s.started_at DESC LIMIT $2`, [orgId, limit]);
-  return rows.map(toSession);
+/** Where a page of sessions continues: the last row's start time (Postgres text, full microsecond precision) and id. */
+export type SessionCursor = [startedAt: string, id: string];
+
+/**
+ * Audit #278: an organization's sessions, newest first, a page at a time. The order is (start time, id), both
+ * descending, so sessions that started at the same instant keep one order and a page never repeats or skips one.
+ * `state` limits the list to sessions in progress or ended.
+ */
+export async function listSessions(
+  pool: Pool,
+  orgId: string,
+  opts: { limit?: number; after?: SessionCursor | null; state?: "all" | "active" | "ended" } = {},
+): Promise<{ sessions: SessionSummary[]; next: SessionCursor | null }> {
+  const limit = opts.limit ?? 20;
+  const params: unknown[] = [orgId];
+  let where = "s.org_id = $1";
+  if (opts.state === "active") where += " AND s.ended_at IS NULL";
+  if (opts.state === "ended") where += " AND s.ended_at IS NOT NULL";
+  if (opts.after) {
+    params.push(opts.after[0], opts.after[1]);
+    where += ` AND (s.started_at, s.id) < ($${params.length - 1}::timestamptz, $${params.length})`;
+  }
+  params.push(limit + 1);
+  const select = `SELECT s.started_at::text AS started_text, ${SESSION_SELECT.slice("SELECT ".length)}`;
+  const { rows } = await pool.query<SessionRow & { started_text: string }>(
+    `${select} WHERE ${where} ORDER BY s.started_at DESC, s.id DESC LIMIT $${params.length}`,
+    params,
+  );
+  const page = rows.slice(0, limit);
+  const last = page.at(-1);
+  return { sessions: page.map(toSession), next: rows.length > limit && last ? [last.started_text, last.id] : null };
 }
 
 /** Ends a session (idempotent). Returns the end time, or null if the session does not exist; `now` is true when this call ended it. */
