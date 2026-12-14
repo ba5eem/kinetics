@@ -92,15 +92,35 @@ export interface Fix {
   accuracyM: number | null;
 }
 
+/** Fixes for one corner further apart than this are not averaged: they cannot all be the same spot. */
+export const MAX_FIX_SPREAD_M = 1000;
+
+/** Longitude wrapped into [−180, 180). */
+const wrapLon = (lon: number) => ((((lon + 180) % 360) + 360) % 360) - 180;
+
 /**
  * Several GNSS fixes taken standing on one corner → one position: the mean (fine at a few metres), and the
  * median of the reported accuracies. The accuracy is not divided by √n: fixes seconds apart share most of their
  * error, so averaging them does not make the result that much better (stated, not assumed away).
+ * Longitudes are averaged as offsets from the first fix, then wrapped, so fixes either side of the
+ * antimeridian (±180°) average to a point beside them, not to 0° (#129). Fixes more than MAX_FIX_SPREAD_M
+ * from their mean are ambiguous and give null (no position), never a point between them.
  */
 export function averageFixes(fixes: Fix[]): Fix | null {
   if (!fixes.length) return null;
+  const lon0 = fixes[0]!.lon;
+  const local = fixes.map((f) => lon0 + wrapLon(f.lon - lon0));
   const lat = fixes.reduce((a, f) => a + f.lat, 0) / fixes.length;
-  const lon = fixes.reduce((a, f) => a + f.lon, 0) / fixes.length;
+  const meanLocal = local.reduce((a, l) => a + l, 0) / fixes.length;
+  // Equirectangular distance from the mean: ample at the sub-kilometre scale of this check.
+  const mPerDeg = 111_320;
+  const cosLat = Math.cos((lat * Math.PI) / 180);
+  for (let i = 0; i < fixes.length; i++) {
+    const dx = (local[i]! - meanLocal) * mPerDeg * cosLat;
+    const dy = (fixes[i]!.lat - lat) * mPerDeg;
+    if (Math.hypot(dx, dy) > MAX_FIX_SPREAD_M) return null;
+  }
+  const lon = wrapLon(meanLocal);
   const acc = fixes.map((f) => f.accuracyM).filter((a): a is number => a !== null && a > 0).sort((a, b) => a - b);
   const accuracyM = acc.length ? (acc.length % 2 ? acc[(acc.length - 1) / 2]! : (acc[acc.length / 2 - 1]! + acc[acc.length / 2]!) / 2) : null;
   return { lat, lon, accuracyM };
