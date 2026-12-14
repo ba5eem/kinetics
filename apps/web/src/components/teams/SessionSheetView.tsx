@@ -25,6 +25,9 @@ function missingChoice(id: string, choices: readonly { athleteId: string }[]): b
 }
 
 /** P07-M02: the record a coach keeps for one practice or game: attendance, notes, substitutions and drills. */
+/** The clock when a substitution is submitted (read in the submit handler, never during render). */
+const submitTime = (): number => Date.now();
+
 export function SessionSheetView({ sessionId }: { sessionId: string }) {
   const canEdit = useCanEdit();
   const [sheet, setSheet] = useState<SessionSheet | null>(null);
@@ -309,7 +312,7 @@ export function SessionSheetView({ sessionId }: { sessionId: string }) {
                 // Audit #113: a typed time is placed within the game (the next day for a game past midnight);
                 // after the game a time is required, since "now" is not in it.
                 if (!sub.time.trim() && session.endedAt) return setError("This game has ended: give the time of the substitution, within the game.");
-                const placed = sub.time.trim() ? substitutionInstant(session.startedAt, session.endedAt, Date.now(), sub.time) : undefined;
+                const placed = sub.time.trim() ? substitutionInstant(session.startedAt, session.endedAt, submitTime(), sub.time) : undefined;
                 if (placed === null) return setError("Time: use hours and minutes, e.g. 19:30.");
                 if (placed && !placed.ok) return setError(placed.error);
                 const t = placed?.t;

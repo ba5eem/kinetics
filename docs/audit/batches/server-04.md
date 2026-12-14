@@ -6,6 +6,12 @@ typecheck were run here against a local PostgreSQL (database `kinetics_test_serv
 below were type-checked but **not run here**: the e2e suite does not run in parallel batches, so they need CI.
 Docker Compose was not run here, and no Swift code was changed. No migration was needed.
 
+Checks after merging the session branch (`94381e0`): `pnpm lint` and `pnpm typecheck` clean; `e2e` `tsc --noEmit`
+clean; full `pnpm test` against PostgreSQL: server 285 (16 files), web 409, telemetry 104, metrics 203, simulator 140,
+field 47, playbook 20, all passed. The merge conflicts were resolved keeping both sides: the README rewrite (with the
+12-40 range in its setup step), the #124 unavailable-athlete check and the #113 in-game time placement in the
+substitution form, and both sets of e2e tests.
+
 | Issue | Severity | Outcome | What was done | Tests |
 |---|---|---|---|---|
 | #90 | Medium | fixed | `security.test.ts` isolation matrix. Every registered method and path has a case, and a new route without one fails the test. Organization B sends valid requests to organization A's records (HEAD included) and gets exactly 404; the database state digest stays unchanged; the audit holds one `access.other_organization` per owned route. Every list route is checked. Body and query references to the other organization are refused. Positive controls run on a fresh organization. Public, device, identity and live routes name the test that covers them. | `security.test.ts` (35 pass) |
