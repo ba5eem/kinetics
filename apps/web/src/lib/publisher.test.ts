@@ -57,9 +57,54 @@ describe("Outbox", () => {
     for (let i = 0; i < 5; i++) o.push(positionToSample(fix(), i)!);
     expect(o.size).toBe(3);
     expect(o.overflowed).toBe(2);
-    expect(o.peek(2).map((s) => s.seq)).toEqual([2, 3]);
-    o.ack(2);
+    const sent = o.take(2);
+    expect(sent.map((s) => s.seq)).toEqual([2, 3]);
+    o.ack(sent);
     expect(o.peek().map((s) => s.seq)).toEqual([4]);
+  });
+
+  // #6: queue 1, 2, 3 (capacity 3), send 1 and 2, push 4 before the response.
+  const interleave = () => {
+    const o = new Outbox(3);
+    for (const i of [1, 2, 3]) o.push(positionToSample(fix(), i)!);
+    const sent = o.take(2);
+    expect(sent.map((s) => s.seq)).toEqual([1, 2]);
+    o.push(positionToSample(fix(), 4)!); // evicts 1, which is in flight
+    expect(o.peek().map((s) => s.seq)).toEqual([2, 3, 4]);
+    return { o, sent };
+  };
+
+  it("after an accepted batch, fixes taken while it was in flight stay queued and nothing is counted lost (#6)", () => {
+    const { o, sent } = interleave();
+    o.ack(sent);
+    expect(o.peek().map((s) => s.seq)).toEqual([3, 4]);
+    expect(o.overflowed).toBe(0); // 1 was delivered before it was evicted
+  });
+
+  it("a retry keeps every unacknowledged fix within capacity and counts the evicted one as lost (#6)", () => {
+    const { o, sent } = interleave();
+    o.retry(sent);
+    expect(o.peek().map((s) => s.seq)).toEqual([2, 3, 4]);
+    expect(o.overflowed).toBe(1);
+    // The next attempt sends what is left, oldest first, and succeeds.
+    const again = o.take(2);
+    expect(again.map((s) => s.seq)).toEqual([2, 3]);
+    o.ack(again);
+    expect(o.peek().map((s) => s.seq)).toEqual([4]);
+    expect(o.overflowed).toBe(1);
+  });
+
+  it("a definitively rejected batch leaves only its own samples (#6)", () => {
+    const { o, sent } = interleave();
+    o.push(positionToSample(fix(), 5)!); // evicts 2 (in flight) as well
+    expect(o.peek().map((s) => s.seq)).toEqual([3, 4, 5]);
+    o.ack(sent);
+    expect(o.peek().map((s) => s.seq)).toEqual([3, 4, 5]);
+    expect(o.overflowed).toBe(0);
+    // An eviction of a sample that was never sent is a loss.
+    o.push(positionToSample(fix(), 6)!);
+    expect(o.overflowed).toBe(1);
+    expect(o.peek().map((s) => s.seq)).toEqual([4, 5, 6]);
   });
 });
 
