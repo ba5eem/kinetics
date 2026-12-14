@@ -77,7 +77,9 @@ export function useLiveSession(sessionId: string) {
     return t;
   }, [state.devices]);
   const newestRef = useRef(newest);
-  newestRef.current = newest;
+  useEffect(() => {
+    newestRef.current = newest;
+  }, [newest]);
   const hasData = Number.isFinite(newest);
   useEffect(() => {
     if (!hasData || snapshotSeq === 0) return;

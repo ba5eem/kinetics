@@ -178,7 +178,7 @@ export function ReplayView({ sessionId }: { sessionId: string }) {
     if (!restored.current) return;
     const u = urlState.current;
     const extra: Record<string, string> = { theme: u.theme };
-    if (u.isolated.length) extra.focus = u.isolated.join(",");
+    if (u.isolated?.length) extra.focus = u.isolated.join(",");
     window.history.replaceState(null, "", replayQuery(posRef.current, u.speed, u.range, extra));
   }, []);
   useEffect(() => {
@@ -190,7 +190,7 @@ export function ReplayView({ sessionId }: { sessionId: string }) {
     writeUrl();
     const id = setInterval(writeUrl, URL_INTERVAL_MS);
     return () => clearInterval(id);
-  }, [playing, speed, range, theme, writeUrl]);
+  }, [playing, speed, range, theme, isolated, writeUrl]);
 
   const startMs = range?.from ?? 0;
   const endMs = range?.to ?? durationMs;

@@ -488,12 +488,15 @@ describe("atomic demo venue creation (audit #147)", () => {
       expect(v.fields[0]!.usableForSessions).toBe(true);
     }
 
-    // Simulated failure inside the transaction leaves no stranded venue or field; retry claims the same free name.
+    // Simulated failure after venue and field creation leaves no stranded venue or field; retry claims the same free name.
     const before = (await pool.query<{ n: string }>("SELECT count(*) AS n FROM venue WHERE org_id = $1", [fresh.orgId])).rows[0]!.n;
-    await failAudit(pool, async () => {
+    await failAudit(pool, "field.calibrate");
+    try {
       const failed = await call("POST", "/v1/venues/demo", fresh.coach);
       expect(failed.statusCode).toBe(500);
-    });
+    } finally {
+      await failAudit(pool, null);
+    }
     const afterFail = (await pool.query<{ n: string }>("SELECT count(*) AS n FROM venue WHERE org_id = $1", [fresh.orgId])).rows[0]!.n;
     expect(afterFail).toBe(before);
     const retry = await call("POST", "/v1/venues/demo", fresh.coach);
