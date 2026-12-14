@@ -4,6 +4,7 @@ import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { coach, orgOf, viewer } from "./auth/access";
 import { audit } from "./auth/repo";
+import { tx } from "./db";
 import {
   PLAYBOOK_LIMITS,
   normalizePlay,
@@ -83,21 +84,6 @@ const COLLECTION_SELECT = `SELECT c.*, (SELECT count(*) FROM play p WHERE p.coll
 async function getCollection(db: Pool | PoolClient, id: string): Promise<PlayCollection | null> {
   const r = await db.query<CollectionRow>(`${COLLECTION_SELECT} WHERE c.id = $1`, [id]);
   return r.rows[0] ? toCollection(r.rows[0]) : null;
-}
-
-async function tx<T>(pool: Pool, fn: (c: PoolClient) => Promise<T>): Promise<T> {
-  const c = await pool.connect();
-  try {
-    await c.query("BEGIN");
-    const out = await fn(c);
-    await c.query("COMMIT");
-    return out;
-  } catch (e) {
-    await c.query("ROLLBACK");
-    throw e;
-  } finally {
-    c.release();
-  }
 }
 
 export function registerPlaybookRoutes(app: FastifyInstance, ctx: Ctx) {

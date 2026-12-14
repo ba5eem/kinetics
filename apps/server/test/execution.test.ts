@@ -131,7 +131,7 @@ describe("planned versus executed plays API (P06-M04)", () => {
     const { sessionId, play, doc } = await setup({ lateZ: 0.5 });
     const assignments = doc.players.map((p) => ({ playerId: p.id, deviceId: `dev-${p.label}` }));
     const snapAt = new Date(T0 + SNAP_S * 1000).toISOString();
-    const r = await post(`/v1/sessions/${sessionId}/plays`, { playId: play.id, label: "Rep 1", snapAt, spot: null, dir: null, assignments });
+    const r = await post(`/v1/sessions/${sessionId}/plays`, { playId: play.id, playVersion: 1, label: "Rep 1", snapAt, spot: null, dir: null, assignments });
     expect(r.statusCode).toBe(201);
     const rep: PlayRep = r.json();
     expect(rep.spotSource).toBe("fitted");
@@ -162,7 +162,7 @@ describe("planned versus executed plays API (P06-M04)", () => {
     expect(list.reps[0]!.document.name).toBe("Doubles");
     expect(list.reps[0]!.playChanged).toBe(true);
     // Deleting the play keeps the rep, without the link.
-    expect((await app.inject({ method: "DELETE", url: `/v1/playbook/plays/${play.id}`, headers: auth })).statusCode).toBe(204);
+    expect((await app.inject({ method: "DELETE", url: `/v1/playbook/plays/${play.id}?collectionId=${play.collectionId}&version=2`, headers: auth })).statusCode).toBe(204);
     const after: PlayRepResponse = (await get(`/v1/sessions/${sessionId}/plays/${rep.id}`)).json();
     expect(after.rep.playId).toBeNull();
     expect(after.rep.playChanged).toBe(false);
@@ -173,16 +173,16 @@ describe("planned versus executed plays API (P06-M04)", () => {
     const snapAt = new Date(T0 + SNAP_S * 1000).toISOString();
     const assignments = [{ playerId: doc.players.find((p) => p.label === "X")!.id, deviceId: "dev-X" }];
     const bad = await post(`/v1/sessions/${sessionId}/plays`, {
-      playId: play.id, snapAt, spot: { x: 50, y: 20 }, dir: null,
+      playId: play.id, playVersion: 1, snapAt, spot: { x: 50, y: 20 }, dir: null,
       assignments: [...assignments, { playerId: "nobody", deviceId: "dev-nope" }],
     });
     expect(bad.statusCode).toBe(400);
     expect(bad.json().problems).toHaveLength(3);
-    expect((await post(`/v1/sessions/${sessionId}/plays`, { playId: play.id, snapAt, spot: null, dir: null, assignments: [...assignments, ...assignments] })).statusCode).toBe(400);
+    expect((await post(`/v1/sessions/${sessionId}/plays`, { playId: play.id, playVersion: 1, snapAt, spot: null, dir: null, assignments: [...assignments, ...assignments] })).statusCode).toBe(400);
     // Nobody assigned and no spot: nothing to fit.
-    expect((await post(`/v1/sessions/${sessionId}/plays`, { playId: play.id, snapAt, spot: null, dir: null, assignments: [] })).json().error).toBe("cannot_fit");
+    expect((await post(`/v1/sessions/${sessionId}/plays`, { playId: play.id, playVersion: 1, snapAt, spot: null, dir: null, assignments: [] })).json().error).toBe("cannot_fit");
 
-    const rep: PlayRep = (await post(`/v1/sessions/${sessionId}/plays`, { playId: play.id, snapAt, spot: { x: 61, y: 24 }, dir: -1, assignments })).json();
+    const rep: PlayRep = (await post(`/v1/sessions/${sessionId}/plays`, { playId: play.id, playVersion: 1, snapAt, spot: { x: 61, y: 24 }, dir: -1, assignments })).json();
     expect(rep.spotSource).toBe("coach");
     const c: PlayRepResponse = (await get(`/v1/sessions/${sessionId}/plays/${rep.id}`)).json();
     const x = c.comparison.players.find((p) => p.label === "X")!;
@@ -197,7 +197,54 @@ describe("planned versus executed plays API (P06-M04)", () => {
     const stale = await put(`/v1/sessions/${sessionId}/plays/${rep.id}`, { label: null, snapAt, spot: null, dir: null, assignments, version: 1 });
     expect(stale.statusCode).toBe(409);
     expect(stale.json().current.version).toBe(2);
-    expect((await app.inject({ method: "DELETE", url: `/v1/sessions/${sessionId}/plays/${rep.id}`, headers: auth })).statusCode).toBe(204);
+    expect((await app.inject({ method: "DELETE", url: `/v1/sessions/${sessionId}/plays/${rep.id}?version=2`, headers: auth })).statusCode).toBe(204);
     expect((await get(`/v1/sessions/${sessionId}/plays/${rep.id}`)).statusCode).toBe(404);
+  });
+
+  it("saves a suggestion only against the play version it was made for (audit #72)", async () => {
+    const { sessionId, play, doc } = await setup();
+    const sug: SuggestResponse = (await post(`/v1/sessions/${sessionId}/plays/suggest`, { playId: play.id, at: new Date(T0 + SNAP_S * 1000).toISOString() })).json();
+    expect(sug.playVersion).toBe(1);
+    const s = sug.snaps[0]!;
+    const body = { playId: play.id, playVersion: sug.playVersion, label: null, snapAt: s.snapAt, spot: null, dir: null, assignments: s.suggestion!.assignments };
+    // The play is edited between the suggestion and the save.
+    expect((await put(`/v1/playbook/plays/${play.id}`, { document: { ...doc, name: "Doubles v2" }, version: 1 })).statusCode).toBe(200);
+    const stale = await post(`/v1/sessions/${sessionId}/plays`, body);
+    expect(stale.statusCode).toBe(409);
+    expect(stale.json()).toEqual({ error: "play_changed", playVersion: 2 });
+    expect((await pool.query("SELECT count(*)::int AS n FROM play_rep")).rows[0].n).toBe(0);
+    // The version is required.
+    const { playVersion: _omit, ...unversioned } = body;
+    expect((await post(`/v1/sessions/${sessionId}/plays`, unversioned)).statusCode).toBe(400);
+    // A new search gives version 2; saving it stores that snapshot.
+    const again: SuggestResponse = (await post(`/v1/sessions/${sessionId}/plays/suggest`, { playId: play.id, at: s.snapAt })).json();
+    expect(again.playVersion).toBe(2);
+    const ok = await post(`/v1/sessions/${sessionId}/plays`, { ...body, playVersion: again.playVersion, assignments: again.snaps[0]!.suggestion!.assignments });
+    expect(ok.statusCode).toBe(201);
+    expect(ok.json()).toMatchObject({ playVersion: 2, playChanged: false, document: { name: "Doubles v2" } });
+  });
+
+  it("deletes a rep only at the version confirmed; a newer alignment is kept (audit #73)", async () => {
+    const { sessionId, play, doc } = await setup();
+    const snapAt = new Date(T0 + SNAP_S * 1000).toISOString();
+    const assignments = [{ playerId: doc.players.find((p) => p.label === "X")!.id, deviceId: "dev-X" }];
+    const rep: PlayRep = (await post(`/v1/sessions/${sessionId}/plays`, { playId: play.id, playVersion: 1, snapAt, spot: { x: 61, y: 24 }, dir: -1, assignments })).json();
+    const del = (q: string) => app.inject({ method: "DELETE", url: `/v1/sessions/${sessionId}/plays/${rep.id}${q}`, headers: auth });
+    const deletes = async () => Number((await pool.query("SELECT count(*) FROM audit_event WHERE action = 'play_rep.delete' AND target_id = $1", [rep.id])).rows[0].count);
+    expect((await del("")).statusCode).toBe(400);
+    // Editor A confirmed at version 1; editor B applied a new alignment (version 2) meanwhile.
+    expect((await put(`/v1/sessions/${sessionId}/plays/${rep.id}`, { label: "B's", snapAt, spot: { x: 62, y: 24 }, dir: -1, assignments, version: 1 })).statusCode).toBe(200);
+    const stale = await del("?version=1");
+    expect(stale.statusCode).toBe(409);
+    expect(stale.json()).toMatchObject({ error: "version_conflict", current: { id: rep.id, version: 2, label: "B's" } });
+    expect((await get(`/v1/sessions/${sessionId}/plays/${rep.id}`)).json().rep).toMatchObject({ version: 2, spot: { x: 62, y: 24 } });
+    expect(await deletes()).toBe(0);
+    // The current version deletes; the telemetry stays.
+    const samples = (await pool.query("SELECT count(*)::int AS n FROM telemetry_sample WHERE session_id = $1", [sessionId])).rows[0].n;
+    expect((await del("?version=2")).statusCode).toBe(204);
+    expect((await get(`/v1/sessions/${sessionId}/plays/${rep.id}`)).statusCode).toBe(404);
+    expect((await pool.query("SELECT count(*)::int AS n FROM telemetry_sample WHERE session_id = $1", [sessionId])).rows[0].n).toBe(samples);
+    expect(await deletes()).toBe(1);
+    expect((await del("?version=2")).statusCode).toBe(404);
   });
 });

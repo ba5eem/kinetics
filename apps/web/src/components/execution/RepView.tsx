@@ -71,6 +71,8 @@ export function RepView({ sessionId, repId }: { sessionId: string; repId: string
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const [t, setT] = useState(0);
+  /** What the first press of Delete armed (see remove). */
+  const [confirmFor, setConfirmFor] = useState<string | null>(null);
 
   useEffect(() => {
     const ac = new AbortController();
@@ -79,6 +81,7 @@ export function RepView({ sessionId, repId }: { sessionId: string; repId: string
         setData(d);
         setDraft(draftOf(d.rep));
         setError(null);
+        setConfirmFor(null); // a reload asks again before deleting (audit #73)
       },
       (e) => !ac.signal.aborted && setError(`This rep could not be loaded (${String(e)}).`),
     );
@@ -96,6 +99,7 @@ export function RepView({ sessionId, repId }: { sessionId: string; repId: string
       dir: draft.spot ? draft.dir : null,
       assignments: Object.entries(draft.assignments).map(([playerId, deviceId]): Assignment => ({ playerId, deviceId })),
     };
+    setConfirmFor(null);
     setBusy(true);
     setStatus("Comparing…");
     const r = await updateRep(sessionId, repId, p, data.rep.version);
@@ -109,15 +113,23 @@ export function RepView({ sessionId, repId }: { sessionId: string; repId: string
     setReload((n) => n + 1);
   };
 
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  /*
+   * The first press arms deletion of exactly what is shown: this rep, at this version, with this draft
+   * (audit #73). Any edit, apply, reload or other rep disarms it, and the API deletes only that version.
+   */
+  const shownKey = data && draft ? JSON.stringify([data.rep.id, data.rep.version, draft]) : null;
+  const confirmDelete = confirmFor !== null && confirmFor === shownKey;
   const remove = async () => {
+    if (!data || !shownKey) return;
     if (!confirmDelete) {
-      setConfirmDelete(true);
+      setConfirmFor(shownKey);
       return;
     }
-    const r = await deleteRep(sessionId, repId);
+    setConfirmFor(null);
+    const r = await deleteRep(sessionId, repId, data.rep.version);
     if (!r.ok) {
       setStatus(r.error);
+      if (r.conflict) setReload((n) => n + 1);
       return;
     }
     router.push(`/sessions/${sessionId}/plays?theme=${theme}`);
