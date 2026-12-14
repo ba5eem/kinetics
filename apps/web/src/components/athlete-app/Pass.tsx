@@ -93,8 +93,17 @@ function Body(p: { children: ReactNode; actions?: ReactNode; overlay?: ReactNode
 }
 
 export function Pass({ st, dispatch }: ScreenProps) {
-  const [who, setWho] = useState("");
+  // One join attempt's choices (#188): the screen is remounted for every new attempt, and changing the athlete
+  // clears both the confirmation and the agreement, so Join stays off until the newly named athlete confirms.
+  const [who, setWhoRaw] = useState("");
+  const [confirmed, setConfirmed] = useState(false);
   const [agreed, setAgreed] = useState(false);
+  const setWho = (id: string) => {
+    if (id === who) return;
+    setWhoRaw(id);
+    setConfirmed(false);
+    setAgreed(false);
+  };
   const [more, setMore] = useState(false);
   const [confirmStop, setConfirmStop] = useState(false);
   const me = st.code === "invite" ? ROSTER[0] : ROSTER.find((r) => r.id === who);
@@ -155,7 +164,7 @@ export function Pass({ st, dispatch }: ScreenProps) {
             <PermissionProblem st={st} dispatch={dispatch} stage={step.stage} />
           </Body>
         );
-      const ready = !!me && agreed;
+      const ready = !!me && confirmed && agreed;
       return (
         <Body
           title="Review your pass"
@@ -168,7 +177,7 @@ export function Pass({ st, dispatch }: ScreenProps) {
                   dispatch({ t: "askPermission" });
                 }}
                 disabled={!ready}
-                tip={ready ? "Join: iPhone asks about location next" : "Confirm your name and agree first"}
+                tip={ready ? "Join: iPhone asks about location next" : "Confirm who you are and agree first"}
                 testid="aa-join"
               >
                 Join · continue to location
@@ -179,13 +188,15 @@ export function Pass({ st, dispatch }: ScreenProps) {
           overlay={step.s === "permissions" && step.stage === "prompt" ? <IosLocationPrompt onAnswer={(answer) => dispatch({ t: "answer", answer })} /> : null}
         >
           <PassCard state="review" name={me?.label} marker={me?.marker}>
-            {st.code === "invite" ? (
+            {st.code !== "invite" && <RosterPick value={who} onChange={setWho} />}
+            {me && (
               <label className="flex items-start gap-3 min-h-11 text-[15px]" data-tip="Confirm who you are: this phone is recorded as this athlete's">
-                <input type="checkbox" className="size-6 mt-0.5" checked readOnly aria-describedby="aa-invite-only" />
-                <span>I am {DEMO.athlete}. <span id="aa-invite-only" className="muted">This invitation is for this athlete only.</span></span>
+                <input type="checkbox" className="size-6 mt-0.5" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} aria-describedby="aa-invite-only" data-testid="aa-confirm-box" />
+                <span>
+                  I am {me.label}.{" "}
+                  <span id="aa-invite-only" className="muted">{st.code === "invite" ? "This invitation is for this athlete only." : "Your coach checks this name before you join."}</span>
+                </span>
               </label>
-            ) : (
-              <RosterPick value={who} onChange={setWho} />
             )}
           </PassCard>
           <section aria-labelledby="aa-share" className="flex flex-col gap-2">
