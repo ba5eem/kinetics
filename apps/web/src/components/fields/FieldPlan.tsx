@@ -1,6 +1,6 @@
 import { CORNERS, cornerPositions, geoToField, type FieldCalibration } from "@kinetics/field";
 import type { FieldCalibrationRecord } from "@kinetics/telemetry";
-import { metresText } from "@/lib/fields";
+import { cornerKeyBox, metresText, scaleBarMetres } from "@/lib/fields";
 
 /**
  * A calibrated field drawn north-up as it lies on the ground (P07-M03): the rectangle, corners A–D, the
@@ -35,9 +35,13 @@ export function FieldPlan({ lengthM, widthM, calibration, label }: { lengthM: nu
   const centre = mid(ab, dc);
   const along = { e: Math.sin((cal.bearingDeg * Math.PI) / 180), n: Math.cos((cal.bearingDeg * Math.PI) / 180) };
   const arrowLen = lengthM * 0.3;
+  // #144: a scale bar that fits the drawing (1, 2 or 5 × 10ⁿ m, at most a quarter of its width), labelled with its length.
+  const bar = scaleBarMetres(w);
+  const barText = `${bar >= 1 ? bar : Number(bar.toPrecision(1))} m`;
   return (
     <figure className="flex flex-col gap-1">
-      <svg viewBox={`0 0 ${w} ${h}`} className="w-full max-w-md border rounded-xl" style={{ borderColor: "var(--border)", background: "var(--surface-2, var(--surface))" }} role="img" aria-label={label} data-testid="field-plan">
+      {/* #144: as wide as fits, at most 28rem either way, keeping the drawing's proportions (a long, narrow plan is not taller than 28rem). */}
+      <svg viewBox={`0 0 ${w} ${h}`} className="max-w-full h-auto border rounded-xl" style={{ width: `min(100%, 28rem, ${((28 * w) / h).toFixed(3)}rem)`, borderColor: "var(--border)", background: "var(--surface-2, var(--surface))" }} role="img" aria-label={label} data-testid="field-plan">
         <polygon points={corners.map((p) => `${X(p.e)},${Y(p.n)}`).join(" ")} fill="var(--field-grass, #e6efe4)" stroke="var(--text)" strokeWidth={unit * 0.5} />
         {/* Length direction: from A's end toward B's end, through the centre. */}
         <line x1={X(centre.e - (along.e * arrowLen) / 2)} y1={Y(centre.n - (along.n * arrowLen) / 2)} x2={X(centre.e + (along.e * arrowLen) / 2)} y2={Y(centre.n + (along.n * arrowLen) / 2)} stroke="var(--text-2)" strokeWidth={unit * 0.6} markerEnd="url(#plan-arrow)" />
@@ -67,10 +71,12 @@ export function FieldPlan({ lengthM, widthM, calibration, label }: { lengthM: nu
           <path d={`M0,${unit * 9} L0,${unit * 1}`} stroke="var(--text)" strokeWidth={unit * 0.6} markerEnd="url(#plan-arrow)" />
           <text x={unit * 2.5} y={unit * 4} fontSize={unit * 4.5} fontWeight={700} fill="var(--text)">N</text>
         </g>
-        {/* Scale bar: 20 m, bottom left. */}
-        <g transform={`translate(${unit * 4},${h - unit * 5})`}>
-          <line x1={0} y1={0} x2={20} y2={0} stroke="var(--text)" strokeWidth={unit * 0.6} />
-          <text x={20 + unit * 2} y={unit * 1.5} fontSize={unit * 4} fill="var(--text)">20 m</text>
+        {/* Scale bar, bottom left. */}
+        <g transform={`translate(${unit * 4},${h - unit * 5})`} data-testid="plan-scale" data-metres={bar}>
+          <line x1={0} y1={0} x2={bar} y2={0} stroke="var(--text)" strokeWidth={unit * 0.6} />
+          <line x1={0} y1={-unit * 1.2} x2={0} y2={unit * 1.2} stroke="var(--text)" strokeWidth={unit * 0.4} />
+          <line x1={bar} y1={-unit * 1.2} x2={bar} y2={unit * 1.2} stroke="var(--text)" strokeWidth={unit * 0.4} />
+          <text x={bar + unit * 2} y={unit * 1.5} fontSize={unit * 4} fill="var(--text)">{barText}</text>
         </g>
       </svg>
       <figcaption className="text-xs" style={{ color: "var(--text-2)" }}>
@@ -83,15 +89,13 @@ export function FieldPlan({ lengthM, widthM, calibration, label }: { lengthM: nu
 
 /** The corner key: the field as the coaching field draws it, with corners A–D, so a coach knows which corner is which. */
 export function CornerKey({ lengthM, widthM }: { lengthM: number; widthM: number }) {
-  const k = 160 / lengthM;
-  const W = lengthM * k;
-  const H = widthM * k;
-  const p = 18;
+  // #144: bounded in both directions (at most 192 × 160 px) and proportional, whatever the field's size.
+  const { W, H, pad: p, width, height } = cornerKeyBox(lengthM, widthM);
   const label = (x: number, y: number, t: string) => (
     <text x={x} y={y} fontSize={13} fontWeight={700} textAnchor="middle" dominantBaseline="middle" fill="var(--text)">{t}</text>
   );
   return (
-    <svg viewBox={`0 0 ${W + 2 * p} ${H + 2 * p}`} className="w-48" role="img" aria-label="Corner key: as drawn on the coaching field, A is top left, B top right, C bottom right and D bottom left; the length runs from A to B." data-testid="corner-key">
+    <svg viewBox={`0 0 ${W + 2 * p} ${H + 2 * p}`} width={width} height={height} className="max-w-full h-auto shrink-0" role="img" aria-label="Corner key: as drawn on the coaching field, A is top left, B top right, C bottom right and D bottom left; the length runs from A to B." data-testid="corner-key">
       <rect x={p} y={p} width={W} height={H} fill="var(--field-grass, #e6efe4)" stroke="var(--text)" />
       {label(p - 9, p - 9, "A")}
       {label(p + W + 9, p - 9, "B")}

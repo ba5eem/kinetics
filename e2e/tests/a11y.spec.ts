@@ -512,3 +512,60 @@ test("the longest valid values stay inside the page at every form factor: accoun
   }
   expect(problems).toEqual([]);
 });
+
+test("the longest valid venue, note and field names stay inside the page at every form factor, alone and together (#143)", async ({ browser, request }) => {
+  test.setTimeout(300_000);
+  const stamp = Date.now().toString(36);
+  /** An unbroken value of exactly `n` characters (the hardest case for wrapping). */
+  const long = (prefix: string, n: number) => (prefix + "W".repeat(n)).slice(0, n);
+  const auth = { authorization: `Bearer ${token()}` };
+  const field = SYNTHETIC_DEMO_FIELD;
+  const points = CORNERS.map((corner) => ({ corner, ...fieldToGeo(cornerXY(corner, DEFAULT_SIZE.american_football), field), source: "synthetic", accuracyM: null }));
+  // Synthetic venues: each maximum-length value alone, and all of them together (80-character venue, 300-character note, 60-character field).
+  const cases = [
+    { id: "together", name: long(`Together${stamp}`, 80), notes: long("Note", 300), field: long(`Field${stamp}`, 60) },
+    { id: "name", name: long(`NameOnly${stamp}`, 80), notes: null, field: "Main field" },
+    { id: "notes", name: `Notes only ${stamp}`, notes: long("Note", 300), field: "Main field" },
+    { id: "field", name: `Field only ${stamp}`, notes: null, field: long(`FieldOnly${stamp}`, 60) },
+  ];
+  const made: { id: string; venue: string; field: string }[] = [];
+  for (const c of cases) {
+    const v = await request.post(`${API}/v1/venues`, { headers: auth, data: { name: c.name, notes: c.notes, synthetic: true } });
+    expect(v.status()).toBe(201);
+    const venue = await v.json();
+    const f = await (await request.post(`${API}/v1/venues/${venue.id}/fields`, { headers: auth, data: { name: c.field, kind: "american_football" } })).json();
+    expect((await request.put(`${API}/v1/fields/${f.id}/calibration`, { headers: auth, data: { method: "corners", points, expectedRevision: f.calibrationRevision } })).status()).toBe(200);
+    made.push({ id: c.id, venue: venue.id, field: f.id });
+  }
+  const problems: string[] = [];
+  for (const ff of FORM_FACTORS) {
+    const ctx = await browser.newContext({ viewport: { width: ff.width, height: ff.height }, hasTouch: ff.touch, reducedMotion: "reduce" });
+    const page = await ctx.newPage();
+    const check = async (name: string) => {
+      await page.waitForTimeout(300);
+      const m = await measure(page);
+      if (m.overflowX > 0) problems.push(`${name}-${ff.id}: page scrolls sideways by ${m.overflowX} px (${m.wide.join("; ")})`);
+      if (m.small.length) problems.push(`${name}-${ff.id}: small targets ${m.small.join("; ")}`);
+    };
+    await page.goto("/venues");
+    await expect(page.getByTestId("venue-item").filter({ hasText: `Together${stamp}` })).toBeVisible({ timeout: 20_000 });
+    await check("venues");
+    for (const m of made) {
+      await page.goto(`/venues/${m.venue}`);
+      await expect(page.getByTestId("field-row")).toHaveCount(1, { timeout: 20_000 });
+      await check(`venue-${m.id}`);
+      // Every action is reachable: the field link, the add-field form and the venue's own controls are inside the viewport's width.
+      for (const name of ["Add field", "Rename or edit notes", "Delete venue"]) {
+        const box = await page.getByRole("button", { name }).boundingBox();
+        if (box && box.x + box.width > ff.width + 1) problems.push(`venue-${m.id}-${ff.id}: "${name}" is outside the page`);
+      }
+      await page.goto(`/fields/${m.field}`);
+      await expect(page.getByTestId("residuals")).toHaveCount(1, { timeout: 20_000 });
+      await check(`field-${m.id}`);
+      const save = await page.getByRole("button", { name: "Save calibration" }).boundingBox();
+      if (save && save.x + save.width > ff.width + 1) problems.push(`field-${m.id}-${ff.id}: "Save calibration" is outside the page`);
+    }
+    await ctx.close();
+  }
+  expect(problems).toEqual([]);
+});

@@ -46,6 +46,7 @@ export function SeasonView({ id }: { id: string }) {
   const [add, setAdd] = useState(blank);
   const [fill, setFill] = useState("11");
   const [start, setStart] = useState({ kind: "practice" as "practice" | "game", name: "", opponent: "", fieldId: "" });
+  const [fieldRefresh, setFieldRefresh] = useState(0);
   const [pending, run] = useTransition();
 
   const load = useCallback(
@@ -319,7 +320,11 @@ export function SeasonView({ id }: { id: string }) {
                 setError(null);
                 const name = start.name.trim() || (start.kind === "game" ? "Game" : "Practice");
                 const r = await startSeasonSession(season.id, start.kind, name, start.opponent, start.fieldId);
-                if (!r.ok) return setError(r.error);
+                if (!r.ok) {
+                  // #141: the draft stays; the field list is re-read so a field deleted meanwhile is flagged, not replaced.
+                  setFieldRefresh((k) => k + 1);
+                  return setError(r.error);
+                }
                 router.push(`/sessions/${r.data.id}`);
               });
             }}
@@ -342,7 +347,7 @@ export function SeasonView({ id }: { id: string }) {
               </Field>
             )}
             <div className="w-64 max-w-full">
-              <FieldPicker id="start-field" value={start.fieldId} onChange={(fieldId) => setStart({ ...start, fieldId })} />
+              <FieldPicker id="start-field" value={start.fieldId} onChange={(fieldId) => setStart({ ...start, fieldId })} refreshKey={fieldRefresh} />
             </div>
             <button type="submit" disabled={pending} className={primaryCls} style={{ background: "var(--accent)", color: "var(--on-accent)" }} data-tip={`Start ${start.kind}: create a synthetic ${start.kind} of this season on the chosen field and open its live view`}>
               Start {start.kind}

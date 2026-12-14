@@ -46,7 +46,7 @@ export function VenueView({ id }: { id: string }) {
 
   if (!venue) {
     return (
-      <main className="flex-1 w-full max-w-4xl mx-auto p-6 flex flex-col gap-5">
+      <main className="flex-1 w-full max-w-4xl mx-auto p-6 flex flex-col gap-5 min-w-0 [overflow-wrap:anywhere]">
         <VenuesHeader trail={[]} title="Venue" />
         {error ? <ErrorText>{error}</ErrorText> : <p>Loading the venue…</p>}
       </main>
@@ -56,7 +56,7 @@ export function VenueView({ id }: { id: string }) {
   const def = DEFAULT_SIZE[add.kind];
 
   return (
-    <main className="flex-1 w-full max-w-4xl mx-auto p-6 flex flex-col gap-5">
+    <main className="flex-1 w-full max-w-4xl mx-auto p-6 flex flex-col gap-5 min-w-0 [overflow-wrap:anywhere]">
       <VenuesHeader trail={[{ href: `/venues/${venue.id}`, label: venue.name, tip: `${venue.name}: this venue's fields` }]} title={venue.name} chips={venue.synthetic ? <SyntheticChip /> : undefined} />
       <VenuesNotice />
       {venue.notes && <p className="text-sm" data-testid="venue-notes">{venue.notes}</p>}

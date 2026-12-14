@@ -75,21 +75,90 @@ export function scaleText(scale: number | null): string | null {
   return `Measured corners are ${Math.abs(pct).toFixed(1)} % ${pct > 0 ? "further apart" : "closer together"} than the field's size.`;
 }
 
+/** A signed decimal number of degrees, with an optional trailing degree sign: "39.1", "-95.6", "+.5", "39.1°". */
+const DECIMAL_RE = /^[+-]?(\d+(\.\d*)?|\.\d+)$/;
+const RANGE: Record<"lat" | "lon" | "bearing", { name: string; ok: (v: number) => boolean; text: string }> = {
+  lat: { name: "latitude", ok: (v) => Math.abs(v) <= 90, text: "−90 to 90" },
+  lon: { name: "longitude", ok: (v) => Math.abs(v) <= 180, text: "−180 to 180" },
+  bearing: { name: "bearing", ok: (v) => v >= 0 && v < 360, text: "0 to less than 360" },
+};
+
 /**
- * Reads a coordinate as typed or pasted: "39.1", "-95.6", "39.1°", or a pair "39.1, -95.6" (returns both).
- * Degrees–minutes–seconds are not read: decimal degrees only.
+ * Reads one value typed into a latitude, longitude or bearing box (#140): decimal degrees only, the same rule for
+ * every box and method. A decimal comma ("39,1") is refused with an explanation, never read as 391 or as a pair;
+ * degrees–minutes–seconds, compass letters and exponents are refused.
  */
-export function parseCoordinate(text: string): { lat?: number; lon?: number; value?: number; problem?: string } {
-  const t = text.trim().replace(/°/g, "");
-  if (!t) return { problem: "empty" };
-  const pair = t.split(/[,;\s]+/).filter(Boolean);
-  if (pair.length === 2) {
-    const [a, b] = pair.map(Number);
-    if (Number.isFinite(a) && Number.isFinite(b) && Math.abs(a!) <= 90 && Math.abs(b!) <= 180) return { lat: a, lon: b };
-    return { problem: "Not a latitude, longitude pair in decimal degrees." };
+export function parseDegrees(text: string, axis: "lat" | "lon" | "bearing"): { value: number } | { problem: string } {
+  const r = RANGE[axis];
+  const t = text.trim().replace(/\s*°$/, "");
+  if (!t) return { problem: `${r.name} is empty` };
+  if (/^[+-]?\d+,\d+$/.test(t)) return { problem: `${r.name}: use a point for decimals (39.1, not 39,1); a comma separates latitude from longitude in a pasted pair` };
+  if (!DECIMAL_RE.test(t)) return { problem: `${r.name}: decimal degrees, e.g. ${axis === "lon" ? "-95.60127" : axis === "lat" ? "39.10432" : "75"}` };
+  const v = Number(t);
+  if (!Number.isFinite(v) || !r.ok(v)) return { problem: `${r.name}: ${r.text} degrees` };
+  return { value: v };
+}
+
+/**
+ * A pasted "latitude, longitude" pair (#140), as phones and web maps copy it: "39.1, -95.6", "39.1 -95.6",
+ * "39.1°, -95.6°". Returns null when the text is not a pair (a single value: paste it into the box as usual), or a
+ * problem when it is a pair that cannot be read, so a malformed pair is never partly applied. "39,1" is ambiguous
+ * (a decimal comma or a pair of whole degrees) and is refused.
+ */
+export function parseCoordinatePair(text: string): { lat: number; lon: number } | { problem: string } | null {
+  const t = text.trim();
+  if (!t) return null;
+  if (/^[+-]?\d+,\d+$/.test(t)) return { problem: "“" + t + "” could be a decimal comma or a pair. Use a point for decimals, and “latitude, longitude” with a space after the comma for a pair." };
+  const parts = t.split(/\s*[,;]\s*|\s+/).filter(Boolean);
+  if (parts.length < 2) return null;
+  if (parts.length !== 2) return { problem: "Not a latitude, longitude pair in decimal degrees (e.g. 39.10432, -95.60127). Nothing was pasted." };
+  const lat = parseDegrees(parts[0]!, "lat");
+  const lon = parseDegrees(parts[1]!, "lon");
+  if ("problem" in lat) return { problem: `Pasted pair: ${lat.problem}. Nothing was pasted.` };
+  if ("problem" in lon) return { problem: `Pasted pair: ${lon.problem}. Nothing was pasted.` };
+  return { lat: lat.value, lon: lon.value };
+}
+
+/**
+ * The length of the plan's scale bar (#144): the largest 1, 2 or 5 × 10ⁿ metres no longer than a quarter of the
+ * drawing's width, so the bar and its label fit inside the plan for any supported field size.
+ */
+export function scaleBarMetres(drawingWidthM: number): number {
+  const target = Math.max(drawingWidthM, 0) / 4;
+  if (!(target > 0) || !Number.isFinite(target)) return 1;
+  const p = 10 ** Math.floor(Math.log10(target));
+  for (const m of [5, 2, 1]) if (m * p <= target) return m * p;
+  return p;
+}
+
+/**
+ * Pixel size of the corner key (#144): proportional to the field, inside `maxW` × `maxH` CSS pixels including the
+ * label margin, whatever the length and width.
+ */
+export function cornerKeyBox(lengthM: number, widthM: number, maxW = 192, maxH = 160): { W: number; H: number; pad: number; width: number; height: number } {
+  const pad = 18;
+  const k = Math.min(160 / lengthM, 120 / widthM);
+  const W = lengthM * k;
+  const H = widthM * k;
+  const s = Math.min(maxW / (W + 2 * pad), maxH / (H + 2 * pad));
+  return { W, H, pad, width: (W + 2 * pad) * s, height: (H + 2 * pad) * s };
+}
+
+/**
+ * Option text for each field a session can start on (#142): field and venue as separate, quoted parts, so names
+ * containing " · " or "(synthetic)" cannot run together; any text still shared by two choices gets a stable
+ * "choice n of m" suffix (by id). Keyed by field id.
+ */
+export function fieldChoiceLabels(fields: readonly { id: string; name: string; venueName: string; synthetic: boolean }[]): Map<string, string> {
+  const base = new Map(fields.map((f) => [f.id, `“${f.name}” at “${f.venueName}”${f.synthetic ? " — synthetic venue" : ""}`]));
+  const groups = new Map<string, string[]>();
+  for (const [id, text] of base) groups.set(text.toLowerCase(), [...(groups.get(text.toLowerCase()) ?? []), id]);
+  const out = new Map<string, string>();
+  for (const [id, text] of base) {
+    const same = [...groups.get(text.toLowerCase())!].sort();
+    out.set(id, same.length > 1 ? `${text} (choice ${same.indexOf(id) + 1} of ${same.length})` : text);
   }
-  if (pair.length !== 1 || !/^[+-]?\d+(\.\d+)?$/.test(pair[0]!)) return { problem: "Use decimal degrees, e.g. 39.10432." };
-  return { value: Number(pair[0]) };
+  return out;
 }
 
 export interface Fix {

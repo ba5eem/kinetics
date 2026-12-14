@@ -1,13 +1,35 @@
 "use client";
 
-import { useActionState } from "react";
-import { startSession, type ActionResult } from "@/app/actions";
+import { useState, useTransition } from "react";
+import { startSession } from "@/app/actions";
 import { FieldPicker } from "./fields/FieldPicker";
 
 export function StartSessionForm() {
-  const [state, action, pending] = useActionState<ActionResult, FormData>(startSession, null);
+  // #141: the name and chosen field are kept after a refused start (an automatic form reset would put back the
+  // defaults, and a retry would then start on the demo field); the field list is re-read so a deleted field is flagged.
+  const [name, setName] = useState("Practice (synthetic)");
+  const [fieldId, setFieldId] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [pending, run] = useTransition();
   return (
-    <form action={action} className="flex flex-col gap-3 rounded-2xl border p-4" style={{ background: "var(--surface)", borderColor: "var(--border)" }}>
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        const data = new FormData();
+        data.set("name", name);
+        data.set("fieldId", fieldId);
+        run(async () => {
+          setError(null);
+          // On success the action redirects to the new session.
+          const r = await startSession(null, data);
+          if (r?.error) {
+            setError(r.error);
+            setRefreshKey((k) => k + 1);
+          }
+        });
+      }}
+      className="flex flex-col gap-3 rounded-2xl border p-4" style={{ background: "var(--surface)", borderColor: "var(--border)" }}>
       <label htmlFor="session-name" className="font-semibold">Start a session</label>
       <div className="flex flex-wrap items-start gap-2">
         <input
@@ -15,12 +37,13 @@ export function StartSessionForm() {
           name="name"
           required
           maxLength={120}
-          defaultValue="Practice (synthetic)"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
           className="flex-1 min-w-[220px] min-h-11 rounded-xl border px-3"
           style={{ background: "var(--surface)", borderColor: "var(--border)", color: "var(--text)" }}
         />
         <div className="order-last w-full sm:max-w-md">
-          <FieldPicker id="session-field" name="fieldId" />
+          <FieldPicker id="session-field" name="fieldId" value={fieldId} onChange={setFieldId} refreshKey={refreshKey} />
         </div>
         <button
           type="submit"
@@ -38,7 +61,7 @@ export function StartSessionForm() {
         adult developer can test a real phone on themselves from <a className="underline" href="/publish" data-tip="/publish: open the page that sends this device's own location to a developer test session">/publish</a>{" "}
         (see docs/iphone-testing.md).
       </p>
-      {state?.error && <p role="alert" className="text-sm" style={{ color: "var(--down)" }}>{state.error}</p>}
+      {error && <p role="alert" className="text-sm" style={{ color: "var(--down)" }} data-testid="start-error">{error}</p>}
     </form>
   );
 }
