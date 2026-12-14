@@ -203,3 +203,82 @@ describe("playbook API (P06-M03)", () => {
     expect((await post(`/v1/playbook/collections/pbk_none/plays`, { document: play() })).statusCode).toBe(404);
   });
 });
+
+describe("collection and play capacity on every write path (audit #59)", () => {
+  /** A collection holding `n` plays (one through the API, the rest copied in SQL). */
+  async function withPlays(n: number, name: string) {
+    const c = await collection(name);
+    const first = await post(`/v1/playbook/collections/${c.id}/plays`, { document: play() });
+    expect(first.statusCode).toBe(201);
+    await pool.query(
+      `INSERT INTO play (id, collection_id, position, document) SELECT 'ply_fill_' || $2 || '_' || g, collection_id, g, document FROM play, generate_series(1, $3::int) g WHERE id = $1`,
+      [(first.json() as StoredPlay).id, c.id, n - 1],
+    );
+    return c;
+  }
+  const plays = async (id: string) => ((await app.inject({ method: "GET", url: `/v1/playbook/collections/${id}`, headers: auth })).json() as CollectionResponse).plays;
+  const move = (playId: string, collectionId: string) => post(`/v1/playbook/plays/${playId}/move`, { collectionId });
+
+  it("a move into a 299-play collection succeeds; into a 300-play one it is refused and nothing changes", async () => {
+    const src = await withPlays(3, "Source");
+    const [p1, p2] = await plays(src.id);
+    const almost = await withPlays(299, "Almost");
+    expect((await move(p1!.id, almost.id)).statusCode).toBe(200);
+    expect(await plays(almost.id)).toHaveLength(300);
+    const refused = await move(p2!.id, almost.id);
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json()).toMatchObject({ error: "collection_full", limit: 300 });
+    expect(refused.json().message).toMatch(/300 plays/);
+    // The source still has the play; both collections can be reordered.
+    expect((await plays(src.id)).map((p) => p.id)).toContain(p2!.id);
+    for (const c of [src, almost]) {
+      const ids = (await plays(c.id)).map((p) => p.id).reverse();
+      expect((await put(`/v1/playbook/collections/${c.id}/order`, { playIds: ids })).statusCode).toBe(200);
+    }
+  }, 30_000);
+
+  it("two moves competing for the last slot: one succeeds, one is refused; the destination holds 300", async () => {
+    const src = await withPlays(2, "Source");
+    const [p1, p2] = await plays(src.id);
+    const almost = await withPlays(299, "Almost");
+    const codes = (await Promise.all([move(p1!.id, almost.id), move(p2!.id, almost.id)])).map((r) => r.statusCode).sort();
+    expect(codes).toEqual([200, 409]);
+    expect(await plays(almost.id)).toHaveLength(300);
+    expect(await plays(src.id)).toHaveLength(1);
+  }, 30_000);
+
+  it("a move into the collection the play is in changes nothing, even when it is full", async () => {
+    const full = await withPlays(300, "Full");
+    const before = await plays(full.id);
+    const r = await move(before[0]!.id, full.id);
+    expect(r.statusCode).toBe(200);
+    expect(r.json()).toMatchObject({ id: before[0]!.id, position: before[0]!.position, version: before[0]!.version });
+    expect(await plays(full.id)).toEqual(before);
+  }, 30_000);
+
+  it("two simultaneous creates at 199 collections leave exactly 200 and one actionable conflict", async () => {
+    await pool.query(
+      "INSERT INTO play_collection (id, name, description, org_id) SELECT 'col_fill_' || g, 'Filler ' || g, '', $1 FROM generate_series(1, 199) g",
+      [org.orgId],
+    );
+    // Hold inserts (as the audit did) so both creates have read the count before either inserts.
+    const hold = await pool.connect();
+    await hold.query("BEGIN");
+    await hold.query("LOCK TABLE play_collection IN SHARE MODE");
+    let results: Awaited<ReturnType<typeof post>>[];
+    try {
+      const both = [post("/v1/playbook/collections", { name: "One" }), post("/v1/playbook/collections", { name: "Two" })];
+      await new Promise((r) => setTimeout(r, 400));
+      await hold.query("COMMIT");
+      results = await Promise.all(both);
+    } finally {
+      hold.release();
+    }
+    expect(results.map((r) => r.statusCode).sort()).toEqual([201, 409]);
+    const conflict = results.find((r) => r.statusCode === 409)!.json();
+    expect(conflict).toMatchObject({ error: "too_many_collections", limit: 200 });
+    expect(conflict.message).toMatch(/200 collections/);
+    expect((await pool.query("SELECT count(*)::int AS n FROM play_collection WHERE org_id = $1", [org.orgId])).rows[0].n).toBe(200);
+  }, 30_000);
+});
+
