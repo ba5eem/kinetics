@@ -224,3 +224,318 @@ import Testing
         #expect(JoinedLaunch(durable: .stopped(.stoppedByPerson)) == nil)
     }
 }
+
+/// P08-M05 audit findings on the strap screen: discovery refresh (#246), searching after forget (#247), telling
+/// straps apart (#248), releasing peripherals (#250) and idle timers (#251).
+@Suite struct StrapBatch05Tests {
+    let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+    func at(_ s: Double) -> Date { t0.addingTimeInterval(s) }
+
+    func searching() -> HeartRateStrap {
+        var s = HeartRateStrap()
+        _ = s.handle(.radio(.poweredOn), now: t0)
+        #expect(s.search(now: t0) == [.startScan])
+        return s
+    }
+
+    /// Core Bluetooth without duplicates: each scan start reports each present strap once, half a second later.
+    /// Runs the rules second by second and returns how often a scan was started.
+    @discardableResult
+    func run(_ s: inout HeartRateStrap, from: Int, to: Int, present: (Int) -> Bool, id: String = "p1",
+             everySecond: Bool = false, check: (Int, HeartRateStrap) -> Void = { _, _ in }) -> Int {
+        var starts = 0
+        var pending = false
+        for second in from...to {
+            if (pending || everySecond) && present(second) {
+                _ = s.handle(.discovered(id: id, name: nil, rssi: -60), now: at(Double(second) - 0.5))
+            }
+            pending = false
+            let commands = s.tick(now: at(Double(second)))
+            if commands.contains(.startScan) { starts += 1; pending = true }
+            check(second, s)
+        }
+        return starts
+    }
+
+    // MARK: #246
+
+    @Test func aStrapThatStaysNearbyStaysListedWithOneShotCallbacks() {
+        var s = searching()
+        _ = s.handle(.discovered(id: "p1", name: nil, rssi: -60), now: at(0.5)) // the one callback of the first scan
+        // Two expiry intervals and more with the sheet open: the bounded refresh has it reported again in time.
+        let starts = run(&s, from: 1, to: 40, present: { _ in true }) { second, s in
+            #expect(s.nearby.map(\.id) == ["p1"], "missing at \(second) s")
+        }
+        #expect(starts == 8) // every 5 s, never more
+        #expect(s.searchState == .scanning)
+    }
+
+    @Test func repeatedAdvertisementsAddNoScanWork() {
+        var s = searching()
+        let starts = run(&s, from: 1, to: 30, present: { _ in true }, everySecond: true) { _, s in
+            #expect(s.nearby.count == 1)
+        }
+        #expect(starts == 6)
+        // A burst of coalesced or repeated callbacks (as in the background) never starts a scan by itself.
+        for i in 0..<200 { #expect(s.handle(.discovered(id: "p1", name: nil, rssi: -60 - i % 3), now: at(30.5)).isEmpty) }
+    }
+
+    @Test func aStrapThatLeavesExpiresAndCanReturn() {
+        var s = searching()
+        _ = s.handle(.discovered(id: "p1", name: nil, rssi: -60), now: at(0.5))
+        var goneAt: Int?
+        var backAt: Int?
+        run(&s, from: 1, to: 70, present: { $0 < 10 || $0 >= 45 }) { second, s in
+            if s.nearby.isEmpty, goneAt == nil { goneAt = second }
+            if goneAt != nil, !s.nearby.isEmpty, backAt == nil { backAt = second }
+        }
+        // Last heard at about 5 s (the refresh at 5 s): gone 15 s later, and listed again after it came back.
+        #expect(goneAt.map { (20...26).contains($0) } == true, "gone at \(String(describing: goneAt))")
+        #expect(backAt.map { (45...51).contains($0) } == true, "back at \(String(describing: backAt))")
+    }
+
+    @Test func returningToTheForegroundRestartsTheScanWithoutEmptyingTheList() {
+        var s = searching()
+        _ = s.handle(.discovered(id: "p1", name: nil, rssi: -60), now: at(0.5))
+        _ = s.handle(.discovered(id: "p2", name: nil, rssi: -70), now: at(0.5))
+        // Two minutes in the background: no ticks, no results.
+        #expect(s.foregrounded(now: at(120)) == [.stopScan, .startScan])
+        _ = s.tick(now: at(121))
+        #expect(s.nearby.count == 2) // kept while the restarted scan reports them
+        _ = s.handle(.discovered(id: "p1", name: nil, rssi: -60), now: at(120.5)) // p1 is still here, p2 is not
+        run(&s, from: 122, to: 140, present: { _ in true }, id: "p1")
+        #expect(s.nearby.map(\.id) == ["p1"])
+        // Not searching: the foreground return does nothing.
+        _ = s.stopSearching()
+        #expect(s.foregrounded(now: at(200)).isEmpty)
+    }
+
+    @Test func closingOrChoosingStopsTheRefresh() {
+        var s = searching()
+        _ = s.handle(.discovered(id: "p1", name: nil, rssi: -60), now: at(0.5))
+        #expect(s.stopSearching() == [.stopScan])
+        #expect(run(&s, from: 1, to: 30, present: { _ in true }) == 0)
+        #expect(!s.wantsTicks)
+        var c = searching()
+        _ = c.handle(.discovered(id: "p1", name: nil, rssi: -60), now: at(0.5))
+        #expect(c.choose(id: "p1", name: nil, now: at(1)) == [.stopScan, .connect("p1")])
+        for second in 2...30 { #expect(!c.tick(now: at(Double(second))).contains(.startScan)) }
+    }
+
+    // MARK: #247
+
+    @Test func forgetThenSearchInsideOneSheetPresentationWithARememberedStrap() {
+        // The sheet opens with a remembered strap, in a session.
+        var s = HeartRateStrap(remembered: ("old", "Polar H10"), paused: true, sessionKnown: false)
+        _ = s.handle(.radio(.poweredOn), now: t0)
+        #expect(s.resume(now: t0) == [.connect("old")])
+        _ = s.handle(.connected(id: "old"), now: at(1))
+        // "Stop using this strap" with the sheet still visible: forget, then search (StrapController.forget).
+        #expect(s.forget() == [.disconnect("old")])
+        #expect(s.searchState == .idle && StrapText.searchLabel(s) == "Not searching.")
+        #expect(s.search(now: at(2)) == [.startScan])
+        #expect(s.searchState == .scanning && s.phase == .searching)
+        #expect(StrapText.searchLabel(s).hasPrefix("Searching…"))
+        // The old strap's late callbacks: nothing reconnects it, nothing else starts.
+        #expect(s.handle(.disconnected(id: "old"), now: at(2.1)).isEmpty)
+        #expect(s.handle(.connected(id: "old"), now: at(2.2)) == [.disconnect("old")])
+        #expect(s.handle(.failedToConnect(id: "old"), now: at(2.3)).isEmpty)
+        // The replacement, in the same presentation.
+        _ = s.handle(.discovered(id: "new", name: "HRM-Pro", rssi: -55), now: at(3))
+        #expect(s.choose(id: "new", name: "HRM-Pro", now: at(4)) == [.stopScan, .connect("new")])
+        #expect(s.chosenID == "new")
+        // Dismissal stops a search that is still running; with none, nothing is sent.
+        #expect(s.stopSearching().isEmpty)
+    }
+
+    @Test func theSearchLabelFollowsTheRadioAndTheSession() {
+        var s = HeartRateStrap(paused: true, sessionKnown: true)
+        #expect(s.search(now: t0).isEmpty) // outside a session: no scan, and it says so
+        #expect(s.searchState == .notInSession)
+        #expect(StrapText.searchLabel(s) == "Straps can be searched for once you have joined a session.")
+        _ = s.resume(now: t0)
+        #expect(s.search(now: t0).isEmpty) // radio not known yet: pending
+        #expect(s.searchState == .waitingForBluetooth(.unknown))
+        #expect(StrapText.searchLabel(s) == "Bluetooth is starting. The search begins when it is ready.")
+        _ = s.handle(.radio(.poweredOff), now: t0)
+        #expect(StrapText.searchLabel(s).hasPrefix("Bluetooth is off."))
+        _ = s.handle(.radio(.unauthorized), now: t0)
+        #expect(StrapText.searchLabel(s).hasPrefix("Bluetooth is not allowed for Kinetics."))
+        #expect(s.handle(.radio(.poweredOn), now: t0) == [.startScan]) // the pending search starts
+        #expect(s.searchState == .scanning)
+        // A forget outside the sheet (background, pass ended) starts no scan.
+        var b = HeartRateStrap(remembered: ("x", nil))
+        _ = b.handle(.radio(.poweredOn), now: t0)
+        #expect(b.forget() == [.disconnect("x")])
+        #expect(b.searchState == .idle && !b.tick(now: at(1)).contains(.startScan))
+    }
+
+    // MARK: #248
+
+    @Test func identicalOrUnnamedStrapsHaveDistinctVisibleAndSpokenLabels() {
+        var s = searching()
+        _ = s.handle(.discovered(id: "8F1C2D4E-0000-4000-8000-000000000001", name: nil, rssi: -50), now: at(1))
+        _ = s.handle(.discovered(id: "8F1C2D4E-0000-4000-8000-000000000002", name: " ", rssi: -55), now: at(1))
+        _ = s.handle(.discovered(id: "A1", name: "Polar H10", rssi: -70), now: at(1))
+        _ = s.handle(.discovered(id: "A2", name: "Polar H10", rssi: -71), now: at(1))
+        let rows = StrapText.rows(s.nearby)
+        #expect(rows[0].name == rows[1].name && rows[0].signal == rows[1].signal) // the audit's case
+        #expect(Set(rows.map { "\($0.name) \($0.tag)" }).count == 4)
+        #expect(Set(rows.map(\.spoken)).count == 4)
+        #expect(rows[0].spoken == "Unnamed heart-rate sensor, tag \(StrapText.spelled(rows[0].tag)), strong signal")
+        // The tag is derived, not the identifier itself, and stays the same for the same strap.
+        #expect(!rows[0].tag.isEmpty && !"8F1C2D4E-0000-4000-8000-000000000001".contains(rows[0].tag))
+        #expect(StrapText.tag("A1") == StrapText.tag("A1") && rows[2].tag == StrapText.tag("A1"))
+        // Signal changes never move a row: the row tapped is the strap it shows.
+        let order = s.nearby.map(\.id)
+        _ = s.handle(.discovered(id: "A2", name: "Polar H10", rssi: -40), now: at(2))
+        _ = s.handle(.discovered(id: "8F1C2D4E-0000-4000-8000-000000000001", name: nil, rssi: -90), now: at(2))
+        #expect(s.nearby.map(\.id) == order)
+        #expect(StrapText.rows(s.nearby).map(\.id) == order)
+        #expect(StrapText.rows(s.nearby)[3].tag == rows[3].tag)
+        // The question before connecting names the strap and its tag, and can be cancelled (nothing is chosen
+        // until it is answered).
+        let q = StrapText.confirmation(rows[3])
+        #expect(q.title == "Use Polar H10 · tag \(rows[3].tag)?" && q.message.contains(rows[3].tag))
+        #expect(s.chosenID == nil)
+    }
+
+    @Test func clashingTagsAreLengthenedUntilTheRowsDiffer() {
+        // Find two identifiers whose 4-character tags collide (the tag space is 32^4).
+        var byTag: [String: String] = [:]
+        var pair: (String, String)?
+        for i in 0..<400_000 {
+            let id = "id-\(i)"
+            let t = StrapText.tag(id)
+            if let other = byTag[t] { pair = (other, id); break }
+            byTag[t] = id
+        }
+        let (a, b) = try! #require(pair)
+        let nearby = [a, b].map { HeartRateStrap.Discovered(id: $0, name: nil, rssi: -60, lastSeen: t0) }
+        let rows = StrapText.rows(nearby)
+        #expect(rows[0].tag != rows[1].tag && rows[0].tag.count == 8)
+        #expect(rows[0].spoken != rows[1].spoken)
+    }
+
+    @Test func theChosenStrapsIdentifierNeverLeavesThePhoneWithReadings() throws {
+        var s = HeartRateStrap()
+        _ = s.handle(.radio(.poweredOn), now: t0)
+        _ = s.choose(id: "8F1C2D4E-0000-4000-8000-000000000001", name: "Polar H10", now: t0)
+        _ = s.handle(.connected(id: "8F1C2D4E-0000-4000-8000-000000000001"), now: t0)
+        _ = s.handle(.chars([.init("2A37", notify: true)], id: "8F1C2D4E-0000-4000-8000-000000000001"), now: t0)
+        _ = s.handle(.hrOn("8F1C2D4E-0000-4000-8000-000000000001"), now: t0)
+        _ = s.handle(.hr([0x00, 140], id: "8F1C2D4E-0000-4000-8000-000000000001"), now: at(1))
+        let r = try #require(s.reading(now: at(1)))
+        let fix = LocationFix(timestamp: at(1), latitude: 21.3, longitude: -157.8, horizontalAccuracy: 5)
+        let sample = try FixMapping.sample(from: fix, seq: 0, previous: nil, hr: r).get()
+        let json = String(decoding: try JSONEncoder().encode(sample), as: UTF8.self)
+        #expect(sample.source.hr == "ble.hrs" && !json.contains("8F1C2D4E"))
+    }
+
+    // MARK: #250
+
+    final class FakePeripheral {}
+
+    @Test func unchosenCandidatesAreReleasedAndTheChosenConnectionIsKept() {
+        var cache = PeripheralCache<FakePeripheral>()
+        var s = searching()
+        weak var a: FakePeripheral?
+        weak var b: FakePeripheral?
+        weak var c: FakePeripheral?
+        do {
+            let pa = FakePeripheral(), pb = FakePeripheral(), pc = FakePeripheral()
+            a = pa; b = pb; c = pc
+            for (id, p) in [("a", pa), ("b", pb), ("c", pc)] {
+                cache.keep(p, id: id)
+                _ = s.handle(.discovered(id: id, name: nil, rssi: -60), now: at(1))
+            }
+        }
+        // "c" goes out of range and expires while searching.
+        _ = s.handle(.discovered(id: "a", name: nil, rssi: -60), now: at(14))
+        _ = s.handle(.discovered(id: "b", name: nil, rssi: -60), now: at(14))
+        _ = s.tick(now: at(17))
+        cache.retainOnly(s.peripheralsInUse)
+        #expect(c == nil && a != nil && b != nil)
+        // "b" is chosen: the search closes, the unchosen "a" is released, the in-flight connection is kept.
+        _ = s.choose(id: "b", name: nil, now: at(18))
+        cache.retainOnly(s.peripheralsInUse)
+        #expect(a == nil && b != nil && cache.count == 1)
+        // Forget: kept until Core Bluetooth confirms the disconnection, then released.
+        _ = s.forget()
+        cache.retainOnly(s.peripheralsInUse)
+        #expect(b != nil)
+        _ = s.handle(.disconnected(id: "b"), now: at(19))
+        cache.retainOnly(s.peripheralsInUse)
+        #expect(b == nil && cache.count == 0)
+    }
+
+    @Test func repeatedScansAndSwitchesKeepTheCacheBounded() {
+        var cache = PeripheralCache<FakePeripheral>()
+        var s = HeartRateStrap()
+        _ = s.handle(.radio(.poweredOn), now: t0)
+        var t = 0.0
+        for round in 0..<50 {
+            _ = s.search(now: at(t))
+            for i in 0..<5 {
+                let id = "r\(round)-\(i)"
+                cache.keep(FakePeripheral(), id: id)
+                _ = s.handle(.discovered(id: id, name: nil, rssi: -60), now: at(t + 0.5))
+            }
+            _ = s.choose(id: "r\(round)-0", name: nil, now: at(t + 1))
+            _ = s.handle(.connected(id: "r\(round)-0"), now: at(t + 1.5))
+            cache.retainOnly(s.peripheralsInUse)
+            #expect(cache.count <= 2) // the chosen strap, and the previous one until its disconnection
+            _ = s.handle(.disconnected(id: "r\(max(0, round - 1))-0"), now: at(t + 2))
+            t += 3
+        }
+        cache.retainOnly(s.peripheralsInUse)
+        #expect(cache.count == 1 && cache["r49-0"] != nil)
+        // A disconnection Core Bluetooth never confirms is released after a bounded time.
+        _ = s.forget()
+        _ = s.tick(now: at(t))
+        _ = s.tick(now: at(t + 11))
+        cache.retainOnly(s.peripheralsInUse)
+        #expect(cache.count == 0 && s.peripheralsInUse.isEmpty)
+        // A forgotten device is discovered afresh, and a remembered one is connected again after eviction (the
+        // adapter retrieves it by identifier).
+        _ = s.search(now: at(t + 12))
+        _ = s.handle(.discovered(id: "r49-0", name: nil, rssi: -60), now: at(t + 12.5))
+        #expect(s.nearby.map(\.id) == ["r49-0"])
+        var remembered = HeartRateStrap(remembered: ("r49-0", nil), paused: true, sessionKnown: false)
+        _ = remembered.handle(.radio(.poweredOn), now: t0)
+        #expect(remembered.resume(now: t0) == [.connect("r49-0")])
+        #expect(remembered.peripheralsInUse == ["r49-0"])
+    }
+
+    // MARK: #251
+
+    @Test func noPeriodicWorkWhenTheStrapHasNoneToDo() {
+        // Launch with a remembered strap, paused (no session known yet).
+        var s = HeartRateStrap(remembered: ("p1", nil), paused: true, sessionKnown: false)
+        _ = s.handle(.radio(.poweredOn), now: t0)
+        #expect(!s.wantsTicks)
+        // Dismissal with no choice.
+        var d = searching()
+        #expect(d.wantsTicks)
+        _ = d.stopSearching()
+        #expect(!d.wantsTicks)
+        // Forget with no search: idle once the disconnection is confirmed (or after the bound).
+        var f = HeartRateStrap(remembered: ("p1", nil))
+        _ = f.handle(.radio(.poweredOn), now: t0)
+        _ = f.forget()
+        #expect(f.wantsTicks)
+        _ = f.handle(.disconnected(id: "p1"), now: at(1))
+        #expect(!f.wantsTicks)
+        // Work comes back with it: a connect retry (backoff), a connected strap (stale status), a search.
+        _ = s.resume(now: at(1))
+        #expect(!s.wantsTicks) // a pending connect needs no clock
+        _ = s.handle(.failedToConnect(id: "p1"), now: at(2))
+        #expect(s.wantsTicks)
+        #expect(s.tick(now: at(4)) == [.connect("p1")])
+        #expect(!s.wantsTicks)
+        _ = s.handle(.connected(id: "p1"), now: at(5))
+        #expect(s.wantsTicks)
+        _ = s.pause()
+        #expect(!s.wantsTicks)
+    }
+}

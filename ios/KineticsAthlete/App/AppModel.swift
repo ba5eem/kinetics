@@ -237,6 +237,7 @@ final class AppModel {
     /// deadline or a permission change that happened while it was suspended takes effect now.
     func reconcileOnResume() {
         updateSensors()
+        strap.foregrounded() // a strap search restarts its scan at once (#246)
         checkPassStillUsable()
         guard let session else { return }
         let authorization = Self.authorization(permission.state)

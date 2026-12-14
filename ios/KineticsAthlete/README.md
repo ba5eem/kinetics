@@ -46,8 +46,8 @@ Live Activity, and the adapters to Apple's frameworks.
   phone**.
 
 - **Heart-rate strap (P08-M05, optional):** any strap that uses the standard Bluetooth heart-rate service. Open
-  **Heart rate** on the pass or while recording; Bluetooth permission is asked then. The screen lists straps nearby,
-  shows live bpm, body location, the strap's battery and maker, and reconnects by itself if the strap is lost. Heart
+  **Heart rate** on the pass or while recording; Bluetooth permission is asked then. The screen lists straps nearby
+  (each with a short tag, so two straps with the same name differ; tapping one asks before connecting), shows live bpm, body location, the strap's battery and maker, and reconnects by itself if the strap is lost. Heart
   rate goes into each reading (unknown when stale or without skin contact, never 0); the strap is connected only
   during a session. The Simulator has no Bluetooth, so it offers a simulated strap labelled synthetic.
 
