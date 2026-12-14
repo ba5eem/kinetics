@@ -444,7 +444,11 @@ test("a note or substitution whose athlete leaves the record is kept, shown as u
 
   // Marking D present refreshes the record.
   await page.locator(`[data-testid="attendance-row"][data-athlete="${stayD.athleteId}"]`).getByText("Present", { exact: true }).click();
-  await expect(page.getByTestId("attendance-row")).toHaveCount(3);
+  // Audit #106 (docs/teams.md): taking A off the roster while the game runs drops A from its record, since nothing
+  // was recorded about A; C's record is deleted; B (deactivated) and D stay.
+  await expect(page.getByTestId("attendance-row")).toHaveCount(2);
+  await expect(page.locator(`[data-testid="attendance-row"][data-athlete="${offB.athleteId}"]`)).toHaveCount(1);
+  await expect(page.locator(`[data-testid="attendance-row"][data-athlete="${onA.athleteId}"]`)).toHaveCount(0);
 
   // The note keeps its draft and its (unavailable) target: shown and stored selection agree, and it cannot be sent.
   const about = page.locator("#note-athlete");

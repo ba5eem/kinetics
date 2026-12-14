@@ -304,7 +304,7 @@ test("a sent join cannot be contradicted by Do not join; refusals and repeated t
   await page.getByRole("button", { name: "Cancel code" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Code cancelled" })).toBeVisible();
   await b.page.getByRole("button", { name: "Join this session" }).click();
-  await expect(b.page.getByRole("alert")).toBeVisible();
+  await expect(b.page.getByRole("alert").filter({ hasText: /./ })).toBeVisible();
   await expect(b.page.getByTestId("enroll-done")).toHaveCount(0);
   await expect(b.page.getByTestId("enroll-do-not-join")).toBeVisible();
   expect(await devicesFor(second.athleteId)).toBeNull();
