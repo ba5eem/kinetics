@@ -241,6 +241,35 @@ public enum RecordingRestoration {
     }
 }
 
+/// How this app instance may take part in a session (#171), decided from the session's `synthetic` flag (from the
+/// lookup, then the credential) and whether this is a Simulator build. One rule for every step: permissions,
+/// Bluetooth, Start, restoration and the samples' label.
+public enum RecordingMode: Equatable, Sendable {
+    /// A real phone in a real session: real sensors, after the disclosure, the location permission and Start.
+    case physical
+    /// The iOS Simulator in a synthetic session: simulated location and strap, every sample labelled synthetic.
+    case simulated
+    /// A synthetic demonstration on a real phone (or a real session in the Simulator): the join is shown, but no
+    /// location or Bluetooth permission is asked, no sensor starts and nothing is recorded. A real measurement is
+    /// never relabelled synthetic, and a simulated one never enters a real session.
+    case demonstrationOnly
+
+    public init(sessionSynthetic: Bool, simulatorBuild: Bool) {
+        switch (sessionSynthetic, simulatorBuild) {
+        case (false, false): self = .physical
+        case (true, true): self = .simulated
+        default: self = .demonstrationOnly
+        }
+    }
+
+    /// Location, the strap and the watch may be used (in a session, after Start for location).
+    public var usesSensors: Bool { self != .demonstrationOnly }
+    /// The location permission is asked before joining.
+    public var asksLocationPermission: Bool { usesSensors }
+    /// Samples carry `synthetic: true`.
+    public var labelsSynthetic: Bool { self == .simulated }
+}
+
 /// A launch that found a valid pass and no recording to continue (#220): the joined screen says which of the two
 /// it was, from the durable record alone, and never starts a sensor by itself. Joining saves the pass before Start,
 /// so a pass alone does not mean recording happened. A recording that was waiting for its first fix has a journal

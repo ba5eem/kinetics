@@ -957,7 +957,10 @@ public struct HeartRateHistory: Equatable, Sendable {
 /// stopped for good, or a recording that is running. A stopped recording that is only uploading does not qualify.
 public enum SensorEligibility {
     /// `recording`: the recording engine's state when there is one (nil: joined, not started).
-    public static func allowed(passExpiry: Date?, passStopped: Bool, recording: Bool?, now: Date) -> Bool {
+    public static func allowed(passExpiry: Date?, passStopped: Bool, recording: Bool?, now: Date,
+                               mode: RecordingMode = .physical) -> Bool {
+        // A demonstration-only join never uses Bluetooth (#171).
+        guard mode.usesSensors else { return false }
         if let recording { return recording }
         guard let passExpiry, !passStopped else { return false }
         return now < passExpiry

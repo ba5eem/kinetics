@@ -235,7 +235,10 @@ public struct RecordingEngine: Sendable {
 
     /// A real phone never sends its location into a synthetic demonstration session (the server would refuse
     /// it, and the session's data must stay synthetic); the Simulator records only into one.
-    public var canRecordHere: Bool { synthetic == config.simulatorBuild }
+    public var canRecordHere: Bool { mode.usesSensors }
+
+    /// How this app instance takes part in the session (#171).
+    public var mode: RecordingMode { RecordingMode(sessionSynthetic: synthetic, simulatorBuild: config.simulatorBuild) }
 
     /// Whether `start(now:)` would succeed, without changing anything.
     public func canStart(now: Date) -> Bool { canRecordHere && gate.canStart(now: now) }

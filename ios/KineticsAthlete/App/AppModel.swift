@@ -190,7 +190,7 @@ final class AppModel {
         switch step {
         case .joined, .recording:
             allowed = SensorEligibility.allowed(passExpiry: join?.credential.expiry, passStopped: join?.durable.isStopped ?? true,
-                                                recording: recording, now: Date())
+                                                recording: recording, now: Date(), mode: recordingMode)
         default:
             allowed = false
         }
@@ -564,6 +564,9 @@ final class AppModel {
     // MARK: - Permissions, then claim
 
     func continueToPermissions() {
+        // A demonstration-only join (a synthetic session on a real phone) asks for no location permission and
+        // starts no sensor: it joins and shows the pass (#171).
+        guard recordingMode.asksLocationPermission else { requestClaim(); return }
         switch permission.state {
         case .allowed: requestClaim()
         case .approximate: step = .permissions(.approximate)
@@ -736,7 +739,9 @@ final class AppModel {
 
     /// A phone records only real measurements into a real session; the Simulator only simulated ones into a
     /// synthetic session (labelled synthetic on every sample).
-    var canRecordHere: Bool { isSynthetic == Self.simulatorBuild }
+    var canRecordHere: Bool { recordingMode.usesSensors }
+    /// How this phone takes part in the session looked up or joined (#171).
+    var recordingMode: RecordingMode { RecordingMode(sessionSynthetic: isSynthetic, simulatorBuild: Self.simulatorBuild) }
 
     /// The pass can still start a recording now (#207). The Start button is enabled only then.
     var passUsable: Bool { join?.credential.usability(now: Date()).isUsable ?? false }

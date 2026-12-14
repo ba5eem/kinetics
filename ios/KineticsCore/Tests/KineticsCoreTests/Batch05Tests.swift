@@ -579,3 +579,115 @@ import Testing
         #expect(s.reading(now: boundary.addingTimeInterval(0.01)) == nil)
     }
 }
+
+/// #171: synthetic enrollment stays separate from physical sensor recording. One mode decides permissions, Bluetooth,
+/// Start, restoration and the samples' label.
+@Suite struct RecordingModeTests {
+    let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+
+    func fix(_ s: Double) -> LocationFix {
+        LocationFix(timestamp: t0.addingTimeInterval(s), latitude: 21.26, longitude: -157.91, horizontalAccuracy: 5)
+    }
+
+    func engine(synthetic: Bool, simulator: Bool) -> RecordingEngine {
+        var config = RecordingEngine.Config()
+        config.simulatorBuild = simulator
+        return RecordingEngine(sessionId: "s1", deviceId: "d1", credentialExpiry: t0.addingTimeInterval(3 * 3600),
+                               synthetic: synthetic, config: config)
+    }
+
+    @Test func theModeTable() {
+        #expect(RecordingMode(sessionSynthetic: false, simulatorBuild: false) == .physical)
+        #expect(RecordingMode(sessionSynthetic: true, simulatorBuild: true) == .simulated)
+        #expect(RecordingMode(sessionSynthetic: true, simulatorBuild: false) == .demonstrationOnly)
+        #expect(RecordingMode(sessionSynthetic: false, simulatorBuild: true) == .demonstrationOnly)
+        #expect(!RecordingMode.demonstrationOnly.usesSensors && !RecordingMode.demonstrationOnly.asksLocationPermission)
+        #expect(RecordingMode.physical.asksLocationPermission && RecordingMode.simulated.asksLocationPermission)
+        // Only the Simulator's simulated samples are labelled synthetic; a real measurement never is.
+        #expect(RecordingMode.simulated.labelsSynthetic)
+        #expect(!RecordingMode.physical.labelsSynthetic && !RecordingMode.demonstrationOnly.labelsSynthetic)
+    }
+
+    @Test func aSyntheticJoinOnARealPhoneNeverStartsOrQueuesAnything() {
+        var e = engine(synthetic: true, simulator: false)
+        #expect(e.mode == .demonstrationOnly && !e.canRecordHere)
+        let started = e.start(now: t0)
+        #expect(!e.canStart(now: t0) && !started)
+        let r = e.ingest(fix(1), now: t0.addingTimeInterval(1))
+        #expect(r == .notRecording)
+        let batch = e.nextBatch(now: t0.addingTimeInterval(2))
+        #expect(e.pending.isEmpty && !e.isRecording && batch == nil)
+        // Bluetooth is never allowed, even with a valid pass.
+        #expect(!SensorEligibility.allowed(passExpiry: t0.addingTimeInterval(3600), passStopped: false, recording: nil,
+                                           now: t0, mode: e.mode))
+        #expect(!SensorEligibility.allowed(passExpiry: t0.addingTimeInterval(3600), passStopped: false, recording: true,
+                                           now: t0, mode: .demonstrationOnly))
+        #expect(SensorEligibility.allowed(passExpiry: t0.addingTimeInterval(3600), passStopped: false, recording: nil,
+                                          now: t0, mode: .physical))
+    }
+
+    @Test func aRealSessionInTheSimulatorRecordsNothing() {
+        var e = engine(synthetic: false, simulator: true)
+        let started = e.start(now: t0)
+        #expect(e.mode == .demonstrationOnly && !started)
+        let r = e.ingest(fix(1), now: t0.addingTimeInterval(1))
+        #expect(r == .notRecording && e.pending.isEmpty)
+    }
+
+    @Test func eachModeLabelsItsSamplesHonestly() throws {
+        var sim = engine(synthetic: true, simulator: true)
+        let simStarted = sim.start(now: t0)
+        let simResult = sim.ingest(fix(1), now: t0.addingTimeInterval(1))
+        #expect(simStarted && simResult == .recorded(seq: 0))
+        #expect(try #require(sim.pending.first).synthetic)
+        var real = engine(synthetic: false, simulator: false)
+        let realStarted = real.start(now: t0)
+        let realResult = real.ingest(fix(1), now: t0.addingTimeInterval(1))
+        #expect(realStarted && realResult == .recorded(seq: 0))
+        #expect(try #require(real.pending.first).synthetic == false)
+    }
+
+    /// A recording kept by one build is never continued in the other mode (an app reinstalled, a journal copied).
+    @Test func restorationNeverContinuesInTheOtherMode() {
+        var sim = engine(synthetic: true, simulator: true)
+        let started = sim.start(now: t0)
+        #expect(started)
+        _ = sim.ingest(fix(1), now: t0.addingTimeInterval(1))
+        let later = t0.addingTimeInterval(60)
+        let onPhone = RecordingEngine(restoring: sim.snapshot, queue: sim.pending, now: later)
+        #expect(onPhone.mode == .demonstrationOnly && !onPhone.isRecording)
+        var again = onPhone
+        let r = again.ingest(fix(61), now: later.addingTimeInterval(1))
+        #expect(r == .notRecording)
+        #expect(again.pending.allSatisfy { $0.synthetic })
+        // The same snapshot in the Simulator continues.
+        var config = RecordingEngine.Config(); config.simulatorBuild = true
+        let inSimulator = RecordingEngine(restoring: sim.snapshot, queue: sim.pending, now: later, config: config)
+        #expect(inSimulator.isRecording)
+    }
+
+    /// A fictional developer test (participants mode, real session): the adult confirmation and Start both come
+    /// before any sample is accepted.
+    @Test func aDeveloperTestNeedsTheAdultConfirmationAndStartBeforeAnySample() throws {
+        let review = EnrollmentReview(code: "ABCDEF", lookup: try ReviewedEnrollmentTests.lookup(kind: "session_code", mode: "participants"))
+        #expect(review.needsAdultSelfTest)
+        let me = review.identity(label: "Dev", marker: "D")
+        var consent = DisclosureConsent()
+        consent.setAgreed(true, for: me)
+        let unconfirmed = consent
+        #expect(throws: ReviewedEnrollment.Problem.adultConfirmationMissing) {
+            try ReviewedEnrollment(review: review, identity: me, consent: unconfirmed)
+        }
+        consent.setAdultSelfTest(true, for: me)
+        let reviewed = try ReviewedEnrollment(review: review, identity: me, consent: consent)
+        #expect(reviewed.adultSelfTest)
+        // Joined (the credential arrives): nothing is accepted until Start.
+        var e = engine(synthetic: false, simulator: false)
+        #expect(e.mode == .physical)
+        let before = e.ingest(fix(1), now: t0.addingTimeInterval(1))
+        #expect(before == .notRecording && e.pending.isEmpty)
+        let started = e.start(now: t0.addingTimeInterval(2))
+        let after = e.ingest(fix(3), now: t0.addingTimeInterval(3))
+        #expect(started && after == .recorded(seq: 0))
+    }
+}
