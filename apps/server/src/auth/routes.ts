@@ -40,6 +40,13 @@ const resetPasswordSchema = z.object({ password }).strict();
 const createTokenSchema = z.object({ name: z.string().trim().min(1).max(80), role, expiresInDays: z.number().int().min(1).max(366).nullable().default(90) }).strict();
 
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+const tokenPageSchema = z
+  .object({
+    state: z.enum(["all", ...auth.TOKEN_STATES]).default("all"),
+    after: z.string().regex(ID_RE).optional(),
+    limit: z.coerce.number().int().min(1).max(auth.TOKEN_PAGE_MAX).default(100),
+  })
+  .strict();
 /** Run on unknown usernames so that a wrong username takes as long as a wrong password. */
 let dummyHash: string | null = null;
 
@@ -245,7 +252,14 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: Ctx) {
     return reply.code(204).send();
   });
 
-  app.get("/v1/admin/tokens", admin, async (req) => ({ tokens: await auth.listApiTokens(pool, orgOf(req)) }));
+  // The token inventory, a page at a time (audit #88): ?state=active|expired|revoked|all&after=<last id>&limit=1–200.
+  app.get("/v1/admin/tokens", admin, async (req, reply) => {
+    const q = parse(tokenPageSchema, req.query, reply);
+    if (!q) return;
+    const r = await auth.listApiTokenPage(pool, orgOf(req), { state: q.state, after: q.after ?? null, limit: q.limit });
+    if ("error" in r) return reply.code(400).send({ error: r.error });
+    return r;
+  });
 
   // The secret is returned once, here; only its digest is stored.
   app.post("/v1/admin/tokens", admin, async (req, reply) => {

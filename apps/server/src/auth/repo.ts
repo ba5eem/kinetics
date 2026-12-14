@@ -329,7 +329,11 @@ export interface ApiToken {
   expiresAt: string | null;
   lastUsedAt: string | null;
   revokedAt: string | null;
+  /** At the time of the request: revoked wins over expired (audit #88). */
+  state: TokenState;
 }
+export type TokenState = "active" | "expired" | "revoked";
+export const TOKEN_STATES: readonly TokenState[] = ["active", "expired", "revoked"];
 interface TokenRow {
   id: string;
   name: string;
@@ -341,6 +345,7 @@ interface TokenRow {
   expires_at: Date | null;
   last_used_at: Date | null;
   revoked_at: Date | null;
+  state: TokenState;
 }
 const toToken = (r: TokenRow): ApiToken => ({
   id: r.id,
@@ -352,7 +357,9 @@ const toToken = (r: TokenRow): ApiToken => ({
   expiresAt: r.expires_at?.toISOString() ?? null,
   lastUsedAt: r.last_used_at?.toISOString() ?? null,
   revokedAt: r.revoked_at?.toISOString() ?? null,
+  state: r.state,
 });
+const TOKEN_STATE_SQL = `CASE WHEN t.revoked_at IS NOT NULL THEN 'revoked' WHEN t.expires_at IS NOT NULL AND t.expires_at <= now() THEN 'expired' ELSE 'active' END`;
 
 export async function createApiToken(
   pool: Db,
@@ -370,11 +377,48 @@ export async function createApiToken(
 
 export async function listApiTokens(pool: Db, orgId: string, id?: string): Promise<ApiToken[]> {
   const { rows } = await pool.query<TokenRow>(
-    `SELECT t.*, a.username FROM api_token t JOIN account a ON a.id = t.account_id
-     WHERE t.org_id = $1 AND (t.id = $2 OR ($2::text IS NULL AND NOT t.internal)) ORDER BY t.revoked_at IS NOT NULL, t.created_at DESC LIMIT 200`,
+    `SELECT t.*, a.username, ${TOKEN_STATE_SQL} AS state FROM api_token t JOIN account a ON a.id = t.account_id
+     WHERE t.org_id = $1 AND (t.id = $2 OR ($2::text IS NULL AND NOT t.internal)) ORDER BY t.created_at DESC, t.id DESC LIMIT 200`,
     [orgId, id ?? null],
   );
   return rows.map(toToken);
+}
+
+/** Most tokens one page of the inventory holds. */
+export const TOKEN_PAGE_MAX = 200;
+
+/**
+ * One page of the organization's token inventory (audit #88): newest first by creation time, then id
+ * (unique), so the order of the tokens never changes while paging. `after` is the last id of the
+ * previous page; revoking or expiring a token while paging moves nothing. Simulation Lab tokens
+ * (internal) are left out. Never returns a secret: only a fingerprint is stored.
+ */
+export async function listApiTokenPage(
+  pool: Db,
+  orgId: string,
+  q: { state: TokenState | "all"; after: string | null; limit: number },
+): Promise<{ tokens: ApiToken[]; next: string | null; counts: Record<TokenState, number> } | { error: "invalid_after" }> {
+  if (q.after !== null) {
+    const c = await pool.query("SELECT 1 FROM api_token WHERE id = $1 AND org_id = $2 AND NOT internal", [q.after, orgId]);
+    if (!c.rowCount) return { error: "invalid_after" };
+  }
+  const { rows } = await pool.query<TokenRow>(
+    `SELECT * FROM (SELECT t.*, a.username, ${TOKEN_STATE_SQL} AS state FROM api_token t JOIN account a ON a.id = t.account_id
+       WHERE t.org_id = $1 AND NOT t.internal
+         AND ($3::text IS NULL OR (t.created_at, t.id) < (SELECT created_at, id FROM api_token WHERE id = $3))) x
+     WHERE $2::text = 'all' OR x.state = $2
+     ORDER BY x.created_at DESC, x.id DESC LIMIT $4`,
+    [orgId, q.state, q.after, q.limit + 1],
+  );
+  const more = rows.length > q.limit;
+  if (more) rows.length = q.limit;
+  const c = await pool.query<{ state: TokenState; n: string }>(
+    `SELECT ${TOKEN_STATE_SQL} AS state, count(*) AS n FROM api_token t WHERE t.org_id = $1 AND NOT t.internal GROUP BY 1`,
+    [orgId],
+  );
+  const counts = { active: 0, expired: 0, revoked: 0 };
+  for (const r of c.rows) counts[r.state] = Number(r.n);
+  return { tokens: rows.map(toToken), next: more ? rows[rows.length - 1]!.id : null, counts };
 }
 
 /** "revoked" now, "already" revoked earlier (nothing changed), or false when the organization has no such token. */

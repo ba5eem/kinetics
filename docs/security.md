@@ -52,6 +52,7 @@ Tested with the real command-line tool on upgraded and empty databases (`apps/se
 - **Signing out, disabling an account, resetting or changing a password** end that account's sign-ins (a password change keeps the current one).
 - **At least one enabled administrator (audit #86):** a change of role or enabled state is checked and made under a lock on the organization, re-reading the account and the other administrators, so two simultaneous demotions or disables cannot both succeed when that would leave none. The refused one answers 409 `last_admin` with what to do. Organizations do not wait for each other.
 - **API tokens:** 90 days by default (1–366 or never), revocable, last-used time recorded. A token can never carry a role above its creator's.
+- **Token inventory (audit #88):** `GET /v1/admin/tokens?state=active|expired|revoked|all&after=<id>&limit=1–200` (default `all`, 100) lists the organization's tokens newest first by creation time and then id, so ties and revocations while paging lose or repeat nothing; `next` continues the list, `counts` gives the number in each state, and each entry has its `state` (revoked wins over expired). Administration shows active tokens first, a filter for the other states, and "Show more" until every token has been listed; expired tokens can be revoked too. Simulation Lab tokens are not listed. No secret is ever returned.
 - **Simulation Lab:** a run uses an internal token for the coach who started it, revoked when the run ends; every internal token is revoked when the API starts.
 
 ## 5. Every request

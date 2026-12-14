@@ -664,3 +664,101 @@ describe("administrative changes and their audit events commit together (audit #
     expect(await events(o.orgId, "playbook.collection_delete")).toHaveLength(1);
   });
 });
+
+describe("API token inventory (audit #88)", () => {
+  /** `n` token records of the organization's admin, created in this order; the first is the oldest. */
+  const seed = async (o: TestOrg, n: number, opts: { sameTime?: boolean; expiredEvery?: number } = {}) => {
+    const ids: string[] = [];
+    for (let i = 0; i < n; i++) {
+      const id = `tok_inv_${o.orgId}_${String(i).padStart(4, "0")}`;
+      const at = opts.sameTime ? "2026-01-01T00:00:00Z" : new Date(Date.UTC(2026, 0, 1) + i * 1000).toISOString();
+      const expired = opts.expiredEvery && i % opts.expiredEvery === 0;
+      await pool.query(
+        `INSERT INTO api_token (id, org_id, account_id, name, role, token_hash, hint, created_at, expires_at)
+         VALUES ($1, $2, $3, $4, 'coach', sha256(convert_to($1, 'UTF8')), 'abcd', $5, $6)`,
+        [id, o.orgId, o.accounts.admin.id, `Fixture ${i}`, at, expired ? "2026-01-02T00:00:00Z" : null],
+      );
+      ids.push(id);
+    }
+    return ids;
+  };
+  const page = (o: TestOrg, q: string) => call("GET", `/v1/admin/tokens?${q}`, o.admin);
+  const all = async (o: TestOrg, state: string, limit = 200) => {
+    const seen: string[] = [];
+    let after: string | null = null;
+    for (;;) {
+      const r = await page(o, `state=${state}&limit=${limit}${after ? `&after=${after}` : ""}`);
+      expect(r.statusCode).toBe(200);
+      const b = r.json() as { tokens: { id: string }[]; next: string | null };
+      seen.push(...b.tokens.map((t) => t.id));
+      if (!b.next) return seen;
+      after = b.next;
+    }
+  };
+
+  it("pages past 200 entries: the oldest active token can be found and revoked", async () => {
+    for (const n of [200, 201]) {
+      const o = await makeOrg(pool, `Inventory ${n}`);
+      const ids = await seed(o, n - 3); // + the admin's, coach's and viewer's own test tokens
+      const first = (await page(o, "state=active")).json();
+      expect(first.tokens).toHaveLength(100);
+      expect(first.counts).toEqual({ active: n, expired: 0, revoked: 0 });
+      const listed = await all(o, "active");
+      expect(listed).toHaveLength(n);
+      expect(new Set(listed).size).toBe(n);
+      expect(listed).toContain(ids[0]); // the oldest fixture
+      expect((await all(o, "active", 200)).length).toBe(n);
+      const firstOf200 = (await page(o, "state=active&limit=200")).json();
+      expect(firstOf200.next === null).toBe(n === 200);
+      expect((await call("DELETE", `/v1/admin/tokens/${ids[0]}`, o.admin)).statusCode).toBe(204);
+      expect((await all(o, "revoked"))).toEqual([ids[0]]);
+      expect((await all(o, "active"))).not.toContain(ids[0]);
+    }
+  });
+
+  it("identical creation times, expired entries and revocations while paging lose and repeat nothing", async () => {
+    const o = await makeOrg(pool, "Inventory ties");
+    const ids = await seed(o, 30, { sameTime: true, expiredEvery: 4 });
+    const expected = (await all(o, "all")).slice().sort();
+    expect(expected).toHaveLength(33);
+    // Page through everything 7 at a time, revoking tokens on pages already seen and not yet seen.
+    const seen: string[] = [];
+    let after: string | null = null;
+    let round = 0;
+    for (;;) {
+      const r = (await page(o, `state=all&limit=7${after ? `&after=${after}` : ""}`)).json() as { tokens: { id: string; state: string }[]; next: string | null };
+      seen.push(...r.tokens.map((t) => t.id));
+      await call("DELETE", `/v1/admin/tokens/${ids[round * 3]}`, o.admin);
+      round++;
+      if (!r.next) break;
+      after = r.next;
+    }
+    expect(seen.slice().sort()).toEqual(expected);
+    expect(new Set(seen).size).toBe(seen.length);
+    // States: expired is reported, revoked wins over expired.
+    const states = (await page(o, "state=all&limit=200")).json().tokens as { id: string; state: string }[];
+    ids.forEach((id, i) => {
+      const want = i % 3 === 0 && i / 3 < round ? "revoked" : i % 4 === 0 ? "expired" : "active";
+      expect(states.find((t) => t.id === id)!.state, id).toBe(want);
+    });
+    expect((await all(o, "expired")).slice().sort()).toEqual(states.filter((t) => t.state === "expired").map((t) => t.id).sort());
+  });
+
+  it("validates the request, keeps Lab tokens and other organizations out, and never returns a secret", async () => {
+    const o = await makeOrg(pool, "Inventory checks");
+    const other = await makeOrg(pool, "Inventory other");
+    const authRepo = await import("../src/auth/repo");
+    const lab = await authRepo.createApiToken(pool, { orgId: o.orgId, accountId: o.accounts.coach.id, name: "Lab run", role: "coach", expiresAt: null, internal: true });
+    const r = await page(o, "state=all");
+    const body = r.body;
+    expect(r.json().tokens.map((t: { name: string }) => t.name)).not.toContain("Lab run");
+    expect(body).not.toContain(lab.secret);
+    expect(body).not.toMatch(/kt_[A-Za-z0-9_-]{20,}/);
+    expect(Object.keys(r.json().tokens[0]).sort()).toEqual(["account", "createdAt", "expiresAt", "hint", "id", "lastUsedAt", "name", "revokedAt", "role", "state"]);
+    expect((await page(o, "state=bogus")).statusCode).toBe(400);
+    expect((await page(o, "limit=201")).statusCode).toBe(400);
+    expect((await page(o, `after=${lab.token.id}`)).json().error).toBe("invalid_after");
+    const theirs = (await page(other, "state=all")).json().tokens[0].id as string;
+    expect((await page(o, `after=${theirs}`)).statusCode).toBe(400);
+  });
+});
