@@ -297,4 +297,27 @@ describe("ended sessions stay terminal (audit #276)", () => {
   });
 });
 
+describe("reconnect gap history backfill (audit #275)", () => {
+  it("restores mid-window samples between 0 s and 15 s without duplicating or overwriting live points", () => {
+    let st = snap([device("1", sample(0, 0))]);
+    // Simulate a reconnect snapshot at 15 s (leaving a 1..14 s gap in local history).
+    st = liveReducer(st, {
+      type: "snapshot",
+      sessionId: "s",
+      endedAt: null,
+      devices: [device("1", sample(15, 15, { speed: 7.5 }))],
+      events: [],
+    });
+    expect(st.history["1"]!.length).toBe(2);
+    // Backfill arrives with all 16 one-second samples (including an older speed value at 15 s).
+    const full = Array.from({ length: 16 }, (_, i) => sample(i, i, { speed: i === 15 ? 4.0 : 2.0 }));
+    st = liveReducer(st, { type: "backfill", devices: [{ deviceId: "1", samples: full }] });
+    const base = Date.parse(sample(0, 0).t);
+    expect(st.history["1"]!.map((p) => (p.t - base) / 1000)).toEqual(Array.from({ length: 16 }, (_, i) => i));
+    // Live point at 15 s (speed 7.5) is preserved on timestamp collision.
+    expect(st.history["1"]!.at(-1)!.speed).toBe(7.5);
+  });
+});
+
+
 

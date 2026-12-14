@@ -111,4 +111,34 @@ describe("observation text (P05-M04)", () => {
     expect(fmtNotChecked([])).toBe("none");
     expect(fmtNotChecked([{ reason: "low_rate", count: 3 }])).toBe(`${NOT_CHECKED_TEXT.low_rate} (3)`);
   });
+
+  it("shows enough precision to distinguish values on opposite sides of a rule threshold (audit #22)", () => {
+    expect(fmtEvidence({ value: 0.8975, unit: "fraction" })).toBe("89.75 %");
+    expect(fmtEvidence({ value: 0.9, unit: "fraction" })).toBe("90 %");
+    expect(fmtEvidence({ value: 4.99, unit: "Hz" })).toBe("4.99 Hz");
+    expect(fmtEvidence({ value: 5, unit: "Hz" })).toBe("5.0 Hz");
+
+    const partial = observationText(
+      obs({
+        rule: "data.partial",
+        evidence: [
+          { key: "coverage", label: "", value: 0.8975, unit: "fraction" },
+          { key: "gaps", label: "", value: 1, unit: "count" },
+          { key: "longestGap", label: "", value: 4.1, unit: "s" },
+        ],
+      }),
+    );
+    expect(partial).toContain("89.75 %");
+    expect(partial).not.toContain("90 %");
+
+    const lowRate = observationText(
+      obs({
+        rule: "data.low_rate",
+        evidence: [{ key: "effectiveHz", label: "", value: 4.99, unit: "Hz" }],
+      }),
+    );
+    expect(lowRate).toContain("4.99 Hz");
+    expect(lowRate).not.toContain("5.0 Hz");
+  });
 });
+

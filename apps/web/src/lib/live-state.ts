@@ -106,12 +106,22 @@ export type LiveAction = LiveMessage | BackfillAction | StreamLostAction;
  * point already received live (the live stream stays the source for what is
  * newer), in device-time order, then trimmed to the history window.
  */
+/**
+ * Merges stored backfill samples with retained live history (audit #275).
+ * Covers both older pre-snapshot history and mid-window reconnect gaps without
+ * duplicating timestamps or overwriting fresher live points on collisions.
+ */
 export function mergeBackfill(h: HistoryPoint[] | undefined, samples: StoredSample[]): HistoryPoint[] {
-  const first = h?.[0]?.t ?? Infinity;
-  const older = samples.map(point).filter((p) => p.t < first);
-  older.sort((a, b) => a.t - b.t);
-  const dedup = older.filter((p, i) => i === 0 || p.t !== older[i - 1]!.t);
-  return trimHistory([...dedup, ...(h ?? [])]);
+  const byTime = new Map<number, HistoryPoint>();
+  for (const s of samples) {
+    const p = point(s);
+    if (!byTime.has(p.t)) byTime.set(p.t, p);
+  }
+  for (const p of h ?? []) {
+    byTime.set(p.t, p);
+  }
+  const merged = [...byTime.values()].sort((a, b) => a.t - b.t);
+  return trimHistory(merged);
 }
 
 export function liveReducer(state: LiveState, m: LiveAction): LiveState {

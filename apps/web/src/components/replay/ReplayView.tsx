@@ -173,16 +173,18 @@ export function ReplayView({ sessionId }: { sessionId: string }) {
   // change is written at once. While playing, a stable timer writes the current position every
   // URL_INTERVAL_MS (the playback frames do not restart it), and a change of speed, range or theme, a pause,
   // the end of playback and a seek write at once. Nothing survives unmount.
-  const urlState = useRef({ speed, range, theme });
+  const urlState = useRef({ speed, range, theme, isolated });
   const writeUrl = useCallback(() => {
     if (!restored.current) return;
     const u = urlState.current;
-    window.history.replaceState(null, "", replayQuery(posRef.current, u.speed, u.range, { theme: u.theme }));
+    const extra: Record<string, string> = { theme: u.theme };
+    if (u.isolated.length) extra.focus = u.isolated.join(",");
+    window.history.replaceState(null, "", replayQuery(posRef.current, u.speed, u.range, extra));
   }, []);
   useEffect(() => {
-    urlState.current = { speed, range, theme };
+    urlState.current = { speed, range, theme, isolated };
     if (!playing) writeUrl();
-  }, [posMs, speed, range, playing, theme, writeUrl]);
+  }, [posMs, speed, range, playing, theme, isolated, writeUrl]);
   useEffect(() => {
     if (!playing) return;
     writeUrl();
