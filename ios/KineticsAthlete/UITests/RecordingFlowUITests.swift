@@ -298,16 +298,15 @@ final class RecordingFlowUITests: XCTestCase {
     private func join(_ app: XCUIApplication, code: String, expectedName: String, checkBack: Bool) {
         tap(app.buttons["type-code"])
         let server = app.textFields["server"]
-        server.tap()
-        if let current = server.value as? String, !current.isEmpty, current != server.placeholderValue {
-            server.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count))
-        }
-        server.typeText(api)
+        replaceText(of: server, with: api)
         let codeField = app.textFields["code"]
         codeField.tap()
         codeField.typeText(code)
         shot(app, "01-code")
-        tap(app.buttons["next"])
+        let next = app.buttons["next"]
+        XCTAssertTrue(waitUntil(5) { next.isEnabled },
+                      "Next is disabled: server field \(String(describing: server.value)), code field \(String(describing: codeField.value))")
+        tap(next)
 
         // Is this you?
         let isMe = app.switches["is-me"]
@@ -355,6 +354,28 @@ final class RecordingFlowUITests: XCTestCase {
     }
 
     // MARK: - Helpers
+
+    /// Replaces a text field's whole value (#217 CI follow-up). The app remembers the server address, so the second
+    /// walk finds it filled in; a tap puts the cursor where it lands (mid-text at large text sizes), and deleting
+    /// from there left part of the old address in front of the new one, so Next stayed disabled. The cursor is
+    /// moved to the end and the remainder deleted until the field is empty, then the value is typed and checked.
+    private func replaceText(of field: XCUIElement, with text: String, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "missing \(field)", file: file, line: line)
+        func current() -> String {
+            let v = field.value as? String ?? ""
+            return v == field.placeholderValue ? "" : v
+        }
+        if current() == text { return }
+        field.tap()
+        for _ in 0..<4 where !current().isEmpty {
+            // The end of the text: the far right of the field puts the cursor after the last character.
+            field.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap()
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current().count + 2))
+        }
+        XCTAssertEqual(current(), "", "the field could not be cleared", file: file, line: line)
+        field.typeText(text)
+        XCTAssertEqual(current(), text, "the field holds something else than what was typed", file: file, line: line)
+    }
 
     private func required(_ name: String) throws -> String {
         guard let value = env[name], !value.isEmpty else { throw FixtureMissing(name: name) }
