@@ -83,7 +83,7 @@ export function AthleteAppPreview({ concept }: { concept: AppConceptId }) {
         ))}
       </nav>
       <div className="px-4 pb-8 flex flex-wrap gap-6 items-start">
-        <Phone recording={s === "recording"} lock={locked} label={`Concept ${me.letter}, ${me.name}: simulated iPhone screen`} key={`${concept}-${run}`}>
+        <Phone recording={s === "recording"} lock={locked} stepKey={`${locked ? "lock:" : ""}${s}`} label={`Concept ${me.letter}, ${me.name}: simulated iPhone screen`} key={`${concept}-${run}`}>
           {locked ? (
             <LockScreen onUnlock={() => setLock(false)}>
               <Activity st={st} dispatch={dispatch} />

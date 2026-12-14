@@ -119,3 +119,51 @@ test("live view: teams, direction, drill, inspection, filters, comparison, event
   await expect(view.getByRole("button", { name: "Mark moment" })).toBeDisabled();
   await expect(view.getByTestId("session-log")).toContainText("The session has ended");
 });
+
+test("a viewer cut off from the live stream sees last known data until a fresh snapshot (#8)", async ({ page }) => {
+  test.setTimeout(120_000);
+  const roster = buildRoster(3, field, 5, "none");
+  const session = await createSyntheticSession(target, { field, hz: 5, name: `E2E viewer disconnect ${Date.now()}`, roster });
+  // Only the viewer's WebSocket is cut: "block" refuses it, "hold" connects but keeps the server's messages back.
+  type Route = Parameters<Parameters<typeof page.routeWebSocket>[1]>[0];
+  let mode: "pass" | "block" | "hold" = "pass";
+  let current: Route | null = null;
+  const held: (string | Buffer)[] = [];
+  await page.routeWebSocket(/\/v1\/sessions\/[^/]+\/live$/, (ws) => {
+    if (mode === "block") return void ws.close({ code: 1011, reason: "test: viewer cut off" });
+    current = ws;
+    const server = ws.connectToServer();
+    server.onMessage((m) => (mode === "hold" ? held.push(m) : ws.send(m)));
+  });
+  await page.goto(`/sessions/${session.id}`);
+  const view = page.getByTestId("live-view");
+  // The devices keep sending throughout (about 40 s at 5 Hz).
+  const run = runPhantomSquad({ target, sessionId: session.id, roster, field, hz: 5, count: 200 });
+  await expect(view.getByTestId("attention-strip")).toContainText("All 3 athletes live", { timeout: 15_000 });
+  await expect(view.getByTestId("stream-note")).toHaveCount(0);
+
+  mode = "block";
+  await current!.close({ code: 1011, reason: "test: viewer cut off" });
+  await expect(view.getByTestId("stream-note")).toContainText("Live connection lost");
+  await expect(view.getByTestId("attention-strip")).not.toContainText("All 3 athletes live");
+  await expect(view.getByTestId("roster-stream-note")).toContainText("last known");
+  await expect(view.getByTestId("roster-status").first()).toHaveText("⚠ last known");
+  await expect(view.getByTestId("field-stream-note")).toContainText("Field shows last known positions");
+  await view.getByTestId("tower-row").first().click();
+  await expect(view.getByTestId("detail-status")).toContainText("last known");
+
+  // Reconnected, but no snapshot yet: still last known.
+  mode = "hold";
+  await expect(view.getByTestId("socket-state")).toHaveText("connected", { timeout: 30_000 });
+  await expect(view.getByTestId("stream-note")).toContainText("Reconnected, waiting for current data");
+  await expect(view.getByTestId("attention-strip")).not.toContainText("All 3 athletes live");
+
+  // The snapshot arrives: the normal state returns.
+  mode = "pass";
+  for (const m of held.splice(0)) current!.send(m);
+  await expect(view.getByTestId("stream-note")).toHaveCount(0);
+  await expect(view.getByTestId("attention-strip")).toContainText("All 3 athletes live");
+  await expect(view.getByTestId("roster-stream-note")).toHaveCount(0);
+  await expect(view.getByTestId("detail-status")).toContainText("live");
+  await run;
+});

@@ -21,6 +21,13 @@ function timeOnSessionDay(startedAt: string, hms: string): string | null {
   return d.toISOString();
 }
 
+/** A copy of `m` without `key`. */
+function without<T>(m: Record<string, T>, key: string): Record<string, T> {
+  const next = { ...m };
+  delete next[key];
+  return next;
+}
+
 /** P07-M02: the record a coach keeps for one practice or game: attendance, notes, substitutions and drills. */
 export function SessionSheetView({ sessionId }: { sessionId: string }) {
   const canEdit = useCanEdit();
@@ -30,6 +37,10 @@ export function SessionSheetView({ sessionId }: { sessionId: string }) {
   const [note, setNote] = useState({ athleteId: "", body: "" });
   const [sub, setSub] = useState({ inId: "", outId: "", time: "" });
   const [pending, run] = useTransition();
+  // #108: attendance shown as saved is only what the server acknowledged. A choice being sent is shown apart,
+  // and a refused or uncertain one is reported on its row (or above the table when the athlete is gone).
+  const [attSending, setAttSending] = useState<Record<string, AttendanceStatus | null>>({});
+  const [attProblem, setAttProblem] = useState<Record<string, { name: string; text: string }>>({});
 
   const load = useCallback(
     (signal?: AbortSignal) =>
@@ -59,17 +70,39 @@ export function SessionSheetView({ sessionId }: { sessionId: string }) {
       await load();
       if (done) setStatus(done);
     });
-  const setAttendance = (athleteId: string, s: AttendanceStatus | null) => {
-    setSheet((cur) => {
-      if (!cur) return cur;
-      const attendance = { ...cur.attendance };
-      if (s) attendance[athleteId] = s;
-      else delete attendance[athleteId];
-      return { ...cur, attendance };
+  const setAttendance = (athleteId: string, s: AttendanceStatus | null, name: string) => {
+    setAttSending((m) => ({ ...m, [athleteId]: s }));
+    setAttProblem((m) => without(m, athleteId));
+    run(async () => {
+      let problem: string | null = null;
+      try {
+        const r = await recordAttendance(session.id, athleteId, s);
+        if (r.ok) {
+          // Acknowledged: shown as saved even if the refresh below fails.
+          setSheet((cur) => {
+            if (!cur) return cur;
+            const attendance = { ...cur.attendance };
+            if (r.data.status) attendance[athleteId] = r.data.status;
+            else delete attendance[athleteId];
+            return { ...cur, attendance };
+          });
+        } else problem = `Not saved: ${r.error}`;
+      } catch {
+        problem = "No answer, so it is not known whether this was saved. The record below is what the server has now.";
+      }
+      // Reload the authoritative record either way: it keeps changes other coaches made, and drops a refused one.
+      try {
+        setSheet(await getJson<SessionSheet>(`/v1/sessions/${encodeURIComponent(sessionId)}/sheet`));
+      } catch (e) {
+        const why = `The record could not be refreshed (${(e as Error).message}); attendance shows what the server last confirmed.`;
+        problem = problem ? `${problem.replace(/ The record below is what the server has now\.$/, "")} ${why}` : why;
+      }
+      setAttSending((m) => without(m, athleteId));
+      if (problem) setAttProblem((m) => ({ ...m, [athleteId]: { name, text: problem } }));
     });
-    act(() => recordAttendance(session.id, athleteId, s));
   };
   const counts = attendanceSummary(sheet);
+  const goneProblems = Object.entries(attProblem).filter(([id]) => !roster.some((r) => r.athleteId === id));
   const active = roster.filter((e) => e.status === "active");
 
   return (
@@ -90,6 +123,11 @@ export function SessionSheetView({ sessionId }: { sessionId: string }) {
           <p className="text-sm">This session does not belong to a season, so it has no roster. Start practices and games from a season to record attendance.</p>
         ) : (
           <>
+            {goneProblems.map(([id, p]) => (
+              <ErrorText key={id}>
+                <span data-testid="attendance-gone-error">{p.name}: {p.text} This athlete is no longer on the roster.</span>
+              </ErrorText>
+            ))}
             <p className="text-sm num" data-testid="attendance-summary">
               {ATTENDANCE.map((a) => `${a.label} ${counts[a.status]}`).join(" · ")} · Not recorded {counts.unrecorded}
             </p>
@@ -109,8 +147,10 @@ export function SessionSheetView({ sessionId }: { sessionId: string }) {
                 <tbody>
                   {roster.map((e) => {
                     const current = sheet.attendance[e.athleteId] ?? null;
+                    const sending = e.athleteId in attSending ? attSending[e.athleteId]! : undefined;
+                    const problem = attProblem[e.athleteId];
                     return (
-                      <tr key={e.athleteId} data-testid="attendance-row">
+                      <tr key={e.athleteId} data-testid="attendance-row" data-athlete={e.athleteId} data-saved={current ?? "none"}>
                         <td className="p-1">
                           {athleteName(e)}
                           {e.status === "inactive" && <span className="text-xs" style={{ color: "var(--text-2)" }}> (inactive)</span>}
@@ -122,19 +162,30 @@ export function SessionSheetView({ sessionId }: { sessionId: string }) {
                               <legend className="sr-only">Attendance for {athleteName(e)}</legend>
                               {[...ATTENDANCE, { status: null, label: "Not recorded", code: "–" } as const].map((a) => {
                                 const on = current === a.status;
+                                const asked = sending !== undefined && sending === a.status && !on;
                                 return (
                                   <label
                                     key={a.label}
                                     className="min-h-11 min-w-11 inline-flex items-center gap-1 rounded-full border px-3 cursor-pointer"
-                                    style={{ borderColor: on ? "var(--accent)" : "var(--border)", background: on ? "var(--accent)" : "transparent", color: on ? "var(--on-accent)" : "var(--text)", fontWeight: on ? 700 : 400 }}
+                                    style={{ borderColor: on || asked ? "var(--accent)" : "var(--border)", borderStyle: asked ? "dashed" : "solid", background: on ? "var(--accent)" : "transparent", color: on ? "var(--on-accent)" : "var(--text)", fontWeight: on ? 700 : 400 }}
                                     data-tip={`${a.label}: ${a.status ? `record ${e.displayName} as ${a.label.toLowerCase()}` : `clear ${e.displayName}'s attendance record`}`}
                                   >
-                                    <input type="radio" className="sr-only" name={`att-${e.athleteId}`} checked={on} onChange={() => setAttendance(e.athleteId, a.status)} disabled={pending} />
+                                    <input type="radio" className="sr-only" name={`att-${e.athleteId}`} checked={on} onChange={() => setAttendance(e.athleteId, a.status, athleteName(e))} disabled={pending} />
                                     <span aria-hidden="true" className="num">{a.code}</span>
                                     <span className="text-xs">{a.label}</span>
                                   </label>
                                 );
                               })}
+                              {sending !== undefined && (
+                                <span className="text-xs self-center" role="status" data-testid="attendance-sending">
+                                  Saving “{sending ? ATTENDANCE.find((x) => x.status === sending)!.label : "Not recorded"}”…
+                                </span>
+                              )}
+                              {problem && (
+                                <span className="text-xs self-center basis-full" role="alert" data-testid="attendance-row-error">
+                                  ⚠ {problem.text}
+                                </span>
+                              )}
                             </fieldset>
                           ) : (
                             <span>{current ? ATTENDANCE.find((a) => a.status === current)!.label : "Not recorded"}</span>

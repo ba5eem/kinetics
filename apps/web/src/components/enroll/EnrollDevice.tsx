@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { ClaimedCredential, ClaimInput, CodeLookup, PendingClaim, PollResult } from "@kinetics/telemetry";
 import { PhoneTracker } from "@/components/PhoneTracker";
 import { codeFromHash, describeBrowser, enrollErrorText } from "@/lib/enrollment";
@@ -52,12 +52,21 @@ export function EnrollDevice() {
   const [agreed, setAgreed] = useState(false);
   const [adult, setAdult] = useState(false);
   const [secure, setSecure] = useState<boolean | null>(null);
+  // #153: once a join is sent it cannot be called back from this page. While it is in flight the page says so and
+  // offers nothing that would contradict it; every answer is applied only if it belongs to the latest request.
+  const [submitting, setSubmitting] = useState(false);
+  const generation = useRef(0);
+  const inFlight = useRef(false);
 
   const open = async (raw: string) => {
+    if (inFlight.current) return;
+    const gen = ++generation.current;
+    inFlight.current = true;
     setError(null);
     setBusy(true);
     try {
       const r = await post<CodeLookup>("lookup", { code: raw });
+      if (gen !== generation.current) return;
       if (r.status !== 200 || !r.data) return setError(enrollErrorText(r.status, r.data));
       setIsMe(false);
       setChoice("");
@@ -65,10 +74,23 @@ export function EnrollDevice() {
       setAdult(false);
       setStep({ s: "review", lookup: r.data, code: raw });
     } catch {
-      setError("Cannot reach the Kinetics server. Check the connection and try again.");
+      if (gen === generation.current) setError("Cannot reach the Kinetics server. Check the connection and try again.");
     } finally {
-      setBusy(false);
+      inFlight.current = false;
+      if (gen === generation.current) setBusy(false);
     }
+  };
+  /** "Do not join" before anything is sent: a clean code form, and any late answer is ignored. */
+  const back = () => {
+    if (inFlight.current) return;
+    generation.current++;
+    setStep({ s: "code" });
+    setError(null);
+    setIsMe(false);
+    setChoice("");
+    setAgreed(false);
+    setAdult(false);
+    setParticipant({ label: "", marker: "" });
   };
 
   // A code in the address (from the QR code) is read once and removed from the address and history.
@@ -104,6 +126,8 @@ export function EnrollDevice() {
   }, [step]);
 
   const claim = async (lookup: CodeLookup, claimCode: string) => {
+    if (inFlight.current) return;
+    const gen = ++generation.current;
     setError(null);
     const body: ClaimInput = {
       code: claimCode,
@@ -120,9 +144,12 @@ export function EnrollDevice() {
       ...(lookup.kind === "session_code" && lookup.mode === "roster" ? { athleteId: choice } : {}),
       ...(lookup.kind === "session_code" && lookup.mode === "participants" ? { participant } : {}),
     };
+    inFlight.current = true;
     setBusy(true);
+    setSubmitting(true);
     try {
       const r = await post<ClaimedCredential | PendingClaim>("claim", body);
+      if (gen !== generation.current) return;
       if (r.status === 201 && r.data?.status === "enrolled") return setStep({ s: "enrolled", claimed: r.data });
       if (r.status === 202 && r.data?.status === "pending") {
         const label = lookup.mode === "roster" ? lookup.choices.find((c) => c.athleteId === choice)?.label ?? "" : participant.label;
@@ -130,10 +157,30 @@ export function EnrollDevice() {
       }
       setError(enrollErrorText(r.status, r.data));
     } catch {
-      setError("Cannot reach the Kinetics server. Check the connection and try again.");
+      // The request may have reached the server: the outcome is unknown, and is said so, never "nothing was shared".
+      if (gen === generation.current)
+        setStep({
+          s: "closed",
+          message: "No answer from the Kinetics server after the join was sent, so it is not known whether this device joined. Ask your coach whether it is in their list of devices; they can remove it if you do not want to join.",
+        });
     } finally {
-      setBusy(false);
+      inFlight.current = false;
+      if (gen === generation.current) {
+        setBusy(false);
+        setSubmitting(false);
+      }
     }
+  };
+
+  /** Whoever is joining is confirmed and the disclosure agreed (and, for a real participants session, adult). */
+  const readyToJoin = (l: CodeLookup) => {
+    const who = l.kind === "invite" ? isMe : l.mode === "roster" ? choice !== "" : participant.label.trim() !== "" && participant.marker.trim() !== "";
+    const needsAdult = l.mode === "participants" && !l.synthetic;
+    return who && agreed && (!needsAdult || adult);
+  };
+  const submitReview = (e: FormEvent) => {
+    e.preventDefault();
+    if (step.s === "review" && readyToJoin(step.lookup)) void claim(step.lookup, step.code);
   };
 
   return (
@@ -177,18 +224,15 @@ export function EnrollDevice() {
 
       {step.s === "review" && (() => {
         const l = step.lookup;
-        const who = l.kind === "invite" ? isMe : l.mode === "roster" ? choice !== "" : participant.label.trim() !== "" && participant.marker.trim() !== "";
         const needsAdult = l.mode === "participants" && !l.synthetic;
-        const ready = who && agreed && (!needsAdult || adult);
+        const ready = readyToJoin(l);
         return (
           <form
             className="flex flex-col gap-4"
             aria-label="Confirm and join"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (ready) void claim(l, step.code);
-            }}
+            onSubmit={submitReview}
           >
+            <fieldset disabled={submitting} className="contents">
             <section className={card} style={cardStyle} aria-labelledby="enroll-session">
               <h2 id="enroll-session" className="font-semibold flex flex-wrap items-center gap-2">
                 {l.sessionName}
@@ -271,9 +315,17 @@ export function EnrollDevice() {
             <button type="submit" disabled={busy || !ready} className={primary} style={{ background: "var(--accent)", color: "var(--on-accent)" }} data-tip={ready ? "Join: enroll this device in the session" : "Join: confirm who you are and agree to what will be shared first"}>
               {busy ? "Joining…" : l.kind === "invite" ? "Join this session" : "Ask to join"}
             </button>
-            <button type="button" className="min-h-11 rounded-full border font-semibold" style={{ borderColor: "var(--border)", color: "var(--text)" }} onClick={() => { setStep({ s: "code" }); setError(null); }} data-tip="Do not join: go back; nothing has been shared">
-              Do not join
-            </button>
+            {!submitting && (
+              <button type="button" className="min-h-11 rounded-full border font-semibold" style={{ borderColor: "var(--border)", color: "var(--text)" }} onClick={back} data-testid="enroll-do-not-join" data-tip="Do not join: go back; nothing has been shared">
+                Do not join
+              </button>
+            )}
+            </fieldset>
+            {submitting && (
+              <p role="status" className="text-sm rounded-xl px-3 py-2" style={{ background: "var(--warn-bg)", color: "var(--warn-fg)" }} data-testid="enroll-submitting">
+                Your join has been sent and cannot be called back from this page. Wait for the answer. If you no longer want to join, tell your coach: they can remove this device.
+              </p>
+            )}
             {error && <p role="alert" className="text-sm" style={{ color: "var(--down)" }}>{error}</p>}
           </form>
         );

@@ -113,3 +113,58 @@ test("venues, fields, calibration from corners and by hand, and a session on a v
   await page.goto("/");
   await expect(page.getByTestId("session-item").filter({ hasText: `On the demo venue ${stamp}` }).getByTestId("session-field")).toHaveText(`${demoName} · Main field`);
 });
+
+test("Measure here averages fixes either side of the antimeridian into the local corner (#129)", async ({ page }) => {
+  test.setTimeout(120_000);
+  const stamp = Date.now().toString(36);
+  // A fictional field on the equator whose corner B lies on the antimeridian (fixes from the emulated location).
+  const FOOTBALL = { lengthM: 109.728, widthM: 48.768 };
+  const cal: FieldCalibration = { originLat: 0, originLon: 180 - 109.728 / 111_320, bearingDeg: 90 };
+  const geo = Object.fromEntries(CORNERS.map((c) => [c, fieldToGeo(cornerXY(c, FOOTBALL), cal)]));
+  const wrap = (lon: number) => ((((lon + 180) % 360) + 360) % 360) - 180;
+  // A fake watchPosition that delivers the queued fixes one by one, like a device standing on the corner.
+  await page.addInitScript(() => {
+    const w = window as unknown as { __fixes: { lat: number; lon: number }[] };
+    w.__fixes = [];
+    const fake = {
+      watchPosition(ok: (p: unknown) => void) {
+        const queue = [...w.__fixes];
+        const id = window.setInterval(() => {
+          const f = queue.shift();
+          if (!f) return window.clearInterval(id);
+          ok({ coords: { latitude: f.lat, longitude: f.lon, accuracy: 3 }, timestamp: Date.now() });
+        }, 50);
+        return id;
+      },
+      clearWatch(id: number) { window.clearInterval(id); },
+      getCurrentPosition() {},
+    };
+    Object.defineProperty(navigator, "geolocation", { value: fake, configurable: true });
+  });
+  await page.goto("/venues");
+  await page.getByLabel("Venue name").fill(`E2E antimeridian venue ${stamp} (not a real place)`);
+  await page.getByLabel("Synthetic (fictional) venue").uncheck();
+  await page.getByRole("button", { name: "Add venue" }).click();
+  await expect(page).toHaveURL(/\/venues\/ven_/);
+  await page.getByLabel("New field name").fill("Date line field");
+  await page.getByRole("button", { name: "Add field" }).click();
+  await expect(page).toHaveURL(/\/fields\/fld_/);
+  for (const c of ["A", "C", "D"] as const) await page.getByLabel(`Corner ${c} latitude`).fill(`${geo[c]!.lat.toFixed(7)}, ${geo[c]!.lon.toFixed(7)}`);
+  const b = geo.B!;
+  const near = (lon: string) => Math.abs(180 - Math.abs(Number(lon))) * 111_320;
+  for (const n of [2, 5]) {
+    // Alternating fixes 1 m either side of the true corner, which sits on ±180°.
+    const fixes = Array.from({ length: n }, (_, i) => ({ lat: b.lat, lon: wrap(b.lon + (i % 2 ? 1 : -1) / 111_320) }));
+    expect(fixes.some((f) => f.lon > 0) && fixes.some((f) => f.lon < 0)).toBe(true);
+    await page.evaluate((f) => { (window as unknown as { __fixes: unknown }).__fixes = f; }, fixes);
+    await page.getByLabel("Corner B longitude").fill("");
+    await page.getByTestId("corner-B").getByRole("button", { name: "Measure here" }).click();
+    // Two fixes finish at the 15 s limit; five finish at once.
+    await expect(page.getByLabel("Corner B longitude")).not.toHaveValue("", { timeout: 25_000 });
+    expect(near(await page.getByLabel("Corner B longitude").inputValue())).toBeLessThan(3);
+    await expect(page.getByLabel("Corner B source")).toHaveValue("walked");
+    // The fit uses the measured corner where it is: every corner agrees.
+    await page.getByRole("button", { name: "Check fit" }).click();
+    await expect(page.getByTestId("calibration-preview")).toContainText("Consistent");
+  }
+});

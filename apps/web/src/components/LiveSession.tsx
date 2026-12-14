@@ -11,7 +11,7 @@ import { HrDisclaimer, HrTag, showsSimulatedHr } from "./HrProvenance";
 import { SyntheticChip } from "./SyntheticChip";
 import { getJson } from "@/lib/api";
 import { DASH, fmtAccuracy, fmtAge, fmtSpeedMph, fmtTime } from "@/lib/format";
-import type { DeviceView } from "@/lib/live-state";
+import { streamNote, type DeviceView } from "@/lib/live-state";
 import { useLiveSession } from "@/lib/use-live-session";
 
 const STATE_TEXT: Record<ConnectionState, { glyph: string; text: string; color: string }> = {
@@ -21,7 +21,9 @@ const STATE_TEXT: Record<ConnectionState, { glyph: string; text: string; color: 
 };
 
 export function LiveSession({ sessionId }: { sessionId: string }) {
-  const { session, error, socket, now, list, counts, endedAt, updates } = useLiveSession(sessionId);
+  const { session, error, socket, now, list, counts, endedAt, updates, stream } = useLiveSession(sessionId);
+  // #8: while the viewer's stream is lost, "live" counts are the last known states, not current ones.
+  const stale = endedAt ? null : streamNote(stream, socket === "open", now);
   const [path, setPath] = useState<TrajectoryResponse | null>(null);
   const [pathError, setPathError] = useState<string | null>(null);
 
@@ -55,7 +57,8 @@ export function LiveSession({ sessionId }: { sessionId: string }) {
         {session && !session.synthetic && <SyntheticChip label="DEVELOPER TEST · REAL LOCATION" />}
         <span className="flex-1" />
         <span className="num text-sm" style={{ color: "var(--text-2)" }} data-testid="status-counts">
-          <span style={{ color: STATE_TEXT.live.color }}>● {counts.live} live</span>
+          {stale && <b data-testid="stream-note">{stale} </b>}
+          <span style={{ color: STATE_TEXT.live.color }}>● {counts.live} live{stale ? " (last known)" : ""}</span>
           {" · "}
           <span style={{ color: STATE_TEXT.stale.color }}>◌ {counts.stale} stale</span>
           {" · "}

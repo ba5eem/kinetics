@@ -204,3 +204,184 @@ test("timing lanes: a lane per moving player; keys shift a movement in time; mom
   await expect(page.getByTestId("lane-bar")).toHaveCount(3);
   await other.close();
 });
+
+/** Holds the editor's save (a server action POST to the play page) for `ms` before it is sent. */
+async function delaySaves(page: Page, playId: string, ms: number) {
+  await page.route((u) => u.pathname === `/playbook/plays/${playId}`, async (route) => {
+    if (route.request().method() === "POST" && route.request().headers()["next-action"]) await new Promise((r) => setTimeout(r, ms));
+    await route.fallback();
+  });
+}
+
+test("edits made while a save is in flight survive it, unsaved, and are saved next (#48)", async ({ page }) => {
+  const play = await newStoredPlay(page, newPlay("Race play", "gun-2x2"));
+  await page.goto(`/playbook/plays/${play.id}?view=card`);
+  const notes = page.getByTestId("play-notes");
+  const row = (l: string) => page.locator(`[data-testid="assign-row"][data-label="${l}"]`);
+  await delaySaves(page, play.id, 1500);
+
+  // Plain path first: nothing changes during the save.
+  await notes.fill("A");
+  await save(page);
+  expect((await stored(page, play.id)).document.notes).toBe("A");
+
+  // Edit the notes and an assignment while the save is held.
+  await notes.fill("AB");
+  await page.getByTestId("save").click();
+  await expect(page.getByTestId("save-state")).toHaveText("Saving…");
+  await notes.fill("ABC");
+  await row("X").getByTestId("assign-select").selectOption("out");
+  await expect(page.getByTestId("editor-message")).toContainText("not saved yet");
+  await expect(notes).toHaveValue("ABC");
+  await expect(row("X").getByTestId("assign-select")).toHaveValue("out");
+  await expect(page.getByTestId("save-state")).toContainText("Unsaved");
+  const mid = await stored(page, play.id);
+  expect(mid.document.notes).toBe("AB");
+  // The next save builds on the version just returned (no conflict), and a reload has both changes.
+  await save(page);
+  expect((await stored(page, play.id)).version).toBe(mid.version + 1);
+  await page.reload();
+  await expect(notes).toHaveValue("ABC");
+  await expect(row("X").getByTestId("assign-select")).toHaveValue("out");
+
+  // Undo during a pending save: the undone document stays, unsaved; redo returns to what was saved.
+  await notes.fill("ABCD");
+  await page.getByTestId("save").click();
+  await expect(page.getByTestId("save-state")).toHaveText("Saving…");
+  await page.getByTestId("undo").click();
+  const undone = await notes.inputValue();
+  expect(undone).not.toBe("ABCD");
+  await expect(page.getByTestId("editor-message")).toContainText("not saved yet");
+  await expect(notes).toHaveValue(undone);
+  await expect(page.getByTestId("save-state")).toContainText("Unsaved");
+  await page.getByTestId("redo").click();
+  await expect(notes).toHaveValue("ABCD");
+  await expect(page.getByTestId("save-state")).toContainText("Saved");
+  expect((await stored(page, play.id)).document.notes).toBe("ABCD");
+});
+
+test("keyboard Save keeps a typed number without leaving the field; a value that is not a number is not saved (#49)", async ({ page }) => {
+  const play = await newStoredPlay(page, newPlay("Typed play", "gun-2x2"));
+  await page.goto(`/playbook/plays/${play.id}?view=card`);
+  const row = (l: string) => page.locator(`[data-testid="assign-row"][data-label="${l}"]`);
+  await row("X").getByTestId("assign-select").selectOption("go");
+  await save(page);
+  const qbOf = async () => (await stored(page, play.id)).document.players.find((p) => p.label === "QB")!;
+  const xAction = async () => {
+    const s = await stored(page, play.id);
+    const x = s.document.players.find((p) => p.label === "X")!;
+    return s.document.actions.find((a) => a.playerId === x.id && a.kind !== "motion")!;
+  };
+  const cases: [string, string, string, () => Promise<void>][] = [
+    ["QB", "depth", "Control+s", async () => expect((await qbOf()).x).toBeCloseTo(-8 * YARD_M, 2)],
+    ["QB", "split", "Meta+s", async () => expect(Math.abs((await qbOf()).y)).toBeCloseTo(2 * YARD_M, 2)],
+    ["X", "speed", "Control+s", async () => expect((await xAction()).speedMps).toBeCloseTo((12 * 1609.344) / 3600, 2)],
+    ["X", "delay", "Meta+s", async () => expect((await xAction()).delayS).toBeCloseTo(0.5, 3)],
+  ];
+  const values: Record<string, string> = { depth: "8", split: "2", speed: "12", delay: "0.5" };
+  for (const [label, field, keys, check] of cases) {
+    const input = row(label).getByTestId(field);
+    await input.fill(values[field]!);
+    await expect(page.getByTestId("save-state")).toContainText("Unsaved");
+    await input.press(keys);
+    await expect(page.getByTestId("save-state")).toContainText("Saved");
+    await expect(input).toBeFocused();
+    await expect(input).toHaveValue(values[field]!);
+    await check();
+  }
+  // A reload shows 8 yd off the line (about −7.32 m stored for an offensive player).
+  await page.reload();
+  await expect(row("QB").getByTestId("depth")).toHaveValue("8");
+  expect((await qbOf()).x).toBeCloseTo(-7.315, 2);
+
+  // Not a number: it stays visible, the save is refused with a message, nothing is stored.
+  const before = await stored(page, play.id);
+  const depth = row("QB").getByTestId("depth");
+  await depth.fill("");
+  await depth.press("Control+s");
+  await expect(page.getByTestId("editor-message")).toContainText("Not saved");
+  await expect(page.getByTestId("save-state")).toContainText("Unsaved");
+  await expect(depth).toHaveValue("");
+  await expect(depth).toHaveAttribute("aria-invalid", "true");
+  expect((await stored(page, play.id)).version).toBe(before.version);
+  await depth.press("Escape");
+  await expect(depth).toHaveValue("8");
+  await expect(page.getByTestId("save-state")).toContainText("Saved");
+});
+
+test("leaving a play with unsaved changes asks first; history returns to the draft (#50)", async ({ page }) => {
+  test.setTimeout(90_000);
+  const play = await newStoredPlay(page, newPlay("Leave play", "gun-2x2"));
+  const vis = (id: string) => page.locator(`[data-testid="${id}"]:visible`);
+  const notes = vis("play-notes");
+  const link = (name: string) => page.locator('[data-testid="play-editor"]:visible').getByRole("link", { name, exact: true });
+  let prompts = 0;
+  let answer = false;
+  page.on("dialog", async (d) => {
+    // A full page load (page.goto) with unsaved changes meets the browser's own leave prompt: leave.
+    if (d.type() === "beforeunload") return d.accept();
+    prompts++;
+    expect(d.message()).toContain("unsaved changes");
+    if (answer) await d.accept();
+    else await d.dismiss();
+  });
+
+  // Open the play from its collection, so history has the collection before it.
+  await page.goto(`/playbook/${play.collectionId}`);
+  await page.locator('[data-testid="play-tile"][data-name="Leave play"]').getByTestId("open-card").click();
+  await expect(notes).toBeVisible();
+
+  // A clean play leaves without asking; switching views never asks.
+  await page.getByRole("radio", { name: "Field" }).click();
+  await page.getByRole("radio", { name: "Card" }).click();
+  await link("Playbook").click();
+  await expect(vis("playbook-collection")).toBeVisible();
+  expect(prompts).toBe(0);
+  await page.goBack();
+  await expect(notes).toBeVisible();
+
+  // Unsaved: both header links ask; Cancel keeps the draft and the undo history.
+  await notes.fill("Draft one");
+  await page.getByRole("radio", { name: "Field" }).click();
+  await page.getByRole("radio", { name: "Card" }).click();
+  expect(prompts).toBe(0);
+  for (const name of ["Playbook", "Kinetics"]) {
+    await link(name).click();
+    await expect.poll(() => prompts).toBe(1);
+    prompts = 0;
+    await expect(page).toHaveURL(new RegExp(`/playbook/plays/${play.id}`));
+    await expect(notes).toHaveValue("Draft one");
+    await expect(vis("save-state")).toContainText("Unsaved");
+  }
+  await vis("undo").click();
+  await expect(notes).not.toHaveValue("Draft one");
+  await vis("redo").click();
+  await expect(notes).toHaveValue("Draft one");
+
+  // Browser Back (no prompt: the page is kept) and Forward return to the same draft.
+  await page.goBack();
+  await expect(vis("playbook-collection")).toBeVisible();
+  await page.goForward();
+  await expect(notes).toHaveValue("Draft one");
+  await expect(vis("save-state")).toContainText("Unsaved");
+
+  // A full page load elsewhere and Back: the draft of this tab is restored, and can be discarded.
+  await page.goto("/playbook");
+  await page.goBack();
+  await expect(notes).toHaveValue("Draft one");
+  await expect(vis("editor-message")).toContainText("restored");
+  await vis("discard-draft").click();
+  await expect(notes).toHaveValue("");
+  await expect(vis("save-state")).toContainText("Saved");
+
+  // Leaving with OK discards: coming back shows the saved play.
+  await notes.fill("Draft two");
+  answer = true;
+  await link("Playbook").click();
+  await expect(vis("playbook-collection")).toBeVisible();
+  expect(prompts).toBe(1);
+  await page.goBack();
+  await expect(notes).toHaveValue("");
+  await expect(vis("save-state")).toContainText("Saved");
+  expect((await stored(page, play.id)).document.notes).toBe("");
+});

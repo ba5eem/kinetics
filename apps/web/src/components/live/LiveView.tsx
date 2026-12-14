@@ -4,7 +4,7 @@ import Link from "next/link";
 import { CommandLine } from "../CommandLine";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { fmtTime } from "@/lib/format";
-import { attentionOf } from "@/lib/live-state";
+import { attentionOf, streamNote } from "@/lib/live-state";
 import {
   MAX_COMPARE,
   NO_FILTER,
@@ -75,6 +75,8 @@ export function LiveView({ sessionId }: { sessionId: string }) {
   const toggle = (id: string) => setSel((s) => (s === id ? null : id));
   const markerOf = (id: string) => list.find((d) => d.deviceId === id)?.marker ?? null;
   const started = session ? Date.parse(session.startedAt) : null;
+  // #8: while the viewer's stream is lost (until the next snapshot), everything shown is last known.
+  const stale = endedAt ? null : streamNote(live.stream, socket === "open", now);
 
   const dimTip = isFiltering(filter) ? null : "Choose a team, position or attention filter first.";
   const toolbar = (
@@ -240,8 +242,11 @@ export function LiveView({ sessionId }: { sessionId: string }) {
         >
           <div className="flex flex-col gap-2 min-w-0">
             <section aria-label="Needs attention" className="card relative px-3 py-1.5 flex items-center gap-2 min-h-[58px] overflow-x-auto" data-testid="attention-strip">
+              {stale && (
+                <b role="status" className="text-sm" style={{ color: "var(--attn)" }} data-testid="stream-note">{stale}</b>
+              )}
               {attention.length === 0 ? (
-                <span className="text-sm" style={{ color: "var(--up)" }}>✓ All {list.length} athletes live with a position fix.</span>
+                stale ? null : <span className="text-sm" style={{ color: "var(--up)" }}>✓ All {list.length} athletes live with a position fix.</span>
               ) : (
                 <>
                   <b className="text-sm whitespace-nowrap" style={{ color: "var(--attn)" }}>! Needs attention · {attention.length}</b>
@@ -288,6 +293,7 @@ export function LiveView({ sessionId }: { sessionId: string }) {
               simulatedHr={showsSimulatedHr(session?.synthetic, list)}
               teams={teams}
               calibration={session?.field ?? null}
+              streamNote={stale}
               toolbar={toolbar}
               viewExtra={<SizePresets size={size} save={saveSize} />}
               info={<UnavailableNote items={[
@@ -313,6 +319,7 @@ export function LiveView({ sessionId }: { sessionId: string }) {
               isolated={selected !== null && isolatedOn?.length === 1 && isolatedOn[0] === selected.deviceId}
               onIsolate={() => selected && isolate(isolatedOn?.length === 1 && isolatedOn[0] === selected.deviceId ? null : [selected.deviceId])}
               canMark={!endedAt}
+              streamNote={stale}
               onClose={() => setSel(null)}
             />
             <Compare ids={compare} list={list} history={history} end={end} now={now} teams={teams} onRemove={(id) => setCompare((c) => c.filter((x) => x !== id))} onClear={() => setCompare([])} onIsolate={() => isolate(compare)} />
@@ -341,6 +348,7 @@ export function LiveView({ sessionId }: { sessionId: string }) {
             setSel={setSel}
             teams={teams}
             compare={compare}
+            streamNote={stale}
           />
         </div>
       )}

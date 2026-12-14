@@ -10,6 +10,8 @@ export function SignInForm() {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // #89: "signed out" is said only after the status check shows no sign-in in this browser.
+  const [signedOut, setSignedOut] = useState(false);
 
   // First run: nobody can sign in until the first administrator exists.
   useEffect(() => {
@@ -18,6 +20,7 @@ export function SignInForm() {
       .then((r) => {
         if (r.setupRequired) window.location.replace("/setup");
         else if (r.account) window.location.replace(safeNext(new URLSearchParams(window.location.search).get("next")));
+        else if (new URLSearchParams(window.location.search).get("signedout") === "1") setSignedOut(true);
       })
       .catch(() => {});
     return () => ac.abort();
@@ -43,6 +46,11 @@ export function SignInForm() {
   return (
     <form onSubmit={submit} className={cardCls} style={cardStyle} aria-labelledby="signin-title" data-testid="signin-form">
       <h1 id="signin-title" className="text-2xl font-bold tracking-tight">Sign in</h1>
+      {signedOut && (
+        <p role="status" className="text-sm font-semibold" data-testid="signed-out">
+          ✓ You are signed out on this device.
+        </p>
+      )}
       <Field id="signin-username" label="Username">
         <input id="signin-username" name="username" autoComplete="username" autoCapitalize="none" spellCheck={false} required maxLength={40} className={inputCls} style={inputStyle} value={username} onChange={(e) => setUsername(e.target.value)} />
       </Field>
