@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { ClaimedCredential, ClaimInput, CodeLookup, PendingClaim, PollResult } from "@kinetics/telemetry";
 import { PhoneTracker } from "@/components/PhoneTracker";
-import { MAX_POLL_FAILURES, choiceLabels, codeFromHash, describeBrowser, enrollErrorText, pollDelayMs } from "@/lib/enrollment";
+import { MAX_POLL_FAILURES, choiceLabels, codeFromHash, describeBrowser, enrollErrorText, pollClosedMessage, pollDelayMs } from "@/lib/enrollment";
 import { fmtTime } from "@/lib/format";
 import { SyntheticChip } from "../SyntheticChip";
 
@@ -182,10 +182,8 @@ export function EnrollDevice() {
       const d = r.data;
       if (r.status !== 200 || !d) return settle({ s: "closed", message: enrollErrorText(r.status, d) });
       if (d.status === "enrolled") return settle({ s: "enrolled", claimed: d });
-      if (d.status === "denied") return settle({ s: "closed", message: "The coach did not approve this device. Nothing was shared." });
-      if (d.status === "expired") return settle({ s: "closed", message: "This join expired before it was completed (not approved in time, or approved but not collected in time, or the session ended). Nothing was shared. Enter the session code again if you still need to join." });
-      if (d.status === "cancelled") return settle({ s: "closed", message: "The coach cancelled this join, or it can no longer go ahead (no current consent, or no longer on the roster). Nothing was shared." });
-      if (d.status === "collected") return settle({ s: "closed", message: "This join was already completed on another page." });
+      // Every answer but "pending" ends the wait: polling stops (audit #156: a session ended by the coach says so).
+      if (d.status !== "pending") return settle({ s: "closed", message: pollClosedMessage(d) });
       timer = setTimeout(check, pollDelayMs(0));
     };
     const first = pollNow.current;

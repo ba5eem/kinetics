@@ -92,6 +92,16 @@ Kinetics does not check any field against competition rules: it records a size, 
 | `PUT /v1/fields/:id/calibration` | coach | `{method: "corners", points[2..4], dryRun?, expectedRevision}` or `{method: "manual", originLat, originLon, bearingDeg, source, dryRun?, expectedRevision}`; `expectedRevision` (the field's `calibrationRevision`, 0 before the first) is required to save; a newer calibration is never replaced silently: 409 `calibration_changed` with the field as it is (#131) |
 | `POST /v1/sessions` | coach | now takes `field` **or** `fieldId` (exactly one) |
 
+**Concurrency (P08-R01, audits #134–#137).** A field is read with its reference points in one statement, and venue
+reads (one venue or the whole list) run on one read-only snapshot in a fixed number of statements, whatever the number of
+venues; a save answers with the revision it committed. Limits (`FIELD_LIMITS`: 100 venues per organization, 20 fields per
+venue) are counted and written in one transaction: venues under the advisory lock 7310441 keyed by organization, fields
+under the venue's row lock, so two creates at the last slot give one 201 and one 409 (`too_many_venues`,
+`too_many_fields`); a same-name create below the limit stays a 409 name conflict. A save, corner set or field create whose
+field or venue was deleted first answers 404; a session started on a field reads it under a share lock in its own
+transaction, so a deletion either waits (and then only clears the session's `field_id`; the copied calibration stays) or
+wins first (404 `field_not_found`).
+
 Every route names its access and the owner of the record in its path; another organization's venue or field answers 404 and is audited as `access.other_organization`. Each change commits together with its audit event (P08-R01 #87). Audit actions: `venue.create`, `venue.update`, `venue.delete`, `field.create`, `field.update`, `field.delete`, `field.calibrate` (method, point count and quality; **never coordinates**).
 
 ## 7. Sources
