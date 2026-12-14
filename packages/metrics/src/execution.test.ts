@@ -5,6 +5,7 @@ import type { StoredSample } from "@kinetics/telemetry";
 import {
   buildTrack,
   compareExecution,
+  devicesAt,
   distanceToPath,
   findSnaps,
   fitPlacement,
@@ -493,5 +494,121 @@ describe("#70 assignments respect known sides", () => {
     const s = suggestAssignments(doc, tracks([null, null, null]), snapMs)!;
     expect(s.assignments).toHaveLength(3);
     expect([...s.sideUnknown].sort()).toEqual(["p0", "p1", "p2"]);
+  });
+});
+
+describe("#71 the suggestion and the saved rep use one fit", () => {
+  // P and Q drawn 6 m apart, P running forward; recorded at (30, 24) and (30, 30) at the snap.
+  const doc = smallPlay(
+    [
+      { label: "P", side: "offense", x: 0, y: 0 },
+      { label: "Q", side: "offense", x: 0, y: 6 },
+    ],
+    [{ label: "P", points: [{ x: 15, y: 0 }] }],
+  );
+  const snapMs = T0 + 10_000;
+  /** P's x after the snap (s → x), 1 m accuracy; Q stands. */
+  const tracksWith = (after: [number, number][]) => [
+    buildTrack("dP", fixes([...standing(30, 24, 5, 10, 1, 2), ...after.map(([s, x]) => ({ s: 10 + s, x, y: 24, hAcc: 1 }))])),
+    buildTrack("dQ", fixes(standing(30, 30, 5, 15, 1, 2))),
+  ];
+  // The audit fixture: 30.3 at +1.5 s and 29.8 at +2 s: 0.2 m of drift inside 1 m accuracy.
+  const drift = tracksWith([[0.5, 30.1], [1, 30.2], [1.5, 30.3], [2, 29.8], [2.5, 29.9], [3, 29.9]]);
+
+  it("the audit fixture: saving the suggested assignments gives the previewed spot and direction", () => {
+    const s = suggestAssignments(doc, drift, snapMs)!;
+    expect(s.dir).toBe(1);
+    expect(s.spot.x).toBeCloseTo(30, 9);
+    expect(s.spot.y).toBeCloseTo(24, 9);
+    const fit = fitPlacement(doc, drift, s.assignments, snapMs)!;
+    expect(fit).toMatchObject({ dir: s.dir, spot: s.spot, dirFrom: s.dirFrom, uncertaintyM: s.spotUncertaintyM });
+    expect(fit.dirFrom).toBe("alignment");
+  });
+
+  it("drift inside the position error cannot override the alignment; clear reverse motion still decides", () => {
+    const asg = [{ playerId: "p0", deviceId: "dP" }, { playerId: "p1", deviceId: "dQ" }];
+    expect(fitPlacement(doc, drift, asg, snapMs)).toMatchObject({ dir: 1, dirFrom: "alignment" });
+    // 5 m back in 2 s is far beyond 1 m + 1 m: the movement decides.
+    const back = tracksWith([[0.5, 29], [1, 28], [1.5, 26.5], [2, 25], [2.5, 24], [3, 23]]);
+    expect(fitPlacement(doc, back, asg, snapMs)).toMatchObject({ dir: -1, dirFrom: "movement" });
+    // Forward as drawn: movement and alignment agree.
+    const fwd = tracksWith([[0.5, 31], [1, 32], [1.5, 33.5], [2, 35], [2.5, 36], [3, 37]]);
+    expect(fitPlacement(doc, fwd, asg, snapMs)).toMatchObject({ dir: 1, dirFrom: "movement" });
+  });
+
+  it("with unconfirmed defenders the suggestion also gives the fit without them", () => {
+    const d3 = smallPlay([
+      { label: "A", side: "offense", x: 0, y: 0 },
+      { label: "B", side: "offense", x: 0, y: 6 },
+      { label: "D", side: "defense", x: 4, y: 3 },
+    ]);
+    const tr = [[30, 24], [30, 30], [34.6, 27.4]].map(([x, y], i) => buildTrack(`d${i}`, fixes(standing(x!, y!, 5, 15, 1))));
+    const s = suggestAssignments(d3, tr, snapMs)!;
+    expect(s.sideUnknown).toContain("p2");
+    const without = fitPlacement(d3, tr, s.assignments.filter((a) => a.playerId !== "p2"), snapMs)!;
+    expect(s.withoutUnconfirmed).toEqual({ spot: without.spot, dir: without.dir, dirFrom: without.dirFrom, uncertaintyM: without.uncertaintyM });
+    expect(fitPlacement(d3, tr, s.assignments, snapMs)!.spot).toEqual(s.spot);
+  });
+});
+
+describe("#76 one device: no automatic match, a manual one is possible", () => {
+  const doc = smallPlay([
+    { label: "P", side: "offense", x: 0, y: 0 },
+    { label: "Q", side: "offense", x: 0, y: 6 },
+  ]);
+  const snapMs = T0 + 10_000;
+  const one = [buildTrack("dP", fixes(standing(30, 24, 5, 15, 1)))];
+
+  it("the finder can tell insufficient evidence from absent positions", () => {
+    expect(suggestAssignments(doc, one, snapMs)).toBeNull();
+    expect(devicesAt(one, snapMs)).toEqual(["dP"]);
+    expect(devicesAt(one, T0 + 30_000)).toEqual([]);
+    expect(devicesAt([], snapMs)).toEqual([]);
+  });
+
+  it("one assigned device fits a spot; the direction is the coach's, or marked as not determined", () => {
+    const asg = [{ playerId: "p1", deviceId: "dP" }];
+    expect(fitPlacement(doc, one, asg, snapMs, undefined, { dir: -1 })).toMatchObject({ dir: -1, dirFrom: "coach", spot: { x: 30, y: 30 }, used: 1 });
+    expect(fitPlacement(doc, one, asg, snapMs)).toMatchObject({ dir: 1, dirFrom: "none", spot: { x: 30, y: 18 } });
+  });
+});
+
+describe("#77 a start needs the whole standing second", () => {
+  /** Speeds (s from T0, m/s) at x = 0. */
+  const tr = (pts: [number, number][]) => buildTrack("d", fixes(pts.map(([s, v]) => ({ s, x: 0, y: 0, hAcc: 1, v }))));
+  const at10 = (fromS: number, toS: number, v: number) => Array.from({ length: Math.round((toS - fromS) * 10) + 1 }, (_, k) => [fromS + k / 10, v] as [number, number]);
+
+  it("two still readings 0.1 s apart at the start of a recording are not a stand", () => {
+    expect(startsOf(tr([[-0.1, 0], [0, 0], [0.1, 3]]), T0 - 1000, T0 + 1000)).toEqual([]);
+    // Half a second of standing at 10 Hz from the first sample: still not a full second.
+    expect(startsOf(tr([...at10(0, 0.5, 0), ...at10(0.6, 2, 3)]), T0, T0 + 3000)).toEqual([]);
+  });
+
+  it("a full second, then qualifying movement, is a start at 1 Hz and at 10 Hz", () => {
+    expect(startsOf(tr([[0, 0], [1, 0], [2, 3], [3, 3]]), T0, T0 + 5000)).toEqual([T0 + 1000]);
+    expect(startsOf(tr([...at10(0, 1, 0), ...at10(1.1, 2, 3)]), T0, T0 + 3000)).toEqual([T0 + 1000]);
+    // 0.9 s of standing (inside the 0.1 s tolerance) passes; 0.8 s does not.
+    expect(startsOf(tr([...at10(0.1, 1, 0), ...at10(1.1, 2, 3)]), T0, T0 + 3000)).toEqual([T0 + 1000]);
+    expect(startsOf(tr([...at10(0.2, 1, 0), ...at10(1.1, 2, 3)]), T0, T0 + 3000)).toEqual([]);
+  });
+
+  it("a gap in the standing interval breaks it; an irregular cadence that covers it does not", () => {
+    // Still until 3 s, nothing until 5.9 s (2.9 s > the 2 s gap rule), still at 5.9–6 s, then moving.
+    expect(startsOf(tr([...at10(0, 3, 0), [5.9, 0], [6, 0], ...at10(6.1, 7, 3)]), T0, T0 + 8000)).toEqual([]);
+    // Irregular still readings at 0, 0.35, 0.95 and 1.05 s, moving at 1.2 s.
+    expect(startsOf(tr([[0, 0], [0.35, 0], [0.95, 0], [1.05, 0], [1.2, 3], [1.4, 3]]), T0, T0 + 2000)).toEqual([T0 + 1050]);
+    expect(startsOf(tr([[0.2, 0], [0.6, 0], [1.05, 0], [1.2, 3], [1.4, 3]]), T0, T0 + 2000)).toEqual([]);
+    // Moving within the standing second: not a stand.
+    expect(startsOf(tr([[0, 0], [0.5, 1], [1, 0], [1.2, 3], [1.4, 3]]), T0, T0 + 2000)).toEqual([]);
+  });
+
+  it("a valid group snap: three devices standing a full second, starting together", () => {
+    const tracks = [0, 0.2, 0.4].map((d, i) => buildTrack(`g${i}`, fixes([...at10(0, 3 + d, 0), ...at10(3.1 + d, 5, 3)].map(([s, v]) => ({ s, x: i * 5, y: 0, hAcc: 1, v })))));
+    const snaps = findSnaps(tracks, T0, T0 + 6000, { minStarted: 3 });
+    expect(snaps).toHaveLength(1);
+    expect(snaps[0]).toMatchObject({ started: 3, t: T0 + 3200 });
+    // Cut the recording to start 0.5 s before the first start: no device has stood a full second.
+    const cut = [0, 0.2, 0.4].map((d, i) => buildTrack(`c${i}`, fixes([...at10(2.5, 3 + d, 0), ...at10(3.1 + d, 5, 3)].map(([s, v]) => ({ s, x: i * 5, y: 0, hAcc: 1, v })))));
+    expect(findSnaps(cut, T0, T0 + 6000, { minStarted: 3 })).toEqual([]);
   });
 });
