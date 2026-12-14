@@ -29,7 +29,22 @@ interface Token {
   expiresAt: string | null;
   lastUsedAt: string | null;
   revokedAt: string | null;
+  state: TokenState;
 }
+type TokenState = "active" | "expired" | "revoked";
+interface TokenPage {
+  tokens: Token[];
+  /** Pass as `after` for the next page; null on the last page. */
+  next: string | null;
+  counts: Record<TokenState, number>;
+}
+const TOKEN_FILTERS: { id: TokenState | "all"; label: string }[] = [
+  { id: "active", label: "Active" },
+  { id: "expired", label: "Expired" },
+  { id: "revoked", label: "Revoked" },
+  { id: "all", label: "All" },
+];
+const TOKEN_STATE_TEXT: Record<TokenState, string> = { active: "✓ Active", expired: "⊘ Expired", revoked: "⊘ Revoked" };
 interface AuditEvent {
   id: string;
   at: string;
@@ -209,8 +224,12 @@ function CreateAccount({ onCreated }: { onCreated: () => void }) {
 }
 
 function Tokens() {
-  const [shownAt] = useState(() => Date.now()); // expiry is judged when the list is shown
+  // The inventory is paged (audit #88): every token can be reached with "Show more", whatever the number.
+  const [filter, setFilter] = useState<TokenState | "all">("active");
   const [tokens, setTokens] = useState<Token[] | null>(null);
+  const [next, setNext] = useState<string | null>(null);
+  const [counts, setCounts] = useState<Record<TokenState, number> | null>(null);
+  const [more, setMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [secret, setSecret] = useState<{ name: string; value: string } | null>(null);
   const [f, setF] = useState({ name: "Phantom simulator", role: "coach" as Role, expiresInDays: "90" });
@@ -218,13 +237,35 @@ function Tokens() {
   const [copied, setCopied] = useState(false);
   const [tick, setTick] = useState(0);
 
+  const pageUrl = (after: string | null) => `/v1/admin/tokens?${new URLSearchParams({ state: filter, ...(after ? { after } : {}) })}`;
   useEffect(() => {
     const ac = new AbortController();
-    getJson<{ tokens: Token[] }>("/v1/admin/tokens", ac.signal)
-      .then((r) => setTokens(r.tokens))
+    getJson<TokenPage>(pageUrl(null), ac.signal)
+      .then((r) => {
+        setTokens(r.tokens);
+        setNext(r.next);
+        setCounts(r.counts);
+      })
       .catch((e: Error) => !ac.signal.aborted && setError(`Cannot load tokens (${e.message}).`));
     return () => ac.abort();
-  }, [tick]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- pageUrl depends only on filter
+  }, [tick, filter]);
+
+  const showMore = async () => {
+    if (!next) return;
+    setMore(true);
+    try {
+      const r = await getJson<TokenPage>(pageUrl(next));
+      // Keyed by id: a page never repeats a token, even if one was revoked meanwhile.
+      setTokens((ts) => [...(ts ?? []), ...r.tokens.filter((t) => !(ts ?? []).some((x) => x.id === t.id))]);
+      setNext(r.next);
+      setCounts(r.counts);
+    } catch (e) {
+      setError(`Cannot load more tokens (${(e as Error).message}).`);
+    } finally {
+      setMore(false);
+    }
+  };
 
   const create = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -241,8 +282,10 @@ function Tokens() {
     if (confirm !== t.id) return setConfirm(t.id);
     setConfirm(null);
     const r = await sendJson<{ error?: string }>("DELETE", `/v1/admin/tokens/${t.id}`);
-    if (r.status !== 204) setError(authErrorText(r.status, r.data));
-    setTick((x) => x + 1);
+    if (r.status !== 204) return setError(authErrorText(r.status, r.data));
+    // Marked where it is, so the pages already shown stay in place.
+    setTokens((ts) => ts?.map((x) => (x.id === t.id ? { ...x, state: "revoked", revokedAt: new Date().toISOString() } : x)) ?? null);
+    setCounts((c) => (c && t.state !== "revoked" ? { ...c, [t.state]: c[t.state] - 1, revoked: c.revoked + 1 } : c));
   };
 
   return (
@@ -266,17 +309,38 @@ function Tokens() {
           </div>
         </div>
       )}
+      <label className="flex flex-wrap items-center gap-2 text-sm">
+        <span>Show</span>
+        <select
+          className={inputCls + " w-auto"}
+          style={inputStyle}
+          value={filter}
+          onChange={(e) => {
+            setTokens(null);
+            setFilter(e.target.value as TokenState | "all");
+          }}
+          data-testid="token-filter"
+          data-tip="Show: which tokens to list"
+        >
+          {TOKEN_FILTERS.map((x) => (
+            <option key={x.id} value={x.id}>
+              {x.label}
+              {counts ? ` (${x.id === "all" ? counts.active + counts.expired + counts.revoked : counts[x.id]})` : ""}
+            </option>
+          ))}
+        </select>
+      </label>
       {!tokens ? (
         <p>Loading tokens…</p>
       ) : tokens.length === 0 ? (
-        <p className="text-sm">No tokens yet.</p>
+        <p className="text-sm">{filter === "all" ? "No tokens yet." : `No ${filter} tokens.`}</p>
       ) : (
         <ul className="flex flex-col gap-2" data-testid="tokens">
           {tokens.map((t) => {
-            const expired = t.expiresAt !== null && Date.parse(t.expiresAt) < shownAt;
-            const state = t.revokedAt ? "⊘ Revoked" : expired ? "⊘ Expired" : "✓ Active";
+            const state = TOKEN_STATE_TEXT[t.state];
+            const expired = t.state === "expired";
             return (
-              <li key={t.id} data-testid="token-row" className="rounded-2xl border p-3 flex flex-wrap items-center gap-3 text-sm" style={{ ...cardStyle, opacity: t.revokedAt || expired ? 0.7 : 1 }}>
+              <li key={t.id} data-testid="token-row" data-token={t.id} data-state={t.state} className="rounded-2xl border p-3 flex flex-wrap items-center gap-3 text-sm" style={{ ...cardStyle, opacity: t.state !== "active" ? 0.7 : 1 }}>
                 <span className="flex flex-col flex-1 min-w-[12rem]">
                   <b>{t.name}</b>
                   <span style={{ color: "var(--text-2)" }}>
@@ -284,15 +348,20 @@ function Tokens() {
                   </span>
                 </span>
                 <span className="font-semibold">{state}</span>
-                {!t.revokedAt && !expired && (
+                {t.state !== "revoked" && (
                   <button type="button" className={secondaryCls} style={{ ...secondaryStyle, ...(confirm === t.id ? { borderColor: "var(--down)", color: "var(--down)" } : {}) }} onClick={() => revoke(t)} data-testid="token-revoke" data-tip={`Revoke: stop ${t.name} from working (press twice)`}>
-                    {confirm === t.id ? "Press again to revoke" : "Revoke"}
+                    {confirm === t.id ? "Press again to revoke" : expired ? "Revoke (expired)" : "Revoke"}
                   </button>
                 )}
               </li>
             );
           })}
         </ul>
+      )}
+      {tokens && next && (
+        <button type="button" className={secondaryCls + " self-start"} style={secondaryStyle} onClick={showMore} disabled={more} data-testid="tokens-more" data-tip="Show more: the next, older tokens">
+          {more ? "Loading…" : `Show more (${tokens.length} shown)`}
+        </button>
       )}
       <form onSubmit={create} className={cardCls} style={cardStyle} aria-labelledby="new-token-title" data-testid="new-token">
         <h3 id="new-token-title" className="font-semibold">Create a token</h3>

@@ -4,6 +4,7 @@ import { z } from "zod";
 import { hashPassword, passwordProblem, PASSWORD_MAX, sameString, verifyPassword, type ScryptParams } from "./crypto";
 import { admin, memberOf, open, orgOf, SESSION_COOKIE, viaHttps, viewer } from "./access";
 import * as auth from "./repo";
+import { tx } from "../db";
 
 /** Sign-in, first-run setup, the caller's own account, and administration of accounts, tokens and the audit (P07-M01). */
 
@@ -39,6 +40,13 @@ const resetPasswordSchema = z.object({ password }).strict();
 const createTokenSchema = z.object({ name: z.string().trim().min(1).max(80), role, expiresInDays: z.number().int().min(1).max(366).nullable().default(90) }).strict();
 
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+const tokenPageSchema = z
+  .object({
+    state: z.enum(["all", ...auth.TOKEN_STATES]).default("all"),
+    after: z.string().regex(ID_RE).optional(),
+    limit: z.coerce.number().int().min(1).max(auth.TOKEN_PAGE_MAX).default(100),
+  })
+  .strict();
 /** Run on unknown usernames so that a wrong username takes as long as a wrong password. */
 let dummyHash: string | null = null;
 
@@ -98,12 +106,12 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: Ctx) {
     }
     const problem = passwordProblem(body.password, [body.username, body.organizationName]);
     if (problem) return reply.code(400).send({ error: "weak_password", message: problem });
-    const r = await auth.createOrganizationWithAdmin(pool, {
-      orgName: body.organizationName, username: body.username, displayName: body.displayName,
-      passwordHash: await hashPassword(body.password, config.scrypt), claimExisting: true,
-    });
+    const r = await auth.createOrganizationWithAdmin(
+      pool,
+      { orgName: body.organizationName, username: body.username, displayName: body.displayName, passwordHash: await hashPassword(body.password, config.scrypt), claimExisting: true },
+      (o) => ({ orgId: o.orgId, actor: null, label: body.username, action: "auth.setup", outcome: "ok", targetType: "account", targetId: o.account.id, ...(o.claimed ? { detail: { claimedExistingData: true } } : {}) }),
+    );
     if ("conflict" in r) return reply.code(409).send({ error: r.conflict === "username" ? "username_taken" : "already_set_up" });
-    await auth.audit(pool, { orgId: r.orgId, actor: null, label: body.username, action: "auth.setup", outcome: "ok", targetType: "account", targetId: r.account.id });
     await signIn(req, reply, r.account.id);
     return reply.code(201).send({ account: await me({ kind: "user", orgId: r.orgId, accountId: r.account.id, username: r.account.username, displayName: r.account.displayName, role: "admin", sessionHash: Buffer.alloc(0) }) });
   });
@@ -139,8 +147,10 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: Ctx) {
   app.post("/v1/auth/signout", open, async (req, reply) => {
     const p = req.principal;
     if (p?.kind === "user") {
-      await auth.revokeAuthSession(pool, p.sessionHash);
-      await auth.audit(pool, { orgId: p.orgId, actor: p, action: "auth.signout", outcome: "ok" });
+      await tx(pool, async (c) => {
+        await auth.revokeAuthSession(c, p.sessionHash);
+        await auth.audit(c, { orgId: p.orgId, actor: p, action: "auth.signout", outcome: "ok" });
+      });
     }
     setCookie(req, reply, "", 0);
     return reply.code(204).send();
@@ -161,9 +171,12 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: Ctx) {
     const org = await auth.getOrganization(pool, p.orgId);
     const problem = passwordProblem(body.next, [account.username, org?.name ?? ""]);
     if (problem) return reply.code(400).send({ error: "weak_password", message: problem });
-    await auth.setPasswordHash(pool, p.accountId, await hashPassword(body.next, config.scrypt));
-    const ended = await auth.revokeAccountSessions(pool, p.accountId, p.sessionHash);
-    await auth.audit(pool, { orgId: p.orgId, actor: p, action: "account.password_change", outcome: "ok", targetType: "account", targetId: p.accountId, detail: { otherSignInsEnded: ended } });
+    const hash = await hashPassword(body.next, config.scrypt);
+    await tx(pool, async (c) => {
+      await auth.setPasswordHash(c, p.accountId, hash);
+      const ended = await auth.revokeAccountSessions(c, p.accountId, p.sessionHash);
+      await auth.audit(c, { orgId: p.orgId, actor: p, action: "account.password_change", outcome: "ok", targetType: "account", targetId: p.accountId, detail: { otherSignInsEnded: ended } });
+    });
     return reply.code(204).send();
   });
 
@@ -187,9 +200,13 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: Ctx) {
     const org = await auth.getOrganization(pool, p.orgId);
     const problem = passwordProblem(body.password, [body.username, org?.name ?? ""]);
     if (problem) return reply.code(400).send({ error: "weak_password", message: problem });
-    const r = await auth.createAccount(pool, { orgId: p.orgId, username: body.username, displayName: body.displayName, role: body.role, passwordHash: await hashPassword(body.password, config.scrypt) });
+    const hash = await hashPassword(body.password, config.scrypt);
+    const r = await tx(pool, async (c) => {
+      const a = await auth.createAccount(c, { orgId: p.orgId, username: body.username, displayName: body.displayName, role: body.role, passwordHash: hash });
+      if (!("conflict" in a)) await auth.audit(c, { orgId: p.orgId, actor: p, action: "account.create", outcome: "ok", targetType: "account", targetId: a.id, detail: { username: a.username, role: a.role } });
+      return a;
+    });
     if ("conflict" in r) return reply.code(409).send({ error: "username_taken" });
-    await auth.audit(pool, { orgId: p.orgId, actor: p, action: "account.create", outcome: "ok", targetType: "account", targetId: r.id, detail: { username: r.username, role: r.role } });
     return reply.code(201).send(r);
   });
 
@@ -199,18 +216,19 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: Ctx) {
     if (!id) return;
     const body = parse(updateAccountSchema, req.body, reply);
     if (!body) return;
-    const before = await auth.getAccount(pool, p.orgId, id);
-    if (!before) return reply.code(404).send({ error: "account_not_found" });
-    const losesAdmin = before.role === "admin" && !before.disabled && ((body.role && body.role !== "admin") || body.disabled === true);
-    if (losesAdmin && (await auth.otherActiveAdmins(pool, p.orgId, id)) === 0) return reply.code(409).send({ error: "last_admin" });
-    const after = (await auth.updateAccount(pool, p.orgId, id, body))!;
-    if (body.disabled === true && !before.disabled) await auth.revokeAccountSessions(pool, id);
-    const changes: Record<string, unknown> = {};
-    if (body.role !== undefined && body.role !== before.role) changes.role = { from: before.role, to: body.role };
-    if (body.disabled !== undefined && body.disabled !== before.disabled) changes.disabled = body.disabled;
-    if (body.displayName !== undefined && body.displayName !== before.displayName) changes.displayName = true;
-    await auth.audit(pool, { orgId: p.orgId, actor: p, action: "account.update", outcome: "ok", targetType: "account", targetId: id, detail: { username: after.username, ...changes } });
-    return after;
+    // Checked and changed under a per-organization lock, with its audit event (audit #86, #87).
+    const r = await auth.updateAccountGuarded(pool, p.orgId, id, body, ({ before, after }) => {
+      const changes: Record<string, unknown> = {};
+      if (body.role !== undefined && body.role !== before.role) changes.role = { from: before.role, to: body.role };
+      if (body.disabled !== undefined && body.disabled !== before.disabled) changes.disabled = body.disabled;
+      if (body.displayName !== undefined && body.displayName !== before.displayName) changes.displayName = true;
+      return { orgId: p.orgId, actor: p, action: "account.update", outcome: "ok", targetType: "account", targetId: id, detail: { username: after.username, ...changes } };
+    });
+    if ("conflict" in r) {
+      if (r.conflict === "not_found") return reply.code(404).send({ error: "account_not_found" });
+      return reply.code(409).send({ error: "last_admin", message: "The organization must keep at least one enabled administrator: make another account an administrator first." });
+    }
+    return r.after;
   });
 
   // An administrator sets a new password for someone who lost theirs; all of that account's sign-ins end.
@@ -225,13 +243,23 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: Ctx) {
     const org = await auth.getOrganization(pool, p.orgId);
     const problem = passwordProblem(body.password, [account.username, org?.name ?? ""]);
     if (problem) return reply.code(400).send({ error: "weak_password", message: problem });
-    await auth.setPasswordHash(pool, id, await hashPassword(body.password, config.scrypt));
-    await auth.revokeAccountSessions(pool, id, p.kind === "user" && id === p.accountId ? p.sessionHash : null);
-    await auth.audit(pool, { orgId: p.orgId, actor: p, action: "account.password_reset", outcome: "ok", targetType: "account", targetId: id, detail: { username: account.username } });
+    const hash = await hashPassword(body.password, config.scrypt);
+    await tx(pool, async (c) => {
+      await auth.setPasswordHash(c, id, hash);
+      await auth.revokeAccountSessions(c, id, p.kind === "user" && id === p.accountId ? p.sessionHash : null);
+      await auth.audit(c, { orgId: p.orgId, actor: p, action: "account.password_reset", outcome: "ok", targetType: "account", targetId: id, detail: { username: account.username } });
+    });
     return reply.code(204).send();
   });
 
-  app.get("/v1/admin/tokens", admin, async (req) => ({ tokens: await auth.listApiTokens(pool, orgOf(req)) }));
+  // The token inventory, a page at a time (audit #88): ?state=active|expired|revoked|all&after=<last id>&limit=1–200.
+  app.get("/v1/admin/tokens", admin, async (req, reply) => {
+    const q = parse(tokenPageSchema, req.query, reply);
+    if (!q) return;
+    const r = await auth.listApiTokenPage(pool, orgOf(req), { state: q.state, after: q.after ?? null, limit: q.limit });
+    if ("error" in r) return reply.code(400).send({ error: r.error });
+    return r;
+  });
 
   // The secret is returned once, here; only its digest is stored.
   app.post("/v1/admin/tokens", admin, async (req, reply) => {
@@ -240,8 +268,12 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: Ctx) {
     if (!body) return;
     if (auth.roleRank(body.role) > auth.roleRank(p.role)) return reply.code(403).send({ error: "role_above_own" });
     const expiresAt = body.expiresInDays === null ? null : new Date(Date.now() + body.expiresInDays * 86_400_000);
-    const { token, secret } = await auth.createApiToken(pool, { orgId: p.orgId, accountId: p.accountId, name: body.name, role: body.role, expiresAt });
-    await auth.audit(pool, { orgId: p.orgId, actor: p, action: "token.create", outcome: "ok", targetType: "api_token", targetId: token.id, detail: { name: token.name, role: token.role, expiresAt: token.expiresAt } });
+    // The token exists only if its event does: a failed audit write leaves no working secret behind (audit #87).
+    const { token, secret } = await tx(pool, async (c) => {
+      const t = await auth.createApiToken(c, { orgId: p.orgId, accountId: p.accountId, name: body.name, role: body.role, expiresAt });
+      await auth.audit(c, { orgId: p.orgId, actor: p, action: "token.create", outcome: "ok", targetType: "api_token", targetId: t.token.id, detail: { name: t.token.name, role: t.token.role, expiresAt: t.token.expiresAt } });
+      return t;
+    });
     return reply.code(201).send({ token, secret });
   });
 
@@ -249,8 +281,13 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: Ctx) {
     const p = memberOf(req);
     const id = accountId(req, reply);
     if (!id) return;
-    if (!(await auth.revokeApiToken(pool, p.orgId, id))) return reply.code(404).send({ error: "token_not_found" });
-    await auth.audit(pool, { orgId: p.orgId, actor: p, action: "token.revoke", outcome: "ok", targetType: "api_token", targetId: id });
+    const done = await tx(pool, async (c) => {
+      const r = await auth.revokeApiToken(c, p.orgId, id);
+      // One success event per revocation: repeating it changes nothing and records nothing.
+      if (r === "revoked") await auth.audit(c, { orgId: p.orgId, actor: p, action: "token.revoke", outcome: "ok", targetType: "api_token", targetId: id });
+      return r !== false;
+    });
+    if (!done) return reply.code(404).send({ error: "token_not_found" });
     return reply.code(204).send();
   });
 

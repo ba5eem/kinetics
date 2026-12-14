@@ -98,7 +98,8 @@ export type NotChecked =
   | "partial_data" // sprint repetitions could be missing
   | "low_rate" // peak speeds are poorly resolved below 5 Hz
   | "few_sprints" // fewer than sprintMinReps sprints in the drill
-  | "no_hr_sensor";
+  | "no_hr_sensor"
+  | "truncated"; // the request read too many samples: the window's later samples were not read (audit #18)
 
 const subjectOf = (e: HistoryEntry): Subject => ({ athleteId: e.athleteId, deviceId: e.deviceId, marker: e.marker, athleteLabel: e.athleteLabel });
 const windowOf = (w: MetricsWindow): Observation["window"] => ({ id: w.id, kind: w.kind, label: w.label, from: w.from, to: w.to });
@@ -135,13 +136,30 @@ export function sprintHalves(peaks: readonly number[]): { earlier: number; later
   return { earlier: quantile(sorted(peaks.slice(0, half)), 0.5)!, later: quantile(sorted(peaks.slice(n - half)), 0.5)! };
 }
 
+/** What the entries were computed from. */
+export interface ObserveOptions {
+  /**
+   * When the samples read were cut at a sample limit: the device time before which every stored sample
+   * was read (a time-ordered prefix). A window ending at or after it is incomplete, and no rule looks at
+   * it: missing samples there are a computation limit, not missing device readings or a slower athlete.
+   * Null or absent: everything was read.
+   */
+  completeBefore?: string | null;
+}
+
+/** True when a window lies (entirely) before the cut, i.e. its samples were all read. */
+export function windowComplete(w: MetricsWindow, completeBefore: string | null | undefined): boolean {
+  return completeBefore === null || completeBefore === undefined || Date.parse(w.to) < Date.parse(completeBefore);
+}
+
 /**
  * Every observation for one session, from its window entries (every device × every window, as
  * GET /v1/sessions/:id/team returns them). Order: rule order, then window order, then roster order.
  */
-export function observe(entries: readonly HistoryEntry[], windows: readonly MetricsWindow[]): { observations: Observation[]; checks: RuleCheck[] } {
+export function observe(entries: readonly HistoryEntry[], windows: readonly MetricsWindow[], opts: ObserveOptions = {}): { observations: Observation[]; checks: RuleCheck[] } {
   const out: Observation[] = [];
   const checks = new Checks();
+  const cut = (w: MetricsWindow) => !windowComplete(w, opts.completeBefore);
   const whole = windows.find((w) => w.kind === "session");
   const inWindow = (w: MetricsWindow) => entries.filter((e) => e.window.id === w.id).sort(byMarker);
   const push = (rule: RuleId, w: MetricsWindow, e: HistoryEntry | null, evidence: Evidence[]) => {
@@ -150,7 +168,11 @@ export function observe(entries: readonly HistoryEntry[], windows: readonly Metr
   };
 
   // Data rules: on the whole session.
-  if (whole) {
+  if (whole && cut(whole)) {
+    // The session's later samples were not read: coverage, rate and heart-rate shares would describe the cut, not the devices.
+    const n = inWindow(whole).length;
+    for (let i = 0; i < n; i++) for (const r of ["data.none", "data.partial", "data.low_rate", "hr.partial"] as const) checks.skip(r, "truncated");
+  } else if (whole) {
     for (const e of inWindow(whole)) {
       const q = e.quality;
       const cov: Evidence = { key: "coverage", label: "Share of the session with movement data", value: q.coverage, unit: "fraction" };
@@ -210,7 +232,8 @@ export function observe(entries: readonly HistoryEntry[], windows: readonly Metr
   for (const w of drills) {
     for (const e of inWindow(w)) {
       const q = e.quality;
-      if (q.coverage === 0) checks.skip("sprint.peak_decline", "no_movement_data");
+      if (cut(w)) checks.skip("sprint.peak_decline", "truncated");
+      else if (q.coverage === 0) checks.skip("sprint.peak_decline", "no_movement_data");
       else if (below(q.coverage, OBS.fullCoverage)) checks.skip("sprint.peak_decline", "partial_data");
       else if (q.effectiveHz === null || below(q.effectiveHz, OBS.lowRateHz)) checks.skip("sprint.peak_decline", "low_rate");
       else if (e.sprints.length < OBS.sprintMinReps) checks.skip("sprint.peak_decline", "few_sprints");
@@ -238,6 +261,10 @@ export function observe(entries: readonly HistoryEntry[], windows: readonly Metr
   for (const w of windows) {
     const es = inWindow(w);
     if (es.length === 0) continue;
+    if (cut(w)) {
+      checks.skip("group.few_full", "truncated");
+      continue;
+    }
     const p = participationOf(es);
     const fired = p.fullCoverage < OBS.groupFullShare * p.registered;
     checks.checked("group.few_full", fired);

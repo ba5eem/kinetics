@@ -4,6 +4,7 @@ import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { coach, orgOf, viewer } from "./auth/access";
 import { audit } from "./auth/repo";
+import { tx } from "./db";
 import {
   PLAYBOOK_LIMITS,
   normalizePlay,
@@ -34,6 +35,8 @@ const createPlaySchema = z.object({ document: z.unknown() }).strict();
 const updatePlaySchema = z.object({ document: z.unknown(), version: z.number().int().min(1) }).strict();
 const orderSchema = z.object({ playIds: z.array(z.string().regex(ID_RE)).max(L.playsPerCollection) }).strict();
 const moveSchema = z.object({ collectionId: z.string().regex(ID_RE) }).strict();
+/** The state the coach confirmed deleting (query string). */
+const deletePlaySchema = z.object({ collectionId: z.string().regex(ID_RE), version: z.coerce.number().int().min(1) }).strict();
 
 interface Ctx {
   pool: Pool;
@@ -81,21 +84,6 @@ const COLLECTION_SELECT = `SELECT c.*, (SELECT count(*) FROM play p WHERE p.coll
 async function getCollection(db: Pool | PoolClient, id: string): Promise<PlayCollection | null> {
   const r = await db.query<CollectionRow>(`${COLLECTION_SELECT} WHERE c.id = $1`, [id]);
   return r.rows[0] ? toCollection(r.rows[0]) : null;
-}
-
-async function tx<T>(pool: Pool, fn: (c: PoolClient) => Promise<T>): Promise<T> {
-  const c = await pool.connect();
-  try {
-    await c.query("BEGIN");
-    const out = await fn(c);
-    await c.query("COMMIT");
-    return out;
-  } catch (e) {
-    await c.query("ROLLBACK");
-    throw e;
-  } finally {
-    c.release();
-  }
 }
 
 export function registerPlaybookRoutes(app: FastifyInstance, ctx: Ctx) {
@@ -158,9 +146,13 @@ export function registerPlaybookRoutes(app: FastifyInstance, ctx: Ctx) {
   app.delete("/v1/playbook/collections/:id", collection("coach"), async (req, reply) => {
     const id = idParam(req, reply);
     if (!id) return;
-    const r = await pool.query<{ name: string }>("DELETE FROM play_collection WHERE id = $1 RETURNING name", [id]);
-    if (!r.rowCount) return reply.code(404).send({ error: "collection_not_found" });
-    await audit(pool, { orgId: orgOf(req), actor: req.principal, action: "playbook.collection_delete", outcome: "ok", targetType: "collection", targetId: id, detail: { name: r.rows[0]!.name } });
+    const done = await tx(pool, async (c) => {
+      const r = await c.query<{ name: string }>("DELETE FROM play_collection WHERE id = $1 RETURNING name", [id]);
+      if (!r.rows[0]) return false;
+      await audit(c, { orgId: orgOf(req), actor: req.principal, action: "playbook.collection_delete", outcome: "ok", targetType: "collection", targetId: id, detail: { name: r.rows[0].name } });
+      return true;
+    });
+    if (!done) return reply.code(404).send({ error: "collection_not_found" });
     return reply.code(204).send();
   });
 
@@ -258,12 +250,25 @@ export function registerPlaybookRoutes(app: FastifyInstance, ctx: Ctx) {
     return out;
   });
 
+  //   Deletes the play the coach confirmed: in that collection, at that version (audit #51). A play moved
+  //   or changed since is kept, and the reply names what changed so the page can ask again.
   app.delete("/v1/playbook/plays/:id", play("coach"), async (req, reply) => {
     const id = idParam(req, reply);
     if (!id) return;
-    const r = await pool.query<{ document: PlayDoc }>("DELETE FROM play WHERE id = $1 RETURNING document", [id]);
-    if (!r.rowCount) return reply.code(404).send({ error: "play_not_found" });
-    await audit(pool, { orgId: orgOf(req), actor: req.principal, action: "playbook.play_delete", outcome: "ok", targetType: "play", targetId: id, detail: { name: r.rows[0]!.document.name } });
-    return reply.code(204).send();
+    const q = parse(deletePlaySchema, req.query, reply);
+    if (!q) return;
+    const out = await tx(pool, async (c) => {
+      const r = await c.query<{ document: PlayDoc }>("DELETE FROM play WHERE id = $1 AND collection_id = $2 AND version = $3 RETURNING document", [id, q.collectionId, q.version]);
+      if (r.rows[0]) {
+        await audit(c, { orgId: orgOf(req), actor: req.principal, action: "playbook.play_delete", outcome: "ok", targetType: "play", targetId: id, detail: { name: r.rows[0].document.name } });
+        return "deleted" as const;
+      }
+      const cur = await c.query<PlayRow>("SELECT * FROM play WHERE id = $1", [id]);
+      return cur.rows[0] ? toPlay(cur.rows[0]) : ("not_found" as const);
+    });
+    if (out === "deleted") return reply.code(204).send();
+    if (out === "not_found") return reply.code(404).send({ error: "play_not_found" });
+    const changed = [...(out.collectionId !== q.collectionId ? ["collection"] : []), ...(out.version !== q.version ? ["version"] : [])];
+    return reply.code(409).send({ error: "play_changed", changed, current: out });
   });
 }

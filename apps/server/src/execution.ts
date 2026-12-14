@@ -31,6 +31,7 @@ import { sendJson } from "./replay";
 import * as repo from "./repo";
 import { orgOf, ownedSession } from "./auth/access";
 import { audit } from "./auth/repo";
+import { tx } from "./db";
 
 /** A playbook play, only if it belongs to the caller's organization. */
 const PLAY_IN_ORG = "SELECT p.id, p.version, p.document FROM play p JOIN play_collection c ON c.id = p.collection_id WHERE p.id = $1 AND c.org_id = $2";
@@ -70,7 +71,10 @@ const placement = {
   dir: z.union([z.literal(1), z.literal(-1)]).nullable(),
   assignments,
 };
-const createSchema = z.object({ playId: id, ...placement }).strict();
+/** `playVersion`: the version of the play the assignments were made against (a suggestion's `playVersion`; audit #72). */
+const createSchema = z.object({ playId: id, playVersion: z.number().int().min(1), ...placement }).strict();
+/** The rep version the coach confirmed deleting (query string; audit #73). */
+const deleteSchema = z.object({ version: z.coerce.number().int().min(1) }).strict();
 const updateSchema = z.object({ ...placement, version: z.number().int().min(1) }).strict();
 /** Either a range to search for snaps in, or `at`: the coach's own snap time. */
 const suggestSchema = z
@@ -263,6 +267,8 @@ export function registerExecutionRoutes(app: FastifyInstance, ctx: Ctx) {
     const play = await pool.query<{ id: string; version: number; document: PlayDoc }>(PLAY_IN_ORG, [body.playId, orgOf(req)]);
     const row = play.rows[0];
     if (!row) return reply.code(404).send({ error: "play_not_found" });
+    // The snapshot stored is the version read here; the assignments must have been made against it.
+    if (row.version !== body.playVersion) return reply.code(409).send({ error: "play_changed", playVersion: row.version });
     const count = await pool.query<{ n: string }>("SELECT count(*) AS n FROM play_rep WHERE session_id = $1", [session.id]);
     if (Number(count.rows[0]!.n) >= PLAY_REP_LIMITS.repsPerSession) return reply.code(409).send({ error: "too_many_reps" });
     const doc = normalizePlay(row.document);
@@ -330,9 +336,18 @@ export function registerExecutionRoutes(app: FastifyInstance, ctx: Ctx) {
     if (!session) return;
     const repId = repIdOf(req, reply);
     if (!repId) return;
-    const r = await pool.query("DELETE FROM play_rep WHERE id = $1 AND session_id = $2", [repId, session.id]);
-    if (r.rowCount === 0) return reply.code(404).send({ error: "rep_not_found" });
-    await audit(pool, { orgId: orgOf(req), actor: req.principal, action: "play_rep.delete", outcome: "ok", targetType: "play_rep", targetId: repId, detail: { sessionId: session.id } });
-    return reply.code(204).send();
+    const q = parse(deleteSchema, req.query, reply);
+    if (!q) return;
+    // Only the version the coach confirmed: a newer alignment saved meanwhile is kept (audit #73).
+    const out = await tx(pool, async (c) => {
+      const r = await c.query("DELETE FROM play_rep WHERE id = $1 AND session_id = $2 AND version = $3", [repId, session.id, q.version]);
+      if (r.rowCount === 0) return false;
+      await audit(c, { orgId: orgOf(req), actor: req.principal, action: "play_rep.delete", outcome: "ok", targetType: "play_rep", targetId: repId, detail: { sessionId: session.id, version: q.version } });
+      return true;
+    });
+    if (out) return reply.code(204).send();
+    const cur = await getRep(session.id, repId);
+    if (!cur) return reply.code(404).send({ error: "rep_not_found" });
+    return reply.code(409).send({ error: "version_conflict", current: cur });
   });
 }

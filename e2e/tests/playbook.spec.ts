@@ -54,6 +54,46 @@ test("collections and plays: create in the app, open in both views, reorder, del
   await expect(page.getByTestId("play-tile")).toHaveCount(1);
 });
 
+test("a stale delete confirmation keeps a play that was moved or edited elsewhere (audit #51)", async ({ page, browser }) => {
+  const mk = async (name: string) => (await page.request.post(`/v1/playbook/collections`, { headers: auth, data: { name: `${name} ${Date.now()}` } })).json();
+  const a = await mk("E2E stale A");
+  const b = await mk("E2E stale B");
+  const p: StoredPlay = await (await page.request.post(`/v1/playbook/collections/${a.id}/plays`, { headers: auth, data: { document: newPlay("Stale spot", "gun-2x2", "d-43") } })).json();
+  const tile = page.locator('[data-testid="play-tile"][data-name="Stale spot"]');
+  // A second coach, in another browser context, with the organization's coach token.
+  const other = await browser.newContext();
+  const second = await other.newPage();
+
+  // 1. Edited elsewhere between the prompt and the confirmation.
+  await page.goto(`/playbook/${a.id}`);
+  await tile.getByTestId("play-delete").click();
+  await expect(tile.getByTestId("play-delete-confirm")).toBeVisible();
+  const edit = await second.request.put(`${API}/v1/playbook/plays/${p.id}`, { headers: auth, data: { document: { ...p.document, formation: null }, version: 1 } });
+  expect(edit.status()).toBe(200);
+  await tile.getByTestId("play-delete-confirm").click();
+  await expect(page.getByRole("alert").filter({ hasText: "Not deleted" })).toContainText("now version 2");
+  // The tile is refreshed and asks again.
+  await expect(tile).toContainText("version 2");
+  await expect(tile.getByTestId("play-delete")).toBeVisible();
+  expect((await page.request.get(`/v1/playbook/plays/${p.id}`)).status()).toBe(200);
+
+  // 2. Moved elsewhere between the prompt and the confirmation.
+  await tile.getByTestId("play-delete").click();
+  expect((await second.request.post(`${API}/v1/playbook/plays/${p.id}/move`, { headers: auth, data: { collectionId: b.id } })).status()).toBe(200);
+  await tile.getByTestId("play-delete-confirm").click();
+  await expect(page.getByRole("alert").filter({ hasText: "moved to another collection" })).toBeVisible();
+  await expect(tile).toHaveCount(0);
+  expect(await (await page.request.get(`/v1/playbook/plays/${p.id}`)).json()).toMatchObject({ collectionId: b.id, version: 2 });
+
+  // 3. The unchanged, confirmed play still deletes.
+  await page.goto(`/playbook/${b.id}`);
+  await tile.getByTestId("play-delete").click();
+  await tile.getByTestId("play-delete-confirm").click();
+  await expect(tile).toHaveCount(0);
+  expect((await page.request.get(`/v1/playbook/plays/${p.id}`)).status()).toBe(404);
+  await other.close();
+});
+
 async function newStoredPlay(page: Page, doc = newPlay("Test play", "gun-2x2", "d-43")) {
   const c = await (await page.request.post(`/v1/playbook/collections`, { headers: auth, data: { name: `E2E ${Date.now()}` } })).json();
   const p: StoredPlay = await (await page.request.post(`/v1/playbook/collections/${c.id}/plays`, { headers: auth, data: { document: doc } })).json();

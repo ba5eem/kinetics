@@ -175,3 +175,37 @@ test("attendance shows only what the server acknowledged: removed athletes, refu
   await page.reload();
   await expect(summary).toHaveText(await apiSummary());
 });
+
+test("a finished game's record keeps who took part when the roster changes; a later member is added explicitly (audit #106)", async ({ page }) => {
+  const stamp = Date.now().toString(36);
+  const json = async (r: Promise<{ json: () => Promise<unknown>; ok: () => boolean }>) => {
+    const res = await r;
+    expect(res.ok()).toBe(true);
+    return (await res.json()) as Record<string, string>;
+  };
+  const team = await json(page.request.post("/v1/teams", { headers: bearer(), data: { name: `E2E Changes ${stamp}`, synthetic: true } }));
+  const season = await json(page.request.post(`/v1/teams/${team.id}/seasons`, { headers: bearer(), data: { name: "Fall", startsOn: "2026-08-10" } }));
+  const add = (ref: string, displayName: string, jersey: string) =>
+    json(page.request.post(`/v1/seasons/${season.id}/roster`, { headers: bearer(), data: { schoolRef: `${ref}-${stamp}`, displayName, jersey } }));
+  const leaver = await add("E2E-L", "Synthetic Leaver", "10");
+  await add("E2E-S", "Synthetic Stayer", "10");
+  const game = await json(page.request.post("/v1/sessions", { headers: bearer(), data: { name: "Changes game", synthetic: true, field: SYNTHETIC_DEMO_FIELD, seasonId: season.id, kind: "game" } }));
+  await json(page.request.put(`/v1/sessions/${game.id}/attendance/${leaver.athleteId}`, { headers: bearer(), data: { status: "present" } }));
+  await json(page.request.post(`/v1/sessions/${game.id}/end`, { headers: bearer() }));
+  expect((await page.request.delete(`/v1/seasons/${season.id}/roster/${leaver.athleteId}`, { headers: bearer() })).status()).toBe(204);
+  await add("E2E-N", "Synthetic Newcomer", "11");
+
+  await page.goto(`/sessions/${game.id}/sheet`);
+  await expect(page.getByTestId("attendance-row")).toHaveCount(2);
+  await expect(page.getByTestId("attendance-row").filter({ hasText: "Synthetic Leaver" })).toContainText("no longer on the roster");
+  await expect(page.getByTestId("attendance-summary")).toContainText("Present 1 · Late 0 · Excused 0 · Absent 0 · Not recorded 1");
+  // The removed member's attendance can still be corrected.
+  await page.getByTestId("attendance-row").filter({ hasText: "Synthetic Leaver" }).getByText("Late", { exact: true }).click();
+  await expect(page.getByTestId("attendance-summary")).toContainText("Present 0 · Late 1");
+  // The newcomer is listed apart, not counted, and added only on request.
+  await page.getByTestId("not-in-session").getByText(/not part of this session's record/).click();
+  await page.getByTestId("not-in-session-row").filter({ hasText: "Synthetic Newcomer" }).getByRole("button", { name: "Add to this session's record" }).click();
+  await expect(page.getByTestId("attendance-row")).toHaveCount(3);
+  await expect(page.getByTestId("attendance-row").filter({ hasText: "Synthetic Newcomer" })).toContainText("added after the session");
+  await expect(page.getByTestId("attendance-summary")).toContainText("Not recorded 2");
+});

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState, useTransition } from "react";
 import type { AttendanceStatus, SessionSheet } from "@kinetics/telemetry";
-import { addNote, addSubstitution, deleteNote, deleteSubstitution, recordAttendance } from "@/app/teams/actions";
+import { addNote, addParticipant, addSubstitution, deleteNote, deleteSubstitution, recordAttendance } from "@/app/teams/actions";
 import { CoachOnly, useCanEdit } from "@/components/account/CoachOnly";
 import { getJson } from "@/lib/api";
 import { fmtTime } from "@/lib/format";
@@ -153,7 +153,10 @@ export function SessionSheetView({ sessionId }: { sessionId: string }) {
                       <tr key={e.athleteId} data-testid="attendance-row" data-athlete={e.athleteId} data-saved={current ?? "none"}>
                         <td className="p-1">
                           {athleteName(e)}
-                          {e.status === "inactive" && <span className="text-xs" style={{ color: "var(--text-2)" }}> (inactive)</span>}
+                          {e.onRoster === false ? (
+                            <span className="text-xs" style={{ color: "var(--text-2)" }}> (no longer on the roster)</span>
+                          ) : e.status === "inactive" && <span className="text-xs" style={{ color: "var(--text-2)" }}> (inactive)</span>}
+                          {e.late && <span className="text-xs" style={{ color: "var(--text-2)" }}> (added after the session)</span>}
                         </td>
                         <td className="p-1 num">{sheet.devices[e.athleteId]?.join(", ") ?? "—"}</td>
                         <td className="p-1">
@@ -197,6 +200,28 @@ export function SessionSheetView({ sessionId }: { sessionId: string }) {
                 </tbody>
               </table>
             </div>
+            {sheet.notInSession.length > 0 && (
+              <details data-testid="not-in-session">
+                <summary className="text-sm min-h-11 inline-flex items-center cursor-pointer">
+                  On the roster now but not part of this session&apos;s record ({sheet.notInSession.length})
+                </summary>
+                <p className="text-xs" style={{ color: "var(--text-2)" }}>
+                  They joined the roster after this session ended, so they are not counted here. Add someone only if they took part.
+                </p>
+                <ul className="flex flex-col divide-y">
+                  {sheet.notInSession.map((e) => (
+                    <li key={e.athleteId} className="flex flex-wrap items-center gap-3 py-1" data-testid="not-in-session-row">
+                      <span className="flex-1">{athleteName(e)}</span>
+                      <CoachOnly>
+                        <button type="button" className={secondaryCls} style={{ borderColor: "var(--border)" }} disabled={pending} onClick={() => act(() => addParticipant(session.id, e.athleteId), `${e.displayName} added to this session's record.`)} data-tip={`Add to this session's record: count ${e.displayName} as part of this session so attendance can be recorded`}>
+                          Add to this session&apos;s record
+                        </button>
+                      </CoachOnly>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
           </>
         )}
       </Card>

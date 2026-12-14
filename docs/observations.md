@@ -54,7 +54,7 @@ All thresholds are assumptions, chosen to match limits already used elsewhere in
 - **Why both limits:** the relative limit keeps slow repetitions from firing on small absolute differences, and the absolute limit keeps fast ones from firing on noise. Medians of halves keep one odd sprint from deciding the result. Both limits are assumptions. No published test-retest error of peak speed was found for these devices; between-unit error grows with speed [S46].
 - **Evidence:** both medians, the difference in m/s and as a share, the number of sprints, and every sprint's peak with its start time. The page draws them in order with both medians.
 - **Does not mean:** fatigue, or any reason at all. Effort, the drill's design, rest between repetitions, the route run and the device can all change peak speed. Peak running intensity also depends on how efforts are measured [S42, S43].
-- **Not checked reasons:** `no_drills`, `no_movement_data`, `partial_data`, `low_rate`, `few_sprints`.
+- **Not checked reasons:** `no_drills`, `no_movement_data`, `partial_data`, `low_rate`, `few_sprints`, `truncated`.
 
 ### `group.few_full` v1 — Group summaries rest on few athletes
 - **Looks at:** each window (whole session and each drill).
@@ -69,7 +69,15 @@ All thresholds are assumptions, chosen to match limits already used elsewhere in
 - `rules`: every rule with its version, kind and scope;
 - `observations`: `{ id, rule, ruleVersion, kind, sessionId, window, subject, evidence[] }`;
 - `checks`: `{ rule, checked, fired, notChecked[] }` per rule;
-- `athletes` and `truncated`.
+- `athletes`, `truncated` and `completeBefore`.
+
+**Too much data (audit #18).** One request reads at most 1,800,000 samples, earliest device time first, so a
+cut result is a complete prefix of the session. When it is cut, `completeBefore` is the device time before
+which every stored sample was read. A window that ends at or after that time is incomplete, and no rule looks
+at it: the data rules on the whole session, `sprint.peak_decline` on such a drill and `group.few_full` on such a
+window are listed under `notChecked` with reason `truncated` ("too much data"). The missing samples are a
+computation limit; they must not read as missing device readings or as slower later sprints. Windows that end
+before the cut are checked as usual, from all their samples.
 
 Errors: 400 `invalid_session_id` or invalid thresholds; 404 `session_not_found`.
 

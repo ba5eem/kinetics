@@ -513,3 +513,263 @@ describe("access audit", () => {
     expect((await call("GET", "/v1/admin/audit?limit=9999", f.a.admin)).statusCode).toBe(400);
   });
 });
+
+describe("administrators under concurrent changes (audit #86)", () => {
+  const audited = (orgId: string) => () => ({ orgId, actor: null, action: "account.update", outcome: "ok" as const });
+  const enabledAdmins = async (orgId: string) =>
+    Number((await pool.query("SELECT count(*) FROM account WHERE org_id = $1 AND role = 'admin' AND NOT disabled", [orgId])).rows[0].count);
+
+  it("keeps an enabled administrator when two are demoted or disabled at the same time", async () => {
+    const authRepo = await import("../src/auth/repo");
+    for (let i = 0; i < 8; i++) {
+      const o = await makeOrg(pool, `Race ${i}`);
+      const second = await call("POST", "/v1/admin/accounts", o.admin, { username: `second.${i}.${Date.now().toString(36)}`, displayName: "Second", role: "admin", password: TEST_PASSWORD });
+      expect(second.statusCode).toBe(201);
+      // On separate connections: demote the first, disable the second.
+      const [x, y] = await Promise.all([
+        authRepo.updateAccountGuarded(pool, o.orgId, o.accounts.admin.id, { role: "coach" }, audited(o.orgId)),
+        authRepo.updateAccountGuarded(pool, o.orgId, second.json().id, { disabled: true }, audited(o.orgId)),
+      ]);
+      const outcomes = [x, y].map((r) => ("conflict" in r ? r.conflict : "ok")).sort();
+      expect(outcomes).toEqual(["last_admin", "ok"]);
+      expect(await enabledAdmins(o.orgId)).toBe(1);
+    }
+  });
+
+  it("answers the losing request through the API with an actionable conflict", async () => {
+    const o = await makeOrg(pool, "Race API");
+    const s = (await call("POST", "/v1/admin/accounts", o.admin, { username: `second.api.${Date.now().toString(36)}`, displayName: "Second", role: "admin", password: TEST_PASSWORD })).json();
+    const third = (await call("POST", "/v1/admin/accounts", o.admin, { username: `third.api.${Date.now().toString(36)}`, displayName: "Third", role: "coach", password: TEST_PASSWORD })).json();
+    // Re-enabling and promoting count: disable the second, enable it again, then promote the third.
+    expect((await call("PUT", `/v1/admin/accounts/${s.id}`, o.admin, { disabled: true })).statusCode).toBe(200);
+    expect((await call("PUT", `/v1/admin/accounts/${s.id}`, o.admin, { disabled: false })).statusCode).toBe(200);
+    expect((await call("PUT", `/v1/admin/accounts/${third.id}`, o.admin, { role: "admin" })).statusCode).toBe(200);
+    const rs = await Promise.all([s.id, third.id, o.accounts.admin.id].map((id) => call("PUT", `/v1/admin/accounts/${id}`, o.admin, { disabled: true })));
+    // The caller's own account may be among those disabled first: then its later request is no longer an administrator's.
+    const codes = rs.map((r) => r.statusCode);
+    expect(codes.filter((c) => c === 200).length).toBeGreaterThanOrEqual(1);
+    expect(codes.filter((c) => c === 200).length).toBeLessThanOrEqual(2);
+    expect(codes.every((c) => c === 200 || c === 409 || c === 401 || c === 403)).toBe(true);
+    for (const r of rs.filter((x) => x.statusCode === 409)) expect(r.json()).toMatchObject({ error: "last_admin", message: expect.stringContaining("another account") });
+    expect(await enabledAdmins(o.orgId)).toBeGreaterThanOrEqual(1);
+    // One success event per committed change, none for refused ones.
+    const events = Number((await pool.query("SELECT count(*) FROM audit_event WHERE org_id = $1 AND action = 'account.update' AND detail ? 'disabled' AND (detail->>'disabled')::boolean", [o.orgId])).rows[0].count);
+    expect(events).toBe(1 + codes.filter((c) => c === 200).length); // + the first disable above
+  });
+
+  it("serializes changes per organization only: another organization's changes do not wait", async () => {
+    const authRepo = await import("../src/auth/repo");
+    const x = await makeOrg(pool, "Locked X");
+    const y = await makeOrg(pool, "Free Y");
+    const held = await pool.connect();
+    try {
+      await held.query("BEGIN");
+      await held.query("SELECT id FROM organization WHERE id = $1 FOR UPDATE", [x.orgId]);
+      const inY = authRepo.updateAccountGuarded(pool, y.orgId, y.accounts.coach.id, { role: "viewer" }, audited(y.orgId));
+      const inX = authRepo.updateAccountGuarded(pool, x.orgId, x.accounts.coach.id, { role: "viewer" }, audited(x.orgId));
+      const later = (ms: number) => new Promise((r) => setTimeout(() => r("waiting"), ms));
+      expect(await Promise.race([inY.then(() => "done"), later(2_000)])).toBe("done");
+      expect(await Promise.race([inX.then(() => "done"), later(300)])).toBe("waiting");
+      await held.query("COMMIT");
+      expect(await inX).toMatchObject({ after: { role: "viewer" } });
+    } finally {
+      held.release();
+    }
+  });
+});
+
+describe("administrative changes and their audit events commit together (audit #87)", () => {
+  /** Makes writing the audit event of `action` fail, as a full disk or a lost connection would. */
+  const failAudit = async (action: string | null) => {
+    await pool.query("CREATE TABLE IF NOT EXISTS audit_fail (action text PRIMARY KEY)");
+    await pool.query(`CREATE OR REPLACE FUNCTION audit_fail_fn() RETURNS trigger AS $$
+      BEGIN IF EXISTS (SELECT 1 FROM audit_fail WHERE action = NEW.action) THEN RAISE EXCEPTION 'injected audit failure'; END IF; RETURN NEW; END $$ LANGUAGE plpgsql`);
+    await pool.query("DROP TRIGGER IF EXISTS audit_fail_tr ON audit_event");
+    await pool.query("CREATE TRIGGER audit_fail_tr BEFORE INSERT ON audit_event FOR EACH ROW EXECUTE FUNCTION audit_fail_fn()");
+    await pool.query("DELETE FROM audit_fail");
+    if (action) await pool.query("INSERT INTO audit_fail (action) VALUES ($1)", [action]);
+  };
+  const events = async (orgId: string, action: string) =>
+    (await pool.query<{ target_id: string | null; detail: Record<string, unknown> }>("SELECT target_id, detail FROM audit_event WHERE org_id = $1 AND action = $2", [orgId, action])).rows;
+  afterAll(async () => {
+    await pool.query("DROP TRIGGER IF EXISTS audit_fail_tr ON audit_event");
+  });
+
+  it("an account is created only with its event; a retry records it once", async () => {
+    const o = await makeOrg(pool, "Audit accounts");
+    const username = `fail.acc.${Date.now().toString(36)}`;
+    const body = { username, displayName: "Failing", role: "coach", password: TEST_PASSWORD };
+    await failAudit("account.create");
+    expect((await call("POST", "/v1/admin/accounts", o.admin, body)).statusCode).toBe(500);
+    expect((await pool.query("SELECT 1 FROM account WHERE username = $1", [username])).rowCount).toBe(0);
+    await failAudit(null);
+    const ok = await call("POST", "/v1/admin/accounts", o.admin, body);
+    expect(ok.statusCode).toBe(201);
+    expect((await events(o.orgId, "account.create")).filter((e) => e.target_id === ok.json().id)).toHaveLength(1);
+    // A role change and a password reset likewise.
+    await failAudit("account.update");
+    expect((await call("PUT", `/v1/admin/accounts/${ok.json().id}`, o.admin, { role: "viewer" })).statusCode).toBe(500);
+    expect((await pool.query("SELECT role FROM account WHERE id = $1", [ok.json().id])).rows[0].role).toBe("coach");
+    await failAudit("account.password_reset");
+    const hash = (await pool.query("SELECT password_hash FROM account WHERE id = $1", [ok.json().id])).rows[0].password_hash;
+    expect((await call("POST", `/v1/admin/accounts/${ok.json().id}/password`, o.admin, { password: "another temporary passphrase" })).statusCode).toBe(500);
+    expect((await pool.query("SELECT password_hash FROM account WHERE id = $1", [ok.json().id])).rows[0].password_hash).toBe(hash);
+    await failAudit(null);
+  });
+
+  it("a token exists only with its event, a revocation is recorded once, and no event holds a secret", async () => {
+    const o = await makeOrg(pool, "Audit tokens");
+    await failAudit("token.create");
+    expect((await call("POST", "/v1/admin/tokens", o.admin, { name: "Failing token", role: "coach", expiresInDays: 1 })).statusCode).toBe(500);
+    expect((await pool.query("SELECT 1 FROM api_token WHERE org_id = $1 AND name = 'Failing token'", [o.orgId])).rowCount).toBe(0);
+    await failAudit(null);
+    const ok = await call("POST", "/v1/admin/tokens", o.admin, { name: "Failing token", role: "coach", expiresInDays: 1 });
+    expect(ok.statusCode).toBe(201);
+    const { token, secret } = ok.json() as { token: { id: string }; secret: string };
+    expect((await events(o.orgId, "token.create")).filter((e) => e.target_id === token.id)).toHaveLength(1);
+
+    await failAudit("token.revoke");
+    expect((await call("DELETE", `/v1/admin/tokens/${token.id}`, o.admin)).statusCode).toBe(500);
+    expect((await call("GET", "/v1/sessions", { authorization: `Bearer ${secret}` })).statusCode).toBe(200); // still works: nothing changed
+    await failAudit(null);
+    expect((await call("DELETE", `/v1/admin/tokens/${token.id}`, o.admin)).statusCode).toBe(204);
+    expect((await call("DELETE", `/v1/admin/tokens/${token.id}`, o.admin)).statusCode).toBe(204); // repeated: no second event
+    expect((await events(o.orgId, "token.revoke")).filter((e) => e.target_id === token.id)).toHaveLength(1);
+    const all = (await pool.query<{ row: string }>("SELECT row_to_json(a)::text AS row FROM audit_event a WHERE org_id = $1", [o.orgId])).rows.map((r) => r.row).join("\n");
+    expect(all).not.toContain(secret);
+  });
+
+  it("a device is registered and authorized only with its event; the coach can simply retry", async () => {
+    const o = await makeOrg(pool, "Audit devices");
+    const sid = (await call("POST", "/v1/sessions", o.coach, { name: "Audit practice", synthetic: true, field: SYNTHETIC_DEMO_FIELD })).json().id as string;
+    const dev = { deviceId: "dev-audit", athleteId: "ath-audit", athleteLabel: "Synthetic", marker: "9", expectedIntervalS: 1, synthetic: true, capabilities: { position: true, speed: true, heading: false, hr: false, battery: false } };
+    await failAudit("device.authorize");
+    expect((await call("POST", `/v1/sessions/${sid}/devices`, o.coach, dev)).statusCode).toBe(500);
+    expect((await pool.query("SELECT 1 FROM session_device WHERE session_id = $1", [sid])).rowCount).toBe(0);
+    expect((await pool.query("SELECT 1 FROM device_credential WHERE session_id = $1", [sid])).rowCount).toBe(0);
+    await failAudit(null);
+    const ok = await call("POST", `/v1/sessions/${sid}/devices`, o.coach, dev);
+    expect(ok.statusCode).toBe(201);
+    expect((await events(o.orgId, "device.authorize")).filter((e) => e.target_id === `${sid}/dev-audit`)).toHaveLength(1);
+    // A new credential: the earlier one keeps working when its event cannot be written.
+    await failAudit("device.authorize");
+    expect((await call("POST", `/v1/sessions/${sid}/devices/dev-audit/credential`, o.coach)).statusCode).toBe(500);
+    expect((await pool.query("SELECT count(*)::int AS n FROM device_credential WHERE session_id = $1 AND revoked_at IS NULL", [sid])).rows[0].n).toBe(1);
+    await failAudit(null);
+  });
+
+  it("a deletion happens only with its event", async () => {
+    const o = await makeOrg(pool, "Audit deletions");
+    const col = (await call("POST", "/v1/playbook/collections", o.coach, { name: "To delete" })).json();
+    const p = (await call("POST", `/v1/playbook/collections/${col.id}/plays`, o.coach, { document: newPlay("Doomed", "gun-2x2") })).json();
+    await failAudit("playbook.play_delete");
+    expect((await call("DELETE", `/v1/playbook/plays/${p.id}?collectionId=${col.id}&version=1`, o.coach)).statusCode).toBe(500);
+    expect((await call("GET", `/v1/playbook/plays/${p.id}`, o.coach)).statusCode).toBe(200);
+    await failAudit("playbook.collection_delete");
+    expect((await call("DELETE", `/v1/playbook/collections/${col.id}`, o.coach)).statusCode).toBe(500);
+    expect((await call("GET", `/v1/playbook/collections/${col.id}`, o.coach)).statusCode).toBe(200);
+    await failAudit(null);
+    expect((await call("DELETE", `/v1/playbook/plays/${p.id}?collectionId=${col.id}&version=1`, o.coach)).statusCode).toBe(204);
+    expect((await call("DELETE", `/v1/playbook/collections/${col.id}`, o.coach)).statusCode).toBe(204);
+    expect(await events(o.orgId, "playbook.play_delete")).toHaveLength(1);
+    expect(await events(o.orgId, "playbook.collection_delete")).toHaveLength(1);
+  });
+});
+
+describe("API token inventory (audit #88)", () => {
+  /** `n` token records of the organization's admin, created in this order; the first is the oldest. */
+  const seed = async (o: TestOrg, n: number, opts: { sameTime?: boolean; expiredEvery?: number } = {}) => {
+    const ids: string[] = [];
+    for (let i = 0; i < n; i++) {
+      const id = `tok_inv_${o.orgId}_${String(i).padStart(4, "0")}`;
+      const at = opts.sameTime ? "2026-01-01T00:00:00Z" : new Date(Date.UTC(2026, 0, 1) + i * 1000).toISOString();
+      const expired = opts.expiredEvery && i % opts.expiredEvery === 0;
+      await pool.query(
+        `INSERT INTO api_token (id, org_id, account_id, name, role, token_hash, hint, created_at, expires_at)
+         VALUES ($1, $2, $3, $4, 'coach', sha256(convert_to($1, 'UTF8')), 'abcd', $5, $6)`,
+        [id, o.orgId, o.accounts.admin.id, `Fixture ${i}`, at, expired ? "2026-01-02T00:00:00Z" : null],
+      );
+      ids.push(id);
+    }
+    return ids;
+  };
+  const page = (o: TestOrg, q: string) => call("GET", `/v1/admin/tokens?${q}`, o.admin);
+  const all = async (o: TestOrg, state: string, limit = 200) => {
+    const seen: string[] = [];
+    let after: string | null = null;
+    for (;;) {
+      const r = await page(o, `state=${state}&limit=${limit}${after ? `&after=${after}` : ""}`);
+      expect(r.statusCode).toBe(200);
+      const b = r.json() as { tokens: { id: string }[]; next: string | null };
+      seen.push(...b.tokens.map((t) => t.id));
+      if (!b.next) return seen;
+      after = b.next;
+    }
+  };
+
+  it("pages past 200 entries: the oldest active token can be found and revoked", async () => {
+    for (const n of [200, 201]) {
+      const o = await makeOrg(pool, `Inventory ${n}`);
+      const ids = await seed(o, n - 3); // + the admin's, coach's and viewer's own test tokens
+      const first = (await page(o, "state=active")).json();
+      expect(first.tokens).toHaveLength(100);
+      expect(first.counts).toEqual({ active: n, expired: 0, revoked: 0 });
+      const listed = await all(o, "active");
+      expect(listed).toHaveLength(n);
+      expect(new Set(listed).size).toBe(n);
+      expect(listed).toContain(ids[0]); // the oldest fixture
+      expect((await all(o, "active", 200)).length).toBe(n);
+      const firstOf200 = (await page(o, "state=active&limit=200")).json();
+      expect(firstOf200.next === null).toBe(n === 200);
+      expect((await call("DELETE", `/v1/admin/tokens/${ids[0]}`, o.admin)).statusCode).toBe(204);
+      expect((await all(o, "revoked"))).toEqual([ids[0]]);
+      expect((await all(o, "active"))).not.toContain(ids[0]);
+    }
+  });
+
+  it("identical creation times, expired entries and revocations while paging lose and repeat nothing", async () => {
+    const o = await makeOrg(pool, "Inventory ties");
+    const ids = await seed(o, 30, { sameTime: true, expiredEvery: 4 });
+    const expected = (await all(o, "all")).slice().sort();
+    expect(expected).toHaveLength(33);
+    // Page through everything 7 at a time, revoking tokens on pages already seen and not yet seen.
+    const seen: string[] = [];
+    let after: string | null = null;
+    let round = 0;
+    for (;;) {
+      const r = (await page(o, `state=all&limit=7${after ? `&after=${after}` : ""}`)).json() as { tokens: { id: string; state: string }[]; next: string | null };
+      seen.push(...r.tokens.map((t) => t.id));
+      await call("DELETE", `/v1/admin/tokens/${ids[round * 3]}`, o.admin);
+      round++;
+      if (!r.next) break;
+      after = r.next;
+    }
+    expect(seen.slice().sort()).toEqual(expected);
+    expect(new Set(seen).size).toBe(seen.length);
+    // States: expired is reported, revoked wins over expired.
+    const states = (await page(o, "state=all&limit=200")).json().tokens as { id: string; state: string }[];
+    ids.forEach((id, i) => {
+      const want = i % 3 === 0 && i / 3 < round ? "revoked" : i % 4 === 0 ? "expired" : "active";
+      expect(states.find((t) => t.id === id)!.state, id).toBe(want);
+    });
+    expect((await all(o, "expired")).slice().sort()).toEqual(states.filter((t) => t.state === "expired").map((t) => t.id).sort());
+  });
+
+  it("validates the request, keeps Lab tokens and other organizations out, and never returns a secret", async () => {
+    const o = await makeOrg(pool, "Inventory checks");
+    const other = await makeOrg(pool, "Inventory other");
+    const authRepo = await import("../src/auth/repo");
+    const lab = await authRepo.createApiToken(pool, { orgId: o.orgId, accountId: o.accounts.coach.id, name: "Lab run", role: "coach", expiresAt: null, internal: true });
+    const r = await page(o, "state=all");
+    const body = r.body;
+    expect(r.json().tokens.map((t: { name: string }) => t.name)).not.toContain("Lab run");
+    expect(body).not.toContain(lab.secret);
+    expect(body).not.toMatch(/kt_[A-Za-z0-9_-]{20,}/);
+    expect(Object.keys(r.json().tokens[0]).sort()).toEqual(["account", "createdAt", "expiresAt", "hint", "id", "lastUsedAt", "name", "revokedAt", "role", "state"]);
+    expect((await page(o, "state=bogus")).statusCode).toBe(400);
+    expect((await page(o, "limit=201")).statusCode).toBe(400);
+    expect((await page(o, `after=${lab.token.id}`)).json().error).toBe("invalid_after");
+    const theirs = (await page(other, "state=all")).json().tokens[0].id as string;
+    expect((await page(o, `after=${theirs}`)).statusCode).toBe(400);
+  });
+});

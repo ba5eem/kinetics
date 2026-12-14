@@ -3,7 +3,7 @@
 import { CoachOnly } from "@/components/account/CoachOnly";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { PlayRepListResponse, SnapSuggestion, SuggestResponse } from "@kinetics/metrics";
 import type { CollectionResponse, PlayCollection, StoredPlay } from "@kinetics/playbook";
 import { createRep, suggestReps } from "@/app/sessions/play-rep-actions";
@@ -40,11 +40,14 @@ export function PlayRepsView({ sessionId }: { sessionId: string }) {
   // A link may name the play (the Simulation Lab's run of a play does).
   const [playId, setPlayId] = useState(() => new URLSearchParams(search).get("play") ?? "");
   const [windowId, setWindowId] = useState<string>("");
-  const [found, setFound] = useState<SuggestResponse | null>(null);
+  // Suggestions with the exact inputs they were found for (audit #72).
+  const [found, setFound] = useState<{ key: string; res: SuggestResponse } | null>(null);
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
   // Per suggested snap: the coach confirmed the defenders matched to devices whose side is not recorded.
   const [confirmed, setConfirmed] = useState<Record<string, boolean>>({});
+  /** Bumped whenever the play or the window changes, so a reply to an earlier search is dropped. */
+  const searchRef = useRef(0);
 
   useEffect(() => {
     const ac = new AbortController();
@@ -74,28 +77,41 @@ export function PlayRepsView({ sessionId }: { sessionId: string }) {
   const allPlays = useMemo(() => plays?.flatMap((c) => c.plays) ?? [], [plays]);
   const play = allPlays.find((p) => p.id === playId) ?? null;
   const win = data?.windows.find((w) => w.id === windowId);
+  const range =
+    windowId === "at" && fromReplay.at !== null
+      ? { at: new Date(fromReplay.at).toISOString() }
+      : windowId === "range" && fromReplay.from !== null && fromReplay.to !== null
+        ? { from: new Date(fromReplay.from).toISOString(), to: new Date(fromReplay.to).toISOString() }
+        : win
+          ? { from: win.from, to: win.to }
+          : null;
+  /** The inputs a search uses: suggestions are shown only while these are still the ones selected. */
+  const inputsKey = play && range ? JSON.stringify([play.id, range]) : null;
+  const shown = found && found.key === inputsKey && found.res.playId === play?.id ? found.res : null;
+
+  /** Forget suggestions and drop any search still running: the play or the window changed. */
+  const invalidate = () => {
+    searchRef.current++;
+    setFound(null);
+    setConfirmed({});
+    setBusy(false);
+    setStatus("");
+  };
 
   const find = async () => {
-    if (!play) return;
-    const range =
-      windowId === "at" && fromReplay.at !== null
-        ? { at: new Date(fromReplay.at).toISOString() }
-        : windowId === "range" && fromReplay.from !== null && fromReplay.to !== null
-          ? { from: new Date(fromReplay.from).toISOString(), to: new Date(fromReplay.to).toISOString() }
-          : win
-            ? { from: win.from, to: win.to }
-            : null;
-    if (!range) return;
+    if (!play || !range || !inputsKey) return;
+    const mine = ++searchRef.current;
     setBusy(true);
     setStatus("Looking for snaps…");
     const r = await suggestReps(sessionId, play.id, range);
+    if (mine !== searchRef.current) return; // a later search or a changed selection replaced this one
     setBusy(false);
     if (!r.ok) {
       setFound(null);
       setStatus(r.error);
       return;
     }
-    setFound(r.data);
+    setFound({ key: inputsKey, res: r.data });
     setConfirmed({});
     setStatus(
       r.data.snaps.length
@@ -105,10 +121,10 @@ export function PlayRepsView({ sessionId }: { sessionId: string }) {
   };
 
   const compare = async (s: SnapSuggestion, k: number) => {
-    if (!play) return;
+    if (!play || !shown) return;
     setBusy(true);
     setStatus("Saving the rep…");
-    const r = await createRep(sessionId, play.id, {
+    const r = await createRep(sessionId, play.id, shown.playVersion, {
       label: `${play.document.name} · ${clockText(s.snapAt)}`,
       snapAt: s.snapAt,
       spot: null,
@@ -117,6 +133,8 @@ export function PlayRepsView({ sessionId }: { sessionId: string }) {
     });
     setBusy(false);
     if (!r.ok) {
+      // The play changed since the search: these suggestions were made for another drawing.
+      if (r.playChanged !== undefined) setFound(null);
       setStatus(`Snap ${k + 1} could not be compared: ${r.error}`);
       return;
     }
@@ -146,8 +164,7 @@ export function PlayRepsView({ sessionId }: { sessionId: string }) {
                   value={playId}
                   onChange={(e) => {
                     setPlayId(e.target.value);
-                    setFound(null);
-                    setStatus("");
+                    invalidate();
                   }}
                   data-testid="rep-play"
                   data-tip="Play: the drawn play to look for, from the playbook"
@@ -174,8 +191,7 @@ export function PlayRepsView({ sessionId }: { sessionId: string }) {
                   value={windowId}
                   onChange={(e) => {
                     setWindowId(e.target.value);
-                    setFound(null);
-                    setStatus("");
+                    invalidate();
                   }}
                   data-testid="rep-window"
                   data-tip="When: where to look for snaps: a drill, the whole session, or the moment or range chosen in the replay"
@@ -209,9 +225,9 @@ export function PlayRepsView({ sessionId }: { sessionId: string }) {
             <p className="text-sm" aria-live="polite" data-testid="rep-finder-status">
               {status}
             </p>
-            {found && found.snaps.length > 0 && play && (
-              <ol className="flex flex-col gap-2" data-testid="snap-list">
-                {found.snaps.map((s, k) => {
+            {shown && shown.snaps.length > 0 && play && (
+              <ol className="flex flex-col gap-2" data-testid="snap-list" data-play={shown.playId} data-play-version={shown.playVersion}>
+                {shown.snaps.map((s, k) => {
                   const pending = s.suggestion ? unconfirmedDefenders(s, play.document.players) : [];
                   return (
                   <li key={s.snapAt} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm" data-testid="snap-candidate">
@@ -228,7 +244,7 @@ export function PlayRepsView({ sessionId }: { sessionId: string }) {
                         <ul className="flex flex-wrap gap-x-4 gap-y-1">
                           {s.suggestion.assignments.map((a) => {
                             const pl = play.document.players.find((x) => x.id === a.playerId);
-                            const ath = found.athletes.find((x) => x.deviceId === a.deviceId);
+                            const ath = shown.athletes.find((x) => x.deviceId === a.deviceId);
                             const unknownSide = s.suggestion!.sideUnknown.includes(a.playerId);
                             return (
                               <li key={a.playerId} data-testid="snap-pair" data-side-unknown={unknownSide ? "yes" : "no"}>
@@ -273,7 +289,7 @@ export function PlayRepsView({ sessionId }: { sessionId: string }) {
               </ol>
             )}
             <p className="text-xs muted">
-              A suggested snap is when the athletes the play has moving at the snap (at least {found?.minStarted ?? "a few"}) started from standing within one
+              A suggested snap is when the athletes the play has moving at the snap (at least {shown?.minStarted ?? "a few"}) started from standing within one
               second of each other. It follows the real snap by their reaction, and it can be a false start, a huddle breaking or another drill: a real rep usually lines up closer to the drawing. Check it in the comparison.
             </p>
           </section>

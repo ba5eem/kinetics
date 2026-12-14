@@ -311,3 +311,58 @@ describe("inclusive thresholds through computed inputs (P08-R01 #17)", () => {
     expect(observe(es, [WHOLE]).observations.filter((o) => o.rule === "group.few_full")).toHaveLength(0);
   });
 });
+
+describe("samples cut at a read limit (audit #18)", () => {
+  const VEST = { position: true, speed: true, heading: true, hr: false, battery: true };
+  const s: SessionSummary = { id: "s1", name: "Practice", sport: "american_football", synthetic: true, purpose: "synthetic_demo", startedAt: new Date(T0).toISOString(), endedAt: null, field: { originLat: 0, originLon: 0, bearingDeg: 0 }, kind: "other", opponent: null, team: null, venueField: null };
+  const device: SessionDevice = { deviceId: "d1", athleteId: "a1", athleteLabel: "Synthetic 1", marker: "1", team: null, playingPosition: "WR", capabilities: VEST, expectedIntervalS: 0.1, synthetic: true, counters: { accepted: 0, duplicates: 0, late: 0 } };
+  // A 100 s drill at 10 Hz: six 3 s sprints with peaks 9, 9, 8, 8, 10, 10 m/s; 2 m/s in between.
+  const starts = [2, 12, 22, 32, 91, 96];
+  const peaks = [9, 9, 8, 8, 10, 10];
+  const speed = (t: number) => {
+    const i = starts.findIndex((a) => t >= a && t < a + 3);
+    return i < 0 ? 2 : peaks[i]!;
+  };
+  const all = gen({ hz: 10, durationS: 300, speed: (t) => (t <= 100 ? speed(t) : t >= 200 ? speed(t - 200) : 2), deviceSpeed: true, seed: 5 });
+  const at = (sec: number) => new Date(T0 + sec * 1000).toISOString();
+  /** The read as samplesBetween returns it when cut: a time-ordered prefix, every sample before `cutS` present. */
+  const prefix = (cutS: number) => all.filter((x) => Date.parse(x.t) < T0 + cutS * 1000);
+  const entries = (samples: typeof all, windows: MetricsWindow[], truncated: boolean) =>
+    historyEntries({ session: s, device, samples, windows, params: DEFAULT_PARAMS, hrMaxBpm: null, truncated });
+  const checkOf = (cs: RuleCheck[], r: string) => cs.find((c) => c.rule === r)!;
+
+  it("finds no decline from all six sprints, and does not invent one from the first 90.5 s", () => {
+    const windows = [win("session", "session", 0, 100), win("d1", "drill", 0, 100, "Sprints")];
+    const full = observe(entries(prefix(101), windows, false), windows);
+    expect(full.observations.filter((o) => o.rule === "sprint.peak_decline")).toEqual([]);
+    expect(checkOf(full.checks, "sprint.peak_decline")).toMatchObject({ checked: 1, fired: 0 });
+
+    const cut = entries(prefix(90.5), windows, true);
+    // Without knowing where the read stopped, the first four peaks look like a decline and coverage passes 90 %.
+    expect(observe(cut, windows).observations.map((o) => o.rule)).toContain("sprint.peak_decline");
+    // Knowing it, the cut windows are not checked, and say why.
+    const r = observe(cut, windows, { completeBefore: at(90.5) });
+    expect(r.observations).toEqual([]);
+    expect(checkOf(r.checks, "sprint.peak_decline")).toEqual({ rule: "sprint.peak_decline", checked: 0, fired: 0, notChecked: [{ reason: "truncated", count: 1 }] });
+    for (const rule of ["data.none", "data.partial", "data.low_rate"])
+      expect(checkOf(r.checks, rule)).toEqual({ rule, checked: 0, fired: 0, notChecked: [{ reason: "truncated", count: 1 }] });
+    expect(checkOf(r.checks, "group.few_full")).toEqual({ rule: "group.few_full", checked: 0, fired: 0, notChecked: [{ reason: "truncated", count: 2 }] });
+  });
+
+  it("skips a drill entirely after the cut, and checks a complete earlier drill exactly as from all samples", () => {
+    const windows = [win("session", "session", 0, 300), win("d1", "drill", 0, 100, "Early"), win("d2", "drill", 200, 300, "Late")];
+    const cut = entries(prefix(150), windows, true);
+    // Without the cut time, the later drill (no samples read) reads as "no athlete had data".
+    expect(observe(cut, windows).observations.map((o) => `${o.rule}/${o.window.id}`)).toContain("group.few_full/d2");
+    const r = observe(cut, windows, { completeBefore: at(150) });
+    expect(r.observations).toEqual([]);
+    expect(checkOf(r.checks, "group.few_full")).toEqual({ rule: "group.few_full", checked: 1, fired: 0, notChecked: [{ reason: "truncated", count: 2 }] });
+    expect(checkOf(r.checks, "sprint.peak_decline")).toEqual({ rule: "sprint.peak_decline", checked: 1, fired: 0, notChecked: [{ reason: "truncated", count: 1 }] });
+    // The complete drill: the same values as computed from every sample.
+    const fromAll = entries(all, windows, false).find((e) => e.window.id === "d1")!;
+    const fromCut = cut.find((e) => e.window.id === "d1")!;
+    expect(fromCut.sprints).toEqual(fromAll.sprints);
+    expect(fromCut.quality).toEqual(fromAll.quality);
+    expect(fromCut.sprints.map((x) => Math.round(x.peakSpeed))).toEqual(peaks);
+  });
+});
