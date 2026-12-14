@@ -123,6 +123,16 @@ describe("rosters", () => {
     expect((await call("POST", `/v1/seasons/${seasonId}/roster/synthetic`, org.coach, { count: 200 })).statusCode).toBe(400);
   });
 
+  it("a fill past 100 athletes repeats numbers but never a name (audit #114)", async () => {
+    const big = (await call("POST", `/v1/teams/${teamId}/seasons`, org.coach, { name: "Big fill", startsOn: "2027-08-01" })).json().id as string;
+    for (const count of [60, 59]) expect((await call("POST", `/v1/seasons/${big}/roster/synthetic`, org.coach, { count })).statusCode).toBe(201);
+    const roster = (await call("GET", `/v1/seasons/${big}`, org.viewer)).json().roster as RosterEntry[];
+    expect(roster).toHaveLength(119);
+    expect(new Set(roster.map((e) => e.jersey)).size).toBeLessThan(119); // repeated numbers stay allowed
+    expect(new Set(roster.map((e) => e.displayName.toLowerCase())).size).toBe(119);
+    expect((await deleteAt("seasons", big, org.coach)).statusCode).toBe(204);
+  });
+
   it("updates and removes roster entries", async () => {
     const u = await putRoster(seasonId, qb.athleteId, org.coach, { displayName: "Synthetic QB One", jersey: "12", positions: ["QB"], deviceId: "phantom-01", status: "active" });
     expect(u.json()).toMatchObject({ displayName: "Synthetic QB One", jersey: "12" });

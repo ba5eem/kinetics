@@ -342,12 +342,15 @@ struct LiveServerTests {
             let at = t0.addingTimeInterval(Double(i))
             _ = strap.handle(.hr(bytes, id: "strap"), now: at)
             await recording.fix(LocationFix(timestamp: at, latitude: 21.26, longitude: -157.91, horizontalAccuracy: 5),
-                                now: at, hr: strap.reading(now: at))
+                                now: at, hr: strap.reading(at: at, now: at))
         }
-        // No notification for 4 s: stale, so no heart rate.
+        // No notification for 4 s before this position was measured, and it is delivered 2 s late, just after a
+        // new notification (#242): stale at its own time, so no heart rate, never the later 150.
         let late = t0.addingTimeInterval(7)
+        let delivered = t0.addingTimeInterval(9)
+        _ = strap.handle(.hr([0x16, 150, 0, 2], id: "strap"), now: delivered)
         await recording.fix(LocationFix(timestamp: late, latitude: 21.26, longitude: -157.91, horizontalAccuracy: 5),
-                            now: late, hr: strap.reading(now: late))
+                            now: delivered, hr: strap.reading(at: late, now: delivered))
         let t9 = t0.addingTimeInterval(9)
         await recording.pump(now: { t9 })
         #expect(await recording.status.sent == 5)
@@ -386,7 +389,7 @@ struct LiveServerTests {
         func fix(_ s: Double) async {
             let at = t0.addingTimeInterval(s)
             await recording.fix(LocationFix(timestamp: at, latitude: 21.26, longitude: -157.91, horizontalAccuracy: 5), now: at,
-                                hr: HeartRateSources.pick(strap: strap.reading(now: at), watch: watch.reading(now: at)))
+                                hr: HeartRateSources.pick(strap: strap.reading(at: at, now: at), watch: watch.reading(at: at, now: at)))
         }
         // Watch values every 5 s, as a watch workout gives them.
         _ = watch.handle(.data(WatchMessage.heartRate(bpm: 128, at: t0).encoded()), now: t0.addingTimeInterval(0.5))

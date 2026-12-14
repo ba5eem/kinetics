@@ -1,6 +1,7 @@
 import { YARD_M } from "@kinetics/field";
 import {
   DEFAULT_SPEED_MPS,
+  PLAY_LIMITS,
   ROUTES,
   actionFromTemplate,
   actionStart,
@@ -241,4 +242,82 @@ export function drawStart(doc: PlayDoc, playerId: string, kind: ActionKind): Pla
   if (last) return last.points[last.points.length - 1]!;
   const p = doc.players.find((x) => x.id === playerId)!;
   return { x: p.x, y: p.y };
+}
+
+/* ---- work in progress in the Field view (P08-R01 #52, #58) ---- */
+
+/** A path being drawn: its points start at the player's drawing start; `cursor` is where the keyboard would add the next point. */
+export interface PathDraft {
+  playerId: string;
+  kind: ActionKind;
+  points: PlayPoint[];
+  cursor: PlayPoint;
+}
+
+const samePoint = (a: PlayPoint, b: PlayPoint) => Math.abs(a.x - b.x) < 0.011 && Math.abs(a.y - b.y) < 0.011;
+
+/** A new path for a player, starting where their next action of `kind` would start. */
+export function startDraft(doc: PlayDoc, playerId: string, kind: ActionKind): PathDraft {
+  const s = drawStart(doc, playerId, kind);
+  return { playerId, kind, points: [s], cursor: s };
+}
+
+/**
+ * Whether a path being drawn still belongs to the play (#52): its player exists (an undo or a delete can
+ * remove them, and a new player can later take the same id) and the path still starts where that player's
+ * next action would. A draft that does not fit is cancelled, never committed to another player.
+ */
+export function draftFits(doc: PlayDoc, d: PathDraft): boolean {
+  if (!doc.players.some((p) => p.id === d.playerId)) return false;
+  const first = d.points[0];
+  return !!first && samePoint(first, drawStart(doc, d.playerId, d.kind));
+}
+
+/** The action a draft adds, or null when it cannot be added (fewer than two points, or no longer fits the play). */
+export function commitDraft(doc: PlayDoc, d: PathDraft): { doc: PlayDoc; id: string } | null {
+  if (d.points.length < 2 || !draftFits(doc, d)) return null;
+  return addAction(doc, d.playerId, d.kind, d.points.slice(1));
+}
+
+/** A point kept inside the play area. */
+export function clampPoint(p: PlayPoint): PlayPoint {
+  const L = PLAY_LIMITS;
+  return { x: Math.min(L.maxX, Math.max(L.minX, p.x)), y: Math.max(-L.maxAbsY, Math.min(L.maxAbsY, p.y)) };
+}
+
+/**
+ * A key pressed while a path is drawn (#58). Arrow keys move the cursor half a yard (5 yd with Shift) on the
+ * field as drawn (→ downfield, ↓ the offense's right); Enter or Space adds the cursor as a point, or finishes
+ * when the cursor is on the last point; Backspace removes the last point. The player never moves.
+ */
+export function draftKey(d: PathDraft, key: string, shift: boolean): { draft: PathDraft; finish?: boolean } | null {
+  const step = (shift ? 5 : 0.5) * YARD_M;
+  const dir = ({ ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] } as Record<string, [number, number]>)[key];
+  if (dir) return { draft: { ...d, cursor: clampPoint({ x: d.cursor.x + dir[0] * step, y: d.cursor.y + dir[1] * step }) } };
+  const last = d.points[d.points.length - 1]!;
+  if (key === "Enter" || key === " ") {
+    if (samePoint(d.cursor, last)) return { draft: d, finish: d.points.length > 1 };
+    if (d.points.length > PLAY_LIMITS.pointsPerAction) return { draft: d, finish: true };
+    return { draft: { ...d, points: [...d.points, d.cursor] } };
+  }
+  if (key === "Backspace" && d.points.length > 1) {
+    const points = d.points.slice(0, -1);
+    return { draft: { ...d, points, cursor: points[points.length - 1]! } };
+  }
+  return null;
+}
+
+/** Where a point is, from the ball: "3 yd past the line, 2 yd right". */
+export function pointText(p: PlayPoint): string {
+  const along = Math.abs(p.x) < 0.05 ? "on the line" : `${yd1(Math.abs(p.x))} yd ${p.x > 0 ? "past" : "behind"} the line`;
+  return `${along}, ${splitText(p.y)}`;
+}
+
+/** The selection, without what is no longer in the play (after an undo, a delete or a reload). */
+export function liveSelection<S extends { playerId?: string | null; actionId?: string | null; noteId?: string | null }>(doc: PlayDoc, s: S): S {
+  const player = s.playerId && doc.players.some((p) => p.id === s.playerId) ? s.playerId : null;
+  const action = s.actionId && doc.actions.some((a) => a.id === s.actionId && a.playerId === player) ? s.actionId : null;
+  const note = s.noteId && doc.notesOnField.some((n) => n.id === s.noteId) ? s.noteId : null;
+  if (player === (s.playerId ?? null) && action === (s.actionId ?? null) && note === (s.noteId ?? null)) return s;
+  return { ...s, playerId: player, actionId: action, noteId: note };
 }

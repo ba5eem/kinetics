@@ -1,8 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { getJson, sendJson } from "@/lib/api";
-import { AUDIT_ACTIONS, AUDIT_FILTERS, auditDetail, authErrorText, ROLE_TEXT, temporaryPassword, type Role } from "@/lib/account";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { getJson, sendJson, trySendJson } from "@/lib/api";
+import { AUDIT_ACTIONS, AUDIT_FILTERS, auditDetail, authErrorText, NO_ANSWER, pagedFailed, pagedLoaded, pagedMore, pagedRetryFirst, pagedStart, ROLE_TEXT, temporaryPassword, tokensFromLostCreation, type PagedList, type Role } from "@/lib/account";
 import { useAccount } from "./AccountProvider";
 import { cardCls, cardStyle, Field, FormError, inputCls, inputStyle, PASSWORD_HINT, primaryCls, primaryStyle, secondaryCls, secondaryStyle } from "./forms";
 
@@ -62,7 +62,8 @@ const selectCls = "min-h-11 rounded-xl border px-2";
 
 export function AdminView() {
   const { account, status } = useAccount();
-  if (status !== "ready" || !account) return <p>Loading…</p>;
+  // #98: when the sign-in status could not be read, the account bar says so with a retry.
+  if (!account) return <p role="status">{status === "error" ? "Your account could not be loaded: see the message at the top of the page." : "Loading…"}</p>;
   if (account.role !== "admin") {
     return <p role="alert">Administration is for administrators. Your role is {ROLE_TEXT[account.role].name.toLowerCase()}.</p>;
   }
@@ -81,29 +82,48 @@ export function AdminView() {
 }
 
 function Accounts({ selfId }: { selfId: string }) {
+  const { refresh } = useAccount();
   const [accounts, setAccounts] = useState<Account[] | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [resetFor, setResetFor] = useState<string | null>(null);
+  // #95: while a password is being set, no other reset can be opened (one result, for the account it was sent for).
+  const [resetPending, setResetPending] = useState(false);
+  // #98: the account whose change is in flight; its controls are disabled until the answer (or its absence) is known.
+  const [busyId, setBusyId] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
   const reload = useCallback(() => setTick((t) => t + 1), []);
 
   useEffect(() => {
     const ac = new AbortController();
     getJson<{ accounts: Account[] }>("/v1/admin/accounts", ac.signal)
-      .then((r) => setAccounts(r.accounts))
-      .catch((e: Error) => !ac.signal.aborted && setError(`Cannot load accounts (${e.message}).`));
+      .then((r) => {
+        setAccounts(r.accounts);
+        setLoadError(null);
+      })
+      .catch((e: Error) => !ac.signal.aborted && setLoadError(`Cannot load accounts (${e.message}).`));
     return () => ac.abort();
   }, [tick]);
 
   const update = async (a: Account, patch: Partial<Pick<Account, "role" | "disabled">>) => {
+    if (busyId) return;
     setError(null);
-    const r = await sendJson<{ error?: string }>("PUT", `/v1/admin/accounts/${a.id}`, patch);
-    if (r.status !== 200) setError(`${a.displayName}: ${authErrorText(r.status, r.data)}`);
-    reload();
+    setBusyId(a.id);
+    try {
+      const r = await trySendJson<{ error?: string }>("PUT", `/v1/admin/accounts/${a.id}`, patch);
+      if (r.status === null) setError(`${a.displayName}: ${NO_ANSWER} The list below shows what is saved now.`);
+      else if (r.status !== 200) setError(`${a.displayName}: ${authErrorText(r.status, r.data)}`);
+    } finally {
+      setBusyId(null);
+      // The list is read again either way, so it shows what the server holds.
+      reload();
+      // #97: a change to the signed-in account updates the account bar and every role-aware control.
+      if (a.id === selfId) refresh();
+    }
   };
 
   return (
-    <section id="accounts" aria-labelledby="accounts-title" className="flex flex-col gap-3 scroll-mt-4">
+    <section id="accounts" aria-labelledby="accounts-title" className="flex flex-col gap-3 scroll-mt-4 min-w-0">
       <h2 id="accounts-title" className="text-xl font-semibold">Accounts and roles</h2>
       <p className="text-sm" style={{ color: "var(--text-2)" }}>
         {ROLES.map((r) => (
@@ -111,90 +131,147 @@ function Accounts({ selfId }: { selfId: string }) {
         ))}
       </p>
       <FormError text={error} />
+      {loadError && (
+        <div className="flex flex-wrap items-center gap-2">
+          <FormError text={loadError} />
+          <button type="button" className={secondaryCls} style={secondaryStyle} onClick={reload} data-testid="accounts-retry" data-tip="Try again: load the accounts again">Try again</button>
+        </div>
+      )}
       {!accounts ? (
-        <p>Loading accounts…</p>
+        !loadError && <p>Loading accounts…</p>
       ) : (
         <ul className="flex flex-col gap-2" data-testid="accounts">
           {accounts.map((a) => (
-            <li key={a.id} data-testid="account-row" className="rounded-2xl border p-3 flex flex-wrap items-center gap-3" style={{ ...cardStyle, opacity: a.disabled ? 0.75 : 1 }}>
-              <span className="flex flex-col min-w-[12rem] flex-1">
+            <li key={a.id} data-testid="account-row" className="rounded-2xl border p-3 flex flex-wrap items-center gap-3 min-w-0" style={{ ...cardStyle, opacity: a.disabled ? 0.75 : 1 }}>
+              <span className="flex flex-col min-w-0 basis-48 grow [overflow-wrap:anywhere]">
                 <b>{a.displayName}{a.id === selfId ? " (you)" : ""}</b>
                 <span className="num text-sm" style={{ color: "var(--text-2)" }}>{a.username}</span>
               </span>
-              <span className="text-sm font-semibold" data-testid="account-status">{a.disabled ? "⊘ Disabled" : "✓ Active"}</span>
+              <span className="text-sm font-semibold" data-testid="account-status">{busyId === a.id ? "Saving…" : a.disabled ? "⊘ Disabled" : "✓ Active"}</span>
               <label className="flex items-center gap-2 text-sm">
                 <span>Role</span>
-                <select value={a.role} onChange={(e) => update(a, { role: e.target.value as Role })} className={selectCls} style={inputStyle} data-testid="account-role" aria-label={`Role of ${a.displayName}`} data-tip={`Role: change what ${a.displayName} may do`}>
+                <select value={a.role} disabled={busyId !== null} onChange={(e) => void update(a, { role: e.target.value as Role })} className={selectCls} style={inputStyle} data-testid="account-role" aria-label={`Role of ${a.displayName}`} data-tip={`Role: change what ${a.displayName} may do`}>
                   {ROLES.map((r) => <option key={r} value={r}>{ROLE_TEXT[r].name}</option>)}
                 </select>
               </label>
-              <button type="button" className={secondaryCls} style={secondaryStyle} onClick={() => update(a, { disabled: !a.disabled })} data-testid="account-toggle" data-tip={a.disabled ? `Enable: let ${a.displayName} sign in again` : `Disable: sign ${a.displayName} out everywhere and stop their sign-ins and tokens`}>
+              <button type="button" className={secondaryCls} style={secondaryStyle} disabled={busyId !== null} onClick={() => void update(a, { disabled: !a.disabled })} data-testid="account-toggle" data-tip={a.disabled ? `Enable: let ${a.displayName} sign in again` : `Disable: sign ${a.displayName} out everywhere and stop their sign-ins and tokens`}>
                 {a.disabled ? "Enable" : "Disable"}
               </button>
-              <button type="button" className={secondaryCls} style={secondaryStyle} onClick={() => setResetFor(resetFor === a.id ? null : a.id)} aria-expanded={resetFor === a.id} data-testid="account-reset" data-tip={`Set password: give ${a.displayName} a new temporary password and sign them out everywhere`}>
+              <button type="button" className={secondaryCls} style={secondaryStyle} disabled={resetPending} onClick={() => setResetFor(resetFor === a.id ? null : a.id)} aria-expanded={resetFor === a.id} data-testid="account-reset" data-tip={`Set password: give ${a.displayName} a new temporary password and sign them out everywhere`}>
                 Set password
               </button>
-              {resetFor === a.id && <ResetPassword account={a} onDone={() => setResetFor(null)} />}
+              {resetFor === a.id && <ResetPassword account={a} onPending={setResetPending} onDone={() => setResetFor(null)} />}
             </li>
           ))}
         </ul>
       )}
-      <CreateAccount onCreated={reload} />
+      <CreateAccount onCreated={reload} known={accounts?.map((a) => a.username) ?? null} />
     </section>
   );
 }
 
-function ResetPassword({ account, onDone }: { account: Account; onDone: () => void }) {
+/**
+ * Sets a temporary password for one account (#95). The confirmation shows the value that was SENT and accepted
+ * for that account: the field is read-only while the request is in flight, a second submit is ignored, and the
+ * value is forgotten when the confirmation closes (the form unmounts).
+ */
+function ResetPassword({ account, onPending, onDone }: { account: Account; onPending: (pending: boolean) => void; onDone: () => void }) {
   const [password, setPassword] = useState(() => temporaryPassword());
   const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState(false);
+  const [pending, setPending] = useState(false);
+  const inFlight = useRef(false);
+  const [done, setDone] = useState<{ accountId: string; name: string; password: string } | null>(null);
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const r = await sendJson<{ error?: string; message?: string }>("POST", `/v1/admin/accounts/${account.id}/password`, { password });
-    if (r.status === 204) setDone(true);
-    else setError(authErrorText(r.status, r.data));
+    if (inFlight.current) return;
+    inFlight.current = true;
+    const sent = { accountId: account.id, name: account.displayName, password };
+    setPending(true);
+    onPending(true);
+    setError(null);
+    try {
+      const r = await trySendJson<{ error?: string; message?: string }>("POST", `/v1/admin/accounts/${sent.accountId}/password`, { password: sent.password });
+      if (r.status === 204) setDone(sent);
+      else if (r.status === null) setError(`${NO_ANSWER} Set this password again to be sure it is the one in use.`);
+      else setError(authErrorText(r.status, r.data));
+    } finally {
+      inFlight.current = false;
+      setPending(false);
+      onPending(false);
+    }
   };
   if (done) {
     return (
-      <div className="w-full text-sm flex flex-wrap items-center gap-2" role="status">
-        ✓ New password for {account.displayName}: <code className="num font-semibold" data-testid="reset-password-value">{password}</code>. Give it to them in person; they should change it under Account.
+      <div className="w-full text-sm flex flex-wrap items-center gap-2 [overflow-wrap:anywhere]" role="status" data-testid="reset-done">
+        ✓ New password for {done.name}: <code className="num font-semibold" data-testid="reset-password-value">{done.password}</code>. Give it to them in person; they should change it under Account.
         <button type="button" className={secondaryCls} style={secondaryStyle} onClick={onDone} data-tip="Done: close this message">Done</button>
       </div>
     );
   }
   return (
-    <form onSubmit={submit} className="w-full flex flex-wrap items-end gap-2">
-      <Field id={`reset-${account.id}`} label={`New password for ${account.displayName}`} hint={PASSWORD_HINT}>
-        <input id={`reset-${account.id}`} required minLength={15} maxLength={512} autoComplete="off" className={`${inputCls} num`} style={inputStyle} value={password} onChange={(e) => setPassword(e.target.value)} />
-      </Field>
-      <button type="submit" className={primaryCls} style={primaryStyle} data-tip="Set password: save this password; their sign-ins end">Set password</button>
+    <form onSubmit={submit} className="w-full flex flex-wrap items-end gap-2 min-w-0" aria-busy={pending}>
+      <div className="min-w-0 grow basis-64">
+        <Field id={`reset-${account.id}`} label={`New password for ${account.displayName}`} hint={PASSWORD_HINT}>
+          <input id={`reset-${account.id}`} required minLength={15} maxLength={512} autoComplete="off" readOnly={pending} className={`${inputCls} num`} style={inputStyle} value={password} onChange={(e) => setPassword(e.target.value)} data-testid="reset-input" />
+        </Field>
+      </div>
+      <button type="submit" disabled={pending} className={primaryCls} style={primaryStyle} data-testid="reset-submit" data-tip="Set password: save this password; their sign-ins end">{pending ? "Setting…" : "Set password"}</button>
       <FormError text={error} />
     </form>
   );
 }
 
-function CreateAccount({ onCreated }: { onCreated: () => void }) {
+/**
+ * Adds an account (#98). A lost answer is checked against the account list before anything else is said: an
+ * account with that username that was not there before was created by this request, so adding it again is not
+ * suggested (it would be refused as a taken username).
+ */
+function CreateAccount({ onCreated, known }: { onCreated: () => void; known: string[] | null }) {
   const empty = () => ({ displayName: "", username: "", role: "coach" as Role, password: temporaryPassword() });
   const [f, setF] = useState(empty);
   const [error, setError] = useState<string | null>(null);
   const [created, setCreated] = useState<{ name: string; username: string; password: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const inFlight = useRef(false);
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (inFlight.current) return;
+    inFlight.current = true;
+    const sent = { ...f };
+    const username = sent.username.trim().toLowerCase();
+    const before = known;
     setBusy(true);
     setError(null);
-    const r = await sendJson<{ error?: string; message?: string }>("POST", "/v1/admin/accounts", f);
-    setBusy(false);
-    if (r.status === 201) {
-      setCreated({ name: f.displayName, username: f.username.trim().toLowerCase(), password: f.password });
-      setF(empty());
-      onCreated();
-    } else setError(authErrorText(r.status, r.data));
+    setCreated(null);
+    try {
+      const r = await trySendJson<{ error?: string; message?: string }>("POST", "/v1/admin/accounts", sent);
+      let ok = r.status === 201;
+      if (r.status === null) {
+        // Unknown outcome: read the list to find out.
+        try {
+          const now = (await getJson<{ accounts: Account[] }>("/v1/admin/accounts")).accounts;
+          const there = now.some((a) => a.username === username);
+          if (there && before && !before.includes(username)) ok = true;
+          else if (there) setError(`${NO_ANSWER} An account named ${username} exists; check the list above before adding it again.`);
+          else setError(`${NO_ANSWER} The list shows no account ${username}, so it was not added: add it again.`);
+        } catch {
+          setError(`${NO_ANSWER} Reload the account list and check for ${username} before adding it again.`);
+        }
+      } else if (!ok) setError(authErrorText(r.status, r.data));
+      if (ok) {
+        setCreated({ name: sent.displayName, username, password: sent.password });
+        setF(empty());
+        onCreated();
+      }
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
   };
   return (
-    <form onSubmit={submit} className={cardCls} style={cardStyle} aria-labelledby="new-account-title" data-testid="new-account">
+    <form onSubmit={submit} className={cardCls + " min-w-0"} style={cardStyle} aria-labelledby="new-account-title" data-testid="new-account">
       <h3 id="new-account-title" className="font-semibold">Add an account</h3>
-      <div className="grid gap-3 md:grid-cols-2">
+      <div className="grid gap-3 md:grid-cols-2 [&>*]:min-w-0">
         <Field id="na-name" label="Name">
           <input id="na-name" required maxLength={80} className={inputCls} style={inputStyle} value={f.displayName} onChange={(e) => setF({ ...f, displayName: e.target.value })} />
         </Field>
@@ -212,7 +289,7 @@ function CreateAccount({ onCreated }: { onCreated: () => void }) {
       </div>
       <FormError text={error} />
       {created && (
-        <p role="status" className="text-sm" data-testid="account-created">
+        <p role="status" className="text-sm [overflow-wrap:anywhere]" data-testid="account-created">
           ✓ {created.name} can sign in as <b className="num">{created.username}</b> with <code className="num font-semibold">{created.password}</code>. Give it to them in person.
         </p>
       )}
@@ -267,16 +344,44 @@ function Tokens() {
     }
   };
 
+  // #96: one creation at a time, guarded synchronously (a double-click or a repeated Enter sends one request), and
+  // no new one while a token is on screen: its value is shown once and must not be replaced unseen.
+  const creating = useRef(false);
+  const [busy, setBusy] = useState(false);
   const create = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (creating.current || secret) return;
+    creating.current = true;
+    const sent = { name: f.name, role: f.role, expiresInDays: f.expiresInDays === "never" ? null : Number(f.expiresInDays) };
+    // The newest active tokens this page knows, to recognise one created by a request whose answer is lost.
+    const known = filter === "active" || filter === "all" ? new Set((tokens ?? []).map((t) => t.id)) : null;
+    setBusy(true);
     setError(null);
     setCopied(false);
-    const r = await sendJson<{ secret?: string; error?: string }>("POST", "/v1/admin/tokens", {
-      name: f.name, role: f.role, expiresInDays: f.expiresInDays === "never" ? null : Number(f.expiresInDays),
-    });
-    if (r.status === 201 && r.data?.secret) setSecret({ name: f.name, value: r.data.secret });
-    else setError(authErrorText(r.status, r.data));
-    setTick((t) => t + 1);
+    try {
+      const r = await trySendJson<{ secret?: string; error?: string }>("POST", "/v1/admin/tokens", sent);
+      if (r.status === 201 && r.data?.secret) setSecret({ name: sent.name, value: r.data.secret });
+      else if (r.status !== null) setError(authErrorText(r.status, r.data));
+      else {
+        let made: Token[] | null = null;
+        try {
+          made = tokensFromLostCreation((await getJson<TokenPage>("/v1/admin/tokens?state=active")).tokens, known, sent.name);
+        } catch {
+          made = null;
+        }
+        setError(
+          made === null
+            ? `${NO_ANSWER} Show the active tokens and look for “${sent.name}” at the top before creating another: if it is there, revoke it, since its value cannot be shown again.`
+            : made.length > 0
+              ? `Kinetics did not answer, but the token list shows the token was created: “${sent.name}” (…${made[0]!.hint}). Its value cannot be shown again, so revoke it, then create a new one.`
+              : `Kinetics did not answer, and the token list shows no new token “${sent.name}”: none was created, so you can create it again.`,
+        );
+      }
+    } finally {
+      creating.current = false;
+      setBusy(false);
+      setTick((t) => t + 1);
+    }
   };
   const revoke = async (t: Token) => {
     if (confirm !== t.id) return setConfirm(t.id);
@@ -289,7 +394,7 @@ function Tokens() {
   };
 
   return (
-    <section id="tokens" aria-labelledby="tokens-title" className="flex flex-col gap-3 scroll-mt-4">
+    <section id="tokens" aria-labelledby="tokens-title" className="flex flex-col gap-3 scroll-mt-4 min-w-0">
       <h2 id="tokens-title" className="text-xl font-semibold">API tokens</h2>
       <p className="text-sm" style={{ color: "var(--text-2)" }}>
         For tools that talk to Kinetics without a browser, such as the phantom simulator: put the token in the <code>.env</code> file next to <code>docker-compose.yml</code> as <code>KINETICS_API_TOKEN=…</code>, then run <code>docker compose run --rm simulator</code> (or <code>pnpm simulate</code> without Docker). A token acts as
@@ -299,7 +404,7 @@ function Tokens() {
       <FormError text={error} />
       {secret && (
         <div role="status" className={cardCls} style={{ ...cardStyle, borderColor: "var(--accent)" }} data-testid="token-secret">
-          <p className="text-sm font-semibold">Token “{secret.name}”: copy it now. It will not be shown again.</p>
+          <p className="text-sm font-semibold [overflow-wrap:anywhere]">Token “{secret.name}”: copy it now. It will not be shown again.</p>
           <code className="num break-all text-sm" data-testid="token-secret-value">{secret.value}</code>
           <div className="flex gap-2">
             <button type="button" className={secondaryCls} style={secondaryStyle} onClick={() => navigator.clipboard?.writeText(secret.value).then(() => setCopied(true), () => setCopied(false))} data-tip="Copy: copy the token to the clipboard">
@@ -340,8 +445,8 @@ function Tokens() {
             const state = TOKEN_STATE_TEXT[t.state];
             const expired = t.state === "expired";
             return (
-              <li key={t.id} data-testid="token-row" data-token={t.id} data-state={t.state} className="rounded-2xl border p-3 flex flex-wrap items-center gap-3 text-sm" style={{ ...cardStyle, opacity: t.state !== "active" ? 0.7 : 1 }}>
-                <span className="flex flex-col flex-1 min-w-[12rem]">
+              <li key={t.id} data-testid="token-row" data-token={t.id} data-state={t.state} className="rounded-2xl border p-3 flex flex-wrap items-center gap-3 text-sm min-w-0" style={{ ...cardStyle, opacity: t.state !== "active" ? 0.7 : 1 }}>
+                <span className="flex flex-col grow basis-48 min-w-0 [overflow-wrap:anywhere]">
                   <b>{t.name}</b>
                   <span style={{ color: "var(--text-2)" }}>
                     <span className="num">…{t.hint}</span> · {ROLE_TEXT[t.role].name} · by {t.account.username} · created {when(t.createdAt)} · expires {t.expiresAt ? when(t.expiresAt) : "never"} · last used {when(t.lastUsedAt)}
@@ -363,9 +468,9 @@ function Tokens() {
           {more ? "Loading…" : `Show more (${tokens.length} shown)`}
         </button>
       )}
-      <form onSubmit={create} className={cardCls} style={cardStyle} aria-labelledby="new-token-title" data-testid="new-token">
+      <form onSubmit={create} className={cardCls + " min-w-0"} style={cardStyle} aria-labelledby="new-token-title" data-testid="new-token">
         <h3 id="new-token-title" className="font-semibold">Create a token</h3>
-        <div className="grid gap-3 md:grid-cols-3">
+        <div className="grid gap-3 md:grid-cols-3 [&>*]:min-w-0">
           <Field id="nt-name" label="Name">
             <input id="nt-name" required maxLength={80} className={inputCls} style={inputStyle} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
           </Field>
@@ -383,39 +488,60 @@ function Tokens() {
             </select>
           </Field>
         </div>
-        <button type="submit" className={primaryCls + " self-start"} style={primaryStyle} data-testid="new-token-submit" data-tip="Create token: make a token and show it once">Create token</button>
+        {secret && <p className="text-sm" data-testid="token-secret-pending">Copy the token shown above and choose Done before creating another.</p>}
+        <button type="submit" disabled={busy || secret !== null} className={primaryCls + " self-start"} style={primaryStyle} data-testid="new-token-submit" data-tip="Create token: make a token and show it once">{busy ? "Creating…" : "Create token"}</button>
       </form>
     </section>
   );
 }
 
+/**
+ * The access audit, 50 events at a time (#93). Every request is keyed by filter and cursor (`PagedList`): a page that
+ * arrives after the filter changed is ignored, "Load older events" is disabled while a page is awaited, rows are
+ * appended by id, and a failure keeps the cursor so the same page can be asked for again.
+ */
 function Audit() {
-  const [filter, setFilter] = useState("");
-  const [events, setEvents] = useState<AuditEvent[] | null>(null);
-  const [next, setNext] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [list, setList] = useState<PagedList<AuditEvent>>(() => pagedStart(""));
+  const listRef = useRef(list);
+  const set = useCallback((s: PagedList<AuditEvent>) => {
+    listRef.current = s;
+    setList(s);
+  }, []);
+  const apply = useCallback((f: (s: PagedList<AuditEvent>) => PagedList<AuditEvent>) => set(f(listRef.current)), [set]);
 
-  const fetchPage = useCallback((before: string | null, signal?: AbortSignal) => {
-    const q = new URLSearchParams({ limit: "50", ...(filter ? { action: filter } : {}), ...(before ? { before } : {}) });
-    return getJson<{ events: AuditEvent[]; next: string | null }>(`/v1/admin/audit?${q}`, signal);
-  }, [filter]);
-  const load = useCallback(async (before: string | null) => {
-    const r = await fetchPage(before);
-    setEvents((cur) => (before && cur ? [...cur, ...r.events] : r.events));
-    setNext(r.next);
-  }, [fetchPage]);
+  const fetchPage = useCallback((key: string, cursor: string, signal?: AbortSignal) => {
+    const q = new URLSearchParams({ limit: "50", ...(key ? { action: key } : {}), ...(cursor ? { before: cursor } : {}) });
+    getJson<{ events: AuditEvent[]; next: string | null }>(`/v1/admin/audit?${q}`, signal).then(
+      (r) => apply((s) => pagedLoaded(s, key, cursor, { rows: r.events, next: r.next })),
+      (e: Error) => !signal?.aborted && apply((s) => pagedFailed(s, key, cursor, cursor ? `Cannot load older events (${e.message}).` : `Cannot load the audit (${e.message}).`)),
+    );
+  }, [apply]);
 
+  // The first page of the filter shown; a change of filter aborts it (and any later answer is ignored anyway).
+  const filter = list.key;
+  const [firstTry, setFirstTry] = useState(0);
   useEffect(() => {
     const ac = new AbortController();
-    fetchPage(null, ac.signal).then(
-      (r) => { setEvents(r.events); setNext(r.next); },
-      (e: Error) => !ac.signal.aborted && setError(`Cannot load the audit (${e.message}).`),
-    );
+    fetchPage(filter, "", ac.signal);
     return () => ac.abort();
-  }, [fetchPage]);
+  }, [filter, firstTry, fetchPage]);
+
+  const more = () => {
+    const s = pagedMore(listRef.current);
+    if (!s) return; // nothing more, or already loading: a repeated click does nothing
+    set(s);
+    fetchPage(s.key, s.pending!);
+  };
+  const retryFirst = () => {
+    const s = pagedRetryFirst(listRef.current);
+    if (!s) return;
+    set(s);
+    setFirstTry((n) => n + 1);
+  };
+  const events = list.rows;
 
   return (
-    <section id="audit" aria-labelledby="audit-title" className="flex flex-col gap-3 scroll-mt-4">
+    <section id="audit" aria-labelledby="audit-title" className="flex flex-col gap-3 scroll-mt-4 min-w-0">
       <h2 id="audit-title" className="text-xl font-semibold">Access audit</h2>
       <p className="text-sm" style={{ color: "var(--text-2)" }}>
         Sign-ins, account and token changes, device authorizations, sessions, exports, views of an athlete&apos;s history and refused requests in
@@ -423,22 +549,26 @@ function Audit() {
       </p>
       <label className="flex items-center gap-2 text-sm self-start">
         <span>Show</span>
-        <select value={filter} onChange={(e) => { setEvents(null); setFilter(e.target.value); }} className={selectCls} style={inputStyle} data-testid="audit-filter" data-tip="Show: only one kind of audit event">
+        <select value={filter} onChange={(e) => set(pagedStart(e.target.value))} className={selectCls} style={inputStyle} data-testid="audit-filter" data-tip="Show: only one kind of audit event">
           {AUDIT_FILTERS.map((x) => <option key={x.value} value={x.value}>{x.label}</option>)}
         </select>
       </label>
-      <FormError text={error} />
+      <FormError text={list.error} />
       {!events ? (
-        <p>Loading the audit…</p>
+        list.pending !== null ? (
+          <p>Loading the audit…</p>
+        ) : (
+          <button type="button" className={secondaryCls + " self-start"} style={secondaryStyle} onClick={retryFirst} data-testid="audit-retry" data-tip="Try again: load the audit again">Try again</button>
+        )
       ) : events.length === 0 ? (
         <p className="text-sm">Nothing recorded yet.</p>
       ) : (
-        <ol className="flex flex-col divide-y rounded-2xl border" style={{ ...cardStyle }} data-testid="audit">
+        <ol className="flex flex-col divide-y rounded-2xl border min-w-0" style={{ ...cardStyle }} data-testid="audit" aria-busy={list.pending !== null}>
           {events.map((e) => (
-            <li key={e.id} data-testid="audit-row" className="p-3 grid gap-1 md:grid-cols-[11rem_9rem_1fr] md:gap-3 text-sm" style={{ borderColor: "var(--border)" }}>
+            <li key={e.id} data-testid="audit-row" data-event={e.id} className="p-3 grid gap-1 md:grid-cols-[11rem_9rem_minmax(0,1fr)] md:gap-3 text-sm min-w-0 [overflow-wrap:anywhere]" style={{ borderColor: "var(--border)" }}>
               <span className="num" style={{ color: "var(--text-2)" }}>{when(e.at)}</span>
-              <span className="num truncate" title={e.actor}>{e.actor}</span>
-              <span>
+              <span className="num md:truncate" title={e.actor}>{e.actor}</span>
+              <span className="min-w-0">
                 <b data-testid="audit-action">{AUDIT_ACTIONS[e.action] ?? e.action}</b>{" "}
                 <span className="font-semibold" style={{ color: e.outcome === "ok" ? "var(--text-2)" : "var(--down)" }}>
                   {e.outcome === "ok" ? "✓ ok" : e.outcome === "denied" ? "⊘ refused" : "✗ failed"}
@@ -450,9 +580,9 @@ function Audit() {
           ))}
         </ol>
       )}
-      {next && (
-        <button type="button" className={secondaryCls + " self-start"} style={secondaryStyle} onClick={() => load(next).catch((e: Error) => setError(e.message))} data-testid="audit-more" data-tip="Older: load the next 50 older events">
-          Load older events
+      {events && list.next && (
+        <button type="button" className={secondaryCls + " self-start"} style={secondaryStyle} onClick={more} disabled={list.pending !== null} data-testid="audit-more" data-tip="Older: load the next 50 older events">
+          {list.pending !== null ? "Loading…" : list.error ? "Try loading older events again" : "Load older events"}
         </button>
       )}
     </section>

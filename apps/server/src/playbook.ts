@@ -13,6 +13,8 @@ import {
   type CollectionResponse,
   type PlayCollection,
   type PlayDoc,
+  type PlaySummary,
+  type PlaySummaryPage,
   type StoredPlay,
 } from "@kinetics/playbook";
 
@@ -38,6 +40,31 @@ const createPlaySchema = z.object({ document: z.unknown() }).strict();
 const updatePlaySchema = z.object({ document: z.unknown(), version: z.number().int().min(1) }).strict();
 const orderSchema = z.object({ playIds: z.array(z.string().regex(ID_RE)).max(L.playsPerCollection) }).strict();
 const moveSchema = z.object({ collectionId: z.string().regex(ID_RE) }).strict();
+/** The play list for choosing a play (audit #81): a search, a cursor, a page size. */
+const summarySchema = z
+  .object({
+    q: z.string().trim().max(L.collectionNameChars).optional(),
+    after: z.string().max(400).optional(),
+    limit: z.coerce.number().int().min(1).max(L.summaryPageMax).default(L.summaryPage),
+  })
+  .strict();
+/**
+ * The position after which a page starts: the collection's last change (Postgres text, full microsecond precision),
+ * collection id, play position, play id.
+ */
+type SummaryCursor = [string, string, number, string];
+const encodeCursor = (c: SummaryCursor) => Buffer.from(JSON.stringify(c)).toString("base64url");
+function decodeCursor(s: string): SummaryCursor | null {
+  try {
+    const v = JSON.parse(Buffer.from(s, "base64url").toString("utf8")) as unknown;
+    if (Array.isArray(v) && v.length === 4 && typeof v[0] === "string" && typeof v[1] === "string" && Number.isSafeInteger(v[2]) && typeof v[3] === "string") return v as SummaryCursor;
+  } catch {
+    /* not a cursor */
+  }
+  return null;
+}
+/** A LIKE pattern that matches `text` literally anywhere. */
+const containing = (text: string) => `%${text.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
 /** The state the coach confirmed deleting (query string). */
 const deletePlaySchema = z.object({ collectionId: z.string().regex(ID_RE), version: z.coerce.number().int().min(1) }).strict();
 
@@ -115,6 +142,54 @@ export function registerPlaybookRoutes(app: FastifyInstance, ctx: Ctx) {
   app.get("/v1/playbook", viewer, async (req) => {
     const r = await pool.query<CollectionRow>(`${COLLECTION_SELECT} WHERE c.org_id = $1 ORDER BY c.updated_at DESC, c.id`, [orgOf(req)]);
     return { collections: r.rows.map(toCollection) };
+  });
+
+  // Audit #81: every play of the organization, without drawings, a page at a time: collections most recently changed
+  // first (as GET /v1/playbook lists them), then the play order; optionally searched by play or collection name. A page
+  // that follows a change to a collection may repeat or skip its plays (screens key plays by id and offer a search).
+  // Screens that choose a play use this, then read the chosen play with GET /v1/playbook/plays/:id.
+  app.get("/v1/playbook/plays", viewer, async (req, reply) => {
+    const q = parse(summarySchema, req.query, reply);
+    if (!q) return;
+    const cursor = q.after ? decodeCursor(q.after) : null;
+    if (q.after && !cursor) return reply.code(400).send({ error: "invalid_cursor" });
+    const params: unknown[] = [orgOf(req)];
+    let where = "c.org_id = $1";
+    if (q.q) {
+      params.push(containing(q.q));
+      where += ` AND (p.document->>'name' ILIKE $${params.length} OR c.name ILIKE $${params.length})`;
+    }
+    if (cursor) {
+      params.push(...cursor);
+      const n = params.length;
+      where += ` AND (c.updated_at < $${n - 3}::timestamptz OR (c.updated_at = $${n - 3}::timestamptz AND (c.id, p.position, p.id) > ($${n - 2}, $${n - 1}::int, $${n})))`;
+    }
+    params.push(q.limit + 1);
+    const r = await pool.query<{ id: string; collection_id: string; collection_name: string; collection_changed: string; name: string | null; players: number | null; version: number; position: number; updated_at: Date }>(
+      `SELECT p.id, p.collection_id, c.name AS collection_name, c.updated_at::text AS collection_changed, p.document->>'name' AS name,
+              CASE WHEN jsonb_typeof(p.document->'players') = 'array' THEN jsonb_array_length(p.document->'players') END AS players,
+              p.version, p.position, p.updated_at
+       FROM play p JOIN play_collection c ON c.id = p.collection_id
+       WHERE ${where}
+       ORDER BY c.updated_at DESC, c.id, p.position, p.id
+       LIMIT $${params.length}`,
+      params,
+    );
+    const rows = r.rows.slice(0, q.limit);
+    const last = rows.at(-1);
+    const page: PlaySummaryPage = {
+      plays: rows.map((x): PlaySummary => ({
+        id: x.id,
+        collectionId: x.collection_id,
+        collectionName: x.collection_name,
+        name: x.name ?? "",
+        players: x.players ?? 0,
+        version: x.version,
+        updatedAt: x.updated_at.toISOString(),
+      })),
+      next: r.rows.length > q.limit && last ? encodeCursor([last.collection_changed, last.collection_id, last.position, last.id]) : null,
+    };
+    return page;
   });
 
   app.post("/v1/playbook/collections", coach, async (req, reply) => {

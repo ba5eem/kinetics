@@ -150,7 +150,13 @@ public struct RecordingEngine: Sendable {
                   synthetic: saved.synthetic,
                   startingSeq: max(saved.nextSeq, (restored.map(\.seq).max() ?? -1) + 1, minimumNextSeq),
                   config: config)
-        queue = restored.sorted { $0.seq < $1.seq }
+        // `RecordingJournal.load` returns the queue in order already: sort only when it is not (#233).
+        queue = Self.isOrdered(restored) ? restored : restored.sorted { $0.seq < $1.seq }
+        // The ordering and thinning watermark survives the restart (#231), also when everything it covered was
+        // sent: an identical or older position delivered after the restart is refused (`notNewer`, or thinned),
+        // never queued again under a new sequence number. Older snapshots without it fall back to the newest kept
+        // reading. GPS freshness (`lastFixAt`) is not restored: the screen waits for a new fix.
+        lastAcceptedFix = [saved.lastAcceptedAt, queue.map(\.t).max()].compactMap { $0 }.max()
         lateUpload = saved.lateUpload
         uploadEnded = saved.uploadEnded
         status.uploadEnded = saved.uploadEnded
@@ -189,13 +195,21 @@ public struct RecordingEngine: Sendable {
         lastNow = now
     }
 
+    private static func isOrdered(_ samples: [Sample]) -> Bool {
+        zip(samples, samples.dropFirst()).allSatisfy { $0.seq < $1.seq }
+    }
+
+    /// The time of the latest accepted measurement (the ordering watermark, #231).
+    public var lastAcceptedMeasurement: Date? { lastAcceptedFix }
+
     /// What `RecordingJournal` keeps besides the queue.
     public var snapshot: RecordingSnapshot {
         let stopReason: StopReason? = if case .stopped(let r) = gate.state { r } else { nil }
         return RecordingSnapshot(sessionId: sessionId, deviceId: deviceId, synthetic: synthetic,
                                  credentialExpiry: gate.credentialExpiry, nextSeq: nextSeq, startedAt: status.startedAt,
                                  stopReason: stopReason, lateUpload: lateUpload, recorded: status.recorded,
-                                 sent: status.sent, discarded: status.discarded, uploadEnded: uploadEnded)
+                                 sent: status.sent, discarded: status.discarded, uploadEnded: uploadEnded,
+                                 lastAcceptedAt: lastAcceptedFix)
     }
 
     /// Queue changes since the last call, for `RecordingJournal`.
@@ -253,10 +267,14 @@ public struct RecordingEngine: Sendable {
         changes.append(.cleared)
     }
 
+    /// The network path changed. Only a real return (offline → online) tries at once, once; a repeated "online"
+    /// (the path monitor reports every interface or route change, for example Wi-Fi to cellular) keeps the
+    /// scheduled time, so neither the retry backoff nor the transmission interval can be bypassed (#216).
     public mutating func setOnline(_ online: Bool, now: Date) {
         lastNow = now
+        let returned = online && !status.online
         status.online = online
-        if online && !queue.isEmpty { nextSendAt = now } // try at once when the network returns
+        if returned && !queue.isEmpty { nextSendAt = now } // try at once when the network returns
     }
 
     /// `UIDevice.batteryLevel`: negative means unknown.
@@ -606,6 +624,34 @@ public struct RecordingEngine: Sendable {
     }
 }
 
+/// A kept recording, read and decided away from the main thread (#233): the app runs `prepare` in a background
+/// task at launch, shows that it is recovering, and starts no sensor until the result is applied (and the person
+/// did not cancel). One expiry-aware decision for every saved state (#232): an interrupted recording, one stopped
+/// on this phone and a late upload are all restored through `RecordingEngine(restoring:)`, which never lets an
+/// expired pass record or send (what is left is discarded and counted for the receipt).
+public struct RecoveredRecording: Sendable {
+    public var engine: RecordingEngine
+    /// Lines of the queue file that could not be read back (`RecordingJournal.Loaded.unreadableLines`).
+    public var unreadableLines: Int
+    /// Readings read back from the phone (before the restore decided what may still be sent).
+    public var restoredReadings: Int
+
+    /// Recording continues (the app may start location once its own checks pass).
+    public var resumesRecording: Bool { engine.isRecording }
+    /// Nothing more can be recorded or sent: the receipt, with the counts, and the files are erased.
+    public var isFinished: Bool { !engine.isRecording && (engine.pending.isEmpty || !engine.mayStillSend) }
+
+    public static func prepare(journal: RecordingJournal, sessionId: String, deviceId: String,
+                               durable: DurableRecordingState, now: Date,
+                               config: RecordingEngine.Config = .init()) throws -> RecoveredRecording? {
+        guard let loaded = try journal.load(), loaded.snapshot.sessionId == sessionId, loaded.snapshot.deviceId == deviceId,
+              loaded.snapshot.startedAt != nil else { return nil }
+        let engine = RecordingEngine(restoring: loaded.snapshot, queue: loaded.queue, now: now, durable: durable.recording,
+                                     minimumNextSeq: durable.reservedSeq, config: config)
+        return RecoveredRecording(engine: engine, unreadableLines: loaded.unreadableLines, restoredReadings: loaded.queue.count)
+    }
+}
+
 /// A change to the queue, for the journal on disk.
 public enum QueueChange: Equatable, Sendable {
     case appended(Sample)
@@ -631,6 +677,9 @@ public struct RecordingSnapshot: Codable, Equatable, Sendable {
     public var discarded: Int
     /// Sending ended for good for this reason (#202). Absent in older files.
     public var uploadEnded: StopReason?
+    /// When the latest accepted measurement was taken: the ordering and thinning watermark, kept whether or not
+    /// that reading was sent since (#231). Absent in older files: the restored queue's newest reading is used.
+    public var lastAcceptedAt: Date?
 }
 
 /// The words for the recording band, in the same order of importance as the approved design (D-046 §7):
@@ -701,12 +750,42 @@ public enum RecordingText {
         n == 0 ? "None confirmed by the server yet." : "\(n) confirmed by the server."
     }
 
-    /// Upload progress while stopped and finishing (P08-M04): "Uploading 120 of 400 readings".
+    /// Upload progress while stopped and finishing (P08-M04): "Uploading 120 of 400 readings". From the same
+    /// counts as the receipt (#235): the total is every reading recorded or restored (sent, waiting, not sent and
+    /// unconfirmed), so "All N uploaded" is said only when nothing was dropped, refused or left unanswered.
     public static func upload(_ s: RecordingEngine.Status) -> String {
-        let total = s.sent + s.queued
-        if s.queued == 0 { return total == 0 ? "Nothing to upload" : "All \(total) readings uploaded" }
-        if s.holding || !s.online { return "\(s.sent) of \(total) uploaded · \(s.queued) waiting to retry" }
-        return "Uploading \(s.sent) of \(total) readings"
+        let total = s.sent + s.queued + s.discarded + s.unconfirmed
+        var extra = ""
+        if s.discarded > 0 { extra += " · \(s.discarded) not sent" }
+        if s.unconfirmed > 0 { extra += " · \(s.unconfirmed) unconfirmed" }
+        if s.queued == 0 {
+            if total == 0 { return "Nothing to upload" }
+            return extra.isEmpty ? "All \(total) readings uploaded" : "\(s.sent) of \(total) uploaded\(extra)"
+        }
+        if s.holding || !s.online { return "\(s.sent) of \(total) uploaded · \(s.queued) waiting to retry\(extra)" }
+        return "Uploading \(s.sent) of \(total) readings\(extra)"
+    }
+
+    /// Why sending ended, when that differs from why recording stopped (#232): for the receipt, so a queue erased
+    /// because the pass ran out (or the server refused) is explained, not only counted.
+    public static func uploadEndedNote(_ s: RecordingEngine.Status) -> String? {
+        guard let ended = s.uploadEnded, case .stopped(let reason) = s.phase, ended != reason else { return nil }
+        return "Sending stopped: \(stopTitle(ended))."
+    }
+
+    /// What the screen says after the app continued from what it kept on this phone (#235). A line the journal
+    /// could not read back may have been a reading or a record that a reading was sent, so a loss is said as "up
+    /// to"; "nothing was lost" is said only when every line was read.
+    public static func recovery(resumedRecording: Bool, unreadableLines: Int) -> String {
+        let what = resumedRecording ? "Continued after the app was closed." : "Upload continued after the app was closed."
+        guard unreadableLines > 0 else { return "\(what) Readings kept on this phone were not lost." }
+        return "\(what) \(lossText(unreadableLines))"
+    }
+
+    /// The historical loss on disk, shown apart from any current storage problem (#235).
+    public static func lossText(_ unreadableLines: Int) -> String {
+        let n = unreadableLines == 1 ? "1 record" : "\(unreadableLines) records"
+        return "\(n) kept on this phone could not be read back after the app closed: up to that many readings may be lost."
     }
 
     /// Plain words about the connection, for the status rows and VoiceOver. "Connected" is the network path; only

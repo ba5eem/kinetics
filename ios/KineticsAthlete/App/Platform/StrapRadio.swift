@@ -50,9 +50,28 @@ final class CoreBluetoothStrapRadio: NSObject, StrapRadio, CBCentralManagerDeleg
             guard let p = peripherals[id], p.state == .connected else { return }
             p.discoverServices(Self.services)
         case .subscribe(let id, let service, let uuid):
-            if let c = characteristic(id, service, uuid) { c.service?.peripheral?.setNotifyValue(true, for: c) }
+            if let c = characteristic(id, service, uuid), let p = c.service?.peripheral {
+                p.setNotifyValue(true, for: c)
+            } else {
+                // Not found on this connection: reported as a refused subscription, never skipped silently (#244).
+                later { $0.emit(.notifying(id: id, service: service, characteristic: uuid, on: false)) }
+            }
         case .read(let id, let service, let uuid):
-            if let c = characteristic(id, service, uuid) { c.service?.peripheral?.readValue(for: c) }
+            if let c = characteristic(id, service, uuid), let p = c.service?.peripheral {
+                p.readValue(for: c)
+            } else {
+                later { $0.emit(.readFailed(id: id, service: service, characteristic: uuid)) } // unknown, not old (#245)
+            }
+        }
+    }
+
+    /// Reports an event after the current command, on the main queue (never re-entering the rules mid-command).
+    private func later(_ work: @escaping @MainActor (CoreBluetoothStrapRadio) -> Void) {
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                work(self)
+            }
         }
     }
 
@@ -147,8 +166,15 @@ final class CoreBluetoothStrapRadio: NSObject, StrapRadio, CBCentralManagerDeleg
 
     nonisolated func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         nonisolated(unsafe) let p = peripheral
+        let failed = error != nil
         MainActor.assumeIsolated {
             let id = p.identifier.uuidString
+            if failed {
+                // Propagated, never ignored (#243): the rules retry a bounded number of times, then show it.
+                pendingServices[id] = nil
+                emit(.discoveryFailed(id: id, service: nil))
+                return
+            }
             let services = p.services ?? []
             pendingServices[id] = services.count
             if services.isEmpty { emit(.characteristics(id: id, [])) }
@@ -159,13 +185,22 @@ final class CoreBluetoothStrapRadio: NSObject, StrapRadio, CBCentralManagerDeleg
     nonisolated func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
         let id = peripheral.identifier.uuidString
         let serviceID = service.uuid.uuidString
-        let list = (service.characteristics ?? []).map {
+        let failed = error != nil
+        let list = failed ? [] : (service.characteristics ?? []).map {
             HeartRateStrap.Characteristic($0.uuid.uuidString, service: serviceID,
                                           notify: $0.properties.contains(.notify) || $0.properties.contains(.indicate),
                                           read: $0.properties.contains(.read))
         }
         MainActor.assumeIsolated {
             guard let pending = pendingServices[id] else { return } // not from the current discovery
+            if failed && serviceID.uppercased() == GATT.heartRateService {
+                // The mandatory service could not be read: this discovery failed (#243). Later answers of it are
+                // ignored; the rules ask for a new discovery.
+                pendingServices[id] = nil
+                emit(.discoveryFailed(id: id, service: serviceID))
+                return
+            }
+            if failed { log.notice("strap: optional service \(serviceID, privacy: .public) not discovered") }
             found[id, default: []] += list
             pendingServices[id] = pending - 1
             if pending - 1 == 0 { pendingServices[id] = nil; emit(.characteristics(id: id, found[id] ?? [])) }
@@ -182,10 +217,14 @@ final class CoreBluetoothStrapRadio: NSObject, StrapRadio, CBCentralManagerDeleg
     }
 
     nonisolated func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
-        guard error == nil, let data = characteristic.value else { return }
         let id = peripheral.identifier.uuidString
         let service = characteristic.service?.uuid.uuidString ?? ""
         let uuid = characteristic.uuid.uuidString
+        guard error == nil, let data = characteristic.value else {
+            // A failed read is reported, so an old value is never shown as current (#245).
+            MainActor.assumeIsolated { emit(.readFailed(id: id, service: service, characteristic: uuid)) }
+            return
+        }
         let bytes = [UInt8](data)
         MainActor.assumeIsolated { emit(.value(id: id, service: service, characteristic: uuid, bytes: bytes)) }
     }

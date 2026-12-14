@@ -132,3 +132,50 @@ test("fixes taken while a batch is in flight stay queued and are all delivered (
   const traj = (await (await request.get(`${API}/v1/sessions/${session.id}/trajectory`)).json()) as TrajectoryResponse;
   expect(traj.devices[0]!.samples.map((s) => s.seq)).toEqual([0, 1, 2, 3]);
 });
+
+test("a viewer sees why publishing is not available, with no publisher form and no location request; loading shows no form (#100)", async ({ page, browser }) => {
+  const username = `pub-viewer-${Date.now().toString(36)}`;
+  const password = "viewer passphrase for testing only";
+  expect((await page.request.post("/v1/admin/accounts", { data: { displayName: "E2E Publish Viewer", username, role: "viewer", password } })).status()).toBe(201);
+  const ctx = await browser.newContext({ storageState: { cookies: [], origins: [] }, permissions: [] });
+  const viewer = await ctx.newPage();
+  let asked = 0;
+  await viewer.exposeFunction("__geoAsked", () => asked++);
+  await viewer.addInitScript(() => {
+    const w = window as unknown as { __geoAsked: () => void };
+    const geo = navigator.geolocation;
+    if (geo) {
+      geo.getCurrentPosition = () => w.__geoAsked();
+      geo.watchPosition = () => (w.__geoAsked(), 0);
+    }
+  });
+  await viewer.goto("/publish");
+  await viewer.getByLabel("Username").fill(username);
+  await viewer.getByLabel("Password").fill(password);
+  await viewer.getByTestId("signin-submit").click();
+  await expect(viewer).toHaveURL(/\/publish$/);
+  await expect(viewer.getByTestId("publisher-viewer")).toContainText("Publishing needs the coach role");
+  await expect(viewer.getByRole("button", { name: "Create session and continue" })).toHaveCount(0);
+  await expect(viewer.getByRole("button", { name: "Join and continue" })).toHaveCount(0);
+  await expect(viewer.getByRole("button", { name: "Use my current location" })).toHaveCount(0);
+  await expect(viewer.getByRole("tab")).toHaveCount(0);
+  expect(asked).toBe(0);
+  await viewer.getByTestId("publisher-viewer").getByRole("link", { name: "Home" }).click();
+  await expect(viewer).toHaveURL(/\/$/);
+
+  // While the account is being checked, no form is offered.
+  await viewer.route("**/v1/auth/status", async (route) => {
+    await new Promise((r) => setTimeout(r, 1500));
+    await route.continue();
+  });
+  await viewer.goto("/publish");
+  await expect(viewer.getByTestId("publisher-checking")).toContainText("Checking your account");
+  await expect(viewer.getByRole("button", { name: "Create session and continue" })).toHaveCount(0);
+  await expect(viewer.getByTestId("publisher-viewer")).toBeVisible();
+  await ctx.close();
+
+  // A coach or administrator keeps the workflow.
+  await page.goto("/publish");
+  await expect(page.getByRole("button", { name: "Create session and continue" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Use my current location" })).toBeVisible();
+});

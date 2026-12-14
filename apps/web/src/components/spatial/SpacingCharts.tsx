@@ -3,14 +3,18 @@
 import { useMemo, useRef, useState, type PointerEvent } from "react";
 import type { GroupSpacing, SpacingKey, SpatialResponse } from "@kinetics/metrics";
 import { fmtElapsed } from "@/lib/replay";
-import { nearestText, thinSeries, yardLineText, yd } from "@/lib/spatial-view";
+import { nearestText, spacingMomentText, thinSeries, yardLineText, yd } from "@/lib/spatial-view";
 import { niceTicks, useWidth } from "../athlete/charts";
 
 /*
  * P06-M02: the group's spacing and spread over the window, one measure per panel (never two y-axes),
- * sharing one time axis and one hover line. Values are the per-second snapshots; a snapshot that did
+ * sharing one time axis and one moment line. Values are the per-second snapshots; a snapshot that did
  * not count (too few athletes on the field) breaks the line. Thinned by keeping each pixel's lowest
  * and highest value. The summary table under the charts gives the same numbers in text.
+ *
+ * #39: one moment is chosen for all four panels: by the time slider (arrow keys, Home, End), or by a
+ * click or tap on a chart. The choice stays after the pointer or finger leaves; a mouse pointing at a
+ * chart previews another moment until it leaves. The readout gives every value at the moment shown.
  */
 
 const LEFT = 48;
@@ -28,6 +32,8 @@ const PANELS: { key: SpacingKey; title: string; unit: string; toUnit: (m: number
 
 export function SpacingCharts({ data, spacing }: { data: SpatialResponse; spacing: GroupSpacing }) {
   const [ref, w] = useWidth<HTMLDivElement>();
+  /** The chosen moment (persists); a mouse hovering a chart previews another one. */
+  const [chosen, setChosen] = useState<number | null>(null);
   const [hover, setHover] = useState<number | null>(null);
   const from = Date.parse(data.window.from);
   const stepMs = data.params.stepS * 1000;
@@ -36,21 +42,44 @@ export function SpacingCharts({ data, spacing }: { data: SpatialResponse; spacin
     data.window.kind === "session"
       ? data.windows.filter((x) => x.kind === "drill").map((x) => ({ id: x.id, a: (Date.parse(x.from) - from) / stepMs, b: (Date.parse(x.to) - from) / stepMs }))
       : [];
-  const h = hover === null ? null : spacing.steps[hover];
+  const valid = (i: number | null) => (i !== null && i >= 0 && i < n ? i : null);
+  const shown = valid(hover) ?? valid(chosen);
   const near = nearestText(spacing.nearestOf);
   // The nearest panel's wording follows who "nearest" is among (#40).
   const panels = PANELS.map((x) => (x.key === "nearestM" ? { ...x, title: `${near.label} (median)` } : x));
+  const text = shown === null ? null : spacingMomentText(spacing.steps[shown] ?? null, shown, n, stepMs, spacing.nearestOf);
+  const choose = (i: number) => {
+    setChosen(i);
+    setHover(null);
+  };
   return (
-    <div ref={ref} className="flex flex-col gap-1" data-testid="spacing-charts">
+    <div ref={ref} className="flex flex-col gap-1" data-testid="spacing-charts" data-moment={shown ?? ""}>
       {panels.map((p) => (
-        <Panel key={p.key} panel={p} spacing={spacing} w={w} n={n} stepMs={stepMs} hover={hover} setHover={setHover} drills={drills} />
+        <Panel key={p.key} panel={p} spacing={spacing} w={w} n={n} stepMs={stepMs} shown={shown} setHover={setHover} choose={choose} drills={drills} />
       ))}
-      <p className="text-xs min-h-5" aria-live="polite" data-testid="spacing-hover">
-        {hover === null
-          ? "Point at a chart to read the values at that moment."
-          : h
-            ? `At ${fmtElapsed(hover * stepMs)}: ${h.n} athletes on the field · width ${PANELS[0]!.fmt(h.widthM)} · depth ${PANELS[1]!.fmt(h.depthM)} · ${near.short} ${PANELS[2]!.fmt(h.nearestM)} · centre ${yardLineText(h.centroidX)}`
-            : `At ${fmtElapsed(hover * stepMs)}: too few athletes on the field for a snapshot.`}
+      {n > 0 && (
+        <label className="flex items-center gap-2 text-xs" style={{ paddingLeft: LEFT, paddingRight: RIGHT }}>
+          <span className="muted shrink-0">Moment</span>
+          <input
+            type="range"
+            min={0}
+            max={Math.max(0, n - 1)}
+            step={1}
+            value={valid(chosen) ?? 0}
+            disabled={n < 2}
+            onChange={(e) => choose(Number(e.target.value))}
+            // The slider shows the first second before anything is chosen: reaching it chooses that second.
+            onFocus={() => valid(chosen) === null && choose(0)}
+            className="flex-1 min-h-11"
+            aria-label="Moment shown in the spacing charts"
+            aria-valuetext={valid(chosen) === null ? "No moment chosen yet" : spacingMomentText(spacing.steps[chosen!] ?? null, chosen!, n, stepMs, spacing.nearestOf)}
+            data-testid="spacing-time"
+            data-tip="Moment: drag, or use the arrow keys (one snapshot per press; Home and End for the first and last), to read every chart at that second"
+          />
+        </label>
+      )}
+      <p className="text-xs min-h-5" data-testid="spacing-hover" data-state={shown === null ? "none" : spacing.steps[shown] ? "values" : "missing"}>
+        {text ?? "Choose a moment to read the values: click or tap a chart, or use the Moment slider (arrow keys)."}
       </p>
     </div>
   );
@@ -62,8 +91,9 @@ function Panel(p: {
   w: number;
   n: number;
   stepMs: number;
-  hover: number | null;
+  shown: number | null;
   setHover: (i: number | null) => void;
+  choose: (i: number) => void;
   drills: { id: string; a: number; b: number }[];
 }) {
   const svgRef = useRef<SVGSVGElement>(null);
@@ -91,12 +121,22 @@ function Panel(p: {
   const X = (i: number) => LEFT + (i / span) * plotW;
   const Y = (v: number) => TOP + plotH - ((v - bottom) / (top - bottom || 1)) * plotH;
   const xTicks = niceTicks(0, (span * p.stepMs) / 1000, Math.max(2, Math.floor(plotW / 110)));
-  const onMove = (e: PointerEvent<SVGSVGElement>) => {
+  const indexAt = (e: PointerEvent<SVGSVGElement>) => {
     const r = svgRef.current!.getBoundingClientRect();
-    p.setHover(Math.max(0, Math.min(p.n - 1, Math.round(((e.clientX - r.left - LEFT) / plotW) * span))));
+    return Math.max(0, Math.min(p.n - 1, Math.round(((e.clientX - r.left - LEFT) / plotW) * span)));
+  };
+  // A mouse previews by pointing and chooses by clicking; a touch or pen chooses where it touches (and
+  // follows a sideways drag). Vertical swipes still scroll the page (touch-action: pan-y).
+  const onDown = (e: PointerEvent<SVGSVGElement>) => {
+    if (p.n > 0) p.choose(indexAt(e));
+  };
+  const onMove = (e: PointerEvent<SVGSVGElement>) => {
+    if (p.n === 0) return;
+    if (e.pointerType === "mouse") p.setHover(indexAt(e));
+    else if (e.buttons) p.choose(indexAt(e));
   };
   const d = runs.map((run) => run.map((pt, j) => `${j ? "L" : "M"} ${X(pt.i).toFixed(1)} ${Y(pt.v).toFixed(1)}`).join(" ")).join(" ");
-  const hv = p.hover === null ? null : values[p.hover];
+  const hv = p.shown === null ? null : values[p.shown];
   return (
     <figure className="m-0" data-testid="spacing-chart" data-key={key}>
       <figcaption className="text-xs muted" style={{ fontFamily: "var(--font-label)" }}>
@@ -108,9 +148,10 @@ function Panel(p: {
         height={PANEL_H}
         role="img"
         aria-label={`${p.panel.title} of the group over the window, in ${p.panel.unit}. The table below gives the median and range.`}
-        className="block touch-none cursor-crosshair"
+        className="block touch-pan-y cursor-crosshair"
+        onPointerDown={onDown}
         onPointerMove={onMove}
-        onPointerLeave={() => p.setHover(null)}
+        onPointerLeave={(e) => e.pointerType === "mouse" && p.setHover(null)}
       >
         {p.drills.map((dr) => {
           const a = Math.max(0, dr.a);
@@ -131,10 +172,10 @@ function Panel(p: {
           </text>
         ))}
         <path d={d} fill="none" stroke="var(--text)" strokeWidth={2} strokeLinejoin="round" data-testid="spacing-line" />
-        {p.hover !== null && (
-          <g>
-            <line x1={X(p.hover)} x2={X(p.hover)} y1={TOP} y2={TOP + plotH} stroke="var(--text-2)" strokeWidth={1} />
-            {hv !== null && hv !== undefined && <circle cx={X(p.hover)} cy={Y(hv)} r={4} fill="var(--surface)" stroke="var(--text)" strokeWidth={2} />}
+        {p.shown !== null && (
+          <g data-testid="spacing-moment" data-i={p.shown} data-missing={hv === null || hv === undefined ? "yes" : "no"}>
+            <line x1={X(p.shown)} x2={X(p.shown)} y1={TOP} y2={TOP + plotH} stroke="var(--text-2)" strokeWidth={1} strokeDasharray={hv === null || hv === undefined ? "3 3" : undefined} />
+            {hv !== null && hv !== undefined && <circle cx={X(p.shown)} cy={Y(hv)} r={4} fill="var(--surface)" stroke="var(--text)" strokeWidth={2} />}
           </g>
         )}
       </svg>

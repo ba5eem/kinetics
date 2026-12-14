@@ -9,8 +9,10 @@ import { useAccount } from "./AccountProvider";
  * role on every request regardless; this only keeps the page honest.
  */
 export function CoachOnly({ children, note }: { children: ReactNode; note?: string }) {
-  const { status, can } = useAccount();
-  if (status === "loading") return null;
+  const { account, can } = useAccount();
+  // Until the account is known (loading, or not readable: the account bar then offers a retry, audit #98) the role is
+  // unknown, so neither the controls nor a "viewer" note are shown.
+  if (!account) return null;
   if (can("coach")) return <>{children}</>;
   return note ? (
     <p className="text-sm" data-testid="view-only" style={{ color: "var(--text-2)" }}>

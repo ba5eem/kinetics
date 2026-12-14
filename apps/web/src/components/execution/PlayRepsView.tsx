@@ -5,9 +5,10 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { AttackDir, PlacementFit, PlayRepListResponse, SnapSuggestion, SuggestResponse } from "@kinetics/metrics";
-import type { CollectionResponse, PlayCollection, StoredPlay } from "@kinetics/playbook";
 import { createRep, suggestReps, type Placement } from "@/app/sessions/play-rep-actions";
 import { getJson } from "@/lib/api";
+import { choicePrompt, chosenText, groupPlays } from "@/lib/play-choices";
+import { PlayChoiceControls, useChosenPlay, usePlayChoices } from "../playbook/play-choices";
 import { assignmentsToSave, clockText, findStatus, matchDistanceText, noMatchText, parsePlaysQuery, placementText, placementToSave, repName, snapStartersText, spotAcrossText, spotLineText, unconfirmedDefenders } from "@/lib/execution-view";
 import { useTheme } from "../concepts/shared";
 import { TeamHeader, selectStyle } from "../team/parts";
@@ -24,18 +25,14 @@ const btn = "min-h-11 px-4 rounded-full text-sm font-semibold";
 const solid = { background: "var(--accent)", color: "var(--on-accent)" };
 const outline = { border: "var(--border-w) solid var(--border)", color: "var(--text)" };
 
-interface PlayOption {
-  collection: PlayCollection;
-  plays: StoredPlay[];
-}
-
 export function PlayRepsView({ sessionId }: { sessionId: string }) {
   const [theme, setTheme] = useTheme();
   const router = useRouter();
   const search = useSearchParams().toString();
   const fromReplay = useMemo(() => parsePlaysQuery(search), [search]);
   const [data, setData] = useState<PlayRepListResponse | null>(null);
-  const [plays, setPlays] = useState<PlayOption[] | null>(null);
+  // Audit #81: the whole playbook as light summaries, a page at a time; the chosen play is read on its own.
+  const choices = usePlayChoices();
   const [error, setError] = useState<string | null>(null);
   // A link may name the play (the Simulation Lab's run of a play does).
   const [playId, setPlayId] = useState(() => new URLSearchParams(search).get("play") ?? "");
@@ -59,12 +56,6 @@ export function PlayRepsView({ sessionId }: { sessionId: string }) {
       (d) => setData(d),
       (e) => !ac.signal.aborted && setError(`The plays of this session could not be loaded (${String(e)}).`),
     );
-    getJson<{ collections: PlayCollection[] }>("/v1/playbook", ac.signal)
-      .then((r) => Promise.all(r.collections.slice(0, 50).map((c) => getJson<CollectionResponse>(`/v1/playbook/collections/${c.id}`, ac.signal))))
-      .then(
-        (cs) => setPlays(cs.map((c) => ({ collection: c.collection, plays: c.plays }))),
-        (e) => !ac.signal.aborted && setError(`The playbook could not be loaded (${String(e)}).`),
-      );
     return () => ac.abort();
   }, [sessionId]);
 
@@ -78,8 +69,12 @@ export function PlayRepsView({ sessionId }: { sessionId: string }) {
     return () => clearTimeout(t);
   }, [data, windowId, fromReplay]);
 
-  const allPlays = useMemo(() => plays?.flatMap((c) => c.plays) ?? [], [plays]);
-  const play = allPlays.find((p) => p.id === playId) ?? null;
+  const chosen = useChosenPlay(playId);
+  const play = chosen.play && chosen.play.id === playId ? chosen.play : null;
+  const groups = useMemo(() => groupPlays(choices.list.rows ?? []), [choices.list.rows]);
+  // A linked play not (yet) in the pages shown is still offered, under its own name.
+  const listed = (choices.list.rows ?? []).some((p) => p.id === playId);
+  const chosenProblem = chosenText(chosen.state, chosen.error);
   const win = data?.windows.find((w) => w.id === windowId);
   const range =
     windowId === "at" && fromReplay.at !== null
@@ -108,7 +103,7 @@ export function PlayRepsView({ sessionId }: { sessionId: string }) {
     const mine = ++searchRef.current;
     setBusy(true);
     setStatus(continueFrom ? "Looking for the next snaps…" : "Looking for snaps…");
-    const r = await suggestReps(sessionId, play.id, continueFrom && "to" in range ? { from: continueFrom, to: range.to } : range);
+    const r = await suggestReps(sessionId, play.id, continueFrom && range.to !== undefined ? { from: continueFrom, to: range.to } : range);
     if (mine !== searchRef.current) return; // a later search or a changed selection replaced this one
     setBusy(false);
     if (!r.ok) {
@@ -189,18 +184,19 @@ export function PlayRepsView({ sessionId }: { sessionId: string }) {
                   data-testid="rep-play"
                   data-tip="Play: the drawn play to look for, from the playbook"
                 >
-                  <option value="">{plays ? (allPlays.length ? "Choose a play…" : "The playbook has no plays yet") : "Loading the playbook…"}</option>
-                  {plays?.map((c) =>
-                    c.plays.length ? (
-                      <optgroup key={c.collection.id} label={c.collection.name}>
-                        {c.plays.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.document.name}
-                          </option>
-                        ))}
-                      </optgroup>
-                    ) : null,
+                  <option value="">{choicePrompt(choices.list)}</option>
+                  {playId && !listed && (
+                    <option value={playId}>{play ? play.document.name : chosen.state === "loading" ? "Loading the linked play…" : "The linked play"}</option>
                   )}
+                  {groups.map((c) => (
+                    <optgroup key={c.collectionId} label={c.collectionName}>
+                      {c.plays.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))}
                 </select>
               </label>
               <label className="flex flex-col gap-1 text-sm min-w-0 max-w-full">
@@ -242,6 +238,15 @@ export function PlayRepsView({ sessionId }: { sessionId: string }) {
                 {windowId === "at" ? "Use as the snap" : "Find snaps"}
               </button>
             </div>
+            <PlayChoiceControls choices={choices} idPrefix="rep-play" inputClass="min-h-11 rounded-full px-3 text-sm" inputStyle={selectStyle} buttonClass={btn} buttonStyle={outline} />
+            {chosenProblem && (
+              <p role="alert" className="text-sm flex flex-wrap items-center gap-2" data-testid="rep-play-problem">
+                ⚠ {chosenProblem}
+                {chosen.state === "error" && (
+                  <button type="button" className={btn} style={outline} onClick={chosen.retry} data-tip="Try again: load the chosen play again">Try again</button>
+                )}
+              </p>
+            )}
             <p className="text-sm" aria-live="polite" data-testid="rep-finder-status">
               {status}
             </p>

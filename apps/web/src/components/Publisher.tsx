@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import type { SessionSummary } from "@kinetics/telemetry";
 import { DASH } from "@/lib/format";
 import { randomId } from "@/lib/publisher";
@@ -61,7 +62,7 @@ const primary = "min-h-12 rounded-full px-5 font-semibold w-full disabled:opacit
 
 export function Publisher() {
   const [secure, setSecure] = useState<boolean | null>(null);
-  const { can, account } = useAccount();
+  const { can, account, status } = useAccount();
   const [credential, setCredential] = useState("");
   const [mode, setMode] = useState<"create" | "join">("create");
   const [name, setName] = useState("Developer test (adult, non-contact)");
@@ -174,20 +175,34 @@ export function Publisher() {
         </p>
       </header>
 
-      {secure === false && (
+      {secure === false && can("coach") && (
         <p role="alert" className={card} style={{ ...cardStyle, color: "var(--down)" }}>
           Location needs a secure (HTTPS) page. Open this page over https:// — see docs/iphone-testing.md.
         </p>
       )}
 
-      {!session && (
-        <section className={card} style={cardStyle} aria-label="Connect">
-          {account && !can("coach") && (
-            <p role="alert" className="text-sm" style={{ color: "var(--down)" }}>
-              ! Your account can view sessions but not create them. Ask an administrator for the coach role.
-            </p>
-          )}
+      {/* #100: the workflow (and its location control) is offered only to a confirmed coach or administrator. */}
+      {!session && !account && (
+        <p role="status" className={card} style={cardStyle} data-testid="publisher-checking">
+          {status === "error" ? "Your account could not be checked: see the message at the top of the page." : "Checking your account…"}
+        </p>
+      )}
 
+      {!session && account && !can("coach") && (
+        <section className={card} style={cardStyle} aria-labelledby="publisher-viewer-title" data-testid="publisher-viewer">
+          <h2 id="publisher-viewer-title" className="font-semibold">Publishing needs the coach role</h2>
+          <p className="text-sm">
+            ⓘ Your role is viewer: you can watch sessions but not create or join one from a phone. Ask an administrator of your organization for the coach role.
+          </p>
+          <span className="flex flex-wrap gap-2">
+            <Link href="/" className="min-h-11 inline-flex items-center rounded-full border px-4 font-semibold no-underline" style={{ borderColor: "var(--border)", color: "var(--text)" }} data-tip="Home: sessions and every area">Home</Link>
+            <Link href="/account" className="min-h-11 inline-flex items-center rounded-full border px-4 font-semibold no-underline" style={{ borderColor: "var(--border)", color: "var(--text)" }} data-tip="Account: your name and role">Your account</Link>
+          </span>
+        </section>
+      )}
+
+      {!session && account && can("coach") && (
+        <section className={card} style={cardStyle} aria-label="Connect">
           <div role="tablist" aria-label="Session" className="flex gap-2">
             {(["create", "join"] as const).map((m) => (
               <button
