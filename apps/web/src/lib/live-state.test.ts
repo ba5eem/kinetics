@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { LiveDeviceState, StoredSample } from "@kinetics/telemetry";
 import { coverageOf, trailRuns } from "./field-modes";
-import { HISTORY_LIMIT, HISTORY_WINDOW_MS, attentionOf, initialLiveState, insertEvent, liveReducer, mergeBackfill, streamNote, type LiveState } from "./live-state";
+import { HISTORY_LIMIT, HISTORY_WINDOW_MS, ageOf, attentionOf, countStates, initialLiveState, insertEvent, liveReducer, mergeBackfill, streamNote, type LiveState } from "./live-state";
 
 const sample = (seq: number, sec: number, over: Partial<StoredSample> = {}): StoredSample => ({
   seq,
@@ -235,3 +235,40 @@ describe("history loaded from storage (P04-M02)", () => {
     expect(h.map((p) => p.t - base)).toEqual([100_000, 200_000]);
   });
 });
+
+describe("receipt versus measurement freshness (audit #274)", () => {
+  // A one-second device: the coach's socket stays connected throughout.
+  const T = (sec: number) => new Date(Date.UTC(2026, 11, 11, 10, 0, sec)).toISOString();
+  it("keeps a drained backlog and duplicate-only receipts historical; a fresh in-order fix restores live", () => {
+    let st = snap([{ ...device("1", sample(0, 0)), measuredAt: T(0) }]);
+    // 12 s of silence: the server says offline.
+    st = liveReducer(st, { type: "connection", sessionId: "s", deviceId: "1", state: "offline", lastReceivedAt: T(0), measuredAt: T(0) });
+    // At 132 s the phone's queue drains: received now, measured at 10 s. The server keeps it offline (no connection
+    // message) and sends the measurement time with the update.
+    const old = sample(10, 10, { receivedAt: T(132) });
+    st = liveReducer(st, { type: "updates", sessionId: "s", updates: [{ deviceId: "1", sample: old, recent: [old], counters: { accepted: 2, duplicates: 0, late: 0 }, lastReceivedAt: T(132), measuredAt: T(10) }] });
+    const now = Date.parse(T(132));
+    let d = st.devices["1"]!;
+    expect(d.state).toBe("offline");
+    expect(attentionOf(d)).toBe("offline");
+    expect(d.lastFix).toMatchObject({ t: T(10) }); // drawn where it was last known, as last known
+    expect(ageOf(d, now)).toBe(122);
+    expect(countStates([d])).toMatchObject({ live: 0, offline: 1 });
+    // A retry carrying only duplicates: nothing new, nothing refreshed.
+    st = liveReducer(st, { type: "updates", sessionId: "s", updates: [{ deviceId: "1", sample: null, recent: [], counters: { accepted: 2, duplicates: 1, late: 0 }, lastReceivedAt: T(133), measuredAt: T(10) }] });
+    d = st.devices["1"]!;
+    expect([d.state, d.measuredAt, ageOf(d, Date.parse(T(133)))]).toEqual(["offline", T(10), 123]);
+    // A fresh fix: the server sends live first, then the update.
+    const fresh = sample(133, 133);
+    st = liveReducer(st, { type: "connection", sessionId: "s", deviceId: "1", state: "live", lastReceivedAt: T(133), measuredAt: T(133) });
+    st = liveReducer(st, { type: "updates", sessionId: "s", updates: [{ deviceId: "1", sample: fresh, recent: [fresh], counters: { accepted: 3, duplicates: 1, late: 0 }, lastReceivedAt: T(133), measuredAt: T(133) }] });
+    d = st.devices["1"]!;
+    expect([d.state, attentionOf(d), ageOf(d, Date.parse(T(133)))]).toEqual(["live", null, 0]);
+  });
+
+  it("falls back to the receipt time from a server that does not send the measurement time", () => {
+    expect(ageOf({ lastReceivedAt: T(5), measuredAt: undefined }, Date.parse(T(8)))).toBe(3);
+    expect(ageOf({ lastReceivedAt: null, measuredAt: null }, Date.parse(T(8)))).toBeNull();
+  });
+});
+

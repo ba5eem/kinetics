@@ -126,7 +126,8 @@ function LiveMarker({ device, now }: { device: DeviceView; now: number }) {
   if (!fix) return null;
   const s = device.latest;
   const currentFix = device.state === "live" && s !== null && s.x !== null && s.y !== null;
-  const ageS = device.lastReceivedAt ? Math.max(0, (now - Date.parse(device.lastReceivedAt)) / 1000) : null;
+  const seen = device.measuredAt ?? device.lastReceivedAt; // the measurement, not the receipt (audit #274)
+  const ageS = seen ? Math.max(0, (now - Date.parse(seen)) / 1000) : null;
   const tag =
     device.state === "offline" ? "✕ offline" : device.state === "stale" ? `stale ${ageS === null ? "" : Math.round(ageS) + " s"}` : !currentFix ? "no fix" : null;
   return (
@@ -188,7 +189,8 @@ function AthleteTable({ devices, now, sessionId }: { devices: DeviceView[]; now:
           {devices.map((d) => {
             const st = STATE_TEXT[d.state];
             const s = d.latest;
-            const ageS = d.lastReceivedAt ? Math.max(0, (now - Date.parse(d.lastReceivedAt)) / 1000) : null;
+            const seen = d.measuredAt ?? d.lastReceivedAt; // the measurement, not the receipt (audit #274)
+            const ageS = seen ? Math.max(0, (now - Date.parse(seen)) / 1000) : null;
             const noFix = s !== null && s.x === null;
             // Values of a stale/offline device are last-known, not current: shown in secondary text, italic, and labelled.
             // Not faded with opacity: that failed WCAG contrast on light phone screens (axe, CI 2026-12-13).

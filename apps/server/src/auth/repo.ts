@@ -450,6 +450,39 @@ export async function resolveApiToken(pool: Pool, secret: string): Promise<Princ
   return { kind: "token", orgId: r.org_id, accountId: r.account_id, tokenId: r.id, name: r.name, role: minRole(r.role, r.account_role) };
 }
 
+/**
+ * Whether a sign-in or token still gives access, and until when (audit #269: live subscriptions). Read only: unlike
+ * signing in with it, checking never extends the idle limit. Null when revoked, expired, idle too long, or the
+ * account is disabled; otherwise the server time (ms) it lapses at by itself (null: a token that never expires).
+ */
+export async function accessDeadline(pool: Db, p: Principal, idleS: number): Promise<{ expiresAt: number | null } | null> {
+  if (p.kind === "user") {
+    const { rows } = await pool.query<{ until: Date }>(
+      `SELECT LEAST(s.expires_at, s.last_seen_at + make_interval(secs => $2)) AS until
+       FROM auth_session s JOIN account a ON a.id = s.account_id
+       WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND NOT a.disabled AND a.org_id = $3
+         AND LEAST(s.expires_at, s.last_seen_at + make_interval(secs => $2)) > now()`,
+      [p.sessionHash, idleS, p.orgId],
+    );
+    return rows[0] ? { expiresAt: rows[0].until.getTime() } : null;
+  }
+  if (p.kind === "token") {
+    const { rows } = await pool.query<{ expires_at: Date | null }>(
+      `SELECT t.expires_at FROM api_token t JOIN account a ON a.id = t.account_id
+       WHERE t.id = $1 AND t.org_id = $2 AND t.revoked_at IS NULL AND NOT a.disabled AND (t.expires_at IS NULL OR t.expires_at > now())`,
+      [p.tokenId, p.orgId],
+    );
+    return rows[0] ? { expiresAt: rows[0].expires_at?.getTime() ?? null } : null;
+  }
+  return null;
+}
+
+/** The keys a live subscription's access is re-checked by when they change (audit #269). */
+export const accessKeys = (p: Principal): string[] =>
+  p.kind === "user" ? [`account:${p.accountId}`, `signin:${p.sessionHash.toString("hex")}`]
+    : p.kind === "token" ? [`account:${p.accountId}`, `token:${p.tokenId}`]
+    : [`device:${p.sessionId}/${p.deviceId}`];
+
 // ── Device credentials ──────────────────────────────────────────────────────
 
 /**

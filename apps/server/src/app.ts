@@ -50,6 +50,10 @@ export interface AppDeps {
   lab?: LabManager;
   /** Enrollment settings (P07-M04); defaults in DEFAULT_ENROLLMENT. */
   enrollment?: Partial<EnrollmentConfig>;
+  /** Tests only (audit #3): awaited between the live route's snapshot reads and sending the snapshot. */
+  liveSnapshotGate?: (sessionId: string) => Promise<void>;
+  /** How often live subscriptions re-check their access (ms, default 60 s; audit #269). */
+  liveRecheckMs?: number;
   /** Most samples one observations request reads (default MAX_METRICS_ROWS); tests use a small cap (audit #18). */
   maxMetricsRows?: number;
 }
@@ -64,6 +68,9 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const { pool, config } = deps;
   const hub = deps.hub ?? new LiveHub();
   const now = deps.now ?? (() => new Date());
+  const liveSnapshotGate = deps.liveSnapshotGate;
+  // Simulation Lab sessions are judged by their simulated clock (audit #274).
+  if (deps.lab && !hub.simClock) hub.simClock = (id) => deps.lab!.simClockOf(id);
   const app = Fastify({ logger: { level: config.LOG_LEVEL }, bodyLimit: 1024 * 1024 });
 
   const webOrigins = config.WEB_ORIGIN.split(",").map((o) => o.trim()).filter(Boolean);
@@ -416,32 +423,56 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
 
   app.get("/v1/sessions/:id/live", { websocket: true, ...ownedSession("viewer") }, async (socket, req) => {
     const id = (req.params as { id?: string }).id ?? "";
-    const session = ID_RE.test(id) ? await repo.getSession(pool, id) : null;
-    if (!session) {
+    if (!ID_RE.test(id)) {
       socket.close(4404, "session_not_found");
       return;
     }
-    const [devices, latest, received, events] = await Promise.all([
-      repo.listDevices(pool, id),
-      repo.latestPerDevice(pool, id),
-      repo.lastReceivedPerDevice(pool, id),
-      repo.listEvents(pool, id, LIVE_EVENTS),
-    ]);
-    const states: LiveDeviceState[] = devices.map((d) => {
-      const lastReceivedAt = received.get(d.deviceId) ?? null;
-      const l = latest.get(d.deviceId) ?? null;
-      hub.ensureDevice(id, d.deviceId, d.expectedIntervalS, { latest: l, lastReceivedAt: lastReceivedAt?.getTime() ?? null });
-      return {
-        ...d,
-        state: session.endedAt ? "offline" : (hub.deviceState(id, d.deviceId) ?? "offline"),
-        lastReceivedAt: lastReceivedAt ? lastReceivedAt.toISOString() : null,
-        latest: l,
-      };
-    });
-    const snapshot: LiveMessage = { type: "snapshot", sessionId: id, endedAt: session.endedAt, devices: states, events };
-    const unsubscribe = hub.subscribe(id, socket, snapshot);
-    socket.on("close", unsubscribe);
-    socket.on("error", unsubscribe);
+    // Bound to the sign-in or token that opened it (audit #269): ends when that access ends, and never extends it.
+    const p = req.principal!;
+    const grant = { keys: authRepo.accessKeys(p), expiresAt: null as number | null, check: () => authRepo.accessDeadline(pool, p, authConfig.idleS) };
+    // Registered before the snapshot is read (audit #3): what is published meanwhile is held, then sent once after it.
+    const pending = hub.open(id, socket, grant);
+    socket.on("close", pending.cancel);
+    socket.on("error", pending.cancel);
+    try {
+      const access = await grant.check();
+      if (!access) {
+        pending.cancel();
+        socket.close(4401, "access_ended");
+        return;
+      }
+      grant.expiresAt = access.expiresAt;
+      const session = await repo.getSession(pool, id);
+      if (!session) {
+        pending.cancel();
+        socket.close(4404, "session_not_found");
+        return;
+      }
+      const [devices, latest, received, events] = await Promise.all([
+        repo.listDevices(pool, id),
+        repo.latestPerDevice(pool, id),
+        repo.lastReceivedPerDevice(pool, id),
+        repo.listEvents(pool, id, LIVE_EVENTS),
+      ]);
+      const states: LiveDeviceState[] = devices.map((d) => {
+        const lastReceivedAt = received.get(d.deviceId) ?? null;
+        const l = latest.get(d.deviceId) ?? null;
+        hub.ensureDevice(id, d.deviceId, d.expectedIntervalS, { latest: l, lastReceivedAt: lastReceivedAt?.getTime() ?? null });
+        return {
+          ...d,
+          state: session.endedAt ? "offline" : (hub.deviceState(id, d.deviceId) ?? "offline"),
+          lastReceivedAt: lastReceivedAt ? lastReceivedAt.toISOString() : null,
+          measuredAt: hub.measuredAt(id, d.deviceId),
+          latest: l,
+        };
+      });
+      await liveSnapshotGate?.(id);
+      pending.ready({ type: "snapshot", sessionId: id, endedAt: session.endedAt, devices: states, events });
+    } catch (e) {
+      pending.cancel();
+      req.log.error(e);
+      socket.close(1011, "internal_error");
+    }
   });
 
   // Export (P03-M04): every sample of a session, with provenance and the synthetic flag on every row.
@@ -462,7 +493,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       .send(exportStream(pool, format, session, devices, run, events));
   });
 
-  registerAuthRoutes(app, { pool, config: authConfig, parse });
+  registerAuthRoutes(app, { pool, config: authConfig, parse, accessChange: (key, change) => hub.revalidate(key, change) });
   registerAthleteRoutes(app, { pool, now });
   registerTeamRoutes(app, { pool, now });
   registerObservationRoutes(app, { pool, now, maxRows: deps.maxMetricsRows });
@@ -476,8 +507,16 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
 
   if (deps.lab) registerLabRoutes(app, { pool, lab: deps.lab, parse });
 
-  app.addHook("onReady", async () => hub.start());
+  // Live subscriptions re-check their access now and then (audit #269), which also catches changes made outside
+  // this process (the admin command line). Changes made through the API end them at once.
+  let recheck: NodeJS.Timeout | null = null;
+  app.addHook("onReady", async () => {
+    hub.start();
+    recheck = setInterval(() => void hub.revalidateAll().catch((e: Error) => app.log.error(e)), deps.liveRecheckMs ?? 60_000);
+    recheck.unref?.();
+  });
   app.addHook("onClose", async () => {
+    if (recheck) clearInterval(recheck);
     await deps.lab?.close();
     hub.stop();
   });

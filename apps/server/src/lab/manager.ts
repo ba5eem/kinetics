@@ -46,6 +46,7 @@ export class LabError extends Error {
 export const LAB_MAX_ACTIVE_RUNS = 2;
 
 interface Active {
+  sessionId: string;
   clock: SimClock;
   ac: AbortController;
   roster: PhantomSpec[];
@@ -166,7 +167,7 @@ export class LabManager {
 
     const clock = new SimClock({ startMs: simStartMs, rate: input.rate });
     const ac = new AbortController();
-    const act: Active = { clock, ac, roster, devices: new Map(), simStartMs, maxRate, ending: null, done: Promise.resolve() };
+    const act: Active = { sessionId: session.id, clock, ac, roster, devices: new Map(), simStartMs, maxRate, ending: null, done: Promise.resolve() };
     this.active.set(row.id, act);
     act.done = (async () => {
       let results: PhantomResult[] = [];
@@ -288,6 +289,14 @@ export class LabManager {
   async get(id: string): Promise<LabRun | null> {
     const row = await repo.getRun(this.pool, id);
     return row ? this.view(row) : null;
+  }
+
+  /** The simulated clock of the run recording into this session, while it is active (null otherwise). */
+  simClockOf(sessionId: string): { nowMs: number; rate: number; paused: boolean } | null {
+    for (const a of this.active.values()) {
+      if (a.sessionId === sessionId) return { nowMs: a.clock.now(), rate: a.clock.rate, paused: a.clock.paused };
+    }
+    return null;
   }
 
   async list(orgId: string): Promise<LabRun[]> {

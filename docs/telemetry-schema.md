@@ -122,7 +122,7 @@ Other errors:
 | **Missing** values | Stored as `NULL`. Rendered as "—" with a reason: "no sensor" (not capable), "no reading", "not reported" (battery not capable), or "! no fix" (no position). |
 | **Duplicate** (same session, device and `seq`) | Ignored (`ON CONFLICT DO NOTHING`) and counted in the device's `duplicates`. Stored data and metrics are unaffected. |
 | **Delayed / out-of-order** (`t` older than the newest stored sample from that device, or older than an earlier sample in the same batch) | Stored, flagged `late = true`, counted in `late`. It is never shown as the current live position. Replay orders by `device_time, seq`. Detection runs under a row lock on the device, so concurrent batches are counted exactly. |
-| **Stale** | No data for more than 3× `expectedIntervalS`: the device is `stale`. After 10× it is `offline`. Its last-known position is drawn hollow and dashed, and its values are marked "last known", never as live. |
+| **Stale** | No data for more than 3× `expectedIntervalS`: the device is `stale`. After 10× it is `offline`. Its last-known position is drawn hollow and dashed, and its values are marked "last known", never as live. Since P08-R01 (audit #274) the state is judged by the **older** of the last receipt and the newest *measurement*: a drained offline queue, a backlog or a retry of duplicates arrives now but was measured earlier, so it keeps the device stale or offline until a recent enough fix arrives. The measurement time on the server clock (`measuredAt`) is the device time plus the device's clock offset, estimated as the smallest receive-minus-measure difference seen (a queued fix has a larger one). For real devices it is capped at 10 s, so a device clock up to 10 s behind still counts as current, and a queued fix that is the first the server sees looks at most 10 s younger than it is; clocks ahead of the server are measured. Synthetic data may be backdated on purpose: its first receipt sets the offset. A Simulation Lab session is judged by the run's simulated clock at the run's speed. |
 | **Invalid** | Rejected as above. A phantom drops a rejected batch instead of retrying it forever. |
 
 Response: `202 {"accepted": n, "duplicates": m}`.
@@ -143,10 +143,10 @@ Response: `202 {"accepted": n, "duplicates": m}`.
 
 | Message | When |
 |---|---|
-| `snapshot` | First message on every (re)connect. Holds every device's registration, counters, state (`live` / `stale` / `offline`), `lastReceivedAt` and newest sample, and (since P04-M01) the latest 200 session `events`. |
-| `updates` | Coalesced every ~100 ms. It holds one entry per device that sent data: the newest *current* sample (or `null` if only late samples arrived), the counters and `lastReceivedAt`. Since P04-M01 each entry also has `recent`: every newly current sample since the previous update, oldest first (at most 50). Without it, a device that sends 5 or 10 samples per transmission left only one of them in the live trails and charts. One message serves the whole squad, whatever the sensor rate. |
+| `snapshot` | First message on every (re)connect. Holds every device's registration, counters, state (`live` / `stale` / `offline`), `lastReceivedAt` (receipt), `measuredAt` (newest measurement, server clock; audit #274) and newest sample, and (since P04-M01) the latest 200 session `events`. The subscription is registered before the snapshot is read (audit #3): whatever is published meanwhile follows the snapshot, without what it already holds, so nothing is lost or repeated, an end during set-up included. |
+| `updates` | Coalesced every ~100 ms. It holds one entry per device that sent data: the newest *current* sample (or `null` if only late samples arrived), the counters, `lastReceivedAt` and `measuredAt` (unchanged by a receipt that brought no newer measurement). Since P04-M01 each entry also has `recent`: every newly current sample since the previous update, oldest first (at most 50). Without it, a device that sends 5 or 10 samples per transmission left only one of them in the live trails and charts. One message serves the whole squad, whatever the sensor rate. |
 | `event` | A session event was recorded (P04-M01). |
-| `connection` | A device changed state. |
+| `connection` | A device changed state (with `lastReceivedAt` and `measuredAt`). |
 | `device_registered` | A device joined the session. |
 | `session_ended` | The session ended. Pending updates are flushed first. |
 
