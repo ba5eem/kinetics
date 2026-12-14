@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { FIELD_WIDTH_M, YARD_M } from "@kinetics/field";
-import { HASH_Y_M, newPlay } from "@kinetics/playbook";
+import { HASH_Y_M, newPlay, playTiming } from "@kinetics/playbook";
+import { setAssignment } from "./playbook-edit";
 import type { PlayerComparison, SnapSuggestion } from "@kinetics/metrics";
 import {
   acrossText,
@@ -8,6 +9,7 @@ import {
   assignmentsToSave,
   clockText,
   drawnAt,
+  firstDrawnStartS,
   fromSnapText,
   matchDistanceText,
   noMatchText,
@@ -16,6 +18,7 @@ import {
   offsetText,
   parsePlaysQuery,
   placed,
+  rebaseDraft,
   recordedAt,
   spotAcrossText,
   snapStartersText,
@@ -24,6 +27,7 @@ import {
   statusText,
   timeDiffText,
   trailOf,
+  trailRuns,
   unconfirmedDefenders,
   viewBoxOf,
   withinError,
@@ -186,5 +190,90 @@ describe("snap starters and movement starts (#78, #79)", () => {
     expect(startText({ ...a, startedS: null, startEvidence: "moving" })).toMatch(/already moving at the drawn start/);
     expect(startText({ ...a, startedS: null, startEvidence: "none" })).toMatch(/no start from standing within 1 s/);
     expect(startText({ ...a, kind: "motion", startedS: 0, startEvidence: "start" })).toBe("—");
+  });
+});
+
+describe("recorded trails across gaps and for withheld players (P08-R01 #74, #75)", () => {
+  const rec = (ts: number[], dx = 10) => ts.map((t) => ({ t, x: 30 + t * dx, y: 24 }));
+
+  it("never joins positions 4.8 s apart: the audit's fixture gives two runs", () => {
+    const four = [
+      { t: 0, x: 30, y: 24 },
+      { t: 0.1, x: 31, y: 24 },
+      { t: 4.9, x: 40, y: 24 },
+      { t: 5.0, x: 41, y: 24 },
+    ];
+    expect(trailRuns(four, 0.1).map((r) => r.map((p) => p.t))).toEqual([[0, 0.1], [4.9, 5.0]]);
+    // Without the device's interval, the positions' own median interval (0.1 s) gives the same rule.
+    expect(trailRuns(four, null)).toHaveLength(2);
+  });
+
+  it("keeps regular 1 Hz and 10 Hz runs continuous, and marks a lone fix as its own run", () => {
+    const tenHz = Array.from({ length: 51 }, (_, i) => i / 10);
+    expect(trailRuns(rec(tenHz), 0.1)).toHaveLength(1);
+    const oneHz = [0, 1, 2, 3, 4, 5];
+    expect(trailRuns(rec(oneHz), 1)).toHaveLength(1);
+    // 1 Hz with one missing second (2 s apart) is within 3 intervals: not a break.
+    expect(trailRuns(rec([0, 1, 3, 4]), 1)).toHaveLength(1);
+    // 10 Hz, silent for 2.5 s around a single fix: three runs, the middle one a lone fix.
+    const runs = trailRuns(rec([0, 0.1, 0.2, 2.8, 5.4, 5.5]), 0.1);
+    expect(runs.map((r) => r.length)).toEqual([3, 1, 2]);
+    expect(trailRuns([], 0.1)).toEqual([]);
+  });
+
+  it("the first drawn movement comes from the drawing, not from the comparison", () => {
+    let doc = newPlay("t", "gun-2x2");
+    const z = doc.players.find((p) => p.label === "Z")!;
+    doc = setAssignment(doc, z.id, "go");
+    const timing = playTiming(doc);
+    expect(firstDrawnStartS(timing, z.id)).toBe(0);
+    const qb = doc.players.find((p) => p.label === "QB")!;
+    expect(firstDrawnStartS(timing, qb.id)).toBeNull();
+    // A withheld player (no compared actions) still gets a trail from the drawing's start.
+    const r = rec([-1, -0.4, 0, 0.5, 1]);
+    expect(trailOf(r, firstDrawnStartS(timing, z.id), 1).map((p) => p.t)).toEqual([-0.4, 0, 0.5, 1]);
+    expect(trailOf(r, firstDrawnStartS(timing, qb.id), 1)).toEqual([]);
+  });
+
+  it("says whether the withheld path has a band, none, or is not drawn", () => {
+    const params = { compareMaxAccuracyM: 5 };
+    const poor = { status: "accuracy", medianAccM: 7 } as PlayerComparison;
+    const unknown = { status: "accuracy", medianAccM: null } as PlayerComparison;
+    expect(statusText(poor, params)).toBe("Not compared: typical accuracy 7.0 m is worse than 5 m. The recorded path is drawn with its band.");
+    expect(statusText(unknown, params)).toMatch(/did not report its accuracy\. The recorded path is drawn without a band/);
+    expect(statusText(poor, params, false)).toMatch(/No movement is drawn for this player, so no recorded path is shown/);
+    expect(statusText({ status: "untracked" } as PlayerComparison, params)).toMatch(/Nothing is shown/);
+  });
+});
+
+describe("adjustment edits made while Apply is in flight (P08-R01 #80)", () => {
+  const v1 = { snapMs: 1000, spot: null, dir: 1 as const, assignments: { o1: "a", o2: "b" } };
+
+  it("a snap change made during the save stays pending on the returned version", () => {
+    const submitted = { ...v1, snapMs: 1100 };
+    const later = { ...submitted, snapMs: 1200 };
+    const saved = { ...submitted }; // the server stored what was sent
+    expect(rebaseDraft(later, submitted, saved)).toEqual(later);
+    // Nothing changed during the save: the draft is the saved alignment.
+    expect(rebaseDraft(submitted, submitted, saved)).toEqual(saved);
+  });
+
+  it("a ball or athlete change during the save is kept; what was not touched follows the saved version", () => {
+    const submitted = { ...v1, snapMs: 1100 };
+    const later = { ...submitted, spot: { x: 30, y: 20 }, dir: -1 as const, assignments: { o1: "a", o2: "c" } };
+    // The server normalised the snap (e.g. rounding) and kept the rest.
+    const saved = { ...submitted, snapMs: 1101 };
+    expect(rebaseDraft(later, submitted, saved)).toEqual({ snapMs: 1101, spot: { x: 30, y: 20 }, dir: -1, assignments: { o1: "a", o2: "c" } });
+    // A device removed during the save stays removed; one added stays added.
+    const removed = { ...submitted, assignments: { o1: "a" } };
+    expect(rebaseDraft(removed, submitted, saved).assignments).toEqual({ o1: "a" });
+    const added = { ...submitted, assignments: { ...submitted.assignments, d1: "z" } };
+    expect(rebaseDraft(added, submitted, saved).assignments).toEqual({ d1: "z", o1: "a", o2: "b" });
+  });
+
+  it("after a conflict, the whole draft stays pending on top of the other editor's version", () => {
+    const mine = { ...v1, snapMs: 1300 };
+    const theirs = { ...v1, spot: { x: 50, y: 24 }, assignments: { o1: "x", o2: "b" } };
+    expect(rebaseDraft(mine, v1, theirs)).toEqual({ snapMs: 1300, spot: { x: 50, y: 24 }, dir: 1, assignments: { o1: "x", o2: "b" } });
   });
 });

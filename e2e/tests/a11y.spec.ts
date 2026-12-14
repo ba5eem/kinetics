@@ -140,7 +140,7 @@ test("accessibility and layout at every form factor (axe, 44 px targets, no side
   const vnField = await (await request.post(`${API}/v1/venues/${vnVenue.id}/fields`, { headers: auth, data: { name: "Main field", kind: "american_football" } })).json();
   await request.post(`${API}/v1/venues/${vnVenue.id}/fields`, { headers: auth, data: { name: "Pitch", kind: "soccer" } });
   const vnPoints = CORNERS.map((corner) => ({ corner, ...fieldToGeo({ ...cornerXY(corner, DEFAULT_SIZE.american_football), ...(corner === "C" ? { y: DEFAULT_SIZE.american_football.widthM + 3 } : {}) }, field), source: "synthetic", accuracyM: corner === "A" ? 2.5 : null }));
-  expect((await request.put(`${API}/v1/fields/${vnField.id}/calibration`, { headers: auth, data: { method: "corners", points: vnPoints } })).status()).toBe(200);
+  expect((await request.put(`${API}/v1/fields/${vnField.id}/calibration`, { headers: auth, data: { method: "corners", points: vnPoints, expectedRevision: vnField.calibrationRevision } })).status()).toBe(200);
   const [tmA, tmB] = tmFill.roster as { athleteId: string }[];
   await request.put(`${API}/v1/sessions/${tmGame.id}/attendance/${tmA!.athleteId}`, { headers: auth, data: { status: "present" } });
   await request.put(`${API}/v1/sessions/${tmGame.id}/attendance/${tmB!.athleteId}`, { headers: auth, data: { status: "late" } });
@@ -426,4 +426,89 @@ test("keyboard and touch efficiency: one tab stop per option group, arrow keys c
   await page.touchscreen.tap(tap!.x, tap!.y);
   await expect(page.getByTestId("athlete-detail")).toHaveAttribute("aria-label", `Athlete #${tap!.marker}`);
   await ctx.close();
+});
+
+test("the longest valid values stay inside the page at every form factor: account, administration, first-run setup and teams (#99, #121)", async ({ browser, request }) => {
+  test.setTimeout(240_000);
+  const stamp = Date.now().toString(36);
+  /** An unbroken value of exactly `n` characters (the hardest case for wrapping). */
+  const long = (prefix: string, n: number) => (prefix + "W".repeat(n)).slice(0, n);
+  const auth = { authorization: `Bearer ${token()}` };
+  const post = async (path: string, data: unknown) => {
+    const r = await request.post(`${API}${path}`, { headers: auth, data });
+    expect(r.status(), path).toBe(201);
+    return r.json();
+  };
+  // Teams: synthetic records at the maximum lengths, a game with a 500-character note and a substitution.
+  const team = await post("/v1/teams", { name: long(`LongTeam${stamp}`, 80), level: "Varsity", synthetic: true });
+  const season = await post(`/v1/teams/${team.id}/seasons`, { name: long(`Season${stamp}`, 40), startsOn: "2026-08-10", endsOn: null });
+  const athlete = await post(`/v1/seasons/${season.id}/roster`, { schoolRef: long(`L${stamp}`, 32), displayName: long("Athlete", 60), jersey: "88", positions: ["WR"] });
+  await post(`/v1/seasons/${season.id}/roster`, { schoolRef: `L2${stamp}`, displayName: "Synthetic Short", jersey: "1" });
+  const game = await post("/v1/sessions", { name: long(`Game${stamp}`, 120), synthetic: true, field: SYNTHETIC_DEMO_FIELD, kind: "game", seasonId: season.id, opponent: long("Rivals", 80) });
+  await post(`/v1/sessions/${game.id}/notes`, { athleteId: athlete.athleteId, body: long("Note", 500) });
+  await post(`/v1/sessions/${game.id}/substitutions`, { inAthleteId: athlete.athleteId });
+
+  // Account and administration: the signed-in identity and lists at their maximum lengths (mocked reads; changes go nowhere).
+  const me = { id: "acc_long", username: long("u", 40), displayName: long("Name", 80), role: "admin", organization: { id: "org_long", name: long("Organization", 100) }, via: "session" };
+  const accounts = [
+    { id: "acc_long", username: me.username, displayName: me.displayName, role: "admin", disabled: false, createdAt: "2026-12-14T00:00:00Z" },
+    { id: "acc_long2", username: long("v", 40), displayName: long("Other", 80), role: "viewer", disabled: true, createdAt: "2026-12-14T00:00:00Z" },
+  ];
+  const tokens = {
+    tokens: [{ id: "tok_long", name: long("Token", 80), role: "coach", hint: "abcd", account: { username: me.username }, createdAt: "2026-12-14T00:00:00Z", expiresAt: null, lastUsedAt: null, revokedAt: null, state: "active" }],
+    next: null,
+    counts: { active: 1, expired: 0, revoked: 0 },
+  };
+  const problems: string[] = [];
+  for (const ff of FORM_FACTORS) {
+    const ctx = await browser.newContext({ viewport: { width: ff.width, height: ff.height }, hasTouch: ff.touch, reducedMotion: "reduce" });
+    const page = await ctx.newPage();
+    const check = async (name: string) => {
+      await page.waitForTimeout(300);
+      const m = await measure(page);
+      if (m.overflowX > 0) problems.push(`${name}-${ff.id}: page scrolls sideways by ${m.overflowX} px (${m.wide.join("; ")})`);
+    };
+    for (const s of [
+      { id: "teams", path: "/teams", ready: async () => { await expect(page.getByTestId("team-item").filter({ hasText: `LongTeam${stamp}` })).toBeVisible({ timeout: 20_000 }); } },
+      { id: "team", path: `/teams/${team.id}`, ready: async () => { await expect(page.getByTestId("season-item")).toHaveCount(1, { timeout: 20_000 }); } },
+      { id: "season", path: `/seasons/${season.id}`, ready: async () => {
+        await expect(page.getByTestId("roster-row")).toHaveCount(2, { timeout: 20_000 });
+        await page.getByTestId("roster-row").filter({ hasText: "Athlete" }).getByRole("button", { name: "Edit" }).click(); // the expanded editor
+        await expect(page.getByLabel("Jersey number")).toBeVisible();
+      } },
+      { id: "session-sheet", path: `/sessions/${game.id}/sheet`, ready: async () => { await expect(page.getByTestId("note-item")).toHaveCount(1, { timeout: 20_000 }); await expect(page.getByTestId("sub-item")).toHaveCount(1); } },
+    ]) {
+      await page.goto(s.path);
+      await s.ready();
+      await check(s.id);
+    }
+    await page.route("**/v1/auth/status", (r) => r.fulfill({ json: { setupRequired: false, account: me } }));
+    await page.route("**/v1/admin/accounts", (r) => (r.request().method() === "GET" ? r.fulfill({ json: { accounts } }) : r.fulfill({ status: 503, body: "" })));
+    await page.route("**/v1/admin/tokens?*", (r) => r.fulfill({ json: tokens }));
+    await page.goto("/account");
+    await expect(page.getByTestId("me-name")).toBeVisible();
+    await check("account");
+    await page.goto("/admin");
+    await expect(page.getByTestId("account-row")).toHaveCount(2);
+    await expect(page.getByTestId("token-row")).toHaveCount(1);
+    await page.getByTestId("account-row").first().getByTestId("account-reset").click(); // the expanded password form
+    await page.getByTestId("new-token").getByLabel("Name", { exact: true }).fill(long("Token", 80));
+    await check("admin");
+    await ctx.close();
+
+    // The real pre-setup form (a mocked "setup required" status), filled with the longest values.
+    const fresh = await browser.newContext({ storageState: { cookies: [], origins: [] }, viewport: { width: ff.width, height: ff.height }, hasTouch: ff.touch, reducedMotion: "reduce" });
+    const sp = await fresh.newPage();
+    await sp.route("**/v1/auth/status", (r) => r.fulfill({ json: { setupRequired: true, account: null } }));
+    await sp.goto("/setup");
+    await expect(sp.getByTestId("setup-form")).toBeVisible();
+    await sp.getByLabel("Organization name").fill(long("Organization", 100));
+    await sp.getByLabel("Your name").fill(long("Name", 80));
+    await sp.getByLabel("Username").fill(long("u", 40));
+    await sp.waitForTimeout(300);
+    const m = await measure(sp);
+    if (m.overflowX > 0) problems.push(`setup-${ff.id}: page scrolls sideways by ${m.overflowX} px (${m.wide.join("; ")})`);
+    await fresh.close();
+  }
+  expect(problems).toEqual([]);
 });

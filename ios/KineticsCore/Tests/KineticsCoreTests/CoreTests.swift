@@ -230,6 +230,12 @@ import Testing
         #expect(c(#"{"accepted":1,"duplicates":0,"sessionEnded":true,"afterEnd":-1}"#, 0) == .unconfirmed)
         #expect(c(#"{"accepted":1,"duplicates":0,"sessionEnded":true,"afterEnd":5}"#, 2) == .unconfirmed)
         #expect(c(#"{"accepted":0,"duplicates":0}"#, 0) == .unconfirmed) // an empty batch confirms nothing
+        // Audit #228: readings from before the device's interval are refused too, and counted apart.
+        #expect(c(#"{"accepted":1,"duplicates":0,"sessionEnded":true,"afterEnd":1,"beforeStart":2}"#, 4)
+                == .acceptedSessionEnded(accepted: 1, duplicates: 0, afterEnd: 3))
+        #expect(c(#"{"accepted":1,"duplicates":0,"sessionEnded":true,"afterEnd":0,"beforeStart":2}"#, 4) == .unconfirmed)
+        #expect(c(#"{"accepted":1,"duplicates":0,"sessionEnded":true,"afterEnd":0,"beforeStart":-1}"#, 0) == .unconfirmed)
+        #expect(c(#"{"accepted":2,"duplicates":0,"beforeStart":1}"#, 2) == .unconfirmed) // only after the end
     }
 
     @Test func plansBatchesInSeqOrderWithinTheServerLimit() throws {

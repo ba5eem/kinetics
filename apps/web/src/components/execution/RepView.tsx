@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { YARD_M } from "@kinetics/field";
-import { sideOfTeam, snapStartCheck, type ActionComparison, type Assignment, type AttackDir, type PlayerComparison, type PlayRep, type PlayRepResponse, type RepAthlete } from "@kinetics/metrics";
+import { sideOfTeam, snapStartCheck, type ActionComparison, type Assignment, type PlayerComparison, type PlayRep, type PlayRepResponse, type RepAthlete } from "@kinetics/metrics";
 import { playTiming, type PlayDoc } from "@kinetics/playbook";
 import { deleteRep, updateRep, type Placement } from "@/app/sessions/play-rep-actions";
 import { getJson } from "@/lib/api";
@@ -14,11 +14,13 @@ import {
   clockText,
   dirText,
   drawnAt,
+  firstDrawnStartS,
   fmtYd1,
   fromSnapText,
   offsetText,
   placed,
   recordedAt,
+  rebaseDraft,
   repName,
   spotAcrossText,
   spotLineText,
@@ -26,8 +28,10 @@ import {
   statusText,
   timeDiffText,
   trailOf,
+  trailRuns,
   viewBoxOf,
   withinError,
+  type RepDraft,
 } from "@/lib/execution-view";
 import { ConceptField, Segmented, useTheme } from "../concepts/shared";
 import { TeamHeader, selectStyle } from "../team/parts";
@@ -45,19 +49,14 @@ const solid = { background: "var(--accent)", color: "var(--on-accent)" };
 const outline = { border: "var(--border-w) solid var(--border)", color: "var(--text)" };
 const mono = { fontFamily: "IBM Plex Mono, ui-monospace, monospace", fontWeight: 700 };
 
-interface Draft {
-  snapMs: number;
-  /** null: fitted from the athletes. */
-  spot: { x: number; y: number } | null;
-  dir: AttackDir;
-  assignments: Record<string, string>;
-}
+type Draft = RepDraft;
 
 const draftOf = (rep: PlayRep): Draft => ({
   snapMs: Date.parse(rep.snapAt),
   spot: rep.spotSource === "coach" ? rep.spot : null,
   dir: rep.dir,
-  assignments: Object.fromEntries(rep.assignments.map((a) => [a.playerId, a.deviceId])),
+  // In player order, so two drafts with the same assignments compare equal (rebaseDraft sorts the same way).
+  assignments: Object.fromEntries(rep.assignments.map((a) => [a.playerId, a.deviceId] as const).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))),
 });
 
 const sameDraft = (a: Draft, b: Draft) => JSON.stringify(a) === JSON.stringify(b);
@@ -75,16 +74,44 @@ export function RepView({ sessionId, repId }: { sessionId: string; repId: string
   /** What the first press of Delete armed (see remove). */
   const [confirmFor, setConfirmFor] = useState<string | null>(null);
 
+  /*
+   * #80: edits made while an Apply (and the reload after it) is in flight are kept. `submitted` is the draft
+   * that was sent, `base` the saved alignment the page last loaded; a reload carries the coach's later
+   * changes onto the newly saved alignment instead of replacing them.
+   */
+  const draftRef = useRef<Draft | null>(null);
+  const submittedRef = useRef<Draft | null>(null);
+  const baseRef = useRef<{ repId: string; draft: Draft } | null>(null);
+  useEffect(() => {
+    draftRef.current = draft;
+  }, [draft]);
+
   useEffect(() => {
     const ac = new AbortController();
     getJson<PlayRepResponse>(`/v1/sessions/${encodeURIComponent(sessionId)}/plays/${encodeURIComponent(repId)}`, ac.signal).then(
       (d) => {
+        const saved = draftOf(d.rep);
+        const cur = draftRef.current;
+        const base = baseRef.current?.repId === d.rep.id ? baseRef.current.draft : null;
+        const from = submittedRef.current ?? base;
+        const next = cur && from ? rebaseDraft(cur, from, saved) : saved;
+        const pending = !sameDraft(next, saved);
+        if (submittedRef.current && pending) setStatus("Applied. Changes you made while it was applying are not applied yet: apply again to compare with them.");
+        submittedRef.current = null;
+        baseRef.current = { repId: d.rep.id, draft: saved };
+        draftRef.current = next;
         setData(d);
-        setDraft(draftOf(d.rep));
+        setDraft(next);
         setError(null);
+        setBusy(false);
         setConfirmFor(null); // a reload asks again before deleting (audit #73)
       },
-      (e) => !ac.signal.aborted && setError(`This rep could not be loaded (${String(e)}).`),
+      (e) => {
+        if (ac.signal.aborted) return;
+        submittedRef.current = null;
+        setBusy(false);
+        setError(`This rep could not be loaded (${String(e)}).`);
+      },
     );
     return () => ac.abort();
   }, [sessionId, repId, reload]);
@@ -103,13 +130,22 @@ export function RepView({ sessionId, repId }: { sessionId: string; repId: string
     setConfirmFor(null);
     setBusy(true);
     setStatus("Comparing…");
-    const r = await updateRep(sessionId, repId, p, data.rep.version);
-    setBusy(false);
+    const sent = draft;
+    let r: Awaited<ReturnType<typeof updateRep>>;
+    try {
+      r = await updateRep(sessionId, repId, p, data.rep.version);
+    } catch {
+      r = { ok: false, error: "No answer from the server, so it is not known whether the alignment was applied. Your changes are still here: apply again." };
+    }
     if (!r.ok) {
+      // Nothing was saved: the whole draft stays pending (on a conflict, carried onto the newer saved alignment).
       setStatus(r.error);
       if (r.conflict) setReload((n) => n + 1);
+      else setBusy(false);
       return;
     }
+    // Busy until the comparison is loaded again, so a second Apply cannot go out on the old version.
+    submittedRef.current = sent;
     setStatus("Applied. The comparison below uses the new alignment.");
     setReload((n) => n + 1);
   };
@@ -172,7 +208,8 @@ export function RepView({ sessionId, repId }: { sessionId: string; repId: string
               <TimeBar fromS={c.fromS} toS={c.toS} t={t} setT={setT} />
               <p className="text-xs muted" data-testid="rep-legend">
                 Dashed: the drawing, placed where the ball was. Solid: each moving player’s stored positions from just before their drawn movement up to the time shown, with a pale band as wide as the device’s
-                typical accuracy. ○ △ drawn players at the time shown; ● the stored position nearest that time (within 0.5 s; none when there is
+                typical accuracy (no band when the device did not report it). The line breaks where the device sent no position for longer than three of its usual
+                intervals (at least 2 s); a lone position between breaks is a dot. ○ △ drawn players at the time shown; ● the stored position nearest that time (within 0.5 s; none when there is
                 none: nothing is interpolated). A thin line joins the two.
               </p>
             </section>
@@ -246,19 +283,37 @@ function RepField({ doc, rep, c, t }: { doc: PlayDoc; rep: PlayRep; c: PlayRepRe
         {/* Line of scrimmage, and the ball */}
         <line x1={rep.spot.x} x2={rep.spot.x} y1={-4} y2={60} stroke="var(--r-line)" strokeWidth={0.25} strokeDasharray="1 0.8" opacity={0.8} />
         <ellipse cx={rep.spot.x} cy={rep.spot.y} rx={0.55} ry={0.35} fill="var(--r-mk-fill)" stroke="var(--r-mk-ring)" strokeWidth={0.15} />
-        {/* Recorded: bands, then paths */}
+        {/* Recorded: bands, then paths. A trail starts just before the player's first DRAWN movement, whether or not
+            the player is compared (#75), and breaks where the device was silent (#74): nothing is drawn across a gap. */}
         <g aria-hidden>
           {c.players.map((p) => {
-            const first = p.actions.length ? Math.min(...p.actions.map((a) => a.plannedStartS)) : null;
-            const trail = trailOf(p.recorded, first, t);
-            if (trail.length < 2) return null;
-            const d = `M ${trail.map((r) => `${r.x} ${r.y}`).join(" L ")}`;
-            const band = (p.medianAccM ?? 0) * 2;
+            const trail = trailOf(p.recorded, firstDrawnStartS(timing, p.playerId), t);
+            if (trail.length === 0) return null;
+            const runs = trailRuns(trail, p.intervalS);
+            // The band is as wide as the typical accuracy either side; none when the accuracy is unknown.
+            const band = p.medianAccM === null ? 0 : p.medianAccM * 2;
             return (
-              <g key={p.playerId} data-testid="rep-recorded" data-player={p.playerId}>
-                {band > 0 && <path d={d} fill="none" stroke="var(--r-cover)" strokeOpacity={0.08} strokeWidth={band} strokeLinecap="round" strokeLinejoin="round" />}
-                <path d={d} fill="none" stroke="var(--r-surround)" strokeOpacity={0.5} strokeWidth={0.4} strokeLinejoin="round" />
-                <path d={d} fill="none" stroke="var(--trail)" strokeWidth={0.2} strokeLinejoin="round" />
+              <g key={p.playerId} data-testid="rep-recorded" data-player={p.playerId} data-runs={runs.length} data-band={band > 0 ? band.toFixed(2) : "none"}>
+                {runs.map((run, i) => {
+                  if (run.length === 1) {
+                    // An isolated fix: a dot (with its accuracy as a disc), never a line.
+                    const q = run[0]!;
+                    return (
+                      <g key={i} data-testid="rep-fix" data-t={q.t.toFixed(2)}>
+                        {band > 0 && <circle cx={q.x} cy={q.y} r={band / 2} fill="var(--r-cover)" fillOpacity={0.08} data-testid="rep-band" />}
+                        <circle cx={q.x} cy={q.y} r={0.3} fill="var(--trail)" stroke="var(--r-surround)" strokeOpacity={0.5} strokeWidth={0.15} />
+                      </g>
+                    );
+                  }
+                  const d = `M ${run.map((r) => `${r.x} ${r.y}`).join(" L ")}`;
+                  return (
+                    <g key={i} data-testid="rep-segment" data-from={run[0]!.t.toFixed(2)} data-to={run[run.length - 1]!.t.toFixed(2)}>
+                      {band > 0 && <path d={d} fill="none" stroke="var(--r-cover)" strokeOpacity={0.08} strokeWidth={band} strokeLinecap="round" strokeLinejoin="round" data-testid="rep-band" />}
+                      <path d={d} fill="none" stroke="var(--r-surround)" strokeOpacity={0.5} strokeWidth={0.4} strokeLinejoin="round" />
+                      <path d={d} fill="none" stroke="var(--trail)" strokeWidth={0.2} strokeLinejoin="round" data-testid="rep-line" />
+                    </g>
+                  );
+                })}
               </g>
             );
           })}
@@ -420,6 +475,7 @@ function PointsCell({ a, u }: { a: ActionComparison; u: number | null }) {
 }
 
 function ResultsTable({ doc, c, athletes, params }: { doc: PlayDoc; c: PlayRepResponse["comparison"]; athletes: Map<string, RepAthlete>; params: PlayRepResponse["params"] }) {
+  const moves = useMemo(() => new Set(playTiming(doc).actions.map((a) => a.playerId)), [doc]);
   const kind = (k: ActionComparison["kind"]) => (k === "route" ? "Route" : k === "block" ? "Block" : "Motion");
   return (
     <section className="card p-3 flex flex-col gap-2" aria-labelledby="rv-res">
@@ -442,7 +498,7 @@ function ResultsTable({ doc, c, athletes, params }: { doc: PlayDoc; c: PlayRepRe
       <ul className="text-sm" data-testid="rep-results">
         {c.players.map((p: PlayerComparison) => {
           const glyph = p.side === "offense" ? "○" : "△";
-          const msg = statusText(p, params);
+          const msg = statusText(p, params, moves.has(p.playerId));
           const lab = (t: string) => <span className="md:sr-only label text-xs muted">{t}: </span>;
           return (
             <li

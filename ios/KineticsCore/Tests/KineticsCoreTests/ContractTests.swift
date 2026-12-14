@@ -82,9 +82,9 @@ import Testing
         let polled = #"{"status":"pending","matchCode":"0427","expiresAt":"2026-12-13T16:10:00.000Z"}"#
         #expect(try JSONDecoder().decode(ClaimOutcome.self, from: Data(polled.utf8))
                 == .pending(token: nil, matchCode: "0427", expiresAt: "2026-12-13T16:10:00.000Z"))
-        for s in ["denied", "expired", "collected"] {
+        for (s, expected) in [("denied", ClaimOutcome.denied), ("expired", .expired), ("collected", .collected)] {
             let o = try JSONDecoder().decode(ClaimOutcome.self, from: Data(#"{"status":"\#(s)"}"#.utf8))
-            #expect(o != .denied || s == "denied")
+            #expect(o == expected) // exact: swapping two outcomes fails (#181)
         }
         #expect(throws: DecodingError.self) { try JSONDecoder().decode(ClaimOutcome.self, from: Data(#"{"status":"maybe"}"#.utf8)) }
     }

@@ -33,6 +33,10 @@ public struct RecordingEngine: Sendable {
         /// (`GET /v1/device/session`), so a coach's end or removal stops recording without waiting for a reading
         /// (#204). A batch the server accepts counts as such an answer.
         public var sessionCheckInterval: TimeInterval = 30
+        /// A fix measured more than this many seconds after the moment it is delivered is refused
+        /// (`FixRejection.future`, #210): Core Location stamps fixes with this phone's clock, so a later time is a
+        /// fault, and accepting it would make every following real fix look out of order.
+        public var maxFutureSkew: TimeInterval = 1
         public init() {}
     }
 
@@ -45,6 +49,8 @@ public struct RecordingEngine: Sendable {
         case recording
         /// Stopped; queued samples may still be sending if `Status.queued > 0` and the reason allows it.
         case stopped(StopReason)
+
+        public var isStopped: Bool { if case .stopped = self { true } else { false } }
     }
 
     public struct Status: Equatable, Sendable {
@@ -56,8 +62,12 @@ public struct RecordingEngine: Sendable {
         /// Samples waiting on this phone.
         public var queued = 0
         /// Samples that will never be sent: refused after the session ended, dropped when the queue was full, or
-        /// left when the person finished before they were sent.
+        /// left when the person finished before they were sent. Never a sample whose request was still on its way
+        /// (that one is `unconfirmed`, #208).
         public var discarded = 0
+        /// Samples that were on their way to the server when the person left, with no answer yet: the server may
+        /// have stored them. Settled to `sent` or `discarded` if the answer still arrives (#208).
+        public var unconfirmed = 0
         /// Fixes not recorded, by reason (inaccurate, simulated, approximate…). Thinned fixes are not counted.
         public var rejected: [FixRejection: Int] = [:]
         /// The last answer from the server was a failure or there is no network: samples stay on the phone.
@@ -66,6 +76,11 @@ public struct RecordingEngine: Sendable {
         /// 0…1, nil when unknown.
         public var battery: Double?
         public var startedAt: Date?
+        /// When recording stopped (the time this phone learned of it), so the screen stops counting (#211). nil
+        /// while recording, or when the stop time is unknown (a recording restored as already stopped).
+        public var stoppedAt: Date?
+        /// When the latest recorded fix was **measured** (not when it was delivered): the GPS freshness the screen
+        /// shows is based on it (#210).
         public var lastFixAt: Date?
         public var lastSentAt: Date?
         /// The latest accepted horizontal accuracy, metres.
@@ -102,6 +117,11 @@ public struct RecordingEngine: Sendable {
     public private(set) var sequenceLimit: Int?
     private var nextCheckAt: Date?
     private var checking = false
+    /// The latest time this engine was told about (for the stop time, #211).
+    private var lastNow: Date?
+    /// The request that was on its way when the person finished (#208): its answer, if it still arrives, settles
+    /// these samples from `unconfirmed` to `sent` or `discarded`.
+    private var finishedInFlight: [Int] = []
 
     /// `startingSeq`: the next sequence number when a recording continues after the app was restarted, so no
     /// number is reused (the server keeps the first sample with a given seq and discards later ones).
@@ -160,11 +180,13 @@ public struct RecordingEngine: Sendable {
                 nextSendAt = now
                 nextCheckAt = now // ask at once whether the session is still running (#204)
             } else {
+                lastNow = now
                 syncStopped()
             }
         case .notStarted:
             break
         }
+        lastNow = now
     }
 
     /// What `RecordingJournal` keeps besides the queue.
@@ -198,6 +220,7 @@ public struct RecordingEngine: Sendable {
     /// is false.
     public mutating func start(now: Date) -> Bool {
         guard canRecordHere else { return false }
+        lastNow = now
         guard gate.start(now: now) else { syncStopped(); return false }
         status.startedAt = now
         status.phase = .waitingForGPS
@@ -207,15 +230,22 @@ public struct RecordingEngine: Sendable {
     }
 
     /// Stops recording at once. Core Location must be stopped by the caller as soon as `isRecording` is false.
-    public mutating func stop(_ reason: StopReason) {
+    /// `now` is when the stop happened (for the screen's frozen time); without it, the latest time this engine saw.
+    public mutating func stop(_ reason: StopReason, now: Date? = nil) {
+        if let now { lastNow = now }
         gate.stop(reason)
         syncStopped()
     }
 
-    /// The person left the summary: whatever is still queued is discarded (and counted).
+    /// The person left the summary: whatever is still queued is discarded (and counted). A request still on its
+    /// way is not counted as discarded: the server may have stored it, so its samples are `unconfirmed` until an
+    /// answer settles them (#208).
     public mutating func finish() {
         if gate.isRecording || gate.state == .ready { stop(.stoppedByPerson) }
-        status.discarded += queue.count
+        let waiting = Set(inFlight)
+        status.discarded += queue.filter { !waiting.contains($0.seq) }.count
+        status.unconfirmed += inFlight.count
+        finishedInFlight = inFlight
         queue.removeAll(); inFlight.removeAll()
         status.queued = 0
         lateUpload = false
@@ -224,6 +254,7 @@ public struct RecordingEngine: Sendable {
     }
 
     public mutating func setOnline(_ online: Bool, now: Date) {
+        lastNow = now
         status.online = online
         if online && !queue.isEmpty { nextSendAt = now } // try at once when the network returns
     }
@@ -249,15 +280,19 @@ public struct RecordingEngine: Sendable {
     /// (#169). A refused fix is counted, never queued, and does not move the last accepted time.
     @discardableResult
     public mutating func ingest(_ fix: LocationFix, now: Date, hr: (bpm: Double, source: String)? = nil) -> FixResult {
+        lastNow = now
         // A time the wire cannot carry (not finite, outside years 0000–9999) is counted, never queued (#175).
         if gate.isRecording, WireTime.format(fix.timestamp) == nil, gate.mayRecord(now: now) {
             return reject(.invalidTime, now: now)
         }
-        switch gate.admit(measuredAt: fix.timestamp, now: now, maxAge: config.maxFixAge) {
+        // Checked before the ordering watermark moves: a fix from the future or from before Start never makes the
+        // following real fixes look out of order (#210).
+        switch gate.admit(measuredAt: fix.timestamp, now: now, maxAge: config.maxFixAge, maxAhead: config.maxFutureSkew) {
         case .admitted: break
         case .notRecording: syncStopped(); return .notRecording
         case .beforeStart: return reject(.beforeStart, now: now)
         case .stale: return reject(.stale, now: now)
+        case .future: return reject(.future, now: now)
         }
         if let last = lastAcceptedFix, fix.timestamp > last,
            fix.timestamp.timeIntervalSince(last) < config.minSampleInterval - 0.05 {
@@ -275,21 +310,16 @@ public struct RecordingEngine: Sendable {
             let seq = nextSeq
             nextSeq += 1
             lastAcceptedFix = fix.timestamp
-            status.lastFixAt = now
+            // Freshness follows the measurement, not the delivery: a delayed fix is kept (it is inside the
+            // authorized interval and not too old) but does not make GPS look live again (#210).
+            status.lastFixAt = max(status.lastFixAt ?? fix.timestamp, fix.timestamp)
             status.accuracy = sample.hAcc
             status.recorded += 1
             queue.append(sample)
             changes.append(.appended(sample))
-            if queue.count > config.maxQueued {
-                let drop = queue.count - config.maxQueued
-                let dropped = queue.prefix(drop).map(\.seq)
-                queue.removeFirst(drop)
-                inFlight.removeAll { dropped.contains($0) }
-                status.discarded += drop
-                changes.append(.removed(dropped, sent: 0, discarded: drop))
-            }
+            trimToCapacity()
             status.queued = queue.count
-            status.phase = .recording
+            refreshGPS(now: now)
             return .recorded(seq: seq)
         }
     }
@@ -303,6 +333,7 @@ public struct RecordingEngine: Sendable {
     /// Call about once a second: checks the credential's expiry (also while stopped and still uploading: an
     /// expired credential ends sending, #202) and whether GPS has gone quiet.
     public mutating func tick(now: Date) {
+        lastNow = now
         if now >= gate.credentialExpiry, gate.state != .ready { expire(now: now); return }
         refreshGPS(now: now)
     }
@@ -322,7 +353,7 @@ public struct RecordingEngine: Sendable {
     /// uploaded. Restoring precise permission never restarts a stopped recording (a new enrollment is needed).
     public mutating func authorizationChanged(_ authorization: LocationAuthorization, now: Date) {
         guard authorization != .precise, gate.isRecording else { return }
-        stop(.permissionWithdrawn)
+        stop(.permissionWithdrawn, now: now)
     }
 
     /// The app woke up or came back to the foreground (#173): the clock and the permission are checked at once,
@@ -351,6 +382,7 @@ public struct RecordingEngine: Sendable {
     /// expired, sending ended, or the samples wait for a sequence reservation). The caller must report the answer
     /// with `handle(_:)`.
     public mutating func nextBatch(now: Date) -> TelemetryBatch? {
+        lastNow = now
         if now >= gate.credentialExpiry, gate.state != .ready, uploadEnded == nil { expire(now: now) }
         guard inFlight.isEmpty, !queue.isEmpty, status.online, mayStillSend else { return nil }
         let limit = sequenceLimit ?? Int.max
@@ -369,6 +401,8 @@ public struct RecordingEngine: Sendable {
 
     /// The server's answer to the batch from `nextBatch`.
     public mutating func handle(_ outcome: SendOutcome, now: Date) {
+        lastNow = now
+        if inFlight.isEmpty, !finishedInFlight.isEmpty { settleAfterFinish(outcome); return }
         let sentSeqs = Set(inFlight)
         inFlight.removeAll()
         switch gate.apply(outcome) {
@@ -399,12 +433,15 @@ public struct RecordingEngine: Sendable {
             status.finishingAfterEnd = true
             nextSendAt = now
             syncStopped()
-        case .retry, .unconfirmed:
-            // Nothing confirmed: the samples stay, with their sequence numbers, for a later try.
+        case .retry, .unconfirmed, .clockAhead:
+            // Nothing confirmed: the samples stay, with their sequence numbers, for a later try. After a clock
+            // refusal recording has stopped (`clockAhead`), but what was measured is kept and offered again: the
+            // server accepts it once its clock has caught up with the readings' times (#180).
             failures += 1
             status.holding = true
             let wait = min(config.maxBackoff, config.sendInterval * pow(2, Double(failures - 1)))
             nextSendAt = now.addingTimeInterval(wait)
+            if outcome == .clockAhead { syncStopped() }
         case .stop(let reason):
             // A refusal ends sending for good, even after the person stopped or permission was withdrawn: the
             // first stop reason stays the one shown, but nothing is sent again (#202). This also ends a late upload
@@ -414,6 +451,8 @@ public struct RecordingEngine: Sendable {
         }
         // Sending may have ended while this batch was on its way (the credential expired): discard the rest now.
         if !mayStillSend { discardUnsendable() }
+        // The batch's samples are waiting again (or gone): the limit applies to them too now.
+        trimToCapacity()
         status.queued = queue.count
     }
 
@@ -431,6 +470,7 @@ public struct RecordingEngine: Sendable {
 
     /// The answer to the check from `sessionCheckDue`.
     public mutating func handleSessionCheck(_ check: SessionCheck, now: Date) {
+        lastNow = now
         checking = false
         nextCheckAt = now.addingTimeInterval(config.sessionCheckInterval)
         guard case .stop(let reason) = check else { return }
@@ -474,7 +514,7 @@ public struct RecordingEngine: Sendable {
         case .ready: false
         case .recording: true
         case .stopped(let r): r == .stoppedByPerson || r == .permissionWithdrawn || r == .recoveryUncertain
-            || (r == .sessionEnded && lateUpload)
+            || r == .clockAhead || r == .locationUnavailable || (r == .sessionEnded && lateUpload)
         }
     }
 
@@ -485,6 +525,7 @@ public struct RecordingEngine: Sendable {
 
     private mutating func refreshGPS(now: Date) {
         guard gate.isRecording else { return }
+        // `lastFixAt` is a measurement time: a fix delivered late is as old as its measurement (#210).
         if let last = status.lastFixAt, now.timeIntervalSince(last) < config.gpsStaleAfter {
             status.phase = .recording
         } else {
@@ -494,6 +535,8 @@ public struct RecordingEngine: Sendable {
 
     private mutating func syncStopped() {
         guard case .stopped(let reason) = gate.state else { return }
+        // The moment this engine learned of the stop (#211). Unknown (nil) for a recording restored as stopped.
+        if status.stoppedAt == nil, status.startedAt != nil, !status.phase.isStopped { status.stoppedAt = lastNow }
         status.phase = .stopped(reason)
         // The server will refuse these: the session ended or the credential is no longer valid.
         if !mayStillSend { discardUnsendable() }
@@ -507,6 +550,43 @@ public struct RecordingEngine: Sendable {
         lateUpload = false
         status.finishingAfterEnd = false
         syncStopped()
+    }
+
+    /// The queue's limit applies to samples waiting on the phone. Samples in a request on its way stay until the
+    /// answer: dropping them would call them unsent while the server may be storing them (#208). The oldest waiting
+    /// ones go first, counted as discarded.
+    private mutating func trimToCapacity() {
+        let waiting = Set(inFlight)
+        let excess = queue.count - waiting.count - config.maxQueued
+        guard excess > 0 else { return }
+        let dropped = Array(queue.lazy.filter { !waiting.contains($0.seq) }.prefix(excess).map(\.seq))
+        let droppedSet = Set(dropped)
+        queue.removeAll { droppedSet.contains($0.seq) }
+        status.discarded += dropped.count
+        changes.append(.removed(dropped, sent: 0, discarded: dropped.count))
+    }
+
+    /// The answer to the request that was on its way when the person finished (#208). Only the counters change:
+    /// the queue is gone and nothing is sent again.
+    private mutating func settleAfterFinish(_ outcome: SendOutcome) {
+        let n = finishedInFlight.count
+        finishedInFlight = []
+        switch outcome {
+        case .accepted:
+            status.sent += n
+            status.unconfirmed -= n
+        case .acceptedSessionEnded(_, _, let afterEnd):
+            let refused = min(afterEnd, n)
+            status.sent += n - refused
+            status.discarded += refused
+            status.unconfirmed -= n
+        case .stop, .clockAhead:
+            // Refused as a whole: nothing of it was stored.
+            status.discarded += n
+            status.unconfirmed -= n
+        case .retry, .unconfirmed:
+            break // still unknown: the server may or may not have stored them
+        }
     }
 
     /// Discards (and counts) what can no longer be sent, except a batch still on its way: its answer decides.
@@ -555,6 +635,9 @@ public struct RecordingSnapshot: Codable, Equatable, Sendable {
 
 /// The words for the recording band, in the same order of importance as the approved design (D-046 §7):
 /// waiting for GPS, then data held on the phone, then recording.
+///
+/// Delivery is said only from the server's acknowledgments and the queue (#211): "sent" means the server confirmed
+/// the readings, never that a network path exists. Reachability (`online`, `holding`) only explains a delay.
 public enum RecordingText {
     public enum Tone: String, Sendable { case ok, warn, stopped }
 
@@ -569,7 +652,8 @@ public enum RecordingText {
         }
     }
 
-    /// The same words as the approved design (`STOP_TEXT` in `apps/web/src/lib/athlete-flow.ts`).
+    /// The same words as the approved design (`STOP_TEXT` in `apps/web/src/lib/athlete-flow.ts`) for the reasons
+    /// both share; `clockAhead` and `locationUnavailable` exist only in the app.
     public static func stopTitle(_ r: StopReason) -> String { stopText(r).title }
 
     public static func stopText(_ r: StopReason) -> (title: String, body: String) {
@@ -581,8 +665,12 @@ public enum RecordingText {
         case .credentialExpired: ("This phone's permission to join ran out", "Recording stopped at the time the coach set.")
         case .rejectedByServer: ("The server refused the readings",
                                  "Recording stopped because the server cannot accept what this phone sends. Tell your coach.")
+        case .clockAhead: ("This phone's clock is ahead of the server",
+                           "The server refused readings timed more than 5 minutes in its future, so recording stopped. The readings stay on this phone and are offered again; check that Date & Time is set automatically in Settings, and tell your coach in case the server's clock is wrong.")
         case .permissionWithdrawn: ("Location access was turned off",
                                     "Recording stopped because Settings no longer allows location.")
+        case .locationUnavailable: ("Location stopped working",
+                                    "iPhone stopped delivering positions to Kinetics and did not resume, so recording stopped. Readings already taken are still sent. To record again, join with a new code from your coach.")
         case .recoveryUncertain: ("Recording did not continue",
                                   "After the app closed, this phone could not confirm the recording was still meant to run, so it did not start again.")
         }
@@ -598,6 +686,8 @@ public enum RecordingText {
                 : "Position lost. Nothing is recorded until it is back."
         case .recording:
             if s.queued > 0 && (!s.online || s.holding) { return "\(s.queued) readings kept on this phone until it can send." }
+            if s.queued > 0 { return "Sending \(s.queued) readings. \(confirmed(s.sent))" }
+            if s.sent == 0 { return "Recording. Nothing has reached your coach yet." }
             return "✓ Sent to your coach"
         case .stopped(let r):
             if r == .sessionEnded && s.finishingAfterEnd && s.queued > 0 {
@@ -607,18 +697,56 @@ public enum RecordingText {
         }
     }
 
+    private static func confirmed(_ n: Int) -> String {
+        n == 0 ? "None confirmed by the server yet." : "\(n) confirmed by the server."
+    }
+
     /// Upload progress while stopped and finishing (P08-M04): "Uploading 120 of 400 readings".
     public static func upload(_ s: RecordingEngine.Status) -> String {
         let total = s.sent + s.queued
-        if s.queued == 0 { return "All \(total) readings uploaded" }
+        if s.queued == 0 { return total == 0 ? "Nothing to upload" : "All \(total) readings uploaded" }
+        if s.holding || !s.online { return "\(s.sent) of \(total) uploaded · \(s.queued) waiting to retry" }
         return "Uploading \(s.sent) of \(total) readings"
     }
 
-    /// Plain words about the connection, for the status rows and VoiceOver.
+    /// Plain words about the connection, for the status rows and VoiceOver. "Connected" is the network path; only
+    /// the counts say what the server confirmed (#211).
     public static func connection(_ s: RecordingEngine.Status) -> String {
         if !s.online { return s.queued > 0 ? "Offline · \(s.queued) on phone" : "Offline" }
         if s.holding { return "Server not answering · \(s.queued) on phone" }
-        return s.queued > 0 ? "Connected · sending \(s.queued)" : "Connected · all sent"
+        if s.queued > 0 { return "Connected · sending \(s.queued)" }
+        return s.sent > 0 ? "Connected · all sent" : "Connected · nothing sent yet"
+    }
+
+    /// The Position row (#211): once stopped, location is off, not "searching".
+    public static func position(_ s: RecordingEngine.Status) -> String {
+        switch s.phase {
+        case .ready: return "Not started"
+        case .stopped: return "Off · tracking ended"
+        case .waitingForGPS: return "Searching"
+        case .recording: return s.accuracy.map { "± \(Int($0.rounded())) m" } ?? "Searching"
+        }
+    }
+
+    /// Seconds to show as the recording's time at `now` (#211): counting while recording, frozen at the stop once
+    /// stopped, nil when there is nothing honest to show (not started, or the stop time is unknown).
+    public static func elapsed(_ s: RecordingEngine.Status, now: Date) -> TimeInterval? {
+        guard let start = s.startedAt else { return nil }
+        if s.phase.isStopped { return s.stoppedAt.map { max(0, $0.timeIntervalSince(start)) } }
+        return max(0, now.timeIntervalSince(start))
+    }
+
+    /// The short line for the Lock Screen and the expanded Dynamic Island, from the same counts (#211).
+    public static func activityDetail(_ s: RecordingEngine.Status) -> String {
+        switch s.phase {
+        case .ready: return "Not started"
+        case .stopped: return s.queued > 0 ? "Tracking is off · \(s.queued) readings to upload" : "Tracking is off"
+        case .waitingForGPS: return "Nothing recorded until GPS is back"
+        case .recording:
+            if s.queued > 0 && (!s.online || s.holding) { return "\(s.queued) readings on phone · will upload" }
+            if s.queued > 0 { return "Sending \(s.queued) readings" }
+            return s.sent > 0 ? "All readings sent" : "Nothing sent yet"
+        }
     }
 }
 
@@ -627,15 +755,21 @@ public enum RecordingText {
 public struct RecordingActivityContent: Codable, Equatable, Hashable, Sendable {
     public var title: String
     public var tone: String
+    /// The line under the title, from acknowledgments and the queue (#211).
+    public var detail: String
     public var queued: Int
     public var startedAt: Date?
+    /// When recording stopped, so a stopped activity shows a frozen time, never a ticking one (#211).
+    public var stoppedAt: Date?
     public var stopped: Bool
 
     public init(status: RecordingEngine.Status) {
         let band = RecordingText.band(status)
         title = band.title; tone = band.tone.rawValue
+        detail = RecordingText.activityDetail(status)
         queued = status.queued; startedAt = status.startedAt
-        if case .stopped = status.phase { stopped = true } else { stopped = false }
+        stopped = status.phase.isStopped
+        stoppedAt = stopped ? status.stoppedAt : nil
     }
 
     /// Bytes as JSON, to check the ActivityKit limit.
@@ -643,6 +777,71 @@ public struct RecordingActivityContent: Codable, Equatable, Hashable, Sendable {
 
     /// The Live Activity may run at most 8 hours; mark content stale sooner if the app stops updating it.
     public static func staleDate(after now: Date) -> Date { now.addingTimeInterval(120) }
+
+    /// What every presentation (Lock Screen, expanded, compact and minimal Dynamic Island) shows (#215). Content
+    /// that went stale never asserts current recording: a question-mark glyph, "Not updated" and no ticking time,
+    /// in every mode. A stopped recording shows its frozen time.
+    public func presentation(stale: Bool) -> ActivityPresentation {
+        if stale && !stopped {
+            return ActivityPresentation(glyph: "?", title: "Not updated",
+                                        detail: "Not updated recently. Open Kinetics to check.", timerStart: nil,
+                                        frozenElapsed: nil, tone: RecordingText.Tone.warn.rawValue)
+        }
+        let glyph = stopped ? "■" : tone == RecordingText.Tone.warn.rawValue ? "!" : "●"
+        let frozen: TimeInterval? = if stopped, let s = startedAt, let e = stoppedAt { max(0, e.timeIntervalSince(s)) } else { nil }
+        return ActivityPresentation(glyph: glyph, title: title, detail: detail, timerStart: stopped ? nil : startedAt,
+                                    frozenElapsed: frozen, tone: tone)
+    }
+}
+
+/// One rendering of the Live Activity's content, shared by all its presentations (#215).
+public struct ActivityPresentation: Equatable, Sendable {
+    /// Never colour alone: a glyph with the words (● recording, ! attention, ■ stopped, ? not current).
+    public var glyph: String
+    public var title: String
+    public var detail: String
+    /// Start of a time that counts up, only while the content is current and recording.
+    public var timerStart: Date?
+    /// A fixed duration to show instead (a stopped recording with a known stop time).
+    public var frozenElapsed: TimeInterval?
+    public var tone: String
+}
+
+/// What the app says about the Lock Screen indicator (#215), from ActivityKit's own state, not from a request that
+/// once succeeded.
+public enum LockScreenIndicator: Equatable, Sendable {
+    /// Recording has not asked for one.
+    case notStarted
+    /// Live Activities are turned off for Kinetics in Settings.
+    case disabled
+    /// The request failed (the reason in words).
+    case unavailable(String)
+    case shown
+    /// The system marked the content stale (the app could not update it).
+    case stale
+    /// The person removed it from the Lock Screen.
+    case dismissed
+    /// Ended by Kinetics or by the system.
+    case ended
+
+    public var text: String {
+        switch self {
+        case .notStarted: "Not started"
+        case .disabled: "Off in Settings (Live Activities)"
+        case .unavailable(let why): "Not available (\(why))"
+        case .shown: "Shown"
+        case .stale: "Shown, but not up to date"
+        case .dismissed: "Removed from the Lock Screen"
+        case .ended: "Ended"
+        }
+    }
+
+    /// The joined screen's promise about the Lock Screen (#215): only when Live Activities are allowed.
+    public static func joinedPromise(activitiesEnabled: Bool) -> String {
+        activitiesEnabled
+            ? "The Lock Screen shows that it is recording."
+            : "Live Activities are off for Kinetics in Settings, so the Lock Screen will not show the recording. iPhone's location indicator still shows while location is used."
+    }
 }
 
 /// Runs a `RecordingEngine` against the server: the app calls `fix`, `pump` and `stop`; tests do the same with a
@@ -672,6 +871,9 @@ public actor RecordingSession {
     private var closed = false
     /// Retired (#226): the engine may still be asked for its status, but nothing is persisted or sent.
     public private(set) var retired = false
+    /// The person finished (#208): like retired, but the answer to a request that was on its way still settles
+    /// the counters (`Status.unconfirmed` → sent or discarded). Nothing is written or sent.
+    private var finished = false
     private var stopHandler: (@Sendable (StopReason) -> Void)?
     private var stopReported = false
     /// Recording was running at some point in this process (a stop handler is for a recording that ran).
@@ -763,6 +965,7 @@ public actor RecordingSession {
         eraseFiles()
         syncDurable()
         retired = true
+        finished = true
     }
 
     /// Nothing more will be sent (stopped and empty, or stopped for a reason the server refuses): erase the files.
@@ -825,10 +1028,12 @@ public actor RecordingSession {
             guard let batch = engine.nextBatch(now: now()) else { break }
             requests += 1
             let outcome = await client.send(batch, credential: credential)
+            // The person left while this answer was on its way: it only settles the counters (#208).
+            if finished { engine.handle(outcome, now: now()); break }
             guard !retired else { break } // the recording ended while this answer was on its way (#226)
             engine.handle(outcome, now: now())
             afterChange()
-            if outcome == .retry || outcome == .unconfirmed { break }
+            if outcome == .retry || outcome == .unconfirmed || outcome == .clockAhead { break }
             if requests >= 50 { break } // never spin; the next tick continues
         }
         return requests

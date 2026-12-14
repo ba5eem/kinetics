@@ -157,9 +157,14 @@ export function VenueView({ id }: { id: string }) {
                 confirmLabel="Press again to delete"
                 tip="Delete venue: delete this venue and its fields; sessions keep the field position they started with"
                 disabled={pending}
+                armedFor={venue.revision}
                 onConfirm={() => run(async () => {
-                  const r = await deleteVenue(venue.id);
-                  if (!r.ok) return setError(r.error);
+                  const r = await deleteVenue(venue.id, venue.revision);
+                  if (!r.ok) {
+                    // Audit #132: changed since it was shown; show the venue as it is now.
+                    if (r.code === "venue_changed") await load();
+                    return setError(r.error);
+                  }
                   router.push("/venues");
                 })}
               />

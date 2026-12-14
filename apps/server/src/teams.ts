@@ -10,11 +10,14 @@ import {
   createNoteSchema,
   createSubstitutionSchema,
   createTeamSchema,
+  deleteRevisionQuerySchema,
+  removeRosterQuerySchema,
   seasonSchema,
   syntheticFillSchema,
   updateRosterSchema,
   updateTeamSchema,
   type AttendanceStatus,
+  type ExistingAthlete,
   type RegisterDevice,
   type RosterEntry,
   type Season,
@@ -28,6 +31,7 @@ import {
 } from "@kinetics/telemetry";
 import { coach, admin, memberOf, orgOf, ownedSession, viewer } from "./auth/access";
 import { audit, type Principal } from "./auth/repo";
+import { tx } from "./db";
 import * as repo from "./repo";
 
 /**
@@ -50,28 +54,45 @@ interface Ctx {
   parse: <S extends z.ZodType>(schema: S, body: unknown, reply: FastifyReply) => z.output<S> | undefined;
 }
 
-interface TeamRow { id: string; name: string; sport: string; level: string | null; synthetic: boolean; season_count: string; created_at: Date; updated_at: Date }
-interface SeasonRow { id: string; team_id: string; name: string; starts_on: string; ends_on: string | null; roster_count: string; session_count: string }
-interface RosterRow { athlete_id: string; school_ref: string; display_name: string; jersey: string | null; positions: string[]; device_id: string | null; status: "active" | "inactive"; synthetic: boolean }
+interface TeamRow { id: string; name: string; sport: string; level: string | null; synthetic: boolean; season_count: string; created_at: Date; updated_at: Date; revision: string }
+interface SeasonRow { id: string; team_id: string; name: string; starts_on: string; ends_on: string | null; roster_count: string; session_count: string; revision: string }
+interface RosterRow {
+  athlete_id: string; school_ref: string; display_name: string; jersey: string | null; positions: string[]; device_id: string | null; status: "active" | "inactive"; synthetic: boolean;
+  version: string; athlete_version: string; rosters: string;
+}
 
 const toTeam = (r: TeamRow): Team => ({
   id: r.id, name: r.name, sport: r.sport, level: r.level, synthetic: r.synthetic, seasonCount: Number(r.season_count),
-  createdAt: r.created_at.toISOString(), updatedAt: r.updated_at.toISOString(),
+  createdAt: r.created_at.toISOString(), updatedAt: r.updated_at.toISOString(), revision: r.revision,
 });
 const toSeason = (r: SeasonRow): Season => ({
-  id: r.id, teamId: r.team_id, name: r.name, startsOn: r.starts_on, endsOn: r.ends_on, rosterCount: Number(r.roster_count), sessionCount: Number(r.session_count),
+  id: r.id, teamId: r.team_id, name: r.name, startsOn: r.starts_on, endsOn: r.ends_on, rosterCount: Number(r.roster_count), sessionCount: Number(r.session_count), revision: r.revision,
 });
 const toRoster = (r: RosterRow): RosterEntry => ({
   athleteId: r.athlete_id, schoolRef: r.school_ref, displayName: r.display_name, jersey: r.jersey, positions: r.positions,
   deviceId: r.device_id, status: r.status, synthetic: r.synthetic,
+  version: Number(r.version), athleteVersion: Number(r.athlete_version), rosters: Number(r.rosters),
 });
 
-const TEAM_SELECT = `SELECT t.*, (SELECT count(*) FROM season s WHERE s.team_id = t.id) AS season_count FROM team t`;
+/**
+ * Audit #112: a season's revision, a digest of everything deleting it removes or detaches: its details, roster
+ * entries (with their versions), sessions (and whether they ended) and the attendance recorded in them.
+ */
+const seasonRevision = (s: string) => `substr(md5(concat_ws('|', ${s}.name, ${s}.starts_on, ${s}.ends_on,
+  (SELECT string_agg(e.athlete_id || ':' || e.version, ',' ORDER BY e.athlete_id) FROM roster_entry e WHERE e.season_id = ${s}.id),
+  (SELECT string_agg(x.id || ':' || COALESCE(x.ended_at::text, ''), ',' ORDER BY x.id) FROM session x WHERE x.season_id = ${s}.id),
+  (SELECT count(*) FROM attendance a JOIN session x ON x.id = a.session_id WHERE x.season_id = ${s}.id))), 1, 16)`;
+/** Audit #112: a team's revision: its details and the revision of each of its seasons. */
+const teamRevision = (t: string) => `substr(md5(concat_ws('|', ${t}.name, ${t}.level,
+  (SELECT string_agg(ts.id || ':' || ${seasonRevision("ts")}, ',' ORDER BY ts.id) FROM season ts WHERE ts.team_id = ${t}.id))), 1, 16)`;
+
+const TEAM_SELECT = `SELECT t.*, (SELECT count(*) FROM season s WHERE s.team_id = t.id) AS season_count, ${teamRevision("t")} AS revision FROM team t`;
 // Dates as text (YYYY-MM-DD) so no time zone can shift them.
 const SEASON_SELECT = `SELECT s.id, s.team_id, s.name, s.starts_on::text AS starts_on, s.ends_on::text AS ends_on,
   (SELECT count(*) FROM roster_entry e WHERE e.season_id = s.id) AS roster_count,
-  (SELECT count(*) FROM session x WHERE x.season_id = s.id) AS session_count FROM season s`;
-const ROSTER_SELECT = `SELECT e.athlete_id, a.school_ref, a.display_name, e.jersey, e.positions, e.device_id, e.status, a.synthetic
+  (SELECT count(*) FROM session x WHERE x.season_id = s.id) AS session_count, ${seasonRevision("s")} AS revision FROM season s`;
+const ROSTER_SELECT = `SELECT e.athlete_id, a.school_ref, a.display_name, e.jersey, e.positions, e.device_id, e.status, a.synthetic,
+  e.version, a.version AS athlete_version, (SELECT count(*) FROM roster_entry o WHERE o.athlete_id = a.id) AS rosters
   FROM roster_entry e JOIN roster_athlete a ON a.id = e.athlete_id`;
 /** Roster order: jersey number (numerically), then name. Athletes without a number come last. */
 const ROSTER_ORDER = `ORDER BY (e.jersey IS NULL), length(e.jersey), e.jersey, a.display_name, a.id`;
@@ -137,43 +158,41 @@ async function deleteSeasonRecords(db: Db, seasonIds: string[]): Promise<{ sessi
 /**
  * Device assignment (P07-M02): a device registered in a season's session, and assigned on that season's
  * roster to an active athlete, is bound to that athlete: the athlete's id, name, jersey and first position
- * replace what the device sent, and the team is the season's team. Other devices register as sent.
+ * replace what the device sent, and the team is the season's team: its stable id (audit #110, which analytics
+ * groups by) and its full name as it is now (never cut short). Other devices register as sent.
  */
-export async function bindToRoster(db: Db, seasonId: string, d: RegisterDevice): Promise<{ device: RegisterDevice; bound: boolean }> {
-  const r = await db.query<RosterRow & { team_name: string }>(
-    `${ROSTER_SELECT.replace("FROM roster_entry e", ", t.name AS team_name FROM roster_entry e")}
+export async function bindToRoster(db: Db, seasonId: string, d: RegisterDevice): Promise<{ device: RegisterDevice; bound: boolean; teamId: string | null }> {
+  const r = await db.query<RosterRow & { team_name: string; team_id: string }>(
+    `${ROSTER_SELECT.replace("FROM roster_entry e", ", t.name AS team_name, t.id AS team_id FROM roster_entry e")}
      JOIN season s ON s.id = e.season_id JOIN team t ON t.id = s.team_id
      WHERE e.season_id = $1 AND e.device_id = $2 AND e.status = 'active'`,
     [seasonId, d.deviceId],
   );
   const row = r.rows[0];
-  if (!row || row.synthetic !== d.synthetic) return { device: d, bound: false };
+  if (!row || row.synthetic !== d.synthetic) return { device: d, bound: false, teamId: null };
   return {
     bound: true,
+    teamId: row.team_id,
     device: {
       ...d,
       athleteId: row.athlete_id,
       athleteLabel: row.display_name,
       marker: row.jersey ?? d.marker,
-      team: row.team_name.slice(0, 40),
+      team: row.team_name,
       playingPosition: row.positions[0] ?? d.playingPosition,
     },
   };
 }
 
-async function tx<T>(pool: Pool, fn: (c: PoolClient) => Promise<T>): Promise<T> {
-  const c = await pool.connect();
-  try {
-    await c.query("BEGIN");
-    const out = await fn(c);
-    await c.query("COMMIT");
-    return out;
-  } catch (e) {
-    await c.query("ROLLBACK");
-    throw e;
-  } finally {
-    c.release();
-  }
+/**
+ * Audit #112: locks a team (when given), the seasons, their roster entries and sessions, so that nothing a
+ * deletion would remove can change between checking the revision and deleting.
+ */
+async function lockForDeletion(db: Db, teamId: string | null, seasonIds: string[]): Promise<void> {
+  if (teamId) await db.query("SELECT 1 FROM team WHERE id = $1 FOR UPDATE", [teamId]);
+  await db.query("SELECT 1 FROM season WHERE id = ANY($1::text[]) FOR UPDATE", [seasonIds]);
+  await db.query("SELECT 1 FROM roster_entry WHERE season_id = ANY($1::text[]) FOR UPDATE", [seasonIds]);
+  await db.query("SELECT 1 FROM session WHERE season_id = ANY($1::text[]) FOR UPDATE", [seasonIds]);
 }
 
 const authorOf = (p: Principal | null) => (!p ? "anonymous" : p.kind === "user" ? p.displayName : p.kind === "token" ? `token: ${p.name}` : `device ${p.deviceId}`);
@@ -217,12 +236,14 @@ export function registerTeamsRoutes(app: FastifyInstance, ctx: Ctx) {
     if (Number(n.rows[0]!.n) >= L.teams) return reply.code(409).send({ error: "too_many_teams" });
     const id = newId("team");
     try {
-      await pool.query("INSERT INTO team (id, org_id, name, level, synthetic) VALUES ($1, $2, $3, $4, $5)", [id, orgOf(req), body.name, body.level, body.synthetic]);
+      await tx(pool, async (c) => {
+        await c.query("INSERT INTO team (id, org_id, name, level, synthetic) VALUES ($1, $2, $3, $4, $5)", [id, orgOf(req), body.name, body.level, body.synthetic]);
+        await log(req, "team.create", "team", id, undefined, c);
+      });
     } catch (e) {
       if (unique(e)) return reply.code(409).send({ error: "team_name_taken" });
       throw e;
     }
-    await log(req, "team.create", "team", id);
     return reply.code(201).send(await getTeam(pool, id));
   });
 
@@ -241,31 +262,42 @@ export function registerTeamsRoutes(app: FastifyInstance, ctx: Ctx) {
     const body = parse(updateTeamSchema, req.body, reply);
     if (!body) return;
     try {
-      const r = await pool.query("UPDATE team SET name = $2, level = $3, updated_at = now() WHERE id = $1", [id, body.name, body.level]);
-      if (!r.rowCount) return reply.code(404).send({ error: "team_not_found" });
+      const found = await tx(pool, async (c) => {
+        const r = await c.query("UPDATE team SET name = $2, level = $3, updated_at = now() WHERE id = $1", [id, body.name, body.level]);
+        if (r.rowCount) await log(req, "team.update", "team", id, undefined, c);
+        return !!r.rowCount;
+      });
+      if (!found) return reply.code(404).send({ error: "team_not_found" });
     } catch (e) {
       if (unique(e)) return reply.code(409).send({ error: "team_name_taken" });
       throw e;
     }
-    await log(req, "team.update", "team", id);
     return getTeam(pool, id);
   });
 
   // Deletes the team, its seasons, rosters and the attendance of their sessions, with the audit event, in one
   // transaction (audit #107, #87). Sessions stay (with their telemetry, notes and substitutions) but no longer belong to a season.
+  // The request names the revision the coach reviewed (audit #112): if anything it would remove changed since, nothing
+  // is deleted and the answer (409 team_changed) carries the team as it is now, to review again.
   app.delete("/v1/teams/:id", team("coach"), async (req, reply) => {
     const id = param(req, reply);
     if (!id) return;
+    const q = parse(deleteRevisionQuerySchema, req.query, reply);
+    if (!q) return;
     const done = await tx(pool, async (c) => {
       const t = await c.query("SELECT id FROM team WHERE id = $1 FOR UPDATE", [id]);
-      if (!t.rowCount) return false;
+      if (!t.rowCount) return "not_found" as const;
       const seasons = await c.query<{ id: string }>("SELECT id FROM season WHERE team_id = $1", [id]);
+      await lockForDeletion(c, id, seasons.rows.map((r) => r.id));
+      const now = (await getTeam(c, id))!;
+      if (now.revision !== q.revision) return now;
       const n = await deleteSeasonRecords(c, seasons.rows.map((r) => r.id));
       await c.query("DELETE FROM team WHERE id = $1", [id]);
       await log(req, "team.delete", "team", id, { seasons: seasons.rows.length, sessions: n.sessions, attendanceDeleted: n.attendance }, c);
-      return true;
+      return "deleted" as const;
     });
-    if (!done) return reply.code(404).send({ error: "team_not_found" });
+    if (done === "not_found") return reply.code(404).send({ error: "team_not_found" });
+    if (done !== "deleted") return reply.code(409).send({ error: "team_changed", current: done });
     return reply.code(204).send();
   });
 
@@ -281,12 +313,14 @@ export function registerTeamsRoutes(app: FastifyInstance, ctx: Ctx) {
     if (Number(n.rows[0]!.n) >= L.seasonsPerTeam) return reply.code(409).send({ error: "too_many_seasons" });
     const sid = newId("sea");
     try {
-      await pool.query("INSERT INTO season (id, team_id, name, starts_on, ends_on) VALUES ($1, $2, $3, $4, $5)", [sid, id, body.name, body.startsOn, body.endsOn]);
+      await tx(pool, async (c) => {
+        await c.query("INSERT INTO season (id, team_id, name, starts_on, ends_on) VALUES ($1, $2, $3, $4, $5)", [sid, id, body.name, body.startsOn, body.endsOn]);
+        await log(req, "season.create", "season", sid, { team: id }, c);
+      });
     } catch (e) {
       if (unique(e)) return reply.code(409).send({ error: "season_name_taken" });
       throw e;
     }
-    await log(req, "season.create", "season", sid, { team: id });
     return reply.code(201).send(await getSeason(pool, sid));
   });
 
@@ -323,29 +357,39 @@ export function registerTeamsRoutes(app: FastifyInstance, ctx: Ctx) {
     const body = parse(seasonSchema, req.body, reply);
     if (!body) return;
     try {
-      const r = await pool.query("UPDATE season SET name = $2, starts_on = $3, ends_on = $4 WHERE id = $1", [id, body.name, body.startsOn, body.endsOn]);
-      if (!r.rowCount) return reply.code(404).send({ error: "season_not_found" });
+      const found = await tx(pool, async (c) => {
+        const r = await c.query("UPDATE season SET name = $2, starts_on = $3, ends_on = $4 WHERE id = $1", [id, body.name, body.startsOn, body.endsOn]);
+        if (r.rowCount) await log(req, "season.update", "season", id, undefined, c);
+        return !!r.rowCount;
+      });
+      if (!found) return reply.code(404).send({ error: "season_not_found" });
     } catch (e) {
       if (unique(e)) return reply.code(409).send({ error: "season_name_taken" });
       throw e;
     }
-    await log(req, "season.update", "season", id);
     return getSeason(pool, id);
   });
 
   app.delete("/v1/seasons/:id", season("coach"), async (req, reply) => {
     const id = param(req, reply);
     if (!id) return;
-    // The season, its roster and the attendance of its sessions, with the audit event (audit #107, #87).
+    const q = parse(deleteRevisionQuerySchema, req.query, reply);
+    if (!q) return;
+    // The season, its roster and the attendance of its sessions, with the audit event (audit #107, #87), only as
+    // the coach reviewed it (audit #112: 409 season_changed with the season as it is now otherwise).
     const done = await tx(pool, async (c) => {
       const se = await c.query("SELECT id FROM season WHERE id = $1 FOR UPDATE", [id]);
-      if (!se.rowCount) return false;
+      if (!se.rowCount) return "not_found" as const;
+      await lockForDeletion(c, null, [id]);
+      const now = (await getSeason(c, id))!;
+      if (now.revision !== q.revision) return now;
       const n = await deleteSeasonRecords(c, [id]);
       await c.query("DELETE FROM season WHERE id = $1", [id]);
       await log(req, "season.delete", "season", id, { sessions: n.sessions, attendanceDeleted: n.attendance }, c);
-      return true;
+      return "deleted" as const;
     });
-    if (!done) return reply.code(404).send({ error: "season_not_found" });
+    if (done === "not_found") return reply.code(404).send({ error: "season_not_found" });
+    if (done !== "deleted") return reply.code(409).send({ error: "season_changed", current: done });
     return reply.code(204).send();
   });
 
@@ -355,7 +399,22 @@ export function registerTeamsRoutes(app: FastifyInstance, ctx: Ctx) {
     Number((await db.query<{ n: string }>("SELECT count(*) AS n FROM roster_entry WHERE season_id = $1", [seasonId])).rows[0]!.n);
   const deviceTaken = (reply: FastifyReply) => reply.code(409).send({ error: "device_already_assigned" });
 
-  // Adds an athlete to the season's roster. A school identifier the organization already knows names the same athlete.
+  /** The athlete a school identifier names in this organization (audit #111), locked for the caller's transaction. */
+  const existingAthlete = async (db: Db, orgId: string, schoolRef: string): Promise<ExistingAthlete | null> => {
+    const r = await db.query<{ id: string; school_ref: string; display_name: string; version: string }>(
+      "SELECT id, school_ref, display_name, version FROM roster_athlete WHERE org_id = $1 AND school_ref = $2 FOR UPDATE",
+      [orgId, schoolRef],
+    );
+    const a = r.rows[0];
+    if (!a) return null;
+    const n = await db.query<{ n: string }>("SELECT count(*) AS n FROM roster_entry WHERE athlete_id = $1", [a.id]);
+    return { athleteId: a.id, schoolRef: a.school_ref, displayName: a.display_name, athleteVersion: Number(a.version), rosters: Number(n.rows[0]!.n) };
+  };
+
+  // Adds an athlete to the season's roster. A school identifier the organization already knows names the same
+  // athlete. If the name given differs from that athlete's, nothing is added (audit #111): the answer (409
+  // athlete_name_differs) shows the athlete as they are, and the coach either adds them as they are
+  // (existing: "keep") or deliberately renames them everywhere (existing: "rename", with the version shown).
   app.post("/v1/seasons/:id/roster", season("coach"), async (req, reply) => {
     const id = param(req, reply);
     if (!id) return;
@@ -366,11 +425,18 @@ export function registerTeamsRoutes(app: FastifyInstance, ctx: Ctx) {
     try {
       const out = await tx(pool, async (c) => {
         if ((await rosterCount(c, id)) >= L.rosterPerSeason) return { error: "roster_full" as const };
-        const existing = await c.query<{ id: string }>("SELECT id FROM roster_athlete WHERE org_id = $1 AND school_ref = $2", [orgOf(req), body.schoolRef]);
-        let athleteId = existing.rows[0]?.id;
-        if (athleteId) {
-          await c.query("UPDATE roster_athlete SET display_name = $2, updated_at = now() WHERE id = $1", [athleteId, body.displayName]);
-        } else {
+        const known = await existingAthlete(c, orgOf(req), body.schoolRef);
+        let athleteId = known?.athleteId;
+        let renamed = false;
+        if (known && known.displayName !== body.displayName) {
+          if (body.existing === undefined) return { error: "athlete_name_differs" as const, current: known };
+          if (body.existing === "rename") {
+            if (body.athleteVersion !== known.athleteVersion) return { error: "athlete_changed" as const, current: known };
+            await c.query("UPDATE roster_athlete SET display_name = $2, version = version + 1, updated_at = now() WHERE id = $1", [known.athleteId, body.displayName]);
+            renamed = true;
+          }
+        }
+        if (!athleteId) {
           athleteId = newId("ra");
           await c.query("INSERT INTO roster_athlete (id, org_id, school_ref, display_name, synthetic) VALUES ($1, $2, $3, $4, $5)", [
             athleteId, orgOf(req), body.schoolRef, body.displayName, ctxS.synthetic,
@@ -381,10 +447,11 @@ export function registerTeamsRoutes(app: FastifyInstance, ctx: Ctx) {
         ]);
         // A practice or game still running includes them; finished ones do not (audit #106).
         await syncOpenSessions(c, id, athleteId);
-        return { athleteId, existed: existing.rows.length > 0 };
+        // No names or school identifiers in the audit (audit #111): whether the athlete existed, and was renamed.
+        await log(req, "roster.add", "roster_athlete", athleteId, { season: id, existing: known !== null, renamed }, c);
+        return { athleteId };
       });
-      if ("error" in out) return reply.code(409).send({ error: out.error });
-      await log(req, "roster.add", "roster_athlete", out.athleteId, { season: id, existing: out.existed });
+      if ("error" in out) return reply.code(409).send({ error: out.error, ...("current" in out ? { current: out.current } : {}) });
       const entry = (await seasonRoster(pool, id)).find((e) => e.athleteId === out.athleteId)!;
       return reply.code(201).send(entry);
     } catch (e) {
@@ -408,6 +475,8 @@ export function registerTeamsRoutes(app: FastifyInstance, ctx: Ctx) {
       if (have.length + body.count > L.rosterPerSeason) return null;
       const devices = new Set(have.map((e) => e.deviceId));
       const jerseys = new Set(have.map((e) => e.jersey));
+      // Past 100 athletes the numbers repeat (repeats are valid); the generated names stay distinct (audit #114).
+      const names = new Set(have.map((e) => e.displayName.toLowerCase()));
       let d = 1;
       const out: string[] = [];
       for (let i = 0; i < body.count; i++) {
@@ -420,17 +489,20 @@ export function registerTeamsRoutes(app: FastifyInstance, ctx: Ctx) {
         jerseys.add(jersey);
         const athleteId = newId("ra");
         const ref = `SYN-${randomBytes(4).toString("hex").toUpperCase()}`;
+        let name = `Synthetic ${position} ${jersey}`;
+        for (let k = 2; names.has(name.toLowerCase()); k++) name = `Synthetic ${position} ${jersey} (${k})`;
+        names.add(name.toLowerCase());
         await c.query("INSERT INTO roster_athlete (id, org_id, school_ref, display_name, synthetic) VALUES ($1, $2, $3, $4, true)", [
-          athleteId, orgOf(req), ref, `Synthetic ${position} ${jersey}`,
+          athleteId, orgOf(req), ref, name,
         ]);
         await c.query("INSERT INTO roster_entry (season_id, athlete_id, jersey, positions, device_id) VALUES ($1, $2, $3, $4, $5)", [id, athleteId, jersey, [position], device]);
         out.push(athleteId);
       }
       await syncOpenSessions(c, id);
+      await log(req, "roster.synthetic_fill", "season", id, { count: out.length }, c);
       return out;
     });
     if (!added) return reply.code(409).send({ error: "roster_full" });
-    await log(req, "roster.synthetic_fill", "season", id, { count: added.length });
     return reply.code(201).send({ added: added.length, roster: await seasonRoster(pool, id) });
   });
 
@@ -440,22 +512,38 @@ export function registerTeamsRoutes(app: FastifyInstance, ctx: Ctx) {
     if (!id || !athleteId) return;
     const body = parse(updateRosterSchema, req.body, reply);
     if (!body) return;
+    // Audit #109: the edit names the entry's version it started from; a newer change (another coach's device,
+    // status or jersey edit) is never overwritten: 409 roster_changed carries the entry as it is now.
+    // Audit #111: the display name is the athlete's, shared by every roster; it changes only when it differs and
+    // the request names the shared record's version (a deliberate rename everywhere).
     try {
-      const found = await tx(pool, async (c) => {
-        const r = await c.query("UPDATE roster_entry SET jersey = $3, positions = $4, device_id = $5, status = $6 WHERE season_id = $1 AND athlete_id = $2", [
-          id, athleteId, body.jersey, body.positions, body.deviceId, body.status,
-        ]);
-        if (!r.rowCount) return false;
-        await c.query("UPDATE roster_athlete SET display_name = $2, updated_at = now() WHERE id = $1", [athleteId, body.displayName]);
+      const out = await tx(pool, async (c) => {
+        const cur = await c.query<{ version: string; display_name: string; athlete_version: string }>(
+          `SELECT e.version, a.display_name, a.version AS athlete_version FROM roster_entry e JOIN roster_athlete a ON a.id = e.athlete_id
+           WHERE e.season_id = $1 AND e.athlete_id = $2 FOR UPDATE OF e, a`,
+          [id, athleteId],
+        );
+        const row = cur.rows[0];
+        if (!row) return { status: 404, error: "not_on_roster" };
+        const current = async () => (await seasonRoster(c, id)).find((e) => e.athleteId === athleteId)!;
+        if (Number(row.version) !== body.version) return { status: 409, error: "roster_changed", current: await current() };
+        const rename = body.displayName !== undefined && body.displayName !== row.display_name;
+        if (rename && body.athleteVersion === undefined) return { status: 409, error: "shared_name_change_needs_confirmation", current: await current() };
+        if (rename && body.athleteVersion !== Number(row.athlete_version)) return { status: 409, error: "athlete_changed", current: await current() };
+        await c.query(
+          "UPDATE roster_entry SET jersey = $3, positions = $4, device_id = $5, status = $6, version = nextval('roster_entry_version_seq') WHERE season_id = $1 AND athlete_id = $2",
+          [id, athleteId, body.jersey, body.positions, body.deviceId, body.status],
+        );
+        if (rename) await c.query("UPDATE roster_athlete SET display_name = $2, version = version + 1, updated_at = now() WHERE id = $1", [athleteId, body.displayName]);
         await syncOpenSessions(c, id, athleteId); // finished sessions keep the jersey they had
-        return true;
+        await log(req, "roster.update", "roster_athlete", athleteId, { season: id, renamed: rename }, c);
+        return null;
       });
-      if (!found) return reply.code(404).send({ error: "not_on_roster" });
+      if (out) return reply.code(out.status).send({ error: out.error, ...(out.current ? { current: out.current } : {}) });
     } catch (e) {
       if (unique(e, "roster_entry_season_id_device_id_key")) return deviceTaken(reply);
       throw e;
     }
-    await log(req, "roster.update", "roster_athlete", athleteId, { season: id });
     return (await seasonRoster(pool, id)).find((e) => e.athleteId === athleteId);
   });
 
@@ -464,9 +552,12 @@ export function registerTeamsRoutes(app: FastifyInstance, ctx: Ctx) {
     const id = param(req, reply);
     const athleteId = id && param(req, reply, "athleteId");
     if (!id || !athleteId) return;
+    const q = parse(removeRosterQuerySchema, req.query, reply);
+    if (!q) return;
+    // Audit #109: only the entry the coach saw (its version); a changed one is kept (409 with it as it is now).
     const found = await tx(pool, async (c) => {
-      const r = await c.query("DELETE FROM roster_entry WHERE season_id = $1 AND athlete_id = $2", [id, athleteId]);
-      if (!r.rowCount) return false;
+      const r = await c.query("DELETE FROM roster_entry WHERE season_id = $1 AND athlete_id = $2 AND version = $3", [id, athleteId, q.version]);
+      if (!r.rowCount) return (await seasonRoster(c, id)).find((e) => e.athleteId === athleteId) ?? false;
       // Finished sessions keep them (audit #106). A running one drops them only if nothing was recorded about them there.
       await c.query(
         `DELETE FROM session_participant p USING session x
@@ -477,10 +568,11 @@ export function registerTeamsRoutes(app: FastifyInstance, ctx: Ctx) {
            AND NOT EXISTS (SELECT 1 FROM session_device d WHERE d.session_id = p.session_id AND d.athlete_id = p.athlete_id)`,
         [id, athleteId],
       );
+      await log(req, "roster.remove", "roster_athlete", athleteId, { season: id }, c);
       return true;
     });
     if (!found) return reply.code(404).send({ error: "not_on_roster" });
-    await log(req, "roster.remove", "roster_athlete", athleteId, { season: id });
+    if (found !== true) return reply.code(409).send({ error: "roster_changed", current: found });
     return reply.code(204).send();
   });
 
@@ -492,9 +584,12 @@ export function registerTeamsRoutes(app: FastifyInstance, ctx: Ctx) {
   app.delete("/v1/roster-athletes/:id", { config: { ...admin.config, owner: { kind: "roster_athlete" as const, param: "id", error: "athlete_not_found" } } }, async (req, reply) => {
     const id = param(req, reply);
     if (!id) return;
-    const r = await pool.query("DELETE FROM roster_athlete WHERE id = $1", [id]);
-    if (!r.rowCount) return reply.code(404).send({ error: "athlete_not_found" });
-    await log(req, "athlete.delete", "roster_athlete", id);
+    const found = await tx(pool, async (c) => {
+      const r = await c.query("DELETE FROM roster_athlete WHERE id = $1", [id]);
+      if (r.rowCount) await log(req, "athlete.delete", "roster_athlete", id, undefined, c);
+      return !!r.rowCount;
+    });
+    if (!found) return reply.code(404).send({ error: "athlete_not_found" });
     return reply.code(204).send();
   });
 
@@ -617,14 +712,16 @@ export function registerTeamsRoutes(app: FastifyInstance, ctx: Ctx) {
     if (!s) return reply.code(404).send({ error: "session_not_found" });
     if (!s.season_id) return reply.code(422).send({ error: "session_has_no_season" });
     if (!(await inSession(s, athleteId))) return reply.code(404).send({ error: "not_on_roster" });
-    if (body.status === null) await pool.query("DELETE FROM attendance WHERE session_id = $1 AND athlete_id = $2", [id, athleteId]);
-    else
-      await pool.query(
-        `INSERT INTO attendance (session_id, athlete_id, status, recorded_by) VALUES ($1, $2, $3, $4)
-         ON CONFLICT (session_id, athlete_id) DO UPDATE SET status = EXCLUDED.status, recorded_by = EXCLUDED.recorded_by, recorded_at = now()`,
-        [id, athleteId, body.status, authorOf(req.principal)],
-      );
-    await log(req, "attendance.record", "session", id, { athlete: athleteId, status: body.status });
+    await tx(pool, async (c) => {
+      if (body.status === null) await c.query("DELETE FROM attendance WHERE session_id = $1 AND athlete_id = $2", [id, athleteId]);
+      else
+        await c.query(
+          `INSERT INTO attendance (session_id, athlete_id, status, recorded_by) VALUES ($1, $2, $3, $4)
+           ON CONFLICT (session_id, athlete_id) DO UPDATE SET status = EXCLUDED.status, recorded_by = EXCLUDED.recorded_by, recorded_at = now()`,
+          [id, athleteId, body.status, authorOf(req.principal)],
+        );
+      await log(req, "attendance.record", "session", id, { athlete: athleteId, status: body.status }, c);
+    });
     return { athleteId, status: body.status };
   });
 
@@ -638,12 +735,15 @@ export function registerTeamsRoutes(app: FastifyInstance, ctx: Ctx) {
     if (body.athleteId !== null && !(await inSession(s, body.athleteId))) return reply.code(404).send({ error: "not_on_roster" });
     const n = await pool.query<{ n: string }>("SELECT count(*) AS n FROM session_note WHERE session_id = $1", [id]);
     if (Number(n.rows[0]!.n) >= L.notesPerSession) return reply.code(409).send({ error: "too_many_notes" });
-    const r = await pool.query<{ id: string; created_at: Date }>(
-      "INSERT INTO session_note (session_id, athlete_id, body, author) VALUES ($1, $2, $3, $4) RETURNING id, created_at",
-      [id, body.athleteId, body.body, authorOf(memberOf(req))],
-    );
+    const r = await tx(pool, async (c) => {
+      const ins = await c.query<{ id: string; created_at: Date }>(
+        "INSERT INTO session_note (session_id, athlete_id, body, author) VALUES ($1, $2, $3, $4) RETURNING id, created_at",
+        [id, body.athleteId, body.body, authorOf(memberOf(req))],
+      );
+      await log(req, "note.create", "session", id, { note: String(ins.rows[0]!.id) }, c);
+      return ins;
+    });
     const note: SessionNote = { id: String(r.rows[0]!.id), athleteId: body.athleteId, body: body.body, author: authorOf(req.principal), createdAt: r.rows[0]!.created_at.toISOString() };
-    await log(req, "note.create", "session", id, { note: note.id });
     return reply.code(201).send(note);
   });
 
@@ -652,9 +752,12 @@ export function registerTeamsRoutes(app: FastifyInstance, ctx: Ctx) {
     if (!id) return;
     const noteId = (req.params as { noteId: string }).noteId;
     if (!/^[0-9]{1,18}$/.test(noteId)) return reply.code(400).send({ error: "invalid_note_id" });
-    const r = await pool.query("DELETE FROM session_note WHERE id = $1 AND session_id = $2", [noteId, id]);
-    if (!r.rowCount) return reply.code(404).send({ error: "note_not_found" });
-    await log(req, "note.delete", "session", id, { note: noteId });
+    const found = await tx(pool, async (c) => {
+      const r = await c.query("DELETE FROM session_note WHERE id = $1 AND session_id = $2", [noteId, id]);
+      if (r.rowCount) await log(req, "note.delete", "session", id, { note: noteId }, c);
+      return !!r.rowCount;
+    });
+    if (!found) return reply.code(404).send({ error: "note_not_found" });
     return reply.code(204).send();
   });
 
@@ -672,12 +775,15 @@ export function registerTeamsRoutes(app: FastifyInstance, ctx: Ctx) {
     if (t.getTime() - received.getTime() > MAX_CLOCK_AHEAD_MS) return reply.code(422).send({ error: "time_in_future" });
     const n = await pool.query<{ n: string }>("SELECT count(*) AS n FROM substitution WHERE session_id = $1", [id]);
     if (Number(n.rows[0]!.n) >= L.substitutionsPerSession) return reply.code(409).send({ error: "too_many_substitutions" });
-    const r = await pool.query<{ id: string; created_at: Date }>(
-      "INSERT INTO substitution (session_id, t, athlete_in, athlete_out, author) VALUES ($1, $2, $3, $4, $5) RETURNING id, created_at",
-      [id, t, body.inAthleteId, body.outAthleteId, authorOf(req.principal)],
-    );
+    const r = await tx(pool, async (c) => {
+      const ins = await c.query<{ id: string; created_at: Date }>(
+        "INSERT INTO substitution (session_id, t, athlete_in, athlete_out, author) VALUES ($1, $2, $3, $4, $5) RETURNING id, created_at",
+        [id, t, body.inAthleteId, body.outAthleteId, authorOf(req.principal)],
+      );
+      await log(req, "substitution.create", "session", id, { substitution: String(ins.rows[0]!.id) }, c);
+      return ins;
+    });
     const sub: Substitution = { id: String(r.rows[0]!.id), t: t.toISOString(), inAthleteId: body.inAthleteId, outAthleteId: body.outAthleteId, author: authorOf(req.principal), createdAt: r.rows[0]!.created_at.toISOString() };
-    await log(req, "substitution.create", "session", id, { substitution: sub.id });
     return reply.code(201).send(sub);
   });
 
@@ -686,9 +792,12 @@ export function registerTeamsRoutes(app: FastifyInstance, ctx: Ctx) {
     if (!id) return;
     const subId = (req.params as { subId: string }).subId;
     if (!/^[0-9]{1,18}$/.test(subId)) return reply.code(400).send({ error: "invalid_substitution_id" });
-    const r = await pool.query("DELETE FROM substitution WHERE id = $1 AND session_id = $2", [subId, id]);
-    if (!r.rowCount) return reply.code(404).send({ error: "substitution_not_found" });
-    await log(req, "substitution.delete", "session", id, { substitution: subId });
+    const found = await tx(pool, async (c) => {
+      const r = await c.query("DELETE FROM substitution WHERE id = $1 AND session_id = $2", [subId, id]);
+      if (r.rowCount) await log(req, "substitution.delete", "session", id, { substitution: subId }, c);
+      return !!r.rowCount;
+    });
+    if (!found) return reply.code(404).send({ error: "substitution_not_found" });
     return reply.code(204).send();
   });
 }

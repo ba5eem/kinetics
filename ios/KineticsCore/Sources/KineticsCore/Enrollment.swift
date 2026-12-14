@@ -1,0 +1,287 @@
+import Foundation
+
+// The steps between a code lookup and a device credential, as values with explicit time, so the app's join flow is
+// tested on Linux (#181, #182, #213, #214).
+
+/// One looked-up code: the code exactly as it was looked up, with the server's answer for it (#182). Code, lookup
+/// and disclosure cannot be changed apart from each other; a new code or a new lookup is a new review.
+public struct EnrollmentReview: Equatable, Sendable {
+    /// Normalized, as sent.
+    public let code: String
+    public let lookup: CodeLookup
+
+    public init(code: String, lookup: CodeLookup) {
+        self.code = EnrollmentCode.normalize(code); self.lookup = lookup
+    }
+
+    /// The adult self-test confirmation is needed for a real session without a season (adult developer tests).
+    public var needsAdultSelfTest: Bool { lookup.mode == .participants && !lookup.synthetic }
+
+    /// Who would be submitted for this selection, bound to this code and this disclosure version. Fields that do
+    /// not apply to the code's kind are left out, exactly as they would be sent.
+    public func identity(athleteId: String? = nil, label: String = "", marker: String = "",
+                         confirmedInvitee: Bool = false) -> DisclosureConsent.Identity {
+        let roster = lookup.kind == .session_code && lookup.mode == .roster
+        let participants = lookup.kind == .session_code && lookup.mode == .participants
+        return DisclosureConsent.Identity(code: code, disclosureVersion: lookup.disclosure.version,
+                                          athleteId: roster ? athleteId : nil,
+                                          label: participants ? label : "", marker: participants ? marker : "",
+                                          confirmedInvitee: lookup.kind == .invite && confirmedInvitee)
+    }
+}
+
+/// An enrollment the person reviewed and confirmed (#182): the code, the person, the disclosure version shown and
+/// the adult confirmation where it applies, checked together against one `EnrollmentReview` and the answers given
+/// for that exact identity. A `ClaimRequest` can only be built from one of these.
+public struct ReviewedEnrollment: Equatable, Sendable {
+    public enum Problem: Error, Equatable, Sendable {
+        /// The identity is for another code or another disclosure version (a new code or an updated disclosure).
+        case codeOrDisclosureChanged
+        /// The answers were given for another person (or none were given).
+        case identityChanged
+        case notAgreed
+        case adultConfirmationMissing
+        case inviteeNotConfirmed
+        case noRosterChoice
+        /// The roster entry is not one the lookup offered.
+        case unknownRosterEntry
+        /// A name (1–60) and a marker (1–3) are both needed.
+        case participantIncomplete
+    }
+
+    public let code: String
+    public let disclosureVersion: String
+    public let adultSelfTest: Bool
+    public let athleteId: String?
+    public let participant: Participant?
+
+    public init(review: EnrollmentReview, identity: DisclosureConsent.Identity, consent: DisclosureConsent) throws(Problem) {
+        let lookup = review.lookup
+        guard identity.code == review.code, identity.disclosureVersion == lookup.disclosure.version else {
+            throw .codeOrDisclosureChanged
+        }
+        // Only the fields that apply to this kind of code, exactly as `review.identity` builds them.
+        guard identity == review.identity(athleteId: identity.athleteId, label: identity.label, marker: identity.marker,
+                                          confirmedInvitee: identity.confirmedInvitee) else { throw .identityChanged }
+        guard consent.givenFor == identity else { throw .identityChanged }
+        guard consent.agreed else { throw .notAgreed }
+        if review.needsAdultSelfTest && !consent.adultSelfTest { throw .adultConfirmationMissing }
+        var athleteId: String?
+        var participant: Participant?
+        switch (lookup.kind, lookup.mode) {
+        case (.invite, _):
+            guard identity.confirmedInvitee else { throw .inviteeNotConfirmed }
+        case (.session_code, .roster):
+            guard let id = identity.athleteId else { throw .noRosterChoice }
+            guard lookup.choices.contains(where: { $0.athleteId == id }) else { throw .unknownRosterEntry }
+            athleteId = id
+        case (.session_code, .participants):
+            guard (1...60).contains(identity.label.utf16.count), (1...3).contains(identity.marker.utf16.count) else {
+                throw .participantIncomplete
+            }
+            participant = Participant(label: identity.label, marker: identity.marker)
+        }
+        code = review.code
+        disclosureVersion = lookup.disclosure.version
+        adultSelfTest = review.needsAdultSelfTest
+        self.athleteId = athleteId
+        self.participant = participant
+    }
+}
+
+/// One claim at a time (#213): the permission prompt's answer and a return from Settings can both ask to claim;
+/// only the first begins one, and only the current attempt's completion may change what the screen shows.
+public struct ClaimAttempts: Equatable, Sendable {
+    /// The attempt in flight, if any.
+    public private(set) var current: Int?
+    private var counter = 0
+
+    public init() {}
+
+    /// Begins a claim unless one is already in flight. Returns its tag, or nil (do nothing).
+    public mutating func begin() -> Int? {
+        guard current == nil else { return nil }
+        counter += 1
+        current = counter
+        return counter
+    }
+
+    /// The completion of attempt `tag`: true only while it is the current attempt (it then ends). A completion
+    /// that arrives after a cancellation or for a superseded attempt returns false and must change nothing.
+    public mutating func complete(_ tag: Int) -> Bool {
+        guard current == tag else { return false }
+        current = nil
+        return true
+    }
+
+    /// The person cancelled, left or started over: every attempt in flight is superseded.
+    public mutating func cancelAll() { current = nil; counter += 1 }
+
+    public var inFlight: Bool { current != nil }
+}
+
+/// Waiting for the coach to approve a session-code join (#214): polls with the token from the claim until the
+/// server's deadline, backs off after failures, and ends on a permanent error instead of retrying for ever.
+public struct ApprovalWait: Equatable, Sendable {
+    public let token: String
+    public let matchCode: String
+    /// The server's deadline for this request.
+    public let deadline: Date
+    /// Polling interval while all is well, and the longest wait after failures.
+    public var interval: TimeInterval = 2
+    public var maxInterval: TimeInterval = 30
+    public private(set) var failures = 0
+
+    public init(token: String, matchCode: String, deadline: Date) {
+        self.token = token; self.matchCode = matchCode; self.deadline = deadline
+    }
+
+    /// From the initial claim's pending answer: nil when the token, number or deadline is missing (#181).
+    public init?(pending: ClaimOutcome) {
+        guard case .pending(let token?, let match, let expiresAt) = pending, !token.isEmpty, !match.isEmpty,
+              let deadline = WireTime.parse(expiresAt) else { return nil }
+        self.init(token: token, matchCode: match, deadline: deadline)
+    }
+
+    public enum Step: Equatable, Sendable {
+        /// Wait this many seconds, then poll.
+        case wait(TimeInterval)
+        /// The deadline passed: stop waiting.
+        case expired
+    }
+
+    public enum Decision: Equatable, Sendable {
+        case keepWaiting
+        /// The coach decided (enrolled, denied), the request expired on the server, or the credential was collected.
+        case finished(ClaimOutcome)
+        /// The deadline passed on this phone's clock without a decision.
+        case expired
+        /// A permanent error: polling cannot succeed. The words for the person.
+        case failed(String)
+        /// The wait was cancelled or superseded; change nothing.
+        case cancelled
+    }
+
+    /// The next poll, never beyond the deadline.
+    public func next(now: Date) -> Step {
+        let left = deadline.timeIntervalSince(now)
+        guard left > 0 else { return .expired }
+        let backoff = failures == 0 ? interval : min(maxInterval, interval * pow(2, Double(failures)))
+        return .wait(min(backoff, left))
+    }
+
+    /// The answer to one poll at `now`.
+    public mutating func handle(_ result: Result<ClaimOutcome, APIError>, now: Date) -> Decision {
+        switch result {
+        case .success(.pending):
+            failures = 0 // the token stays the one from the claim; a poll's pending answer carries none
+            return now >= deadline ? .expired : .keepWaiting
+        case .success(let outcome):
+            return .finished(outcome)
+        case .failure(let e):
+            if let text = Self.permanentProblem(e) { return .failed(text) }
+            failures += 1
+            return now >= deadline ? .expired : .keepWaiting
+        }
+    }
+
+    /// The words for an error polling cannot recover from, or nil for a temporary one (no answer, 5xx, 408, 429).
+    public static func permanentProblem(_ e: APIError) -> String? {
+        if e.code == APIError.unexpectedResponse {
+            return "The server's answer about this join request could not be read. Enter the session code again, or ask your coach."
+        }
+        guard let status = e.status, (400..<500).contains(status), status != 408, status != 429 else { return nil }
+        if e.code == "request_not_found" {
+            return "The server no longer knows this join request. Enter the session code again to make a new request."
+        }
+        return "The server refused this join request (\(e.code)). Enter the session code again, or ask your coach."
+    }
+
+    /// Polls until a decision, using `now` and `sleep` (tests pass a fake clock). Task cancellation, during a sleep
+    /// or while a poll is on its way, returns `.cancelled`, and a late answer is then ignored.
+    public static func run(_ wait: ApprovalWait, client: KineticsClient, now: @Sendable () -> Date,
+                           sleep: @Sendable (TimeInterval) async throws -> Void) async -> Decision {
+        var wait = wait
+        while true {
+            switch wait.next(now: now()) {
+            case .expired: return .expired
+            case .wait(let seconds):
+                do { try await sleep(seconds) } catch { return .cancelled }
+            }
+            if Task.isCancelled { return .cancelled }
+            if now() >= wait.deadline { return .expired }
+            let result: Result<ClaimOutcome, APIError>
+            do {
+                result = .success(try await client.poll(token: wait.token))
+            } catch let e as APIError {
+                result = .failure(e)
+            } catch {
+                result = .failure(APIError(status: nil, code: "network"))
+            }
+            if Task.isCancelled { return .cancelled }
+            let decision = wait.handle(result, now: now())
+            if decision != .keepWaiting { return decision }
+        }
+    }
+}
+
+extension TrackingDisclosure {
+    /// The measurements a device with `capabilities` sends that this disclosure does not name (#212), in words.
+    /// Empty when the text the person reads covers everything the app will send. The app refuses to join with a
+    /// disclosure that leaves something out, rather than send what the person was not told about.
+    public func missingMentions(for capabilities: Capabilities) -> [String] {
+        let text = ([title] + items).joined(separator: " ").lowercased()
+        var needed: [String] = []
+        if capabilities.position { needed += ["location", "accuracy"] }
+        if capabilities.speed { needed.append("speed") }
+        if capabilities.heading { needed.append("heading") }
+        if capabilities.hr { needed.append("heart rate") }
+        if capabilities.battery { needed.append("battery") }
+        return needed.filter { !text.contains($0) }
+    }
+}
+
+extension EnrollingDevice {
+    /// What the iPhone app declares when it enrolls (#212): battery only on a real device (the Simulator has none).
+    public static func iPhoneApp(model: String, simulatorBuild: Bool) -> EnrollingDevice {
+        EnrollingDevice(clientKind: .ios_app, clientLabel: "\(model) · Kinetics app\(simulatorBuild ? " (Simulator)" : "")",
+                        capabilities: .init(position: true, speed: true, heading: true, hr: true, battery: !simulatorBuild),
+                        expectedIntervalS: 1)
+    }
+}
+
+/// What happens when Core Location's update stream ends by itself (#209), as opposed to a stop the app asked for
+/// (which never restarts) and a temporary "location unavailable" (which keeps the stream). A few restarts with
+/// growing delays while recording; a fix delivered resets the count; after that, recording stops visibly with
+/// `StopReason.locationUnavailable`.
+public struct LocationStreamRecovery: Equatable, Sendable {
+    public static let maxRestarts = 3
+    public private(set) var restarts = 0
+
+    public init() {}
+
+    public enum Decision: Equatable, Sendable {
+        /// Start the stream again after this many seconds (if still recording then).
+        case restart(after: TimeInterval)
+        /// Give up: stop recording with `locationUnavailable`.
+        case stop
+        /// Not recording: nothing to restart.
+        case ignore
+    }
+
+    /// The stream ended without being asked to (it finished or threw). `recording`: the engine is still recording.
+    public mutating func streamEnded(recording: Bool) -> Decision {
+        guard recording else { return .ignore }
+        guard restarts < Self.maxRestarts else { return .stop }
+        restarts += 1
+        return .restart(after: pow(2, Double(restarts - 1))) // 1, 2, 4 s
+    }
+
+    /// A fix arrived: the stream works again.
+    public mutating func delivered() { restarts = 0 }
+
+    /// Words for the screen while a restart is pending.
+    public var notice: String? {
+        restarts == 0 ? nil : "Location updates stopped. Restarting them (attempt \(restarts) of \(Self.maxRestarts))."
+    }
+}

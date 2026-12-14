@@ -70,13 +70,29 @@ export const addRosterSchema = z
     jersey: jerseySchema.default(null),
     positions: positionsSchema.default([]),
     deviceId: id.nullable().default(null),
+    /**
+     * Audit #111: when the school ID already names an athlete whose display name differs, the request is refused
+     * (409 `athlete_name_differs`, with the athlete as they are) unless this says what to do: "keep" adds them
+     * with their current name; "rename" also changes their shared name, everywhere, to `displayName`
+     * (`athleteVersion` must then be the version the coach was shown).
+     */
+    existing: z.enum(["keep", "rename"]).optional(),
+    athleteVersion: z.number().int().min(1).optional(),
   })
   .strict();
 export type AddRosterInput = z.input<typeof addRosterSchema>;
 
 export const updateRosterSchema = z
   .object({
-    displayName: z.string().trim().min(1).max(60),
+    /** Audit #109: the entry's version the edit starts from; a newer one is refused with 409 `roster_changed`. */
+    version: z.number().int().min(1),
+    /**
+     * Audit #111: the athlete's display name is shared by every roster they are on. Omitted (or unchanged), it is
+     * left alone. A different name is a deliberate rename everywhere and needs `athleteVersion`, the version of
+     * the shared record the coach saw (409 `shared_name_change_needs_confirmation` or `athlete_changed` otherwise).
+     */
+    displayName: z.string().trim().min(1).max(60).optional(),
+    athleteVersion: z.number().int().min(1).optional(),
     jersey: jerseySchema,
     positions: positionsSchema,
     deviceId: id.nullable(),
@@ -84,6 +100,14 @@ export const updateRosterSchema = z
   })
   .strict();
 export type UpdateRosterInput = z.input<typeof updateRosterSchema>;
+
+/** Audit #109: removing a roster entry names the version the coach saw. */
+export const removeRosterQuerySchema = z.object({ version: z.coerce.number().int().min(1) }).strict();
+/**
+ * Audit #112: deleting a team or season names the revision the coach reviewed: it changes with the team's or
+ * season's details, its seasons, roster entries, sessions and recorded attendance.
+ */
+export const deleteRevisionQuerySchema = z.object({ revision: z.string().regex(/^[0-9a-f]{16}$/) }).strict();
 
 /** Adds synthetic athletes wearing phantom devices phantom-01… (the simulator's device ids). */
 export const syntheticFillSchema = z.object({ count: z.number().int().min(1).max(TEAM_LIMITS.syntheticFill) }).strict();
@@ -112,6 +136,8 @@ export interface Team {
   seasonCount: number;
   createdAt: string;
   updatedAt: string;
+  /** Audit #112: changes whenever anything a deletion would remove changes; DELETE names it. */
+  revision: string;
 }
 
 export interface Season {
@@ -122,6 +148,8 @@ export interface Season {
   endsOn: string | null;
   rosterCount: number;
   sessionCount: number;
+  /** Audit #112: changes with the season, its roster, sessions and attendance; DELETE names it. */
+  revision: string;
 }
 
 export interface TeamDetail {
@@ -138,6 +166,12 @@ export interface RosterEntry {
   deviceId: string | null;
   status: "active" | "inactive";
   synthetic: boolean;
+  /** Audit #109: the entry's version; an update or removal names it. */
+  version: number;
+  /** Audit #111: the version of the athlete's shared record (display name); a rename names it. */
+  athleteVersion: number;
+  /** Audit #111: how many season rosters share this athlete's record (and so their display name). */
+  rosters: number;
   /**
    * Only in a session sheet, where entries are the session's participants (audit #106): false when the athlete
    * is no longer on the season's roster (the jersey and positions are as they were in the session).
@@ -208,4 +242,13 @@ export interface SessionSheet {
   notes: SessionNote[];
   substitutions: Substitution[];
   drills: SheetDrill[];
+}
+
+/** Audit #111: the athlete a school ID already names, returned for confirmation when the submitted name differs. */
+export interface ExistingAthlete {
+  athleteId: string;
+  schoolRef: string;
+  displayName: string;
+  athleteVersion: number;
+  rosters: number;
 }

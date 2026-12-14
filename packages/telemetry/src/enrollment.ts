@@ -17,6 +17,11 @@ export const SESSION_CODE_LENGTH = 6;
 export const CODE_TTL_MINUTES = [5, 15, 60] as const;
 /** A join request started with a session code waits this long for a coach's decision. */
 export const REQUEST_TTL_MINUTES = 10;
+/**
+ * Audit #152: once approved, a join waits this long for its device to collect the credential. After that it
+ * expires and the device registration kept for it is released, so the person can try again.
+ */
+export const COLLECT_TTL_MINUTES = 10;
 
 /** Normalises what a person typed: upper case, without spaces or dashes. */
 export const normalizeCode = (s: string) => s.toUpperCase().replace(/[\s-]/g, "");
@@ -36,11 +41,11 @@ export const codeShapeOk = (s: string) => {
  * text needs a new version: the version a person acknowledged is stored with their device's registration.
  */
 export const TRACKING_DISCLOSURE = {
-  version: "2026-12-13",
+  version: "2026-12-14",
   title: "What this device will share",
   items: [
-    "While this session is running, this device sends its location (latitude, longitude, accuracy) and, if it measures them, speed, heading and heart rate to this organization's Kinetics server.",
-    "Tracking happens only during this session. It stops when the coach ends the session, when the coach removes this device, when its permission expires, or when you close the page or stop the app.",
+    "While this session is running, this device sends its location (latitude, longitude, accuracy) and, if it measures them, speed, heading, heart rate and battery level to this organization's Kinetics server.",
+    "Asking to join sends the coach the name or roster entry you choose and a short description of this device (for example \u201CiPhone \u00B7 Kinetics app\u201D) and what it can measure, so the coach can check the request. Location is shared only while recording, only during this session. It stops when the coach ends the session, when the coach removes this device, when its permission expires, or when you close the page or stop the app.",
     "The coaches and staff of this organization can see this data during and after the session. Kinetics shows no advertising, sells no data and sends no data to Cyclebyte.",
     "The organization decides how long the data is kept. Ask your coach or school to see, export or delete it.",
     "Kinetics measures movement for coaching. It is not a medical device and does not diagnose or predict injuries.",
@@ -120,9 +125,18 @@ export const recordConsentSchema = z
     method: z.enum(CONSENT_METHODS),
     /** The date consent was given (YYYY-MM-DD). */
     givenOn: z.iso.date(),
-    /** The last day it covers. Null = until withdrawn. */
+    /**
+     * The last day it covers, inclusive, as a UTC calendar date (audit #151): it covers until 24:00 UTC that day.
+     * Null = until withdrawn.
+     */
     expiresOn: z.iso.date().nullable().default(null),
     note: z.string().trim().min(1).max(300).nullable().default(null),
+    /**
+     * Audit #150: an athlete has at most one open consent record per period. A record whose period overlaps an
+     * open one is refused (409 `consent_overlaps`, listing them) unless this is true: the overlapping records are
+     * then marked superseded by the new one (kept as history; no longer current).
+     */
+    supersede: z.boolean().default(false),
   })
   .strict()
   .refine((c) => c.expiresOn === null || c.expiresOn >= c.givenOn, { message: "expires before it was given", path: ["expiresOn"] });
@@ -142,9 +156,14 @@ export interface ConsentRecord {
   recordedAt: string;
   withdrawnAt: string | null;
   withdrawnBy: string | null;
+  /** Audit #150: replaced on purpose by the newer, overlapping record `supersededBy`; history, never current. */
+  supersededAt: string | null;
+  supersededBy: string | null;
   synthetic: boolean;
-  /** Not withdrawn, given on or before today and not expired. */
+  /** Not withdrawn or superseded, given on or before today and not expired (dates in UTC, audit #151). */
   current: boolean;
+  /** Audit #151: the instant the last covered day ends (24:00 UTC of `expiresOn`), or null when open-ended. */
+  endsAt: string | null;
 }
 
 export type EnrollmentStatus = "open" | "used" | "expired" | "revoked";
@@ -180,12 +199,23 @@ export interface EnrollmentRequest {
   matchCode: string;
   clientKind: ClientKind;
   clientLabel: string;
-  status: "pending" | "approved" | "denied" | "expired" | "collected";
+  /**
+   * "approved": the coach approved and the device has not collected its credential yet (audit #152: awaiting
+   * collection until `collectBy`; the coach can cancel). "cancelled": cancelled by the coach, or because consent,
+   * the roster or the session changed before collection. Terminal: denied, expired, collected, cancelled.
+   */
+  status: "pending" | "approved" | "denied" | "expired" | "collected" | "cancelled";
   createdAt: string;
   expiresAt: string;
+  /** Approved joins: the device must collect its credential before this time. */
+  collectBy: string | null;
 }
 
-export type CredentialState = "active" | "expired" | "revoked" | "none";
+/**
+ * "upload_only" (audit #268): the session ended, but the credential still lets the device upload what it measured
+ * before the end, until `credentialExpiresAt`; the coach can still remove the device, and withdrawal stops it.
+ */
+export type CredentialState = "active" | "upload_only" | "expired" | "revoked" | "none";
 
 export interface DeviceRegistration {
   deviceId: string;
@@ -268,4 +298,4 @@ export interface PendingClaim {
 export type PollResult =
   | ClaimedCredential
   | { status: "pending"; expiresAt: string; matchCode: string }
-  | { status: "denied" | "expired" | "collected" };
+  | { status: "denied" | "expired" | "collected" | "cancelled" };

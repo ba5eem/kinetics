@@ -5,52 +5,109 @@ import KineticsCore
 /// with a `CLServiceSession` held for the recording, and a `CLBackgroundActivitySession` so updates continue with
 /// the screen locked. Everything starts from the foreground when the person taps Start and stops at once on any
 /// stop, which removes the system's location indicator.
+///
+/// The update stream can also end by itself, by finishing or by throwing (#209). That is reported as `.ended`, and
+/// the recorder is then not running (its task and sessions are released), so it can be started again; a stop the
+/// app asked for (`stop()`) never reports `.ended`. A temporary "location unavailable" keeps the stream.
 final class LocationRecorder {
-    enum Event {
+    nonisolated enum Event: Sendable {
         case fix(LocationFix)
         /// Location permission was withdrawn, or reduced to approximate, while recording.
         case permissionWithdrawn
         /// The device reports it is standing still: Core Location pauses updates by itself (never stop them).
         case stationary(Bool)
+        /// Temporarily no position; the stream continues.
         case unavailable
+        /// The stream ended without `stop()` (finished, or failed with the error's description). The recorder has
+        /// already released everything; the owner decides whether to start it again (`LocationStreamRecovery`).
+        case ended(failure: String?)
     }
+
+    /// The events of one subscription. The app uses Core Location; adapter tests inject a stream that throws or
+    /// finishes.
+    typealias Source = () -> AsyncThrowingStream<Event, Error>
 
     private var updates: Task<Void, Never>?
     private var service: CLServiceSession?
     private var background: CLBackgroundActivitySession?
-    private let manager = CLLocationManager()
+    private let source: Source
+    private let holdsSessions: Bool
+    /// Tags the current subscription, so a finished older one can never release a newer one.
+    private var generation = 0
+
+    /// `holdsSessions`: create the service and background sessions (false only in adapter tests).
+    init(source: Source? = nil, holdsSessions: Bool = true) {
+        self.source = source ?? Self.coreLocation()
+        self.holdsSessions = holdsSessions
+    }
 
     var isRunning: Bool { updates != nil }
 
     func start(onEvent: @escaping (Event) -> Void) {
         guard updates == nil else { return }
-        service = CLServiceSession(authorization: .whenInUse)
-        background = CLBackgroundActivitySession()
-        let manager = manager
-        updates = Task {
+        if holdsSessions {
+            service = CLServiceSession(authorization: .whenInUse)
+            background = CLBackgroundActivitySession()
+        }
+        generation += 1
+        let current = generation
+        let stream = source()
+        updates = Task { [weak self] in
+            var failure: String?
             do {
-                for try await update in CLLocationUpdate.liveUpdates(.fitness) {
+                for try await event in stream {
                     if Task.isCancelled { break }
-                    if update.authorizationDenied || update.authorizationDeniedGlobally || update.accuracyLimited {
-                        onEvent(.permissionWithdrawn)
-                        continue
-                    }
-                    onEvent(.stationary(update.stationary))
-                    if update.locationUnavailable { onEvent(.unavailable) }
-                    if let location = update.location {
-                        onEvent(.fix(LocationFix(location, reduced: manager.accuracyAuthorization == .reducedAccuracy)))
-                    }
+                    onEvent(event)
                 }
             } catch {
-                onEvent(.unavailable)
+                failure = String(describing: error)
             }
+            // A stop the app asked for cancelled this task and already released everything: nothing to report.
+            guard !Task.isCancelled, let self, self.generation == current else { return }
+            self.release()
+            onEvent(.ended(failure: failure))
         }
     }
 
     func stop() {
-        updates?.cancel(); updates = nil
+        generation += 1
+        updates?.cancel()
+        release()
+    }
+
+    private func release() {
+        updates = nil
         background?.invalidate(); background = nil
         service?.invalidate(); service = nil
+    }
+
+    /// Core Location's live updates as events.
+    static func coreLocation() -> Source {
+        {
+            AsyncThrowingStream { continuation in
+                let manager = CLLocationManager()
+                let task = Task {
+                    do {
+                        for try await update in CLLocationUpdate.liveUpdates(.fitness) {
+                            if Task.isCancelled { break }
+                            if update.authorizationDenied || update.authorizationDeniedGlobally || update.accuracyLimited {
+                                continuation.yield(.permissionWithdrawn)
+                                continue
+                            }
+                            continuation.yield(.stationary(update.stationary))
+                            if update.locationUnavailable { continuation.yield(.unavailable) }
+                            if let location = update.location {
+                                continuation.yield(.fix(LocationFix(location, reduced: manager.accuracyAuthorization == .reducedAccuracy)))
+                            }
+                        }
+                        continuation.finish()
+                    } catch {
+                        continuation.finish(throwing: error)
+                    }
+                }
+                continuation.onTermination = { _ in task.cancel() }
+            }
+        }
     }
 }
 

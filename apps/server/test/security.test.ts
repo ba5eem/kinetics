@@ -241,7 +241,7 @@ async function fixture(): Promise<Fixture> {
   // P07-M03: a venue with a calibrated field.
   const venueId = (await call("POST", "/v1/venues", a.coach, { name: "A home stadium", synthetic: true })).json().id as string;
   const fieldId = (await call("POST", `/v1/venues/${venueId}/fields`, a.coach, { name: "A main field", kind: "american_football" })).json().id as string;
-  const calibrated = await call("PUT", `/v1/fields/${fieldId}/calibration`, a.coach, { method: "manual", ...SYNTHETIC_DEMO_FIELD, source: "synthetic" });
+  const calibrated = await call("PUT", `/v1/fields/${fieldId}/calibration`, a.coach, { method: "manual", ...SYNTHETIC_DEMO_FIELD, source: "synthetic", expectedRevision: 0 });
   expect(calibrated.statusCode).toBe(200);
   // P07-M04: a consent record, an invitation and a join waiting for approval.
   const consent = await call("POST", `/v1/roster-athletes/${athleteId}/consents`, a.coach, { givenBy: "parent_guardian", method: "synthetic", givenOn: "2026-08-01" });

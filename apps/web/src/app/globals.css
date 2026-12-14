@@ -145,6 +145,10 @@ textarea:hover {
 @media print {
   .concept .print-hide { display: none !important; }
   .concept .play-card { break-inside: avoid; border: 1px solid #000; }
+  /* #56/#57: the card's drawing holds the whole plan; a tall plan scales down to stay on the card's page
+     (5.5 in: PRINT_DIAGRAM_IN in lib/play-card.ts). Long coaching notes start the next page. */
+  .concept .play-card svg { max-height: 5.5in; }
+  .concept .print-next-page { break-before: page; }
   /* Paper: black on white whatever the screen theme. */
   .concept[data-theme] {
     --page: #ffffff; --surface: #ffffff; --subtle: #ffffff; --border: #000000;

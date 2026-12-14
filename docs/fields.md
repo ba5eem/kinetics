@@ -1,6 +1,6 @@
 # Venues, fields and GPS-to-field calibration (P07-M03)
 
-Status: **implemented in P07-M03, approved by the owner 2026-12-13** (D-043). Code: `packages/field/src/calibration.ts` (geometry and fit), `apps/server/src/fields.ts` (API), `apps/server/migrations/010_fields.sql`, screens `/venues`, `/venues/:id`, `/fields/:id` (`design/fields.md`). Tests: `packages/field/src/calibration.test.ts`, `apps/server/test/fields.test.ts`, `apps/server/test/security.test.ts`, `apps/web/src/lib/fields.test.ts`, `e2e/tests/fields.spec.ts`, `e2e/tests/a11y.spec.ts`.
+Status: **implemented in P07-M03, approved by the owner 2026-12-13** ([D-043](../DECISIONS.md#d-043--p07-m03-venues-fields-and-gps-to-field-calibration), [ROADMAP P07-M03](../ROADMAP.md#p07-m03--field-configuration)). Code: `packages/field/src/calibration.ts` (geometry and fit), `apps/server/src/fields.ts` (API), `apps/server/migrations/010_fields.sql`, screens `/venues`, `/venues/:id`, `/fields/:id` (`design/fields.md`). Tests: `packages/field/src/calibration.test.ts`, `apps/server/test/fields.test.ts`, `apps/server/test/security.test.ts`, `apps/web/src/lib/fields.test.ts`, `e2e/tests/fields.spec.ts`, `e2e/tests/a11y.spec.ts`.
 
 ## 1. What it does
 
@@ -84,14 +84,14 @@ Kinetics does not check any field against competition rules: it records a size, 
 |---|---|---|
 | `GET /v1/venues` | viewer | venues with fields and calibrations |
 | `POST /v1/venues` | coach | `{name, notes?, synthetic}` |
-| `GET/PUT/DELETE /v1/venues/:id` | viewer / coach / coach | delete removes its fields; sessions keep their copied calibration |
+| `GET/PUT/DELETE /v1/venues/:id` | viewer / coach / coach | delete removes its fields; sessions keep their copied calibration. Venues carry a `revision`; `DELETE ?revision=` deletes only the venue as reviewed (409 `venue_changed`, P08-R01 #132) |
 | `POST /v1/venues/:id/fields` | coach | `{name, kind, lengthM?, widthM?}`; American football size is fixed |
 | `GET /v1/fields` | viewer | calibrated American football fields, for pickers |
-| `GET/PUT/DELETE /v1/fields/:id` | viewer / coach / coach | rename only; size cannot change |
-| `PUT /v1/fields/:id/calibration` | coach | `{method: "corners", points[2..4], dryRun?}` or `{method: "manual", originLat, originLon, bearingDeg, source, dryRun?}` |
+| `GET/PUT/DELETE /v1/fields/:id` | viewer / coach / coach | rename only; size cannot change. `DELETE ?revision=<calibrationRevision>` (409 `calibration_changed`, #132) |
+| `PUT /v1/fields/:id/calibration` | coach | `{method: "corners", points[2..4], dryRun?, expectedRevision}` or `{method: "manual", originLat, originLon, bearingDeg, source, dryRun?, expectedRevision}`; `expectedRevision` (the field's `calibrationRevision`, 0 before the first) is required to save; a newer calibration is never replaced silently: 409 `calibration_changed` with the field as it is (#131) |
 | `POST /v1/sessions` | coach | now takes `field` **or** `fieldId` (exactly one) |
 
-Every route names its access and the owner of the record in its path; another organization's venue or field answers 404 and is audited as `access.other_organization`. Audit actions: `venue.create`, `venue.update`, `venue.delete`, `field.create`, `field.update`, `field.delete`, `field.calibrate` (method, point count and quality; **never coordinates**).
+Every route names its access and the owner of the record in its path; another organization's venue or field answers 404 and is audited as `access.other_organization`. Each change commits together with its audit event (P08-R01 #87). Audit actions: `venue.create`, `venue.update`, `venue.delete`, `field.create`, `field.update`, `field.delete`, `field.calibrate` (method, point count and quality; **never coordinates**).
 
 ## 7. Sources
 

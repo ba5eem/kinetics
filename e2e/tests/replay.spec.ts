@@ -20,6 +20,8 @@ test("a coach starts a session in the web app, phantoms join it, and the coach e
   const sessionId = page.url().split("/").pop()!;
   await expect(page.getByRole("heading", { name })).toBeVisible();
   await expect(page.getByTestId("command-line").getByRole("textbox")).toHaveValue(`docker compose run --rm simulator --session ${sessionId}`);
+  await expect(page.getByTestId("simulator-token-note")).toContainText("KINETICS_API_TOKEN"); // #103
+  await expect(page.getByTestId("session-enroll-link")).toBeVisible(); // #168: an administrator is offered enrollment
 
   const roster = buildRoster(3, field, 5, "none");
   await joinSyntheticSession(target, { sessionId, hz: 5, roster });

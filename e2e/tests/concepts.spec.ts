@@ -16,6 +16,12 @@ test("design previews (refined A+B and concepts A–C) show the live squad, flag
   // Next keeps a previously visited route mounted but hidden, so always look at the visible concept only.
   const view = page.locator(".concept").filter({ visible: true });
 
+  // The documented walkthrough (docs/design/concepts.md, live-session.md): home page → in-progress session → Design preview.
+  await page.goto("/");
+  await page.getByTestId("session-item").filter({ hasText: session.name }).getByRole("link", { name: "Design preview" }).click();
+  await expect(page).toHaveURL(new RegExp(`/concepts/${session.id}/live`));
+  await expect(view.getByTestId("concept-label")).toContainText("A+B REFINED");
+  // /concepts/<session> opens the same refined preview.
   await page.goto(`/concepts/${session.id}`);
   await expect(page).toHaveURL(new RegExp(`/concepts/${session.id}/live`));
   await expect(view.getByTestId("concept-label")).toContainText("A+B REFINED");
@@ -65,6 +71,11 @@ test("design previews (refined A+B and concepts A–C) show the live squad, flag
   await expect(view.getByTestId("lab-card")).toHaveCount(3);
   await view.getByRole("radio", { name: "Heart rate" }).click();
   await expect(view.getByText("Phantom heart rate is simulated by a model")).toBeVisible();
+
+  // The footer leads back to the refined preview of the same session.
+  await view.getByRole("link", { name: "A+B Refined live session" }).click();
+  await expect(page).toHaveURL(new RegExp(`/concepts/${session.id}/live`));
+  await expect(view.getByTestId("concept-label")).toContainText("A+B REFINED");
 
   // After the squad stops, the athletes become stale, then offline, and are flagged (not shown as live).
   await view.getByRole("link", { name: "A Coaching instrument" }).click();

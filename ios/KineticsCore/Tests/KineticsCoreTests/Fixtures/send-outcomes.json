@@ -1,0 +1,23 @@
+{
+  "comment": "What each publisher does with the server's answer to a telemetry batch (#180). Checked by ios/KineticsCore (ContractTests.swift: SendClassifier) and apps/web (publisher.test.ts: classifySendFailure). `web` is classifySendFailure(status); `native` is the Swift SendOutcome (`stop:<StopReason>`). Where the two differ, `nativePolicy` says why; a difference without it fails both suites. Server codes from apps/server/src/app.ts (POST /v1/telemetry), checked 2026-12-14.",
+  "equivalent": { "retry": "retry", "stop-unauthorized": "stop:credentialRefused", "stop-session": "stop:sessionEnded" },
+  "cases": [
+    { "name": "no answer (offline, timeout, TLS)", "status": null, "body": null, "web": "retry", "native": "retry" },
+    { "name": "temporary server failure", "status": 503, "body": null, "web": "retry", "native": "retry" },
+    { "name": "server error", "status": 500, "body": { "error": "internal" }, "web": "retry", "native": "retry" },
+    { "name": "rate limited", "status": 429, "body": null, "web": "retry", "native": "retry" },
+    { "name": "malformed request", "status": 400, "body": { "error": "invalid_body" }, "web": "drop", "native": "stop:rejectedByServer",
+      "nativePolicy": "The app's batches are built and checked by KineticsCore before sending (BatchPlanner, Sample.wireProblem), so a malformed-request refusal means the app and server disagree about the format and every later batch would be refused too. The app stops recording and discards (counting) what is queued; the web publisher drops only that batch and keeps going." },
+    { "name": "payload too large", "status": 413, "body": { "error": "Payload Too Large" }, "web": "drop", "native": "stop:rejectedByServer",
+      "nativePolicy": "The app never sends more than 100 samples (about 30 KB) in a request, far below the server's 1 MB limit, so this is the same disagreement as a malformed request: stop rather than record data that will never be accepted." },
+    { "name": "synthetic and real data mixed", "status": 422, "body": { "error": "synthetic_mismatch" }, "web": "drop", "native": "stop:rejectedByServer",
+      "nativePolicy": "Every later reading of this phone has the same synthetic flag, so every later batch would be refused: stop." },
+    { "name": "clock more than 5 minutes ahead of the server", "status": 422, "body": { "error": "sample_time_in_future", "seqs": [3] }, "web": "drop", "native": "clockAhead",
+      "nativePolicy": "A clock problem, not a malformed batch: the app stops recording (new readings would be refused too) with the reason clockAhead, keeps the readings unconfirmed on the phone and offers them again with backoff, because they become acceptable as the server's clock catches up. Nothing is accepted or silently lost." },
+    { "name": "credential refused", "status": 401, "body": { "error": "invalid_credentials" }, "web": "stop-unauthorized", "native": "stop:credentialRefused" },
+    { "name": "credential for another device", "status": 403, "body": { "error": "credential_not_for_this_device" }, "web": "stop-unauthorized", "native": "stop:credentialRefused" },
+    { "name": "session not found", "status": 404, "body": { "error": "session_not_found" }, "web": "stop-session", "native": "stop:sessionEnded" },
+    { "name": "device not registered", "status": 404, "body": { "error": "device_not_registered" }, "web": "stop-session", "native": "stop:sessionEnded" },
+    { "name": "session ended", "status": 409, "body": { "error": "session_ended" }, "web": "stop-session", "native": "stop:sessionEnded" }
+  ]
+}

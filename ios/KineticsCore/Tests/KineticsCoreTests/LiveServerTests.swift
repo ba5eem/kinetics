@@ -88,6 +88,9 @@ struct LiveServerTests {
         #expect(lookup.kind == .invite && lookup.mode == .participants && !lookup.synthetic)
         #expect(lookup.invitee?.label == "Swift tester")
         #expect(lookup.disclosure.version == Contract.disclosureVersion)
+        // #212: the text the app shows (the server's own) names every measurement this device declares, battery too.
+        #expect(lookup.disclosure.missingMentions(for: device.capabilities).isEmpty)
+        #expect(device.capabilities.battery)
 
         // A stale disclosure version is refused: the person must have read the current text.
         await #expect(throws: APIError(status: 409, code: "disclosure_changed")) {
@@ -129,6 +132,7 @@ struct LiveServerTests {
         let stored = try #require(dev["samples"] as? [[String: Any]])
         #expect(stored.count == 5)
         #expect(stored.first?["hAcc"] as? Double == 5)
+        #expect(stored.first?["battery"] as? Double == 0.9) // what the disclosure now names (#212)
         #expect(stored.first?["synthetic"] as? Bool == false)
 
         // The coach removes the device: its next batch is refused and the gate stops recording.
@@ -164,6 +168,9 @@ struct LiveServerTests {
         #expect(sv == 200)
         let request = try #require((view["requests"] as? [[String: Any]])?.first { $0["matchCode"] as? String == match })
         let requestId = try #require(request["id"] as? String)
+        // #212: before approval the coach already has what the waiting screen says: the name and the device.
+        #expect(request["label"] as? String == "Swift code tester" && request["marker"] as? String == "C")
+        #expect(request["clientLabel"] as? String == device.clientLabel && request["clientKind"] as? String == "ios_app")
         let (sa, _) = try await coach("POST", "v1/sessions/\(session)/enrollment-requests/\(requestId)/approve", [:])
         #expect(sa == 200)
 

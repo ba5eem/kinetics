@@ -30,6 +30,12 @@ const ERRORS: Record<string, string> = {
   field_not_found: "The field no longer exists.",
   field_not_calibrated: "This field is not calibrated yet.",
   field_kind_not_supported: "Sessions can use American football fields only, for now.",
+  roster_changed: "Someone else changed this athlete's roster entry since you opened it. The latest is shown; review it and try again.",
+  athlete_changed: "Someone else changed this athlete's shared record since you opened it. The latest is shown; review it and try again.",
+  shared_name_change_needs_confirmation: "This name is shared with other rosters: confirm the rename to change it everywhere.",
+  athlete_name_differs: "This school ID is already known under another name. Choose whether to keep that name or rename the athlete everywhere.",
+  team_changed: "The team changed since you opened it. The latest is shown; review it and delete again if you still want to.",
+  season_changed: "The season changed since you opened it. The latest is shown; review it and delete again if you still want to.",
 };
 
 /** Plain-language text for an API refusal on these screens. */
@@ -58,6 +64,39 @@ export function schoolRefProblem(ref: string): string | null {
 
 /** How a roster athlete is named on screens: "#12 Name" or just the name. */
 export const athleteName = (e: Pick<RosterEntry, "jersey" | "displayName">) => (e.jersey ? `#${e.jersey} ${e.displayName}` : e.displayName);
+
+/**
+ * Coach-facing labels that tell every athlete in `entries` apart (audit #114). Duplicate jersey numbers and names
+ * are valid, so "#8 Synthetic Twin" may name two people. An athlete whose plain name (`athleteName`) is shared adds
+ * their positions and the shortest tail of their school ID (at least 3 characters, the rest hidden: "ID …042") that
+ * no one else in the group has; the full school ID is not repeated in these lists. Unique names stay as they are.
+ * Keyed by athlete id. The same text is the option's accessible name.
+ */
+export function rosterLabels(entries: readonly Pick<RosterEntry, "athleteId" | "jersey" | "displayName" | "positions" | "schoolRef">[]): Map<string, string> {
+  const out = new Map<string, string>();
+  const groups = new Map<string, typeof entries[number][]>();
+  for (const e of entries) {
+    const k = athleteName(e).trim().toLowerCase().replace(/\s+/g, " ");
+    groups.set(k, [...(groups.get(k) ?? []), e]);
+  }
+  for (const group of groups.values()) {
+    if (group.length === 1) {
+      out.set(group[0]!.athleteId, athleteName(group[0]!));
+      continue;
+    }
+    const refs = group.map((e) => e.schoolRef.toUpperCase());
+    group.forEach((e, i) => {
+      const ref = refs[i]!;
+      let n = Math.min(3, ref.length);
+      while (n < ref.length && refs.some((r, j) => j !== i && r.endsWith(ref.slice(-n)))) n++;
+      const unique = !refs.some((r, j) => j !== i && r.endsWith(ref.slice(-n)));
+      const tail = n >= ref.length ? ref : `…${ref.slice(-n)}`;
+      const parts = [e.positions.length ? e.positions.join("/") : null, unique ? `ID ${tail}` : `${i + 1} of ${group.length}`].filter(Boolean);
+      out.set(e.athleteId, `${athleteName(e)} (${parts.join(", ")})`);
+    });
+  }
+  return out;
+}
 
 /** Counts for the attendance summary; "not recorded" counts the roster athletes with no record. */
 export function attendanceSummary(sheet: Pick<SessionSheet, "roster" | "attendance">): Record<AttendanceStatus | "unrecorded", number> {

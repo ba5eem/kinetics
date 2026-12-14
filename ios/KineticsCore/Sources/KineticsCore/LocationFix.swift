@@ -50,6 +50,9 @@ public enum FixRejection: String, Equatable, Sendable, CaseIterable {
     case beforeStart
     /// Measured too long before it was delivered (`RecordingEngine.Config.maxFixAge`): an old cached position.
     case stale
+    /// Measured later than the moment it was delivered (beyond `RecordingEngine.Config.maxFutureSkew`): a clock
+    /// fault. Refused before it can become the ordering watermark (#210).
+    case future
     /// The fix's time is not finite or outside the years the wire format can carry (#175).
     case invalidTime
     /// The next sequence number is outside what the server accepts (`Sample.seqRange`, #177). Nothing more can

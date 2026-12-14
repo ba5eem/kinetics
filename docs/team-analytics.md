@@ -77,10 +77,10 @@ Load is not summarised: it needs each athlete's maximum heart rate, which the co
 
 - `GET /v1/sessions/:id/team?vHsr=&vSprint=` returns `{ version, metricsVersion, computedAt, session, windows, params, entries, truncated }`. `entries` has one entry per device and window. Errors: 400 `invalid_session_id`, invalid thresholds (as for the metrics endpoint, including `sprint_below_hsr`); 404 `session_not_found`.
 - `GET /v1/team/sessions?team=&activity=` returns `{ version, metricsVersion, computedAt, params, team, teams, activity, activities, sessions, entries, sessionsOmitted }`.
-  - `teams` lists every team label with its session and athlete counts.
+  - `teams` lists every team with its session and athlete counts. A managed team (devices bound to a season's roster) is one group under its stable `teamId`, labelled with its current full name, whatever it was called when each session ran; devices without a roster keep their free-form label (`teamId: null`). Choose a managed team with `teamId=`, a free-form label with `team=` (not both). P08-R01 #110.
   - `entries` holds one window per device of that team in each session read.
   - `sessions` lists each session read, with `found` (whether it had the activity) and `truncated`.
-  - Errors: 400 `invalid_team` (over 40 characters) and `invalid_activity`.
+  - Errors: 400 `invalid_team` (over 40 characters, or both `team` and `teamId`), `invalid_team_id` and `invalid_activity`.
 
 Both are computed on request within the P05-M01 sample budget. When a session has more samples than one request reads, its newest samples are left out and the response says so.
 

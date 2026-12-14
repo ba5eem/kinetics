@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { telemetryBatchSchema } from "@kinetics/telemetry";
 import { batch, classifySendFailure, Outbox, positionToSample, randomId, type PositionLike } from "./publisher";
@@ -48,6 +49,23 @@ describe("classifySendFailure", () => {
     expect(classifySendFailure(401)).toBe("stop-unauthorized");
     expect(classifySendFailure(403)).toBe("stop-unauthorized");
     expect(classifySendFailure(409)).toBe("stop-session");
+  });
+
+  // #180: the decision table shared with the iPhone app. The web side must answer as the table says, and any case
+  // where the app reacts differently must carry a documented native-specific policy.
+  it("follows the decision table shared with the iPhone app", () => {
+    const table = JSON.parse(
+      readFileSync(new URL("../../../../ios/KineticsCore/Tests/KineticsCoreTests/Fixtures/send-outcomes.json", import.meta.url), "utf8"),
+    ) as {
+      equivalent: Record<string, string>;
+      cases: { name: string; status: number | null; web: string; native: string; nativePolicy?: string }[];
+    };
+    const statuses = new Set(table.cases.map((c) => c.status));
+    for (const required of [null, 400, 413, 422, 401, 403, 404, 409, 429, 500, 503]) expect(statuses.has(required)).toBe(true);
+    for (const c of table.cases) {
+      expect(classifySendFailure(c.status), c.name).toBe(c.web);
+      if (table.equivalent[c.web] !== c.native) expect(c.nativePolicy?.length ?? 0, c.name).toBeGreaterThan(20);
+    }
   });
 });
 

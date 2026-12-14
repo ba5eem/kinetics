@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, useTransition } from "react";
+import { useCallback, useEffect, useState, useTransition } from "react";
 import type { TeamDetail } from "@kinetics/telemetry";
 import { createSeason, deleteTeam, updateTeam } from "@/app/teams/actions";
 import { CoachOnly } from "@/components/account/CoachOnly";
@@ -24,24 +24,30 @@ export function TeamView({ id }: { id: string }) {
   const [season, setSeason] = useState({ name: "", startsOn: todayIso(), endsOn: "" });
   const [pending, start] = useTransition();
 
+  const load = useCallback(
+    (signal?: AbortSignal, keepDraft = false) =>
+      getJson<TeamDetail>(`/v1/teams/${encodeURIComponent(id)}`, signal).then(
+        (d) => {
+          setDetail(d);
+          if (keepDraft) return;
+          setName(d.team.name);
+          setLevel(d.team.level ?? "");
+        },
+        (e: Error) => { if (!signal?.aborted) setError(e.message.startsWith("404") ? "This team does not exist, or belongs to another organization." : `Cannot load the team (${e.message}).`); },
+      ),
+    [id],
+  );
   useEffect(() => {
     const ac = new AbortController();
-    getJson<TeamDetail>(`/v1/teams/${encodeURIComponent(id)}`, ac.signal).then(
-      (d) => {
-        setDetail(d);
-        setName(d.team.name);
-        setLevel(d.team.level ?? "");
-      },
-      (e: Error) => { if (!ac.signal.aborted) setError(e.message.startsWith("404") ? "This team does not exist, or belongs to another organization." : `Cannot load the team (${e.message}).`); },
-    );
+    void load(ac.signal);
     return () => ac.abort();
-  }, [id]);
+  }, [load]);
 
   if (!detail) return <main className="p-6">{error ? <ErrorText>{error}</ErrorText> : <p>Loading team…</p>}</main>;
   const { team, seasons } = detail;
 
   return (
-    <main className="flex-1 w-full max-w-4xl mx-auto p-6 flex flex-col gap-5">
+    <main className="flex-1 w-full max-w-4xl mx-auto p-6 flex flex-col gap-5 min-w-0 [overflow-wrap:anywhere]">
       <TeamsHeader trail={[]} title={team.name} chips={<>{team.level && <span style={{ color: "var(--text-2)" }}>{team.level}</span>}{team.synthetic && <SyntheticChip />}</>} />
       <TeamsNotice />
       <Card title="Seasons" id="team-seasons">
@@ -70,7 +76,7 @@ export function TeamView({ id }: { id: string }) {
               });
             }}
           >
-            <Field label="Season name" htmlFor="season-name" className="flex-1 min-w-[180px]">
+            <Field label="Season name" htmlFor="season-name" className="flex-1 basis-44 min-w-0">
               <input id="season-name" required maxLength={40} className={inputCls} style={fieldStyle} value={season.name} placeholder="e.g. Fall 2026" onChange={(e) => setSeason({ ...season, name: e.target.value })} />
             </Field>
             <Field label="Starts" htmlFor="season-start" className="w-44">
@@ -102,7 +108,7 @@ export function TeamView({ id }: { id: string }) {
               });
             }}
           >
-            <Field label="Team name" htmlFor="team-rename" className="flex-1 min-w-[200px]">
+            <Field label="Team name" htmlFor="team-rename" className="flex-1 basis-48 min-w-0">
               <input id="team-rename" required maxLength={80} className={inputCls} style={fieldStyle} value={name} onChange={(e) => setName(e.target.value)} />
             </Field>
             <Field label="Level (optional)" htmlFor="team-relevel" className="w-48">
@@ -114,10 +120,15 @@ export function TeamView({ id }: { id: string }) {
               confirmLabel="Press again to delete"
               tip="Delete team: delete this team with its seasons, rosters and the attendance recorded in their sessions; the sessions, their recordings, notes and substitutions stay"
               disabled={pending}
+              armedFor={team.revision}
               onConfirm={() =>
                 start(async () => {
-                  const r = await deleteTeam(team.id);
-                  if (!r.ok) return setError(r.error);
+                  const r = await deleteTeam(team.id, team.revision);
+                  if (!r.ok) {
+                    // Changed since it was shown (audit #112): show the team as it is now; the coach's unsaved edits stay.
+                    if (r.code === "team_changed") await load(undefined, true);
+                    return setError(r.error);
+                  }
                   router.push("/teams");
                 })
               }

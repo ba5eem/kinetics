@@ -74,3 +74,17 @@ export function actAs(app: FastifyInstance, headers: Headers): Map<string, strin
   };
   return credentials;
 }
+
+/**
+ * Makes inserting an audit event with this action fail (null: none fails), to check that a change and its audit
+ * event commit together (audit #87). Remove with `failAudit(pool, null)` (the trigger stays, matching nothing).
+ */
+export async function failAudit(pool: pg.Pool, action: string | null) {
+  await pool.query("CREATE TABLE IF NOT EXISTS audit_fail (action text PRIMARY KEY)");
+  await pool.query(`CREATE OR REPLACE FUNCTION audit_fail_fn() RETURNS trigger AS $$
+    BEGIN IF EXISTS (SELECT 1 FROM audit_fail WHERE action = NEW.action) THEN RAISE EXCEPTION 'injected audit failure'; END IF; RETURN NEW; END $$ LANGUAGE plpgsql`);
+  await pool.query("DROP TRIGGER IF EXISTS audit_fail_tr ON audit_event");
+  await pool.query("CREATE TRIGGER audit_fail_tr BEFORE INSERT ON audit_event FOR EACH ROW EXECUTE FUNCTION audit_fail_fn()");
+  await pool.query("DELETE FROM audit_fail");
+  if (action) await pool.query("INSERT INTO audit_fail (action) VALUES ($1)", [action]);
+}

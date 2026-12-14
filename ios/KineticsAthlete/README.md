@@ -15,7 +15,8 @@ Live Activity, and the adapters to Apple's frameworks.
 - **Record:** after **Start recording**, Core Location's live updates (fitness configuration) with a background
   activity session, so recording continues with the screen locked; iOS shows its location indicator. The screen
   shows one state band: **! Waiting for GPS**, **! Recording · on phone** (readings kept while offline) or
-  **● Recording · ✓ Sent to your coach**, a large timer, position accuracy, connection, readings recorded and
+  **● Recording · ✓ Sent to your coach** (only once the server confirmed every reading; before that "Sending N
+  readings", #211), a large timer (frozen once stopped), position accuracy, connection, readings recorded and
   sent, battery. The Lock Screen and Dynamic Island show the state, the timer and readings waiting — never a
   position, heart rate or name.
 - **Stop:** **■ Stop sharing** (asks first); or by itself when the coach ends the session, removes the phone,

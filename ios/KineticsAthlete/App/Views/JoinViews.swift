@@ -13,13 +13,15 @@ struct RootView: View {
             case .scan: ScanView()
             case .type: TypeCodeView()
             case .lookingUp, .claiming: BusyView(text: model.step == .claiming ? "Joining…" : "Checking the code…")
-            case .codeProblem(let text): ProblemView(title: "That code didn't work", text: text)
+            case .codeProblem(let text): ProblemView(title: "That code didn't work", text: text, shared: "Nothing was shared.")
             case .identity: IdentityView()
             case .disclosure: DisclosureView()
             case .permissions(let stage): PermissionView(stage: stage)
             case .waiting(let match): WaitingView(match: match)
-            case .closed(let text): ProblemView(title: "Not joined", text: text)
+            // A join request may have reached the coach (name and phone type); location never did (#212).
+            case .closed(let text): ProblemView(title: "Not joined", text: text, shared: "No location or readings were shared.")
             case .joined: JoinedView()
+            case .passEnded(let text): PassEndedView(text: text)
             case .recording: RecordingView()
             case .done: DoneView()
             case .storageUnavailable(let text): StorageProblemView(text: text)
@@ -136,11 +138,13 @@ struct ProblemView: View {
     @Environment(AppModel.self) private var model
     let title: String
     let text: String
+    /// What did not leave the phone, in words that match what was actually sent.
+    let shared: String
 
     var body: some View {
         Screen(title: title) {
             Label(text, systemImage: "exclamationmark.circle")
-            Text("Nothing was shared.").foregroundStyle(.secondary)
+            Text(shared).foregroundStyle(.secondary)
         } actions: {
             BigButton("Try again") { model.reset() }
         }
@@ -298,8 +302,13 @@ struct WaitingView: View {
                         .frame(maxWidth: .infinity)
                         .accessibilityLabel("Match number \(match.map(String.init).joined(separator: " "))")
                 }
-                Text("Nothing is shared until your coach approves. The request ends in 10 minutes.")
-                    .foregroundStyle(.secondary)
+                // What the request already sent, and when tracking starts (#212); the server's own deadline (#214).
+                Text("Your coach now sees this request: the name you chose and this phone's type. Your location is not shared: recording starts only after your coach approves and you tap Start.")
+                    .accessibilityIdentifier("waiting-shared")
+                if let until = model.waitingUntil {
+                    Text("The request ends at \(until.formatted(date: .omitted, time: .shortened)).")
+                        .foregroundStyle(.secondary)
+                }
             } actions: {
                 BigButton("Cancel", kind: .secondary) { model.cancelJoin() }
             }
@@ -320,7 +329,7 @@ struct JoinedView: View {
             if model.canRecordHere {
                 Text(model.interrupted
                      ? "Kinetics was closed while recording. Nothing was recorded since then. Start again to continue the same session."
-                     : "Start when your coach says so, then lock the phone and put it in a secure pocket or armband. The Lock Screen shows that it is recording.")
+                     : "Start when your coach says so, then lock the phone and put it in a secure pocket or armband. \(model.lockScreenPromise)")
                 if AppModel.simulatorBuild {
                     Label("Simulator: the location is simulated, and every reading is labelled synthetic.", systemImage: "flask")
                         .font(.footnote)
@@ -339,7 +348,8 @@ struct JoinedView: View {
             SafetyNote()
         } actions: {
             if model.canRecordHere {
-                BigButton(model.starting ? "Checking the session…" : "Start recording", enabled: !model.starting) {
+                // Never an apparently working Start for a pass that ran out or cannot be read (#207).
+                BigButton(model.starting ? "Checking the session…" : "Start recording", enabled: !model.starting && model.passUsable) {
                     model.startRecording()
                 }
                 .accessibilityIdentifier("start-recording")
@@ -347,6 +357,24 @@ struct JoinedView: View {
             BigButton("Leave the session", kind: .secondary) { model.reset() }
         }
         .sheet(isPresented: $strapShown) { StrapView() }
+    }
+}
+
+/// The joined pass ran out before Start, or its end time cannot be read (#207): nothing is recording, the pass is
+/// gone, and the person can join again.
+struct PassEndedView: View {
+    @Environment(AppModel.self) private var model
+    let text: String
+
+    var body: some View {
+        Screen(title: "This pass can't be used") {
+            Label(text, systemImage: "clock.badge.xmark")
+                .accessibilityIdentifier("pass-ended")
+            Text("Tracking is off. Kinetics is not using your location.")
+        } actions: {
+            BigButton("Join again") { model.reset() }
+                .accessibilityIdentifier("join-again")
+        }
     }
 }
 

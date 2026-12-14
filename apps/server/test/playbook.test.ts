@@ -203,3 +203,72 @@ describe("playbook API (P06-M03)", () => {
     expect((await post(`/v1/playbook/collections/pbk_none/plays`, { document: play() })).statusCode).toBe(404);
   });
 });
+
+describe("choosing a play from the whole playbook (audit #81)", () => {
+  type Page = { plays: { id: string; collectionId: string; collectionName: string; name: string; players: number; version: number }[]; next: string | null };
+  const list = async (query = "", h: Headers = auth) => {
+    const r = await app.inject({ method: "GET", url: `/v1/playbook/plays${query}`, headers: h });
+    return { status: r.statusCode, body: r.json() as Page };
+  };
+
+  it("lists every play past 50 collections, a page at a time, without documents, and finds one by name", async () => {
+    // The play is in the oldest collection; 50 newer, empty collections come first in the collection list.
+    const old = await collection("Aaa oldest");
+    const target = (await post(`/v1/playbook/collections/${old.id}/plays`, { document: play("Linked older play") })).json() as StoredPlay;
+    for (let i = 0; i < 51; i++) await collection(`Empty ${String(i).padStart(2, "0")}`);
+    const filled = await collection("Zz filled");
+    for (let i = 0; i < 5; i++) expect((await post(`/v1/playbook/collections/${filled.id}/plays`, { document: play(`Play ${i}`) })).statusCode).toBe(201);
+    const collections = (await app.inject({ method: "GET", url: "/v1/playbook" })).json().collections as PlayCollection[];
+    expect(collections.slice(0, 50).some((c) => c.id === old.id)).toBe(false);
+
+    const seen: string[] = [];
+    let after: string | null = null;
+    let pages = 0;
+    do {
+      const { status, body } = await list(`?limit=2${after ? `&after=${after}` : ""}`);
+      expect(status).toBe(200);
+      for (const p of body.plays) expect(p).not.toHaveProperty("document");
+      seen.push(...body.plays.map((p) => p.id));
+      after = body.next;
+      pages++;
+    } while (after && pages < 10);
+    expect(seen).toHaveLength(6);
+    expect(new Set(seen).size).toBe(6);
+    // Collections most recently changed first, then the play order: the oldest collection's play comes last.
+    expect(seen.at(-1)).toBe(target.id);
+    const first = (await list()).body;
+    expect(first.next).toBeNull();
+    expect(first.plays.map((p) => p.name)).toEqual(["Play 0", "Play 1", "Play 2", "Play 3", "Play 4", "Linked older play"]);
+    expect(first.plays.at(-1)).toMatchObject({ id: target.id, collectionId: old.id, collectionName: "Aaa oldest", name: "Linked older play", version: 1 });
+    expect(first.plays.at(-1)!.players).toBe(target.document.players.length);
+
+    // Search by play name or collection name; LIKE wildcards are literal.
+    expect((await list("?q=linked%20older")).body.plays.map((p) => p.id)).toEqual([target.id]);
+    expect((await list("?q=Zz%20FILLED")).body.plays).toHaveLength(5);
+    expect((await list("?q=%25")).body.plays).toHaveLength(0);
+    expect((await list("?q=_")).body.plays).toHaveLength(0);
+    // The chosen play is read on its own.
+    expect((await app.inject({ method: "GET", url: `/v1/playbook/plays/${target.id}` })).json().document.name).toBe("Linked older play");
+  });
+
+  it("keeps the rest of the list when a collection is deleted while choosing; validates the query; other organizations see nothing", async () => {
+    const a = await collection("A");
+    const b = await collection("B");
+    for (const c of [a, b]) for (let i = 0; i < 2; i++) await post(`/v1/playbook/collections/${c.id}/plays`, { document: play(`${c.name} ${i}`) });
+    const p1 = (await list("?limit=1")).body;
+    expect(p1.plays[0]!.collectionId).toBe(b.id); // changed last
+    expect((await app.inject({ method: "DELETE", url: `/v1/playbook/collections/${b.id}` })).statusCode).toBe(204);
+    const p2 = (await list(`?limit=10&after=${p1.next}`)).body;
+    expect(p2.plays.map((p) => p.collectionId)).toEqual([a.id, a.id]);
+    expect((await app.inject({ method: "GET", url: `/v1/playbook/plays/${p1.plays[0]!.id}` })).statusCode).toBe(404);
+
+    expect((await list("?after=not-a-cursor")).status).toBe(400);
+    expect((await list("?limit=0")).status).toBe(400);
+    expect((await list("?limit=501")).status).toBe(400);
+    expect((await list("?other=1")).status).toBe(400);
+    expect((await list("", org.viewer)).status).toBe(200);
+    const other = await makeOrg(pool, "Elsewhere");
+    expect((await list("", other.coach)).body.plays).toEqual([]);
+    expect((await app.inject({ method: "GET", url: "/v1/playbook/plays", headers: {} })).statusCode).toBe(401);
+  });
+});

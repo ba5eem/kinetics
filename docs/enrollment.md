@@ -1,6 +1,6 @@
 # Secure enrollment of devices (P07-M04)
 
-Status: **implemented in P07-M04, awaiting owner approval** (D-044). Code: `apps/server/src/enrollment.ts` (API), `apps/server/migrations/011_enrollment.sql`, `packages/telemetry/src/enrollment.ts` (shapes, code alphabet, tracking disclosure), screens `/sessions/:id/enroll` (coach) and `/enroll` (the person's device), see `design/enrollment.md`. Tests: `apps/server/test/enrollment.test.ts`, `apps/server/test/security.test.ts`, `apps/web/src/lib/enrollment.test.ts`, `e2e/tests/enroll.spec.ts`, `e2e/tests/a11y.spec.ts`.
+Status: **implemented in P07-M04, approved by the owner 2026-12-13** ([D-044](../DECISIONS.md#d-044--p07-m04-secure-enrollment-invitations-session-codes-consent-records-disclosures-expiring-credentials), [ROADMAP P07-M04](../ROADMAP.md#p07-m04--secure-enrollment)). Code: `apps/server/src/enrollment.ts` (API), `apps/server/migrations/011_enrollment.sql`, `packages/telemetry/src/enrollment.ts` (shapes, code alphabet, tracking disclosure), screens `/sessions/:id/enroll` (coach or administrator, like its API routes in [`telemetry-schema.md`](telemetry-schema.md) §6k; viewers are refused and the live view shows them no link to it) and `/enroll` (the person's device), see `design/enrollment.md`. Tests: `apps/server/test/enrollment.test.ts`, `apps/server/test/security.test.ts`, `apps/web/src/lib/enrollment.test.ts`, `e2e/tests/enroll.spec.ts`, `e2e/tests/a11y.spec.ts`.
 
 ## 1. What it does
 
@@ -12,25 +12,30 @@ Before P07-M04 a device got its credential only when a signed-in coach registere
 | Shown as | QR code + 8-character code (`K7MP-Q2XH`) | 6-character code (`K7M-Q2X`), e.g. on a screen |
 | Uses | one | many, until it expires |
 | Joins | at once, after the person confirms it is them | wait for the coach, who approves when the 4-digit number on the person's screen matches the one on theirs |
-| Lifetime | 5, 15 (default) or 60 minutes | 5, 15 or 60 minutes; a waiting join expires after 10 minutes |
+| Lifetime | 5, 15 (default) or 60 minutes | 5, 15 or 60 minutes; a waiting join expires after 10 minutes; an approved join must be collected by the device within 10 minutes |
 
 On the device (`/enroll`), before anything is shared, the person sees the **organization, session, team and who the code is for**, and the **tracking disclosure** (§4). They confirm their identity (invitation: "I am …"; session code: choose their name, or give it in a session without a roster) and that they have read and agree to the disclosure. In an adult developer test they also confirm they are an adult testing on themselves. Only then is the device registered and given its **credential**.
 
-The coach's screen lists every device in the session with **how it joined** (coach, invitation, approved session code and by whom), the device's own coarse description ("iPhone · Safari"), the disclosure version and time the person acknowledged, and its **permission**: sending allowed (until when), expired, removed, or none.
+The coach's screen lists every device in the session with **how it joined** (coach, invitation, approved session code and by whom), the device's own coarse description ("iPhone · Safari"), the disclosure version and time the person acknowledged, and its **permission**: sending allowed (until when), upload only (after the session ended, until when), expired, removed, or none.
+
+**Approved, waiting for the device (P08-R01, audit #152).** Approving a session-code join registers the device and keeps its place; the device collects its credential on its next poll. The coach sees such joins as "Approved, waiting for the device" with the time left, and can **cancel** them (also a join still waiting for a decision). A join that is not collected within 10 minutes, or whose session ends first, expires; one whose athlete lost consent or their roster place is cancelled when the device polls. Either way the place kept for it is released (no credential was ever issued, so no data exists), so an abandoned join never blocks the athlete joining again. The credential is issued once.
 
 ## 2. Device credentials
 
 - One credential per device per session (`kd_…`, 32 random bytes; only its SHA-256 is stored), as since P07-M01.
-- **New: it expires** after `KINETICS_DEVICE_CREDENTIAL_HOURS` (default 12, 1–24). It also stops when the session ends (checked on every batch), when the coach **removes** the device, when the athlete's **consent is withdrawn**, or when a new credential is issued for the device.
+- **New: it expires** after `KINETICS_DEVICE_CREDENTIAL_HOURS` (default 12, 1–24), and **never after the athlete's consent ends** (P08-R01, audit #151): at 24:00 UTC of the consent's last day; open-ended consent leaves the configured lifetime. A new credential for a device (reissue) needs current consent (422 `consent_missing`); renewing consent does not extend a credential already issued: the coach issues a new one. A participant's on-device consent bounds their device while it stands. It also stops when the coach **removes** the device, when the athlete's **consent is withdrawn**, or when a new credential is issued for the device.
+- **After the session ends** (audit #268) a credential that has neither expired nor been removed lets the device upload only what it measured before the end (`telemetry-schema.md`, late uploads); the coach's screen shows it as "upload only" with its expiry, and the coach can still remove the device, or withdraw consent, after the end.
 - A refused credential answers 401; the phone page stops recording and says why.
 - The credential is returned once: in the answer to the claim (invitation) or to the first poll after approval (session code). It is kept in the page's memory only, never in browser storage (tested).
 - **The device id is assigned by the server** (the roster's assigned device, or `dev_` + random). A device cannot choose to be another device.
 
 ## 3. Consent records
 
-- A roster athlete's device is enrolled **only while a current consent record exists** for them: given on or before today, not expired, not withdrawn. Invitations and session-code choices refuse athletes without one.
+- A roster athlete's device is enrolled **only while a current consent record exists** for them: given on or before today, its last day not passed, not withdrawn and not replaced. **Dates are UTC calendar dates** (audit #151): "today" is the UTC date, and a record covers its last day until 24:00 UTC, whatever the server's or database's time zone. Invitations and session-code choices refuse athletes without one.
+- **One open record per period** (audit #150). A record whose period overlaps an open (not withdrawn, not replaced) record of the athlete is refused (409 `consent_overlaps`, listing them) unless the coach deliberately **replaces** them (`supersede`): the old records are kept, marked as replaced by the new one. A **renewal** that starts the day after the current record's last day is not an overlap. Concurrent or duplicate submissions are serialized, so at most one is stored.
 - A coach records it on the enrollment screen: who gave it (the athlete, or a parent or guardian), how (paper form, in person, electronic form; **synthetic** for synthetic athletes, the only kind that can exist until real student data is authorized), the date, an optional last day and a note. The form itself stays with the school: Kinetics records that consent exists, not the document.
-- **Withdrawing** consent revokes that athlete's credentials in every session still running, at once (tested), and is audited.
+- **Withdrawing** consent is **athlete-wide** (audit #150): every open record of theirs, renewals included, is withdrawn, so no other record silently takes over. It revokes that athlete's credentials in every session at once, including the upload-only permissions of ended sessions (#268, tested), and is audited.
+- Every enrollment and consent change commits in one transaction with its audit event (P08-R01 #87).
 - A **participant** in a session without a season (an adult developer test, or a synthetic session) gives consent **on the device**: recorded with `given_by = participant`, `method = on_device`, linked to the device's registration, and withdrawable like any other.
 - Kinetics does not decide what consent the law requires (FERPA, COPPA, state law, a school's policy): that is the school's decision, and no compliance is claimed (`privacy-law.md`).
 
@@ -63,7 +68,7 @@ A claim must name the current version (409 `disclosure_changed` otherwise), and 
 | Someone else's device joining as an athlete (code seen over a shoulder, photographed QR) | Invitations are bound to one person, single-use and short-lived; if someone else used it, the athlete is told "already used" and the coach sees the device and its description, removes it (its credential stops) and invites again. Session-code joins need the coach's approval with a matching number shown on the device in front of them. | `enrollment.test.ts`, `enroll.spec.ts` |
 | Guessing codes | Rate limit across the install (§5); digests only | rate-limit test |
 | A device sending as another device | Server-assigned device ids; per-device credentials; telemetry checks session and device (since P07-M01) | `security.test.ts` |
-| Tracking after the session or after consent ends | Credentials stop at session end, removal, withdrawal or expiry | credential tests |
+| Tracking after the session or after consent ends | After the end, only readings measured before it are accepted; credentials stop at removal, withdrawal, expiry and the end of consent (24:00 UTC of its last day) | credential and consent-bound tests |
 | Codes leaking through logs, referrers or history | Code in the URL fragment; removed from the address; no-referrer; nothing secret in the audit | audit test |
 | A fake code page (phishing) or a code from another organization ("QRLJacking" in reverse [E2], [E3]) | The device shows the organization and session before anything is shared and tells the person to stop if they do not recognise them. A device credential can only send telemetry to one session and ask whether that session is still running (`GET /v1/device/session`, P08-R01); it cannot read anything else. | — |
 | Another organization approving, revoking or reading enrollments | Owner checks on every route; 404 not 403 | cross-organization sweep in `security.test.ts` |

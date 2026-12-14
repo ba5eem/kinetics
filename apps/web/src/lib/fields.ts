@@ -145,6 +145,8 @@ const ERRORS: Record<string, string> = {
   field_kind_not_supported: "Sessions can use American football fields only, for now.",
   field_not_found: "The field no longer exists.",
   venue_not_found: "The venue no longer exists.",
+  calibration_changed: "This field was calibrated by someone else since you opened it. The calibration now stored is shown; your entries are kept. Check them against it and save again if yours should replace it.",
+  venue_changed: "The venue changed since you opened it (a field was added, renamed or recalibrated). The latest is shown; review it and delete again if you still want to.",
 };
 
 /** Plain-language text for an API refusal on these screens. */

@@ -17,7 +17,9 @@ import {
   positionsOf,
   teamStyle,
   teamsOf,
+  showsEnrollment,
   toggleCompare,
+  waitingHelp,
 } from "./live-view";
 
 const sample = (over: Partial<StoredSample> = {}): StoredSample => ({
@@ -153,5 +155,30 @@ describe("position groups (P04-M02)", () => {
     expect(list.filter((d) => matchesFilter(d, db)).map((d) => d.deviceId)).toEqual(["1", "2"]);
     expect(filterText(db)).toBe("Defensive backs");
     expect(list.filter((d) => matchesFilter(d, { ...NO_FILTER, position: "WR" })).map((d) => d.deviceId)).toEqual(["3"]);
+  });
+});
+
+describe("connecting devices by role (#103, #168)", () => {
+  it("gives a coach or administrator the enrollment link, the simulator command and how to supply its token", () => {
+    for (const role of ["coach", "admin"] as const) {
+      const help = waitingHelp("ses_1", role);
+      expect(help.kind).toBe("coach");
+      if (help.kind !== "coach") continue;
+      expect(help.command).toBe("docker compose run --rm simulator --session ses_1");
+      expect(help.tokenNote).toMatch(/KINETICS_API_TOKEN/);
+      expect(help.tokenNote).toMatch(/Administration → API tokens/);
+      expect(help.tokenNote).not.toMatch(/kt_[a-z0-9]{4}/i); // a placeholder only, never a real-looking token
+      expect(showsEnrollment(role)).toBe(true);
+    }
+  });
+  it("shows a viewer no enrollment link and no command, and says who connects devices", () => {
+    const help = waitingHelp("ses_1", "viewer");
+    expect(help).toEqual({ kind: "viewer", note: expect.stringMatching(/coach or administrator connects devices/) });
+    expect(showsEnrollment("viewer")).toBe(false);
+  });
+  it("offers nothing while the role is not known", () => {
+    expect(waitingHelp("ses_1", null)).toEqual({ kind: "unknown" });
+    expect(waitingHelp("ses_1", undefined)).toEqual({ kind: "unknown" });
+    expect(showsEnrollment(null)).toBe(false);
   });
 });
