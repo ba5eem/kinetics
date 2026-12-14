@@ -1,7 +1,7 @@
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import cors from "@fastify/cors";
 import websocket from "@fastify/websocket";
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { geoToField } from "@kinetics/field";
 import { DEFAULT_PARAMS, sessionMetrics, windowsOf, type MetricParams, type MetricsResponse } from "@kinetics/metrics";
@@ -37,6 +37,7 @@ import { fieldForSession, registerFieldRoutes } from "./fields";
 import { DEFAULT_ENROLLMENT, recordCoachRegistration, registerEnrollmentRoutes, type EnrollmentConfig } from "./enrollment";
 import { LiveHub } from "./live-hub";
 import * as repo from "./repo";
+import { tx } from "./db";
 
 export interface AppDeps {
   pool: Pool;
@@ -95,10 +96,11 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     return id;
   };
 
-  const authorizeDevice = async (req: FastifyRequest, sessionId: string, deviceId: string) => {
+  /** Issues a device credential with its audit event, in the caller's transaction (audit #87). */
+  const authorizeDevice = async (c: PoolClient, req: FastifyRequest, sessionId: string, deviceId: string) => {
     const p = memberOf(req);
-    const issued = await authRepo.issueDeviceCredential(pool, { orgId: p.orgId, sessionId, deviceId, issuedBy: authRepo.actorLabel(p), hours: enrollmentConfig.deviceCredentialHours });
-    await authRepo.audit(pool, { orgId: p.orgId, actor: p, action: "device.authorize", outcome: "ok", targetType: "device", targetId: `${sessionId}/${deviceId}` });
+    const issued = await authRepo.issueDeviceCredential(c, { orgId: p.orgId, sessionId, deviceId, issuedBy: authRepo.actorLabel(p), hours: enrollmentConfig.deviceCredentialHours });
+    await authRepo.audit(c, { orgId: p.orgId, actor: p, action: "device.authorize", outcome: "ok", targetType: "device", targetId: `${sessionId}/${deviceId}` });
     return issued;
   };
 
@@ -130,8 +132,11 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       if ("error" in fs) return reply.code(fs.status).send({ error: fs.error });
       field = fs.field;
     }
-    const session = await repo.createSession(pool, body, orgOf(req), field!, body.fieldId ?? null);
-    await authRepo.audit(pool, { orgId: orgOf(req), actor: req.principal, action: "session.create", outcome: "ok", targetType: "session", targetId: session.id, detail: { synthetic: session.synthetic, kind: session.kind, ...(session.team ? { season: session.team.seasonId } : {}), ...(session.venueField ? { field: session.venueField.id } : {}) } });
+    const session = await tx(pool, async (c) => {
+      const s = await repo.createSession(c, body, orgOf(req), field!, body.fieldId ?? null);
+      await authRepo.audit(c, { orgId: orgOf(req), actor: req.principal, action: "session.create", outcome: "ok", targetType: "session", targetId: s.id, detail: { synthetic: s.synthetic, kind: s.kind, ...(s.team ? { season: s.team.seasonId } : {}), ...(s.venueField ? { field: s.venueField.id } : {}) } });
+      return s;
+    });
     return reply.code(201).send(session);
   });
 
@@ -148,12 +153,14 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   app.post("/v1/sessions/:id/end", ownedSession("coach"), async (req, reply) => {
     const id = sessionIdParam(req, reply);
     if (!id) return;
-    const before = await repo.getSession(pool, id);
-    const endedAt = await repo.endSession(pool, id);
-    if (!endedAt) return reply.code(404).send({ error: "session_not_found" });
-    hub.endSession(id, endedAt);
-    if (!before?.endedAt) await authRepo.audit(pool, { orgId: orgOf(req), actor: req.principal, action: "session.end", outcome: "ok", targetType: "session", targetId: id });
-    return { endedAt };
+    const ended = await tx(pool, async (c) => {
+      const r = await repo.endSession(c, id, true);
+      if (r?.now) await authRepo.audit(c, { orgId: orgOf(req), actor: req.principal, action: "session.end", outcome: "ok", targetType: "session", targetId: id });
+      return r;
+    });
+    if (!ended) return reply.code(404).send({ error: "session_not_found" });
+    hub.endSession(id, ended.endedAt);
+    return { endedAt: ended.endedAt };
   });
 
   // Registering a device authorizes it: the answer carries the device's credential for this session, shown once.
@@ -168,14 +175,19 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     if (body.synthetic !== session.synthetic) return reply.code(422).send({ error: "synthetic_mismatch" });
     // A device assigned on the season's roster is bound to that athlete (P07-M02).
     const device = session.team ? (await bindToRoster(pool, session.team.seasonId, body)).device : body;
-    const r = await repo.registerDevice(pool, id, device);
-    if ("conflict" in r) {
-      return reply.code(409).send({ error: r.conflict === "athlete" ? "athlete_already_registered" : "device_already_registered" });
+    // Registration, its credential and the audit event commit together: a failed audit write leaves no
+    // half-registered device, so the coach can simply try again (audit #87).
+    const out = await tx(pool, async (c) => {
+      const r = await repo.registerDevice(c, id, device);
+      if ("conflict" in r) return r; // the failed insert ended the transaction: its COMMIT rolls back
+      await recordCoachRegistration(c, id, r.device.deviceId, memberOf(req));
+      return { ...r, ...(await authorizeDevice(c, req, id, r.device.deviceId)) };
+    });
+    if ("conflict" in out) {
+      return reply.code(409).send({ error: out.conflict === "athlete" ? "athlete_already_registered" : "device_already_registered" });
     }
-    hub.announce({ type: "device_registered", sessionId: id, device: r.device });
-    await recordCoachRegistration(pool, id, r.device.deviceId, memberOf(req));
-    const { credential, expiresAt } = await authorizeDevice(req, id, r.device.deviceId);
-    return reply.code(201).send({ ...r.device, credential, credentialExpiresAt: expiresAt });
+    hub.announce({ type: "device_registered", sessionId: id, device: out.device });
+    return reply.code(201).send({ ...out.device, credential: out.credential, credentialExpiresAt: out.expiresAt });
   });
 
   // A new credential for a device already in the session (e.g. a phone that lost its page); earlier ones stop working.
@@ -188,7 +200,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     if (!session) return reply.code(404).send({ error: "session_not_found" });
     if (session.endedAt) return reply.code(409).send({ error: "session_ended" });
     if (!(await repo.getDevice(pool, id, deviceId))) return reply.code(404).send({ error: "device_not_registered" });
-    const { credential, expiresAt } = await authorizeDevice(req, id, deviceId);
+    const { credential, expiresAt } = await tx(pool, (c) => authorizeDevice(c, req, id, deviceId));
     return reply.code(201).send({ deviceId, credential, credentialExpiresAt: expiresAt });
   });
 

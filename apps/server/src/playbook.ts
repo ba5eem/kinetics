@@ -146,9 +146,13 @@ export function registerPlaybookRoutes(app: FastifyInstance, ctx: Ctx) {
   app.delete("/v1/playbook/collections/:id", collection("coach"), async (req, reply) => {
     const id = idParam(req, reply);
     if (!id) return;
-    const r = await pool.query<{ name: string }>("DELETE FROM play_collection WHERE id = $1 RETURNING name", [id]);
-    if (!r.rowCount) return reply.code(404).send({ error: "collection_not_found" });
-    await audit(pool, { orgId: orgOf(req), actor: req.principal, action: "playbook.collection_delete", outcome: "ok", targetType: "collection", targetId: id, detail: { name: r.rows[0]!.name } });
+    const done = await tx(pool, async (c) => {
+      const r = await c.query<{ name: string }>("DELETE FROM play_collection WHERE id = $1 RETURNING name", [id]);
+      if (!r.rows[0]) return false;
+      await audit(c, { orgId: orgOf(req), actor: req.principal, action: "playbook.collection_delete", outcome: "ok", targetType: "collection", targetId: id, detail: { name: r.rows[0].name } });
+      return true;
+    });
+    if (!done) return reply.code(404).send({ error: "collection_not_found" });
     return reply.code(204).send();
   });
 

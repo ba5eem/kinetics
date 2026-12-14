@@ -63,7 +63,7 @@ const toSession = (r: SessionRow): SessionSummary => ({
 
 /** `field` is the calibration to record (copied from the venue field when `fieldId` is given). */
 export async function createSession(
-  pool: Pool,
+  pool: Pool | PoolClient,
   input: CreateSession,
   orgId: string,
   field: { originLat: number; originLon: number; bearingDeg: number },
@@ -78,7 +78,7 @@ export async function createSession(
   return (await getSession(pool, id))!;
 }
 
-export async function getSession(pool: Pool, id: string): Promise<SessionSummary | null> {
+export async function getSession(pool: Pool | PoolClient, id: string): Promise<SessionSummary | null> {
   const { rows } = await pool.query<SessionRow>(`${SESSION_SELECT} WHERE s.id = $1`, [id]);
   return rows[0] ? toSession(rows[0]) : null;
 }
@@ -88,13 +88,19 @@ export async function listSessions(pool: Pool, orgId: string, limit = 20): Promi
   return rows.map(toSession);
 }
 
-/** Ends a session (idempotent). Returns the end time, or null if the session does not exist. */
-export async function endSession(pool: Pool, id: string): Promise<string | null> {
-  const { rows } = await pool.query<{ ended_at: Date }>(
-    "UPDATE session SET ended_at = COALESCE(ended_at, now()) WHERE id = $1 RETURNING ended_at",
+/** Ends a session (idempotent). Returns the end time, or null if the session does not exist; `now` is true when this call ended it. */
+export async function endSession(pool: Pool | PoolClient, id: string): Promise<string | null>;
+export async function endSession(pool: Pool | PoolClient, id: string, detail: true): Promise<{ endedAt: string; now: boolean } | null>;
+export async function endSession(pool: Pool | PoolClient, id: string, detail?: true): Promise<string | { endedAt: string; now: boolean } | null> {
+  // The row lock makes "was it already ended" exact under concurrent ends (one success event).
+  const { rows } = await pool.query<{ ended_at: Date; was: Date | null }>(
+    `UPDATE session s SET ended_at = COALESCE(s.ended_at, now()) FROM (SELECT id, ended_at FROM session WHERE id = $1 FOR UPDATE) old
+     WHERE s.id = old.id RETURNING s.ended_at, old.ended_at AS was`,
     [id],
   );
-  return rows[0] ? rows[0].ended_at.toISOString() : null;
+  if (!rows[0]) return null;
+  const endedAt = rows[0].ended_at.toISOString();
+  return detail ? { endedAt, now: rows[0].was === null } : endedAt;
 }
 
 interface DeviceRow {

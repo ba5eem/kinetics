@@ -61,30 +61,59 @@ export async function getOrganization(db: Db, id: string): Promise<{ id: string;
   return rows[0] ?? null;
 }
 
+/** Serializes every decision about which organization owns the install's data and who administers it. */
+const ORG_SETUP_LOCK = 7310422;
+
+/** Organizations that have data but no account: recorded before P07-M01 and not claimed yet (audit #85). */
+export async function unclaimedOrganizations(db: Db): Promise<{ id: string; name: string; sessions: number; labTeams: number; collections: number }[]> {
+  const { rows } = await db.query<{ id: string; name: string; sessions: string; lab_teams: string; collections: string }>(
+    `SELECT o.id, o.name,
+       (SELECT count(*) FROM session s WHERE s.org_id = o.id) AS sessions,
+       (SELECT count(*) FROM lab_team l WHERE l.org_id = o.id) AS lab_teams,
+       (SELECT count(*) FROM play_collection c WHERE c.org_id = o.id) AS collections
+     FROM organization o WHERE NOT EXISTS (SELECT 1 FROM account a WHERE a.org_id = o.id) ORDER BY o.created_at, o.id`,
+  );
+  return rows.map((r) => ({ id: r.id, name: r.name, sessions: Number(r.sessions), labTeams: Number(r.lab_teams), collections: Number(r.collections) }));
+}
+
+/** Writes the success event of a change inside the change's own transaction (audit #87). */
+export type AuditOf<T> = (r: T) => AuditEntry;
+
 /**
- * Creates an organization and its first administrator. With `claimExisting`, an organization that
- * already exists without accounts (data recorded before P07) is renamed and used instead.
+ * Creates an organization and its first administrator, in one transaction under one lock with its audit event.
+ *
+ * First run (no account yet) with an organization that holds earlier data (migration 008): that data
+ * belongs to the first organization (D-041). With `claimExisting` (browser setup, or the command line's
+ * --claim-existing) that organization is renamed and given this administrator. Without it nothing is
+ * created and `unclaimed_data` is returned, so a second organization can never leave the data without
+ * an administrator (audit #85). Once any account exists, `claimExisting` is refused and new
+ * organizations never take another organization's data.
  */
 export async function createOrganizationWithAdmin(
   pool: Pool,
   input: { orgName: string; username: string; displayName: string; passwordHash: string; claimExisting: boolean },
-): Promise<{ orgId: string; account: Account } | { conflict: "username" | "already_set_up" }> {
+  auditOf?: AuditOf<{ orgId: string; account: Account; claimed: boolean }>,
+): Promise<{ orgId: string; account: Account; claimed: boolean } | { conflict: "username" | "already_set_up" | "unclaimed_data"; unclaimed?: string[] }> {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    await client.query("SELECT pg_advisory_xact_lock(7310422)");
-    if (input.claimExisting && (await countAccounts(client)) > 0) {
+    await client.query("SELECT pg_advisory_xact_lock($1)", [ORG_SETUP_LOCK]);
+    const firstRun = (await countAccounts(client)) === 0;
+    if (input.claimExisting && !firstRun) {
       await client.query("ROLLBACK");
       return { conflict: "already_set_up" };
     }
     let orgId: string | null = null;
-    if (input.claimExisting) {
-      const { rows } = await client.query<{ id: string }>(
-        "SELECT o.id FROM organization o WHERE NOT EXISTS (SELECT 1 FROM account a WHERE a.org_id = o.id) ORDER BY o.created_at LIMIT 1",
-      );
-      orgId = rows[0]?.id ?? null;
+    if (firstRun) {
+      const unclaimed = await unclaimedOrganizations(client);
+      if (unclaimed.length > 0 && !input.claimExisting) {
+        await client.query("ROLLBACK");
+        return { conflict: "unclaimed_data", unclaimed: unclaimed.map((o) => o.id) };
+      }
+      orgId = unclaimed[0]?.id ?? null;
       if (orgId) await client.query("UPDATE organization SET name = $2 WHERE id = $1", [orgId, input.orgName]);
     }
+    const claimed = orgId !== null;
     if (!orgId) {
       orgId = newId("org");
       await client.query("INSERT INTO organization (id, name) VALUES ($1, $2)", [orgId, input.orgName]);
@@ -94,8 +123,47 @@ export async function createOrganizationWithAdmin(
       await client.query("ROLLBACK");
       return account;
     }
+    const out = { orgId, account, claimed };
+    if (auditOf) await audit(client, auditOf(out));
     await client.query("COMMIT");
-    return { orgId, account };
+    return out;
+  } catch (e) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw e;
+  } finally {
+    client.release();
+  }
+}
+
+/**
+ * Recovery (audit #85): gives an organization that has no account (data from before P07-M01 left
+ * unclaimed) its first administrator. Refused for an organization that has any account.
+ */
+export async function claimOrganization(
+  pool: Pool,
+  input: { orgId: string; username: string; displayName: string; passwordHash: string; orgName?: string },
+  auditOf?: AuditOf<{ orgId: string; account: Account }>,
+): Promise<{ orgId: string; account: Account } | { conflict: "username" | "not_found" | "has_accounts" }> {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT pg_advisory_xact_lock($1)", [ORG_SETUP_LOCK]);
+    const org = await client.query<{ n: string }>("SELECT (SELECT count(*) FROM account a WHERE a.org_id = o.id) AS n FROM organization o WHERE o.id = $1", [input.orgId]);
+    const conflict = !org.rows[0] ? ("not_found" as const) : Number(org.rows[0].n) > 0 ? ("has_accounts" as const) : null;
+    if (conflict) {
+      await client.query("ROLLBACK");
+      return { conflict };
+    }
+    const account = await insertAccount(client, { orgId: input.orgId, username: input.username, displayName: input.displayName, role: "admin", passwordHash: input.passwordHash });
+    if ("conflict" in account) {
+      await client.query("ROLLBACK");
+      return account;
+    }
+    if (input.orgName) await client.query("UPDATE organization SET name = $2 WHERE id = $1", [input.orgId, input.orgName]);
+    const out = { orgId: input.orgId, account };
+    if (auditOf) await audit(client, auditOf(out));
+    await client.query("COMMIT");
+    return out;
   } catch (e) {
     await client.query("ROLLBACK").catch(() => {});
     throw e;
@@ -120,14 +188,14 @@ async function insertAccount(
   }
 }
 
-export const createAccount = (pool: Pool, a: Parameters<typeof insertAccount>[1]) => insertAccount(pool, a);
+export const createAccount = (db: Db, a: Parameters<typeof insertAccount>[1]) => insertAccount(db, a);
 
-export async function findAccountForSignIn(pool: Pool, username: string): Promise<(Account & { passwordHash: string }) | null> {
+export async function findAccountForSignIn(pool: Db, username: string): Promise<(Account & { passwordHash: string }) | null> {
   const { rows } = await pool.query<AccountRow>("SELECT * FROM account WHERE username = $1", [username]);
   return rows[0] ? { ...toAccount(rows[0]), passwordHash: rows[0].password_hash } : null;
 }
 
-export async function getAccount(pool: Pool, orgId: string, id: string): Promise<(Account & { passwordHash: string }) | null> {
+export async function getAccount(pool: Db, orgId: string, id: string): Promise<(Account & { passwordHash: string }) | null> {
   const { rows } = await pool.query<AccountRow>("SELECT * FROM account WHERE id = $1 AND org_id = $2", [id, orgId]);
   return rows[0] ? { ...toAccount(rows[0]), passwordHash: rows[0].password_hash } : null;
 }
@@ -138,7 +206,7 @@ export async function listAccounts(pool: Pool, orgId: string): Promise<Account[]
 }
 
 /** Active administrators of the organization other than `exceptId`. */
-export async function otherActiveAdmins(pool: Pool, orgId: string, exceptId: string): Promise<number> {
+export async function otherActiveAdmins(pool: Db, orgId: string, exceptId: string): Promise<number> {
   const { rows } = await pool.query<{ n: string }>(
     "SELECT count(*) AS n FROM account WHERE org_id = $1 AND id <> $2 AND role = 'admin' AND NOT disabled",
     [orgId, exceptId],
@@ -147,7 +215,7 @@ export async function otherActiveAdmins(pool: Pool, orgId: string, exceptId: str
 }
 
 export async function updateAccount(
-  pool: Pool,
+  pool: Db,
   orgId: string,
   id: string,
   patch: { displayName?: string; role?: Role; disabled?: boolean },
@@ -160,7 +228,50 @@ export async function updateAccount(
   return rows[0] ? toAccount(rows[0]) : null;
 }
 
-export async function setPasswordHash(pool: Pool, accountId: string, passwordHash: string): Promise<void> {
+/**
+ * Changes an account's name, role or enabled state so that a provisioned organization always keeps at
+ * least one enabled administrator (audit #86). Changes within one organization are serialized by a lock
+ * on its row (other organizations are not blocked); the account and the other administrators are read
+ * again under that lock, and the change, ending the account's sign-ins when it is disabled, and its
+ * audit event commit together (audit #87).
+ */
+export async function updateAccountGuarded(
+  pool: Pool,
+  orgId: string,
+  id: string,
+  patch: { displayName?: string; role?: Role; disabled?: boolean },
+  auditOf: AuditOf<{ before: Account; after: Account }>,
+): Promise<{ before: Account; after: Account } | { conflict: "not_found" | "last_admin" }> {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT id FROM organization WHERE id = $1 FOR UPDATE", [orgId]);
+    const before = await getAccount(client, orgId, id);
+    if (!before) {
+      await client.query("ROLLBACK");
+      return { conflict: "not_found" };
+    }
+    const losesAdmin = before.role === "admin" && !before.disabled && ((patch.role !== undefined && patch.role !== "admin") || patch.disabled === true);
+    if (losesAdmin && (await otherActiveAdmins(client, orgId, id)) === 0) {
+      await client.query("ROLLBACK");
+      return { conflict: "last_admin" };
+    }
+    const after = (await updateAccount(client, orgId, id, patch))!;
+    if (patch.disabled === true && !before.disabled) await revokeAccountSessions(client, id);
+    const { passwordHash: _hash, ...b } = before;
+    const out = { before: b, after };
+    await audit(client, auditOf(out));
+    await client.query("COMMIT");
+    return out;
+  } catch (e) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw e;
+  } finally {
+    client.release();
+  }
+}
+
+export async function setPasswordHash(pool: Db, accountId: string, passwordHash: string): Promise<void> {
   await pool.query("UPDATE account SET password_hash = $2, password_changed_at = now(), updated_at = now() WHERE id = $1", [accountId, passwordHash]);
 }
 
@@ -193,12 +304,12 @@ export async function resolveAuthSession(pool: Pool, secret: string, idleS: numb
   return { kind: "user", orgId: r.org_id, accountId: r.id, username: r.username, displayName: r.display_name, role: r.role, sessionHash: hash };
 }
 
-export async function revokeAuthSession(pool: Pool, hash: Buffer): Promise<void> {
+export async function revokeAuthSession(pool: Db, hash: Buffer): Promise<void> {
   await pool.query("UPDATE auth_session SET revoked_at = now() WHERE token_hash = $1 AND revoked_at IS NULL", [hash]);
 }
 
 /** Signs an account out everywhere (password change or reset, disabling), except the given sign-in. */
-export async function revokeAccountSessions(pool: Pool, accountId: string, except: Buffer | null = null): Promise<number> {
+export async function revokeAccountSessions(pool: Db, accountId: string, except: Buffer | null = null): Promise<number> {
   const r = await pool.query(
     "UPDATE auth_session SET revoked_at = now() WHERE account_id = $1 AND revoked_at IS NULL AND ($2::bytea IS NULL OR token_hash <> $2)",
     [accountId, except],
@@ -244,7 +355,7 @@ const toToken = (r: TokenRow): ApiToken => ({
 });
 
 export async function createApiToken(
-  pool: Pool,
+  pool: Db,
   t: { orgId: string; accountId: string; name: string; role: Role; expiresAt: Date | null; internal?: boolean },
 ): Promise<{ token: ApiToken; secret: string }> {
   const secret = newSecret("kt");
@@ -257,7 +368,7 @@ export async function createApiToken(
   return { token, secret };
 }
 
-export async function listApiTokens(pool: Pool, orgId: string, id?: string): Promise<ApiToken[]> {
+export async function listApiTokens(pool: Db, orgId: string, id?: string): Promise<ApiToken[]> {
   const { rows } = await pool.query<TokenRow>(
     `SELECT t.*, a.username FROM api_token t JOIN account a ON a.id = t.account_id
      WHERE t.org_id = $1 AND (t.id = $2 OR ($2::text IS NULL AND NOT t.internal)) ORDER BY t.revoked_at IS NOT NULL, t.created_at DESC LIMIT 200`,
@@ -266,9 +377,12 @@ export async function listApiTokens(pool: Pool, orgId: string, id?: string): Pro
   return rows.map(toToken);
 }
 
-export async function revokeApiToken(pool: Pool, orgId: string, id: string): Promise<boolean> {
-  const r = await pool.query("UPDATE api_token SET revoked_at = COALESCE(revoked_at, now()) WHERE id = $1 AND org_id = $2", [id, orgId]);
-  return (r.rowCount ?? 0) > 0;
+/** "revoked" now, "already" revoked earlier (nothing changed), or false when the organization has no such token. */
+export async function revokeApiToken(pool: Db, orgId: string, id: string): Promise<"revoked" | "already" | false> {
+  const r = await pool.query("UPDATE api_token SET revoked_at = now() WHERE id = $1 AND org_id = $2 AND revoked_at IS NULL", [id, orgId]);
+  if ((r.rowCount ?? 0) > 0) return "revoked";
+  const e = await pool.query("SELECT 1 FROM api_token WHERE id = $1 AND org_id = $2", [id, orgId]);
+  return e.rowCount ? "already" : false;
 }
 
 /** Revokes every internal token still open (server start: runs from a previous process are over). */
