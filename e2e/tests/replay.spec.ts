@@ -250,3 +250,37 @@ test("advanced replay: drills, marks, a time range, isolation, trails and synchr
   expect(errors).toEqual([]);
   await page.screenshot({ path: "test-results/p06-m01-replay.png", fullPage: true });
 });
+
+test("each compared athlete keeps one line pattern on every chart, whichever lacks heart rate (#24)", async ({ page }) => {
+  // The ideal phantom profile gives heart rate to every third device: roster[0] and roster[3], not roster[1].
+  const roster = buildRoster(4, field, 5, "none");
+  expect(roster.map((r) => r.capabilities.hr)).toEqual([true, false, false, true]);
+  const session = await createSyntheticSession(target, { field, hz: 5, name: "E2E chart patterns", roster });
+  await runPhantomSquad({ target, sessionId: session.id, roster, field, hz: 5, count: 60, startMs: Date.now() - 30_000, sleep: noSleep });
+  await page.goto(`/sessions/${session.id}/replay`);
+  await expect(page.getByTestId("athlete-dot")).toHaveCount(4);
+  const toggle = async (i: number) => {
+    await page.locator(`[data-testid="tower-row"][data-device="${roster[i]!.deviceId}"]`).click();
+    await page.getByTestId("athlete-detail").getByRole("button", { name: /^(Compare|✓ Comparing)$/ }).click();
+  };
+  const patterns = async (sel: string) =>
+    Object.fromEntries(await page.locator(sel).evaluateAll((els) => els.map((e) => [e.getAttribute("data-device"), e.getAttribute("data-pattern")])));
+  const check = async (order: number[]) => {
+    const want = Object.fromEntries(order.map((i, k) => [roster[i]!.deviceId, ["solid", "dashed", "dotted"][k]]));
+    await expect(page.getByTestId("legend-item")).toHaveCount(order.length);
+    expect(await patterns('[data-testid="legend-item"]')).toEqual(want);
+    expect(await patterns('[data-testid="sync-chart"][data-measure="mph"] [data-testid="chart-line"]')).toEqual(want);
+    // Heart rate: only athletes with a sensor get a trace, each in its legend pattern.
+    const hrWant = Object.fromEntries(Object.entries(want).filter(([id]) => roster.find((r) => r.deviceId === id)!.capabilities.hr));
+    expect(await patterns('[data-testid="sync-chart"][data-measure="bpm"] [data-testid="chart-line"]')).toEqual(hrWant);
+  };
+  // Missing sensor first: #2, #1, #4.
+  for (const i of [1, 0, 3]) await toggle(i);
+  await check([1, 0, 3]);
+  // Reorder so the missing sensor is in the middle: #1, #2, #4.
+  await toggle(1); // remove #2
+  await toggle(3); // remove #4
+  await toggle(1);
+  await toggle(3);
+  await check([0, 1, 3]);
+});

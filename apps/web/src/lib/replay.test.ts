@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { StoredSample } from "@kinetics/telemetry";
 import type { ReplayColumns, SessionDevice, SessionEvent } from "@kinetics/telemetry";
 import {
-  advance, between, buildTrack, chartSeries, clampRange, deviceViewAt, fmtElapsed, historyOf, lastAtOrBefore, markersOf,
+  advance, between, buildTrack, chartSeries, clampRange, linePatterns, deviceViewAt, fmtElapsed, historyOf, lastAtOrBefore, markersOf,
   parseReplayQuery, recentMark, replayQuery, segmentsOf, stateAt, stepEvent, timeline, trackFromColumns, valueAt,
 } from "./replay";
 import type { HistoryPoint } from "./live-state";
@@ -228,6 +228,15 @@ describe("synchronized chart series (P06-M01)", () => {
     const s = chartSeries(p, bounded(100), epoch, epoch, 4);
     expect(s.map((x) => x.v).sort()).toEqual([0, 9]);
     expect(s.every((x) => x.t === epoch)).toBe(true);
+  });
+
+  it("assigns line patterns by device in comparison order, whatever a panel leaves out (#24)", () => {
+    const pat = linePatterns(["d2", "d1", "d4"]);
+    // A heart-rate panel that only has d1 and d4 still looks them up by device: dashed and dotted.
+    expect(["d1", "d4"].map((id) => pat.get(id))).toEqual([1, 2]);
+    expect(pat.get("d2")).toBe(0);
+    // Reordering reassigns by the new order.
+    expect([...linePatterns(["d4", "d2", "d1"])]).toEqual([["d4", 0], ["d2", 1], ["d1", 2]]);
   });
 
   it("reads the value at the playhead without interpolating", () => {

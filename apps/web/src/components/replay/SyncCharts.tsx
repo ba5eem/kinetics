@@ -4,7 +4,7 @@ import { useMemo, useRef, type PointerEvent, type ReactNode } from "react";
 import { mpsToMph } from "@kinetics/field";
 import { DASH } from "@/lib/format";
 import type { HistoryPoint } from "@/lib/live-state";
-import { chartSeries, fmtElapsed, valueAt, type Marker, type Segment } from "@/lib/replay";
+import { chartSeries, fmtElapsed, linePatterns, valueAt, type Marker, type Segment } from "@/lib/replay";
 import { niceTicks, useWidth } from "../athlete/charts";
 
 /*
@@ -55,17 +55,23 @@ export function SyncCharts(p: {
   const [ref, w] = useWidth<HTMLDivElement>();
   const anyHr = p.athletes.some((a) => a.hasHr && a.points.some((x) => x.hr !== null));
   const rel = (abs: number) => fmtElapsed(abs - p.start);
+  // One line pattern per athlete, assigned in the full comparison order and shared by the legend and every
+  // panel, so a panel that leaves out an athlete (no heart-rate sensor) never shifts the others' patterns (#24).
+  const patterns = linePatterns(p.athletes.map((a) => a.deviceId));
   const legend =
     p.athletes.length >= 2 ? (
       <ul className="flex flex-wrap gap-x-5 gap-y-1 text-xs" aria-label="Chart legend" data-testid="chart-legend">
-        {p.athletes.map((a, i) => (
-          <li key={a.deviceId} className="inline-flex items-center gap-2">
-            <svg width={28} height={8} aria-hidden="true">
-              <line x1={1} x2={27} y1={4} y2={4} stroke="var(--text)" strokeWidth={2} strokeDasharray={DASHES[i]} />
-            </svg>
-            <span className="num font-semibold">#{a.marker}</span> {a.label} <span className="muted">({PATTERN_NAMES[i]})</span>
-          </li>
-        ))}
+        {p.athletes.map((a) => {
+          const k = patterns.get(a.deviceId)!;
+          return (
+            <li key={a.deviceId} className="inline-flex items-center gap-2" data-testid="legend-item" data-device={a.deviceId} data-pattern={PATTERN_NAMES[k]}>
+              <svg width={28} height={8} aria-hidden="true">
+                <line x1={1} x2={27} y1={4} y2={4} stroke="var(--text)" strokeWidth={2} strokeDasharray={DASHES[k]} />
+              </svg>
+              <span className="num font-semibold">#{a.marker}</span> {a.label} <span className="muted">({PATTERN_NAMES[k]})</span>
+            </li>
+          );
+        })}
       </ul>
     ) : null;
 
@@ -79,10 +85,11 @@ export function SyncCharts(p: {
         floorZero
         w={w}
         {...p}
+        patterns={patterns}
         rel={rel}
       />
       {anyHr ? (
-        <Panel title={`Heart rate${p.simulatedHr ? " (simulated)" : ""}`} unit="bpm" pick={hrPick} w={w} {...p} athletes={p.athletes.filter((a) => a.hasHr)} rel={rel} />
+        <Panel title={`Heart rate${p.simulatedHr ? " (simulated)" : ""}`} unit="bpm" pick={hrPick} w={w} {...p} athletes={p.athletes.filter((a) => a.hasHr)} patterns={patterns} rel={rel} />
       ) : (
         <p className="text-sm muted" data-testid="chart-no-hr">Heart rate: {DASH} none of the charted athletes has a heart-rate reading in the recording.</p>
       )}
@@ -107,6 +114,8 @@ function Panel(p: {
   onSeek: (abs: number) => void;
   segments: Segment[];
   markers: Marker[];
+  /** Pattern index (into DASHES) of each athlete, by device id, from the full comparison order. */
+  patterns: Map<string, number>;
   rel: (abs: number) => string;
 }) {
   const svgRef = useRef<SVGSVGElement>(null);
@@ -192,9 +201,13 @@ function Panel(p: {
           .map((m) => (
             <path key={m.id} d={`M ${X(p.start + m.at)} ${TOP - 1} l 4 -8 h -8 z`} fill="var(--text-2)" />
           ))}
-        {series.map((s, i) => (
-          <path key={p.athletes[i]!.deviceId} d={pathOf(s, X, Y)} fill="none" stroke="var(--text)" strokeWidth={2} strokeDasharray={DASHES[i]} strokeLinejoin="round" data-testid="chart-line" />
-        ))}
+        {series.map((s, i) => {
+          const id = p.athletes[i]!.deviceId;
+          const k = p.patterns.get(id) ?? 0;
+          return (
+            <path key={id} d={pathOf(s, X, Y)} fill="none" stroke="var(--text)" strokeWidth={2} strokeDasharray={DASHES[k]} strokeLinejoin="round" data-testid="chart-line" data-device={id} data-pattern={PATTERN_NAMES[k]} />
+          );
+        })}
         {endLabels(series, X, Y, LEFT + plotW, TOP, TOP + plotH).map((l, i) => (
           <text key={i} x={l.x} y={l.y + 4} fontSize={11} fill="var(--text)" className="num font-semibold">
             #{p.athletes[l.i]!.marker}

@@ -416,6 +416,14 @@ export function chartSeries(
   return out;
 }
 
+/**
+ * Line pattern index of each charted athlete, by device id, in the full comparison order. Every panel and the
+ * legend look patterns up by device, so a panel that omits an athlete keeps the others' patterns (#24).
+ */
+export function linePatterns(deviceIds: string[]): Map<string, number> {
+  return new Map(deviceIds.map((id, i) => [id, i]));
+}
+
 /** The value at or just before t (no interpolation), with its sample time, or null. */
 export function valueAt(points: HistoryPoint[], pick: (p: HistoryPoint) => number | null, t: number, maxAgeMs: number): { t: number; v: number } | null {
   const pts = between(points, t - maxAgeMs, t);
