@@ -144,21 +144,24 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       if (!sc || sc.orgId !== orgOf(req)) return reply.code(404).send({ error: "season_not_found" });
       if (sc.synthetic !== body.synthetic) return reply.code(422).send({ error: "synthetic_mismatch" });
     }
-    // A venue's field (P07-M03): its calibration is copied, so recalibrating later never moves this session.
-    let field = body.field;
-    if (body.fieldId !== undefined) {
-      const fs = await fieldForSession(pool, body.fieldId, orgOf(req), body.synthetic);
-      if ("error" in fs) return reply.code(fs.status).send({ error: fs.error });
-      field = fs.field;
-    }
-    const session = await tx(pool, async (c) => {
+    const out = await tx(pool, async (c) => {
+      // A venue's field (P07-M03): its calibration is copied, so recalibrating later never moves this session. Audit
+      // #135: read under a share lock in this transaction, so a concurrent deletion either waits for the session (and
+      // then only clears its field_id; the copied calibration stays) or wins first (404 field_not_found, nothing stored).
+      let field = body.field;
+      if (body.fieldId !== undefined) {
+        const fs = await fieldForSession(c, body.fieldId, orgOf(req), body.synthetic, true);
+        if ("error" in fs) return fs;
+        field = fs.field;
+      }
       const s = await repo.createSession(c, body, orgOf(req), field!, body.fieldId ?? null);
       // Its participants: the season's roster now, then while it runs (audit #106).
       if (body.seasonId !== null) await syncOpenSessions(c, body.seasonId);
       await authRepo.audit(c, { orgId: orgOf(req), actor: req.principal, action: "session.create", outcome: "ok", targetType: "session", targetId: s.id, detail: { synthetic: s.synthetic, kind: s.kind, ...(s.team ? { season: s.team.seasonId } : {}), ...(s.venueField ? { field: s.venueField.id } : {}) } });
-      return s;
+      return { session: s };
     });
-    return reply.code(201).send(session);
+    if ("error" in out) return reply.code(out.status).send({ error: out.error });
+    return reply.code(201).send(out.session);
   });
 
   app.get("/v1/sessions", viewer, async (req) => ({ sessions: await repo.listSessions(pool, orgOf(req)) }));
