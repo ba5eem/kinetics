@@ -29,13 +29,15 @@ public struct APIError: Error, Equatable, Sendable {
 
 /// The school's own Kinetics server. Only HTTPS, except loopback addresses for development and tests: the
 /// credential and the athlete's location must never travel in clear text (iOS App Transport Security agrees).
+/// The one policy for a typed address and a scanned QR link (`EnrollmentCode.parseLink`, #178): no user or
+/// password, no query and no fragment.
 public struct ServerAddress: Equatable, Sendable {
     public let base: URL
     public init?(_ url: URL) {
         guard let scheme = url.scheme?.lowercased(), let host = url.host?.lowercased() else { return nil }
         let loopback = host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "[::1]"
         guard scheme == "https" || (scheme == "http" && loopback) else { return nil }
-        guard url.user == nil, url.password == nil else { return nil }
+        guard url.user == nil, url.password == nil, url.query == nil, url.fragment == nil else { return nil }
         base = url
     }
     func url(_ path: String) -> URL { base.appendingPathComponent(path) }

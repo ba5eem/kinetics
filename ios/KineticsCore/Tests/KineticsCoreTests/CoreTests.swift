@@ -19,10 +19,10 @@ import Testing
 
     @Test func readsTheCoachesQRLink() throws {
         let r = try #require(EnrollmentCode.parseLink("https://kinetics.school.example/enroll#YPNB-VSBS"))
-        #expect(r.server.absoluteString == "https://kinetics.school.example")
+        #expect(r.server.base.absoluteString == "https://kinetics.school.example")
         #expect(r.code == "YPNBVSBS")
         let port = try #require(EnrollmentCode.parseLink("https://10.0.0.5:8443/enroll#YR7F7S"))
-        #expect(port.server.absoluteString == "https://10.0.0.5:8443")
+        #expect(port.server.base.absoluteString == "https://10.0.0.5:8443")
         #expect(EnrollmentCode.parseLink("https://example.com/other#YR7F7S") == nil)
         #expect(EnrollmentCode.parseLink("https://example.com/enroll?code=YR7F7S") == nil)
         #expect(EnrollmentCode.parseLink("https://example.com/enroll#not-a-code") == nil)
@@ -232,15 +232,15 @@ import Testing
         #expect(c(#"{"accepted":0,"duplicates":0}"#, 0) == .unconfirmed) // an empty batch confirms nothing
     }
 
-    @Test func plansBatchesInSeqOrderWithinTheServerLimit() {
+    @Test func plansBatchesInSeqOrderWithinTheServerLimit() throws {
         let samples = (0..<1203).reversed().map {
             Sample(seq: $0, t: now.addingTimeInterval(Double($0)), lat: 0, lon: 0, hAcc: 5, speed: nil, speedAcc: nil,
                    heading: nil, headingAcc: nil, hr: nil, battery: nil, source: .init(position: "x", hr: nil), synthetic: false)
         }
-        let b = BatchPlanner.batches(sessionId: "s", deviceId: "d", samples: samples, maxPerBatch: 10_000)
+        let b = try BatchPlanner.batches(sessionId: "s", deviceId: "d", samples: samples, maxPerBatch: 10_000)
         #expect(b.map(\.samples.count) == [500, 500, 203])
         #expect(b.flatMap(\.samples).map(\.seq) == Array(0..<1203))
-        #expect(BatchPlanner.batches(sessionId: "s", deviceId: "d", samples: []).isEmpty)
+        #expect(try BatchPlanner.batches(sessionId: "s", deviceId: "d", samples: []).isEmpty)
     }
 }
 

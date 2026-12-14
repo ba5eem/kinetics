@@ -72,6 +72,8 @@ final class LocationPermission: NSObject, CLLocationManagerDelegate {
 
     private let manager = CLLocationManager()
     private var waiting: ((State) -> Void)?
+    /// Every change, also while recording with no fixes arriving (#173).
+    var onChange: ((State) -> Void)?
 
     override init() {
         super.init()
@@ -96,6 +98,7 @@ final class LocationPermission: NSObject, CLLocationManagerDelegate {
 
     nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         Task { @MainActor in
+            self.onChange?(self.state)
             guard self.state != .notAsked, let done = self.waiting else { return }
             self.waiting = nil
             done(self.state)

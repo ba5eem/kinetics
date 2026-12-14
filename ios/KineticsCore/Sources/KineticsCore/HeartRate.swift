@@ -17,6 +17,16 @@ public enum GATT {
 
     /// The services the app looks for on a strap, in this order of importance.
     public static let services = [heartRateService, batteryService, deviceInformationService]
+
+    /// The service a characteristic used here belongs to, or nil.
+    public static func service(of characteristic: String) -> String? {
+        switch characteristic.uppercased() {
+        case heartRateMeasurement, bodySensorLocation: heartRateService
+        case batteryLevel: batteryService
+        case manufacturerName, modelNumber: deviceInformationService
+        default: nil
+        }
+    }
 }
 
 // MARK: - Measurement format
@@ -117,6 +127,17 @@ public enum BatteryLevel {
 
 /// The strap's connection and readings with explicit time. Events from Core Bluetooth (or the simulated strap)
 /// go in; commands for the adapter come out. The adapter never decides anything itself.
+///
+/// Scope (#239): every event and command names its peripheral, and characteristics also their service, so a
+/// late callback from another strap, or from an earlier connection of the same one, can never change the chosen
+/// strap's capabilities, details, readiness or heart rate. Heart rate is accepted only from the chosen strap's
+/// 180D/2A37 after Core Bluetooth confirmed that subscription on the current connection.
+///
+/// Session boundary (#240, D-049): Bluetooth is used only while `resume()` says a session allows it; `pause()`
+/// stops a scan, clears the nearby list, cancels retries and disconnects, and a choice or discovery that arrives
+/// while paused starts nothing. Restoration (#241): links and a scan that iOS restored are reported with
+/// `.restored` and reconciled once both the radio and the session are known: unwanted links and scans are
+/// cancelled, the chosen strap's existing connection is adopted (rediscovered, not connected again).
 public struct HeartRateStrap: Sendable {
     public struct Config: Equatable, Sendable {
         /// A reading older than this is not attached to samples (straps notify about once a second).
@@ -139,7 +160,8 @@ public struct HeartRateStrap: Sendable {
         case off
         case searching
         case connecting
-        /// Connected; `ready` once the Heart Rate Measurement notifications are on.
+        /// Connected; `ready` once checked: the Heart Rate Measurement subscription is confirmed on this
+        /// connection, or the device turned out to have no heart-rate characteristic.
         case connected(ready: Bool)
         /// The chosen strap went out of range or was switched off: trying again until it is back or forgotten.
         case reconnecting
@@ -163,11 +185,16 @@ public struct HeartRateStrap: Sendable {
     }
 
     public struct Characteristic: Equatable, Sendable {
+        /// The service the characteristic belongs to (16-bit UUID, upper case).
+        public var service: String
         public var uuid: String
         public var canNotify: Bool
         public var canRead: Bool
-        public init(_ uuid: String, notify: Bool = false, read: Bool = false) {
-            self.uuid = uuid.uppercased(); self.canNotify = notify; self.canRead = read
+        /// `service` defaults to the service the Bluetooth SIG assigns this characteristic to.
+        public init(_ uuid: String, service: String? = nil, notify: Bool = false, read: Bool = false) {
+            self.uuid = uuid.uppercased()
+            self.service = (service ?? GATT.service(of: uuid) ?? "").uppercased()
+            self.canNotify = notify; self.canRead = read
         }
     }
 
@@ -177,20 +204,36 @@ public struct HeartRateStrap: Sendable {
         case stopScan
         /// Core Bluetooth's connect: it does not time out, so it also waits for a strap to come back into range.
         case connect(String)
+        /// Cancel a connection, or a pending connection attempt.
         case disconnect(String)
-        /// Discover `GATT.services` and their characteristics, then report them with `.characteristics`.
+        /// Discover `GATT.services` and their characteristics on this peripheral, then report `.characteristics`.
         case discover(String)
-        case subscribe(String)
-        case read(String)
+        /// Turn notifications on for this characteristic of this service on this peripheral only.
+        case subscribe(peripheral: String, service: String, characteristic: String)
+        case read(peripheral: String, service: String, characteristic: String)
+    }
+
+    /// A peripheral iOS handed back when it relaunched the app (Core Bluetooth state restoration).
+    public struct RestoredLink: Equatable, Sendable {
+        public enum State: String, Equatable, Sendable { case connected, connecting, disconnected }
+        public var id: String
+        public var state: State
+        public init(id: String, state: State) { self.id = id; self.state = state }
     }
 
     public enum Event: Equatable, Sendable {
         case radio(Radio)
+        /// State restoration (`willRestoreState`): the peripherals iOS kept and whether a scan was running. Comes
+        /// before the radio is powered on; nothing can be cancelled until then.
+        case restored([RestoredLink], scanning: Bool)
         case discovered(id: String, name: String?, rssi: Int?)
         case connected(id: String)
         case failedToConnect(id: String)
-        case characteristics([Characteristic])
-        case value(characteristic: String, bytes: [UInt8])
+        /// The characteristics found on `id` after `.discover(id)`.
+        case characteristics(id: String, [Characteristic])
+        /// Core Bluetooth confirmed (or turned off) notifications for a characteristic.
+        case notifying(id: String, service: String, characteristic: String, on: Bool)
+        case value(id: String, service: String, characteristic: String, bytes: [UInt8])
         case disconnected(id: String)
     }
 
@@ -215,15 +258,30 @@ public struct HeartRateStrap: Sendable {
     /// Notifications that could not be decoded, and times the strap was lost.
     public private(set) var malformed = 0
     public private(set) var reconnects = 0
+    /// Events ignored because they came from another peripheral, service or connection (#239).
+    public private(set) var ignored = 0
     private var retryAt: Date?
     private var retryWait: TimeInterval
     private var searching = false
     /// Not in a session: the remembered strap is kept but not connected (no Bluetooth link outside a session).
     public private(set) var paused: Bool
+    /// Whether the app has said yet if a session allows Bluetooth (`pause`/`resume`). Restored links wait for it.
+    private var sessionKnown: Bool
+    /// The current connection asked for discovery and has not reported its characteristics yet.
+    private var awaitingCharacteristics = false
+    /// The current connection's discovery was answered (later answers are duplicates).
+    private var discovered = false
+    /// Heart Rate Measurement notifications are confirmed on the current connection.
+    private var hrNotifying = false
+    /// What iOS restored, waiting for the radio and the session (#241).
+    private var restoredLinks: [RestoredLink] = []
+    private var restoredScan = false
 
-    public init(config: Config = Config(), remembered: (id: String, name: String?)? = nil, paused: Bool = false) {
+    public init(config: Config = Config(), remembered: (id: String, name: String?)? = nil, paused: Bool = false,
+                sessionKnown: Bool = true) {
         self.config = config
         self.paused = paused
+        self.sessionKnown = sessionKnown
         self.retryWait = config.firstRetry
         self.chosen = remembered
     }
@@ -236,8 +294,9 @@ public struct HeartRateStrap: Sendable {
 
     // MARK: Person
 
-    /// Look for straps nearby (the list in the strap screen).
+    /// Look for straps nearby (the list in the strap screen). Not outside a session (#240).
     public mutating func search(now: Date) -> [Command] {
+        guard !paused else { return [] }
         searching = true
         nearby.removeAll()
         guard radio == .poweredOn else { return [] }
@@ -253,16 +312,18 @@ public struct HeartRateStrap: Sendable {
         return [.stopScan]
     }
 
-    /// The person chose a strap from the list (or the app restored the remembered one).
+    /// The person chose a strap from the list (or the app restored the remembered one). Outside a session the
+    /// choice is remembered but nothing connects until `resume()` (#240).
     public mutating func choose(id: String, name: String?, now: Date) -> [Command] {
         var commands: [Command] = []
         if let old = chosen?.id, old != id { commands.append(.disconnect(old)) }
         if searching { searching = false; nearby.removeAll(); commands.append(.stopScan) }
         chosen = (id, name)
-        paused = false
         capabilities = Capabilities()
         last = nil; lastAt = nil; battery = nil; bodyLocation = nil
         retryWait = config.firstRetry; retryAt = nil
+        resetLink()
+        guard !paused else { phase = radio == .poweredOn ? .off : .unavailable(radio); return commands }
         guard radio == .poweredOn else { return commands }
         phase = .connecting
         commands.append(.connect(id))
@@ -276,26 +337,47 @@ public struct HeartRateStrap: Sendable {
         capabilities = Capabilities()
         last = nil; lastAt = nil; battery = nil; bodyLocation = nil
         retryAt = nil
+        resetLink()
         phase = radio == .poweredOn ? .off : .unavailable(radio)
         return [.disconnect(id)]
     }
 
-    /// Outside a session: disconnect, but remember the strap for the next one.
+    /// Outside a session: stop any scan, forget the nearby list, cancel retries and pending work, and disconnect,
+    /// but remember the strap for the next session. Also reconciles restored links (#240, #241).
     public mutating func pause() -> [Command] {
-        guard !paused else { return [] }
+        sessionKnown = true
+        var commands: [Command] = []
+        if searching || restoredScan {
+            searching = false
+            nearby.removeAll()
+            commands.append(.stopScan)
+        }
+        restoredScan = false
+        let wasPaused = paused
         paused = true
-        last = nil; lastAt = nil; retryAt = nil
-        if radio == .poweredOn || phase != .unavailable(radio) { phase = .off }
-        return chosen.map { [.disconnect($0.id)] } ?? []
+        retryAt = nil
+        last = nil; lastAt = nil
+        resetLink()
+        phase = radio == .poweredOn || radio == .unknown ? .off : .unavailable(radio)
+        // Every restored link is unwanted now; the chosen strap is disconnected (once).
+        for link in restoredLinks where link.state != .disconnected && link.id != chosen?.id {
+            commands.append(.disconnect(link.id))
+        }
+        let restoredChosen = restoredLinks.contains { $0.id == chosen?.id && $0.state != .disconnected }
+        restoredLinks.removeAll()
+        if let id = chosen?.id, !wasPaused || restoredChosen { commands.append(.disconnect(id)) }
+        return commands
     }
 
-    /// A session started (joined or recording): connect the remembered strap.
+    /// A session allows Bluetooth (joined with a valid pass, or recording): connect the remembered strap, or adopt
+    /// the connection iOS restored for it.
     public mutating func resume() -> [Command] {
-        guard paused else { return [] }
+        let first = !sessionKnown
+        sessionKnown = true
+        guard paused || first else { return [] }
         paused = false
-        guard let id = chosen?.id, radio == .poweredOn else { return [] }
-        phase = .connecting
-        return [.connect(id)]
+        guard radio == .poweredOn else { return [] }
+        return reconcile()
     }
 
     // MARK: Events
@@ -303,24 +385,26 @@ public struct HeartRateStrap: Sendable {
     public mutating func handle(_ event: Event, now: Date) -> [Command] {
         switch event {
         case .radio(let r):
+            let was = radio
             radio = r
             guard r == .poweredOn else {
                 // Core Bluetooth drops every connection when the radio goes; nothing to cancel.
                 phase = .unavailable(r)
                 last = nil; lastAt = nil
+                resetLink()
                 return []
             }
-            var commands: [Command] = []
-            if searching { commands.append(.startScan) }
-            if let id = chosen?.id, !paused {
-                phase = .connecting
-                commands.append(.connect(id))
-            } else {
-                phase = searching ? .searching : .off
-            }
-            return commands
+            if was == .poweredOn { return [] } // a repeated power callback changes nothing
+            guard sessionKnown else { return [] } // reconciled when the session is known
+            return reconcile()
+        case .restored(let links, let scanning):
+            // Keep the latest picture; it is acted on once the radio and the session are known.
+            restoredLinks = links
+            restoredScan = restoredScan || scanning
+            guard radio == .poweredOn, sessionKnown else { return [] }
+            return reconcile()
         case .discovered(let id, let name, let rssi):
-            guard searching else { return [] }
+            guard searching, !paused else { return [] }
             if let i = nearby.firstIndex(where: { $0.id == id }) {
                 nearby[i].rssi = rssi ?? nearby[i].rssi
                 nearby[i].name = name ?? nearby[i].name
@@ -331,42 +415,62 @@ public struct HeartRateStrap: Sendable {
             sortNearby()
             return []
         case .connected(let id):
-            guard id == chosen?.id, !paused else { return [.disconnect(id)] }
+            guard id == chosen?.id, !paused, sessionKnown else { return [.disconnect(id)] }
+            // A duplicate didConnect for a connection already being set up or adopted: nothing new to start.
+            if case .connected = phase, awaitingCharacteristics || discovered { ignored += 1; return [] }
             phase = .connected(ready: false)
             retryWait = config.firstRetry; retryAt = nil
-            return [.discover(id)]
+            return startDiscovery(id)
         case .failedToConnect(let id):
             guard id == chosen?.id, !paused else { return [] }
             phase = .reconnecting
             retryAt = now.addingTimeInterval(retryWait)
             retryWait = min(config.maxRetry, retryWait * 2)
             return []
-        case .characteristics(let list):
-            guard case .connected = phase else { return [] }
+        case .characteristics(let id, let list):
+            // Only the answer to this connection's own discovery, once (#239).
+            guard id == chosen?.id, !paused, case .connected = phase, awaitingCharacteristics else { ignored += 1; return [] }
+            awaitingCharacteristics = false
+            discovered = true
             var commands: [Command] = []
             for c in list {
-                switch c.uuid {
-                case GATT.heartRateMeasurement where c.canNotify:
+                let target = (peripheral: id, service: c.service, characteristic: c.uuid)
+                switch (c.service, c.uuid) {
+                case (GATT.heartRateService, GATT.heartRateMeasurement) where c.canNotify:
                     capabilities.heartRate = true
-                    commands.append(.subscribe(c.uuid))
-                case GATT.bodySensorLocation where c.canRead:
+                    commands.append(.subscribe(peripheral: target.peripheral, service: target.service, characteristic: target.characteristic))
+                case (GATT.heartRateService, GATT.bodySensorLocation) where c.canRead:
                     capabilities.bodyLocation = true
-                    commands.append(.read(c.uuid))
-                case GATT.batteryLevel:
+                    commands.append(.read(peripheral: target.peripheral, service: target.service, characteristic: target.characteristic))
+                case (GATT.batteryService, GATT.batteryLevel):
                     capabilities.battery = c.canRead || c.canNotify
                     capabilities.batteryNotifies = c.canNotify
-                    if c.canRead { commands.append(.read(c.uuid)) }
-                    if c.canNotify { commands.append(.subscribe(c.uuid)) }
-                case GATT.manufacturerName where c.canRead, GATT.modelNumber where c.canRead:
-                    commands.append(.read(c.uuid))
+                    if c.canRead { commands.append(.read(peripheral: target.peripheral, service: target.service, characteristic: target.characteristic)) }
+                    if c.canNotify { commands.append(.subscribe(peripheral: target.peripheral, service: target.service, characteristic: target.characteristic)) }
+                case (GATT.deviceInformationService, GATT.manufacturerName) where c.canRead,
+                     (GATT.deviceInformationService, GATT.modelNumber) where c.canRead:
+                    commands.append(.read(peripheral: target.peripheral, service: target.service, characteristic: target.characteristic))
                 default: break
                 }
             }
-            if capabilities.heartRate { phase = .connected(ready: true) }
+            // Without a heart-rate characteristic the check is over (the screen says so); with one, ready waits
+            // for Core Bluetooth to confirm the subscription.
+            phase = .connected(ready: !capabilities.heartRate)
             return commands
-        case .value(let uuid, let bytes):
-            switch uuid.uppercased() {
-            case GATT.heartRateMeasurement:
+        case .notifying(let id, let service, let characteristic, let on):
+            guard id == chosen?.id, !paused, case .connected = phase, discovered,
+                  service.uppercased() == GATT.heartRateService, characteristic.uppercased() == GATT.heartRateMeasurement
+            else { ignored += 1; return [] }
+            hrNotifying = on
+            if !on { last = nil; lastAt = nil }
+            phase = .connected(ready: on || !capabilities.heartRate)
+            return []
+        case .value(let id, let service, let characteristic, let bytes):
+            guard id == chosen?.id, !paused, case .connected = phase, discovered else { ignored += 1; return [] }
+            switch (service.uppercased(), characteristic.uppercased()) {
+            case (GATT.heartRateService, GATT.heartRateMeasurement):
+                // Only after this connection's subscription is confirmed (#239).
+                guard hrNotifying else { ignored += 1; return [] }
                 switch HeartRateMeasurement.parse(bytes) {
                 case .success(let m):
                     last = m; lastAt = now
@@ -376,16 +480,17 @@ public struct HeartRateStrap: Sendable {
                 case .failure:
                     malformed += 1
                 }
-            case GATT.batteryLevel: battery = BatteryLevel.parse(bytes)
-            case GATT.bodySensorLocation: bodyLocation = BodySensorLocation.parse(bytes)
-            case GATT.manufacturerName: capabilities.manufacturer = Self.text(bytes)
-            case GATT.modelNumber: capabilities.model = Self.text(bytes)
-            default: break
+            case (GATT.batteryService, GATT.batteryLevel): battery = BatteryLevel.parse(bytes)
+            case (GATT.heartRateService, GATT.bodySensorLocation): bodyLocation = BodySensorLocation.parse(bytes)
+            case (GATT.deviceInformationService, GATT.manufacturerName): capabilities.manufacturer = Self.text(bytes)
+            case (GATT.deviceInformationService, GATT.modelNumber): capabilities.model = Self.text(bytes)
+            default: ignored += 1
             }
             return []
         case .disconnected(let id):
             guard id == chosen?.id, !paused else { return [] }
             last = nil; lastAt = nil
+            resetLink()
             guard radio == .poweredOn else { phase = .unavailable(radio); return [] }
             reconnects += 1
             phase = .reconnecting
@@ -398,7 +503,7 @@ public struct HeartRateStrap: Sendable {
     public mutating func tick(now: Date) -> [Command] {
         let forgetAfter = config.forgetDiscoveredAfter
         nearby.removeAll { now.timeIntervalSince($0.lastSeen) > forgetAfter }
-        if let at = retryAt, now >= at, let id = chosen?.id, phase == .reconnecting, radio == .poweredOn {
+        if let at = retryAt, now >= at, let id = chosen?.id, phase == .reconnecting, radio == .poweredOn, !paused {
             retryAt = nil
             return [.connect(id)]
         }
@@ -407,13 +512,65 @@ public struct HeartRateStrap: Sendable {
 
     // MARK: Reading
 
-    /// The heart rate to attach to a sample taken now, with its source, or nil (no strap, not connected,
-    /// stale, no contact, or out of range). Unknown is never 0.
+    /// The heart rate to attach to a sample taken now, with its source, or nil (no strap, not connected, the
+    /// subscription not confirmed on this connection, stale, no contact, or out of range). Unknown is never 0.
     public func reading(now: Date) -> (bpm: Double, source: String)? {
-        guard case .connected = phase, let m = last, let at = lastAt,
+        guard !paused, case .connected(ready: true) = phase, hrNotifying, let m = last, let at = lastAt,
               now.timeIntervalSince(at) <= config.staleAfter, now >= at.addingTimeInterval(-1),
               let bpm = m.usableBPM else { return nil }
         return (Double(bpm), source)
+    }
+
+    // MARK: -
+
+    private mutating func resetLink() {
+        awaitingCharacteristics = false
+        discovered = false
+        hrNotifying = false
+    }
+
+    private mutating func startDiscovery(_ id: String) -> [Command] {
+        resetLink()
+        awaitingCharacteristics = true
+        return [.discover(id)]
+    }
+
+    /// With the radio on and the session known: cancel what is not wanted, adopt or start the chosen strap's
+    /// connection, each once (#241).
+    private mutating func reconcile() -> [Command] {
+        var commands: [Command] = []
+        if restoredScan && !searching { commands.append(.stopScan) }
+        restoredScan = false
+        if searching { commands.append(.startScan) }
+        let links = restoredLinks
+        restoredLinks.removeAll()
+        let eligibleID = paused ? nil : chosen?.id
+        for link in links where link.id != eligibleID && link.state != .disconnected {
+            commands.append(.disconnect(link.id))
+        }
+        guard let id = eligibleID else {
+            // No session allows Bluetooth: every restored link, the chosen strap's included, was cancelled above.
+            phase = searching ? .searching : .off
+            return commands
+        }
+        let restored = links.first { $0.id == id }?.state
+        switch (restored, phase) {
+        case (.connected, .connected):
+            break // already adopted: a duplicate restoration
+        case (.connected, _):
+            // iOS kept the link: adopt it and check its services, without waiting for another didConnect.
+            phase = .connected(ready: false)
+            retryWait = config.firstRetry; retryAt = nil
+            commands += startDiscovery(id)
+        case (.connecting, _):
+            phase = .connecting // Core Bluetooth's pending connect continues; it is not issued twice
+        case (_, .connecting), (_, .connected):
+            break // a connection is already under way
+        default:
+            phase = .connecting
+            commands.append(.connect(id))
+        }
+        return commands
     }
 
     private mutating func sortNearby() {
@@ -423,6 +580,18 @@ public struct HeartRateStrap: Sendable {
     private static func text(_ bytes: [UInt8]) -> String? {
         let s = String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines.union(.controlCharacters))
         return s.isEmpty ? nil : String(s.prefix(40))
+    }
+}
+
+/// Whether Bluetooth heart rate (a strap or the watch) may be used now (#240, D-049). Decided from the session,
+/// never from the screen shown or from an upload still in progress: a joined pass that is still valid and was not
+/// stopped for good, or a recording that is running. A stopped recording that is only uploading does not qualify.
+public enum SensorEligibility {
+    /// `recording`: the recording engine's state when there is one (nil: joined, not started).
+    public static func allowed(passExpiry: Date?, passStopped: Bool, recording: Bool?, now: Date) -> Bool {
+        if let recording { return recording }
+        guard let passExpiry, !passStopped else { return false }
+        return now < passExpiry
     }
 }
 
