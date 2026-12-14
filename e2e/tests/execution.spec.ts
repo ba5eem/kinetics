@@ -234,7 +234,10 @@ test("a lab run of a drawn play: find snaps, compare, adjust, delete", async ({ 
   const slider = page.locator('[data-testid="rep-slider"]:visible');
   await slider.focus();
   await page.keyboard.press("End");
-  const rec = (k: string) => page.locator(`[data-testid="rep-recorded"][data-player="${ids[k]}"]:visible`);
+  // Inside the visible field: Playwright does not count every SVG group as visible (a trail group can have no box of
+  // its own), so ":visible" on the group itself can miss a drawn trail.
+  const field = page.getByTestId("rep-field");
+  const rec = (k: string) => field.locator(`[data-testid="rep-recorded"][data-player="${ids[k]}"]`);
   // No line or band crosses the 4.8 s silence: two runs, each with its own band.
   await expect(rec("gap").getByTestId("rep-segment")).toHaveCount(2);
   await expect(rec("gap").getByTestId("rep-segment").nth(0)).toHaveAttribute("data-to", "0.10");
@@ -257,7 +260,7 @@ test("a lab run of a drawn play: find snaps, compare, adjust, delete", async ({ 
   await expect(page.locator('[data-testid="rep-results"]:visible')).toContainText("No movement is drawn for this player, so no recorded path is shown");
   // Untracked players get no trail.
   for (const p of (await (await request.get(`${API}/v1/sessions/${sessionId}/plays/${repId}`)).json()).comparison.players.filter((x: { status: string }) => x.status === "untracked"))
-    await expect(page.locator(`[data-testid="rep-recorded"][data-player="${p.playerId}"]:visible`)).toHaveCount(0);
+    await expect(field.locator(`[data-testid="rep-recorded"][data-player="${p.playerId}"]`)).toHaveCount(0);
   await page.unrouteAll({ behavior: "wait" });
 
   // Delete asks first; the telemetry stays.

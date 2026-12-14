@@ -845,6 +845,13 @@ async function outsideView(page: Page, testid: string) {
     });
 }
 const pdfPages = (pdf: Buffer) => (pdf.toString("latin1").match(/\/Type\s*\/Page(?![a-z])/g) ?? []).length;
+/** The page on Letter paper as the browser prints it: print media (page.pdf() uses whatever media is emulated), then screen again. */
+async function printPdf(page: Page): Promise<Buffer> {
+  await page.emulateMedia({ media: "print" });
+  const pdf = await page.pdf({ format: "Letter" });
+  await page.emulateMedia({ media: "screen" });
+  return pdf;
+}
 
 test("the play card holds the whole plan, hash marks follow the ball, and paper shows the plan with full notes (#56, #57)", async ({ page }) => {
   test.setTimeout(90_000);
@@ -914,7 +921,8 @@ test("the play card holds the whole plan, hash marks follow the ball, and paper 
   const card = page.getByTestId("playbook-card");
   await expect(card.locator('[data-testid="print-notes"]')).toHaveAttribute("data-next-page", "false");
   await expect(card.locator('[data-testid="print-continued"]')).toHaveCount(0);
-  expect(pdfPages(await page.pdf({ format: "Letter" }))).toBe(1);
+  // page.pdf() renders the emulated media: emulated "screen" would print the screen layout, so paper is printed as print.
+  expect(pdfPages(await printPdf(page))).toBe(1);
 
   // A long note with line breaks (969 characters): the card says the notes continue, and they start page 2.
   const line = "Coaching point: the read, the leverage and the landmark for this route.";
@@ -928,5 +936,5 @@ test("the play card holds the whole plan, hash marks follow the ball, and paper 
   await expect(page.getByTestId("print-continued")).toBeVisible();
   await expect(page.getByTestId("print-notes")).toContainText("(continued)");
   await page.emulateMedia({ media: "screen" });
-  expect(pdfPages(await page.pdf({ format: "Letter" }))).toBe(2);
+  expect(pdfPages(await printPdf(page))).toBe(2);
 });

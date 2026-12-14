@@ -230,6 +230,8 @@ test("spacing charts: one moment read by keyboard, mouse and touch, in every the
     await expect(readout(page)).toHaveAttribute("data-state", "missing");
     await expect(slider).toHaveAttribute("aria-valuetext", /no snapshot/);
     // Mouse: a click chooses the same second as the keyboard; pointing previews, leaving returns to the choice.
+    // The mouse works in viewport coordinates: bring the chart into view first.
+    await page.getByTestId("spacing-chart").first().locator("svg").scrollIntoViewIfNeeded();
     const at5 = await xOf(page, 5);
     await page.mouse.click(at5.x, at5.y);
     await expect(readout(page)).toHaveText(five);
