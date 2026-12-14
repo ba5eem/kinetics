@@ -235,6 +235,8 @@ public struct WatchHeartRate: Sendable {
     public private(set) var lastReceived: Date?
     public private(set) var received = 0
     public private(set) var malformed = 0
+    /// Recent values by the watch's measurement time, to match a position's time (#242).
+    public private(set) var history = HeartRateHistory()
 
     public init(config: Config = Config(), wanted: Bool = false, paused: Bool = true) {
         self.config = config
@@ -325,6 +327,16 @@ public struct WatchHeartRate: Sendable {
         return (bpm, source)
     }
 
+    /// The heart rate for a position **measured** at `measuredAt` (#242): the latest value the watch measured at
+    /// most one second after that time and at most `staleAfter` before it, while the workout is live. nil when
+    /// there is none: a delayed position never takes a later value.
+    public func reading(at measuredAt: Date, now: Date) -> (bpm: Double, source: String)? {
+        guard phase == .live, !paused, let got = lastReceived, now.timeIntervalSince(got) <= config.staleAfter + max(0, now.timeIntervalSince(measuredAt)),
+              let bpm = history.value(at: measuredAt, maxBefore: config.staleAfter, maxAfter: 1),
+              HeartRateRange.usable.contains(bpm) else { return nil }
+        return (bpm, source)
+    }
+
     private mutating func receive(_ message: WatchMessage, now: Date) -> [Command] {
         switch message {
         case let .heartRate(bpm, at):
@@ -335,6 +347,7 @@ public struct WatchHeartRate: Sendable {
             lastBPM = bpm
             lastAt = at
             lastReceived = now
+            if at.timeIntervalSince(now) <= config.maxClockSkew { history.record(bpm, at: at) }
             return []
         case let .started(_, sim):
             simulated = sim
@@ -363,6 +376,7 @@ public struct WatchHeartRate: Sendable {
             lastBPM = nil
             lastAt = nil
             lastReceived = nil
+            history.clear()
             return [.launchWatchApp]
         }
     }
@@ -373,6 +387,7 @@ public struct WatchHeartRate: Sendable {
         lastBPM = nil
         lastAt = nil
         lastReceived = nil
+        history.clear()
         return wasLinked ? [.send(.stop)] : []
     }
 }
@@ -381,7 +396,8 @@ public struct WatchHeartRate: Sendable {
 
 public enum HeartRateSources {
     /// The heart rate for a sample: the strap's when it has a current value (beat-by-beat, measured at the chest),
-    /// otherwise the watch's, otherwise none.
+    /// otherwise the watch's, otherwise none. Callers pass readings matched to the position's measurement time
+    /// (`reading(at:now:)`, #242).
     public static func pick(strap: (bpm: Double, source: String)?, watch: (bpm: Double, source: String)?)
         -> (bpm: Double, source: String)? {
         strap ?? watch
