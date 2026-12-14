@@ -229,7 +229,7 @@ const LaneRows = memo(function LaneRows({ doc, timing, scale, allLanes, selPlaye
                   onPointerCancel={barUp}
                   onKeyDown={(e) => barKey(a, e)}
                   onFocus={() => choose(a.playerId, a.actionId)}
-                  aria-label={`${p.label}: ${actionText(doc, action)}, moves from ${fmtPlayTime(a.startS)} to ${fmtPlayTime(a.endS)}${wait > 0 ? ` after a wait from ${fmtPlayTime(a.waitS)}` : ""}. ${how}. Delete removes it.`}
+                  aria-label={`${(a.endS - a.startS).toFixed(1)} s${shift ? "" : " · at snap"}. ${p.label}: ${actionText(doc, action)}, moves from ${fmtPlayTime(a.startS)} to ${fmtPlayTime(a.endS)}${wait > 0 ? ` after a wait from ${fmtPlayTime(a.waitS)}` : ""}. ${how}. Delete removes it.`}
                   data-tip={shift ? "Drag sideways, or press ← →, to change when it starts" : "Fixed: the last motion ends at the snap. Change its planned speed to change when it starts"}
                   data-testid="lane-bar"
                   data-start={a.startS.toFixed(2)}
@@ -237,6 +237,7 @@ const LaneRows = memo(function LaneRows({ doc, timing, scale, allLanes, selPlaye
                   data-fixed={shift ? undefined : "1"}
                 data-chosen={chosen ? "1" : undefined}
                 >
+                  {/* The visible text starts the accessible name (WCAG 2.5.3, axe label-content-name-mismatch). */}
                   {KIND_GLYPH[a.kind]} {(a.endS - a.startS).toFixed(1)} s{shift ? "" : " · at snap"}
                 </button>
               </span>

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { test as base, expect } from "@playwright/test";
+import { test as base, expect, type Page } from "@playwright/test";
 import type { ApiTarget } from "@kinetics/simulator";
 
 /**
@@ -34,6 +34,13 @@ export function apiTarget(baseUrl: string): ApiTarget {
   };
 }
 
+/** Makes `page.getByTestId` match visible elements only (see `test` below); for pages a test opens itself. */
+export function visibleTestIds(page: Page): Page {
+  const byTestId = page.getByTestId.bind(page);
+  page.getByTestId = (id) => byTestId(id).filter({ visible: true });
+  return page;
+}
+
 /**
  * `test` whose `request` fixture carries the coach token, for direct API calls, and whose
  * `page.getByTestId` matches visible elements only. With `cacheComponents`, Next.js keeps a page it
@@ -43,9 +50,7 @@ export function apiTarget(baseUrl: string): ApiTarget {
  */
 export const test = base.extend({
   page: async ({ page }, use) => {
-    const byTestId = page.getByTestId.bind(page);
-    page.getByTestId = (id) => byTestId(id).filter({ visible: true });
-    await use(page);
+    await use(visibleTestIds(page));
   },
   request: async ({ playwright }, use) => {
     const ctx = await playwright.request.newContext({ baseURL: `http://localhost:${process.env.E2E_WEB_PORT ?? 3100}`, extraHTTPHeaders: bearer() });
