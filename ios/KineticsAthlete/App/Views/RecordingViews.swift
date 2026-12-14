@@ -71,6 +71,10 @@ struct RecordingView: View {
 
             VStack(spacing: 8) {
                 if case .stopped = s.phase {
+                    // The sensors are off at once on Stop; only the upload may still be running (#203).
+                    Label("Tracking is off. Kinetics is not using your location.", systemImage: "location.slash")
+                        .font(.subheadline)
+                        .accessibilityIdentifier("tracking-off")
                     if s.queued > 0 {
                         Text("Finishing the upload: \(Format.readings(s.queued)) left.").font(.headline)
                             .accessibilityIdentifier("finishing")
@@ -113,7 +117,8 @@ struct RecordingView: View {
     private func rejected(_ s: RecordingEngine.Status) -> String {
         let words: [FixRejection: String] = [.reducedAccuracy: "approximate", .simulatedBySoftware: "simulated",
                                              .invalidCoordinate: "invalid", .accuracyOutOfRange: "too inaccurate",
-                                             .notNewer: "out of order"]
+                                             .notNewer: "out of order", .beforeStart: "from before Start",
+                                             .stale: "too old"]
         return FixRejection.allCases.compactMap { r in s.rejected[r].map { "\($0) \(words[r] ?? r.rawValue)" } }
             .joined(separator: ", ")
     }

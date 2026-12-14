@@ -20,10 +20,16 @@ Live Activity, and the adapters to Apple's frameworks.
   position, heart rate or name.
 - **Stop:** **■ Stop sharing** (asks first); or by itself when the coach ends the session, removes the phone,
   the pass expires on the phone's clock (even offline), or location permission is turned off. Core Location and
-  the background session stop at once. The receipt says why it stopped, what was sent and what was not.
+  the background session stop at once, before any upload is awaited; a slow final upload continues with the
+  screen saying tracking is off. The receipt says why it stopped, what was sent and what was not. Start first asks
+  the server whether the session is still running; while recording with nothing to send (standing still, no GPS),
+  the phone asks again every 30 seconds, so a coach's end or removal stops it within about 50 seconds when the
+  phone is online. **Offline, it cannot know:** it stops at the pass's expiry on its own clock, and anything
+  measured after the end is refused by the server and deleted from the phone (counted) when it reconnects.
 - **Measurements:** latitude, longitude, horizontal accuracy, speed and speed accuracy, course and course accuracy
   (when moving), battery level; unknown values are sent as null, never 0. Approximate, simulated (on a device),
-  invalid and out-of-order positions are not recorded and are counted on screen. At most one reading per second;
+  invalid and out-of-order positions, and positions measured before Start or delivered more than 10 seconds
+  late (cached), are not recorded and are counted on screen. At most one reading per second;
   a batch every 2 seconds.
 - **Offline and interruptions (P08-M04):** every reading is written to this phone as it is taken
   (`Application Support/Recording`, excluded from backups, encrypted until the first unlock after a restart).
@@ -32,7 +38,10 @@ Live Activity, and the adapters to Apple's frameworks.
   closed") with no reading resent or renumbered; a stopped recording finishes its upload ("Uploading X of Y
   readings"). If the coach ended the session while the phone was offline, readings measured before the end are
   still uploaded; those measured after it are not stored and are counted. The files are erased when the upload is
-  done or the person leaves.
+  done or the person leaves. A recording the person stopped (or that stopped for any other reason) never starts
+  again by itself. If the kept files or the pass cannot be read when the app opens (for example before the
+  phone's first unlock), nothing is erased: the app says so and offers **Try again** or **Remove it from this
+  phone**.
 
 - **Heart-rate strap (P08-M05, optional):** any strap that uses the standard Bluetooth heart-rate service. Open
   **Heart rate** on the pass or while recording; Bluetooth permission is asked then. The screen lists straps nearby,
