@@ -53,6 +53,7 @@ Reads are open like the rest of the API; changes need the development token unti
 | `DELETE /v1/playbook/collections/:id` | — | 204; its plays are deleted with it |
 | `PUT /v1/playbook/collections/:id/order` | `{ playIds }` (every play, new order) | The collection's plays |
 | `POST /v1/playbook/collections/:id/plays` | `{ document }` | 201, the stored play (version 1) |
+| `GET /v1/playbook/plays?q=&after=&limit=` | — | Every play without its drawing (id, collection, name, players, version), collections most recently changed first, then the play order; 200 a page (at most 500), `next` is the cursor; `q` searches play and collection names. Plays run and the Simulation Lab choose plays from it (audit #81). |
 | `GET /v1/playbook/plays/:id` | — | The stored play |
 | `PUT /v1/playbook/plays/:id` | `{ document, version }` | The stored play, version + 1; **409** `version_conflict` with `current` when `version` is not the stored one |
 | `POST /v1/playbook/plays/:id/move` | `{ collectionId }` | The play, last in the other collection |

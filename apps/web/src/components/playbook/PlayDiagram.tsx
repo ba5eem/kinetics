@@ -3,7 +3,8 @@
 import { END_ZONE_M, FIELD_LENGTH_M, FIELD_WIDTH_M, YARD_M } from "@kinetics/field";
 import { HASH_Y_M, PLAY_LIMITS, actionStart, type PlayAction, type PlayDoc, type PlayPlayer, type PlayPoint } from "@kinetics/playbook";
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode, type Ref } from "react";
-import { playerSummary } from "@/lib/playbook-edit";
+import { cardGuides, cardYardLines } from "@/lib/play-card";
+import { playerSummary, pointText } from "@/lib/playbook-edit";
 import { ConceptField, PAD } from "../concepts/shared";
 
 /*
@@ -124,6 +125,8 @@ export interface PlayDiagramProps {
   /** A path being drawn: its points in the play frame, starting at the player. */
   draft?: PlayPoint[] | null;
   draftKind?: PlayAction["kind"];
+  /** Where the keyboard would add the next point of the path being drawn (#58). */
+  cursor?: PlayPoint | null;
   svgRef?: Ref<SVGSVGElement>;
   /** Players can be focused and chosen (buttons inside the drawing). */
   interactive?: boolean;
@@ -131,6 +134,8 @@ export interface PlayDiagramProps {
   onPlayerKey?: (id: string, e: KeyboardEvent<SVGGElement>) => void;
   onActionDown?: (id: string, e: PointerEvent<SVGGElement>) => void;
   onNoteDown?: (id: string, e: PointerEvent<SVGGElement>) => void;
+  /** Notes take focus and keys (#58): Enter edits, arrows move, Delete removes. */
+  onNoteKey?: (id: string, e: KeyboardEvent<SVGGElement>) => void;
   onBackgroundDown?: (e: PointerEvent<Element>) => void;
   onPointerMove?: (e: PointerEvent<Element>) => void;
   onPointerUp?: (e: PointerEvent<Element>) => void;
@@ -140,6 +145,8 @@ export interface PlayDiagramProps {
   testid?: string;
   /** Largest height, in % of the viewport height; the width follows the view's shape. */
   maxVh?: number;
+  /** The print-only copy of the card (#57): its test ids start with "print-" so they do not count twice. */
+  print?: boolean;
 }
 
 /** Smallest touch target: a tap within 22 px of a player reaches them (a 44 px target, CLAUDE.md). */
@@ -168,6 +175,7 @@ export function PlayDiagram({ svgRef, ...p }: PlayDiagramProps) {
   const losB = p.orientation === "field" ? { x: LOS_X, y: FIELD_WIDTH_M } : { x: p.view.x + p.view.w, y: 0 };
   const pos = (pl: PlayPlayer) => pr.to(p.positions?.get(pl.id) ?? pl);
   const animating = !!p.positions;
+  const tid = (id: string) => (p.print ? `print-${id}` : id);
 
   const actions = p.doc.actions.map((a) => {
     const start = actionStart(p.doc, a.id);
@@ -181,7 +189,7 @@ export function PlayDiagram({ svgRef, ...p }: PlayDiagramProps) {
     return (
       <g
         key={a.id}
-        data-testid="play-action"
+        data-testid={tid("play-action")}
         data-kind={a.kind}
         data-action={a.id}
         opacity={dim ? 0.3 : 1}
@@ -207,29 +215,74 @@ export function PlayDiagram({ svgRef, ...p }: PlayDiagramProps) {
 
   const body = (
     <>
-      {p.orientation === "card" && <CardBackground view={p.view} />}
+      {p.orientation === "card" && <CardBackground view={p.view} hash={p.doc.hash} tid={tid} />}
       {/* line of scrimmage */}
-      <line x1={losA.x} y1={losA.y} x2={losB.x} y2={losB.y} stroke={c.los} strokeWidth={0.22} strokeDasharray="1.2 0.8" data-testid="los" />
+      <line x1={losA.x} y1={losA.y} x2={losB.x} y2={losB.y} stroke={c.los} strokeWidth={0.22} strokeDasharray="1.2 0.8" data-testid={tid("los")} />
       <g>{actions}</g>
       {draft && (
-        <g data-testid="play-draft" style={{ pointerEvents: "none" }}>
+        <g data-testid={tid("play-draft")} data-points={draft.length - 1} style={{ pointerEvents: "none" }}>
           <path d={p.draftKind === "motion" ? wavyD(draft) : pathD(draft)} stroke={c.sel} strokeWidth={W * 1.6} fill="none" strokeDasharray="0.9 0.5" />
           {draft.slice(1).map((q, i) => (
             <circle key={i} cx={q.x} cy={q.y} r={0.45} fill={c.sel} />
           ))}
+          {p.cursor &&
+            (() => {
+              // The keyboard cursor: a ring with a cross, and a thin line from the last point to it.
+              const q = pr.to(p.cursor);
+              const last = draft[draft.length - 1]!;
+              return (
+                <g data-testid={tid("draft-cursor")} data-x={p.cursor.x.toFixed(2)} data-y={p.cursor.y.toFixed(2)}>
+                  <line x1={last.x} y1={last.y} x2={q.x} y2={q.y} stroke={c.sel} strokeWidth={0.12} strokeDasharray="0.4 0.4" />
+                  <circle cx={q.x} cy={q.y} r={0.9} fill="none" stroke={c.sel} strokeWidth={0.18} />
+                  <line x1={q.x - 1.3} x2={q.x + 1.3} y1={q.y} y2={q.y} stroke={c.sel} strokeWidth={0.12} />
+                  <line x1={q.x} x2={q.x} y1={q.y - 1.3} y2={q.y + 1.3} stroke={c.sel} strokeWidth={0.12} />
+                </g>
+              );
+            })()}
         </g>
       )}
-      {p.doc.notesOnField.map((n) => {
+      {p.doc.notesOnField.map((n, i) => {
         const q = pr.to(n);
+        if (p.orientation === "card") {
+          // #57: on the card a note is a numbered key; the legend under the drawing holds its full text.
+          return (
+            <g key={n.id} data-testid={tid("play-note")} data-note={n.id} data-key={i + 1} data-x={n.x.toFixed(2)} data-y={n.y.toFixed(2)}>
+              <circle cx={q.x} cy={q.y} r={0.8} fill={c.offFill} stroke={c.ink} strokeWidth={0.12} />
+              <text x={q.x} y={q.y + 0.32} fontSize={0.9} fontWeight={700} textAnchor="middle" fill={c.offText} fontFamily="var(--font-sans)">
+                {i + 1}
+              </text>
+            </g>
+          );
+        }
         const on = sel.noteId === n.id;
         const w = Math.min(14, 0.62 * n.text.length + 1.2);
         return (
           <g
             key={n.id}
-            data-testid="play-note"
+            data-testid={tid("play-note")}
+            data-note={n.id}
+            data-x={n.x.toFixed(2)}
+            data-y={n.y.toFixed(2)}
+            role={p.onNoteKey ? "button" : undefined}
+            tabIndex={p.onNoteKey ? 0 : undefined}
+            aria-pressed={p.onNoteKey ? on : undefined}
+            aria-label={p.onNoteKey ? `Note: ${n.text}. ${pointText(n)}. Enter to edit, arrow keys move it, Delete removes it.` : undefined}
+            className={p.onNoteKey ? "play-player" : undefined}
+            onKeyDown={p.onNoteKey ? (e) => p.onNoteKey!(n.id, e) : undefined}
             onPointerDown={p.onNoteDown ? (e) => p.onNoteDown!(n.id, e) : undefined}
             style={p.onNoteDown ? { cursor: "pointer" } : undefined}
           >
+            {p.onNoteKey &&
+              (() => {
+                // A note is a 44 px target too (CLAUDE.md): an invisible area at least that large around it.
+                const minM = pxPerM > 0 ? (2 * TARGET_HALF_PX + 1) / pxPerM : 0;
+                const hw = Math.max(w + 0.8, minM);
+                const hh = Math.max(2.5, minM);
+                const cx = q.x - 0.3 + w / 2;
+                const cy = q.y - 0.4;
+                return <rect x={cx - hw / 2} y={cy - hh / 2} width={hw} height={hh} fill="transparent" />;
+              })()}
+            {p.onNoteKey && <rect className="focus-ring" x={q.x - 0.7} y={q.y - 1.65} width={w + 0.8} height={2.5} rx={0.5} fill="none" strokeWidth={0.3} />}
             <rect x={q.x - 0.3} y={q.y - 1.25} width={w} height={1.7} rx={0.3} fill={c.offFill} stroke={on ? c.sel : c.ink} strokeWidth={on ? 0.25 : 0.12} />
             <text x={q.x + 0.3} y={q.y} fontSize={1} fill={c.offText} fontFamily="var(--font-sans)">
               {n.text.length > 22 ? `${n.text.slice(0, 21)}…` : n.text}
@@ -269,7 +322,7 @@ export function PlayDiagram({ svgRef, ...p }: PlayDiagramProps) {
         return (
           <g
             key={pl.id}
-            data-testid="play-player"
+            data-testid={tid("play-player")}
             data-player={pl.id}
             data-side={pl.side}
             data-label={pl.label}
@@ -363,13 +416,11 @@ export function PlayDiagram({ svgRef, ...p }: PlayDiagramProps) {
   );
 }
 
-function CardBackground({ view }: { view: ViewBox }) {
+function CardBackground({ view, hash, tid }: { view: ViewBox; hash: PlayDoc["hash"]; tid: (id: string) => string }) {
   const lines: ReactNode[] = [];
-  // Every 5 yd from the line, both ways.
-  for (let yd = -20; yd <= 40; yd += 5) {
-    if (yd === 0) continue;
+  // Every 5 yd from the line, both ways, over the whole (fitted) view.
+  for (const yd of cardYardLines(view)) {
     const y = -yd * YARD_M;
-    if (y < view.y || y > view.y + view.h) continue;
     lines.push(<line key={`l${yd}`} x1={view.x} x2={view.x + view.w} y1={y} y2={y} stroke="var(--border)" strokeWidth={0.08} />);
     lines.push(
       <text key={`t${yd}`} x={view.x + 0.5} y={y - 0.3} fontSize={0.9} fill="var(--text-2)" fontFamily="var(--font-sans)">
@@ -377,19 +428,22 @@ function CardBackground({ view }: { view: ViewBox }) {
       </text>,
     );
   }
-  // Hash marks of the middle-of-the-field ball: 1 yd ticks each yard.
+  // Hash marks where the chosen ball placement puts them (#56): 1 yd ticks each yard; the sidelines when in view.
+  const g = cardGuides(hash);
   const hashes: ReactNode[] = [];
-  const hx = HASH_Y_M.right - HASH_Y_M.middle;
-  for (let yd = -15; yd <= 30; yd++) {
+  for (let yd = Math.ceil(-(view.y + view.h) / YARD_M); -yd * YARD_M >= view.y; yd++) {
     const y = -yd * YARD_M;
-    if (y < view.y || y > view.y + view.h) continue;
-    for (const x of [-hx, hx]) hashes.push(<line key={`h${yd}${x}`} x1={x - 0.3} x2={x + 0.3} y1={y} y2={y} stroke="var(--border)" strokeWidth={0.1} />);
+    for (const x of g.hashes) if (x >= view.x && x <= view.x + view.w) hashes.push(<line key={`h${yd}${x}`} x1={x - 0.3} x2={x + 0.3} y1={y} y2={y} stroke="var(--border)" strokeWidth={0.1} />);
   }
+  const sidelines = g.sidelines.filter((x) => x >= view.x && x <= view.x + view.w);
   return (
-    <g>
+    <g data-testid={tid("card-guides")} data-hash-left={g.hashes[0].toFixed(2)} data-hash-right={g.hashes[1].toFixed(2)} data-sidelines={sidelines.map((x) => x.toFixed(2)).join(" ")}>
       <rect x={view.x} y={view.y} width={view.w} height={view.h} fill="var(--surface)" data-bg="1" />
       {lines}
       {hashes}
+      {sidelines.map((x) => (
+        <line key={`s${x}`} x1={x} x2={x} y1={view.y} y2={view.y + view.h} stroke="var(--text-2)" strokeWidth={0.2} />
+      ))}
     </g>
   );
 }

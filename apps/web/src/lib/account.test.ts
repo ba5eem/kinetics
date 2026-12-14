@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { authErrorText, roleAllows, safeNext } from "./account";
+import { appendPage, authErrorText, pagedFailed, pagedLoaded, pagedMore, pagedRetryFirst, pagedStart, roleAllows, safeNext, tokensFromLostCreation } from "./account";
 
 describe("account helpers (P07-M01)", () => {
   it("orders roles viewer < coach < admin", () => {
@@ -36,5 +36,84 @@ describe("administration helpers", () => {
     const p = temporaryPassword();
     expect(p).toMatch(/^([2-9a-z]{4}-){5}[2-9a-z]{4}$/);
     expect(temporaryPassword()).not.toBe(p);
+  });
+});
+
+const ev = (n: number) => ({ id: `e${n}` });
+const ids = (rows: { id: string }[] | null) => rows?.map((r) => r.id);
+
+describe("paged access audit (audit #93)", () => {
+  it("ignores an older filter's page that arrives after the filter changed", () => {
+    let s = pagedLoaded(pagedStart<{ id: string }>(""), "", "", { rows: [ev(1), ev(2)], next: "c2" });
+    s = pagedMore(s)!; // page 2 of "Everything" is in flight
+    expect(s.pending).toBe("c2");
+    s = pagedStart("account.");
+    // The late "Everything" page and a stale first page are both ignored.
+    s = pagedLoaded(s, "", "c2", { rows: [ev(3)], next: "c3" });
+    s = pagedLoaded(s, "", "", { rows: [ev(9)], next: null });
+    expect(s.rows).toBeNull();
+    expect(s.next).toBeNull();
+    s = pagedLoaded(s, "account.", "", { rows: [ev(5)], next: "k2" });
+    expect(ids(s.rows)).toEqual(["e5"]);
+    expect(s.next).toBe("k2"); // the cursor of the filter shown, not the late one
+  });
+
+  it("a repeated click on one cursor sends one request and never repeats rows", () => {
+    const rows = Array.from({ length: 50 }, (_, i) => ev(i));
+    let s = pagedLoaded(pagedStart<{ id: string }>(""), "", "", { rows, next: "c50" });
+    s = pagedMore(s)!;
+    expect(pagedMore(s)).toBeNull(); // second click while pending: nothing
+    s = pagedLoaded(s, "", "c50", { rows: [ev(49), ev(50)], next: null }); // exactly one more (51 events)
+    expect(s.rows).toHaveLength(51);
+    expect(ids(s.rows)!.slice(-2)).toEqual(["e49", "e50"]);
+    // The same answer delivered twice changes nothing.
+    expect(pagedLoaded(s, "", "c50", { rows: [ev(50)], next: null })).toBe(s);
+    expect(pagedMore(s)).toBeNull(); // last page: no more
+  });
+
+  it("an exact page then an empty last page", () => {
+    let s = pagedLoaded(pagedStart<{ id: string }>("token."), "token.", "", { rows: Array.from({ length: 50 }, (_, i) => ev(i)), next: "c" });
+    s = pagedLoaded(pagedMore(s)!, "token.", "c", { rows: [], next: null });
+    expect(s.rows).toHaveLength(50);
+    expect(s.next).toBeNull();
+    expect(s.pending).toBeNull();
+  });
+
+  it("a failure keeps the rows and the cursor for a retry; a late failure of another filter is ignored", () => {
+    let s = pagedLoaded(pagedStart<{ id: string }>(""), "", "", { rows: [ev(1)], next: "c" });
+    s = pagedFailed(pagedMore(s)!, "", "c", "Cannot load");
+    expect(s).toMatchObject({ error: "Cannot load", next: "c", pending: null });
+    expect(ids(s.rows)).toEqual(["e1"]);
+    s = pagedMore(s)!; // retry clears the error
+    expect(s.error).toBeNull();
+    s = pagedLoaded(s, "", "c", { rows: [ev(2)], next: null });
+    expect(ids(s.rows)).toEqual(["e1", "e2"]);
+
+    let f = pagedStart<{ id: string }>("auth.");
+    f = pagedFailed(f, "", "", "old filter failed");
+    expect(f.error).toBeNull();
+    f = pagedFailed(f, "auth.", "", "Cannot load");
+    expect(f.rows).toBeNull();
+    f = pagedRetryFirst(f)!;
+    expect(f).toMatchObject({ pending: "", error: null });
+    expect(pagedRetryFirst(f)).toBeNull();
+  });
+
+  it("appendPage keeps order and drops repeats", () => {
+    expect(ids(appendPage([ev(1), ev(2)], [ev(2), ev(3), ev(3)]))).toEqual(["e1", "e2", "e3"]);
+  });
+});
+
+describe("token creation with a lost answer (audit #96)", () => {
+  const t = (id: string, name: string) => ({ id, name });
+  it("finds a token of that name newer than every token shown before", () => {
+    const page = [t("n1", "Sim"), t("a", "Other"), t("old", "Sim")];
+    expect(tokensFromLostCreation(page, new Set(["a", "old"]), "Sim")).toEqual([t("n1", "Sim")]);
+    // Not created: nothing newer than what was shown.
+    expect(tokensFromLostCreation([t("a", "Other"), t("old", "Sim")], new Set(["a", "old"]), "Sim")).toEqual([]);
+    // No tokens before: everything with that name is new.
+    expect(tokensFromLostCreation([t("n1", "Sim")], new Set(), "Sim")).toEqual([t("n1", "Sim")]);
+    // The page showed only revoked tokens: cannot tell.
+    expect(tokensFromLostCreation(page, null, "Sim")).toBeNull();
   });
 });

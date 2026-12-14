@@ -30,7 +30,7 @@ export function TeamsHome() {
   }, []);
 
   return (
-    <main className="flex-1 w-full max-w-4xl mx-auto p-6 flex flex-col gap-5">
+    <main className="flex-1 w-full max-w-4xl mx-auto p-6 flex flex-col gap-5 min-w-0 [overflow-wrap:anywhere]">
       <TeamsHeader trail={[]} title="Teams" />
       <TeamsNotice />
       <Card title="Your teams" id="teams-list">
@@ -66,7 +66,7 @@ export function TeamsHome() {
               });
             }}
           >
-            <Field label="Team name" htmlFor="team-name" className="flex-1 min-w-[220px]">
+            <Field label="Team name" htmlFor="team-name" className="flex-1 basis-56 min-w-0">
               <input id="team-name" required maxLength={80} className={inputCls} style={fieldStyle} value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Varsity Football (synthetic)" />
             </Field>
             <Field label="Level (optional)" htmlFor="team-level" className="w-48">

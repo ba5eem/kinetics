@@ -475,6 +475,8 @@ export function registerTeamsRoutes(app: FastifyInstance, ctx: Ctx) {
       if (have.length + body.count > L.rosterPerSeason) return null;
       const devices = new Set(have.map((e) => e.deviceId));
       const jerseys = new Set(have.map((e) => e.jersey));
+      // Past 100 athletes the numbers repeat (repeats are valid); the generated names stay distinct (audit #114).
+      const names = new Set(have.map((e) => e.displayName.toLowerCase()));
       let d = 1;
       const out: string[] = [];
       for (let i = 0; i < body.count; i++) {
@@ -487,8 +489,11 @@ export function registerTeamsRoutes(app: FastifyInstance, ctx: Ctx) {
         jerseys.add(jersey);
         const athleteId = newId("ra");
         const ref = `SYN-${randomBytes(4).toString("hex").toUpperCase()}`;
+        let name = `Synthetic ${position} ${jersey}`;
+        for (let k = 2; names.has(name.toLowerCase()); k++) name = `Synthetic ${position} ${jersey} (${k})`;
+        names.add(name.toLowerCase());
         await c.query("INSERT INTO roster_athlete (id, org_id, school_ref, display_name, synthetic) VALUES ($1, $2, $3, $4, true)", [
-          athleteId, orgOf(req), ref, `Synthetic ${position} ${jersey}`,
+          athleteId, orgOf(req), ref, name,
         ]);
         await c.query("INSERT INTO roster_entry (season_id, athlete_id, jersey, positions, device_id) VALUES ($1, $2, $3, $4, $5)", [id, athleteId, jersey, [position], device]);
         out.push(athleteId);

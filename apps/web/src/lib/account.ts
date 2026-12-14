@@ -1,3 +1,5 @@
+export { appendPage, pagedFailed, pagedLoaded, pagedMore, pagedRetryFirst, pagedStart, type PagedList } from "./paged";
+
 /** The signed-in person as the API describes them (GET /v1/auth/status, P07-M01). */
 export type Role = "admin" | "coach" | "viewer";
 export interface Me {
@@ -25,6 +27,12 @@ export function safeNext(next: string | null | undefined): string {
   if (next.startsWith("/signin") || next.startsWith("/setup")) return "/";
   return next;
 }
+
+/**
+ * When a change got no answer (no connection, a lost reply; audit #98): the outcome is unknown, so the text never
+ * says the change failed or happened.
+ */
+export const NO_ANSWER = "Kinetics did not answer (check the connection), so it is not known whether the change was saved.";
 
 /** Messages for the API's sign-in and account errors. */
 export function authErrorText(status: number, data: { error?: string; message?: string; retryAfterS?: number } | null): string {
@@ -109,4 +117,21 @@ export function temporaryPassword(random: (n: number) => Uint8Array = (n) => cry
   let s = "";
   for (let i = 0; i < 24; i++) s += alphabet[b[i]! % alphabet.length];
   return s.match(/.{4}/g)!.join("-");
+}
+
+/**
+ * After a token creation got no answer (audit #96): the tokens named `name` that are newer than every token the
+ * page already knew. `newestFirst` is the first page of active tokens, newest first; `known` the ids shown before
+ * the request, which held the newest active tokens. A token found here was created by the lost request.
+ * Returns null when the page did not know the newest tokens (it showed only expired or revoked ones), so the
+ * outcome cannot be decided from this read.
+ */
+export function tokensFromLostCreation<T extends { id: string; name: string }>(newestFirst: readonly T[], known: ReadonlySet<string> | null, name: string): T[] | null {
+  if (!known) return null;
+  const out: T[] = [];
+  for (const t of newestFirst) {
+    if (known.has(t.id)) break;
+    if (t.name === name) out.push(t);
+  }
+  return out;
 }

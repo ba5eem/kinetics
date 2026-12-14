@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RosterEntry } from "@kinetics/telemetry";
-import { ATTENDANCE, athleteName, attendanceSummary, parsePositions, schoolRefProblem, seasonDates, teamErrorText, todayIso } from "./teams";
+import { ATTENDANCE, athleteName, attendanceSummary, parsePositions, rosterLabels, schoolRefProblem, seasonDates, teamErrorText, todayIso } from "./teams";
 
 const entry = (athleteId: string, jersey: string | null = null): RosterEntry => ({
   athleteId, schoolRef: athleteId, displayName: `Athlete ${athleteId}`, jersey, positions: [], deviceId: null, status: "active", synthetic: true,
@@ -47,5 +47,37 @@ describe("teams screen helpers", () => {
     expect(teamErrorText(409, { error: "athlete_name_differs" })).toMatch(/already known under another name/);
     expect(teamErrorText(409, { error: "season_changed" })).toMatch(/season changed/);
     expect(teamErrorText(500, { error: "x" })).toMatch(/500: x/);
+  });
+});
+
+describe("telling athletes apart (audit #114)", () => {
+  const twin = (athleteId: string, schoolRef: string, positions: string[] = []): RosterEntry => ({ ...entry(athleteId, "8"), schoolRef, displayName: "Synthetic Twin", positions });
+
+  it("keeps unique names as they are and adds positions and a short school ID tail to repeated ones", () => {
+    const labels = rosterLabels([twin("a", "S-1001", ["WR"]), twin("b", "S-2001", ["WR"]), entry("c", "8")]);
+    expect(labels.get("c")).toBe("#8 Athlete c");
+    expect(labels.get("a")).toBe("#8 Synthetic Twin (WR, ID …1001)");
+    expect(labels.get("b")).toBe("#8 Synthetic Twin (WR, ID …2001)");
+    expect(new Set(labels.values()).size).toBe(3);
+  });
+
+  it("shows only as much of the school ID as needed (at least 3 characters), never the whole when a tail suffices", () => {
+    const labels = rosterLabels([twin("a", "SYN-AB12CD"), twin("b", "SYN-FF34EE")]);
+    expect(labels.get("a")).toBe("#8 Synthetic Twin (ID …2CD)");
+    expect(labels.get("b")).toBe("#8 Synthetic Twin (ID …4EE)");
+    expect(labels.get("a")).not.toContain("SYN-AB12CD");
+  });
+
+  it("matches names regardless of case and spacing", () => {
+    const a = { ...twin("a", "X-100"), displayName: "Synthetic  twin" };
+    const labels = rosterLabels([a, twin("b", "X-200")]);
+    expect(labels.get("a")).toMatch(/\(ID …100\)$/);
+    expect(labels.get("b")).toMatch(/\(ID …200\)$/);
+  });
+
+  it("a large synthetic fill with repeated numbers yields 120 distinct labels", () => {
+    const roster = Array.from({ length: 120 }, (_, i) => ({ ...entry(`ra_${i}`, String(i % 100)), displayName: `Synthetic ${["QB", "WR"][i % 2]} ${i % 100}`, schoolRef: `SYN-${(0xa0000000 + i * 7919).toString(16).toUpperCase()}`, positions: [["QB", "WR"][i % 2]!] }));
+    const labels = rosterLabels(roster);
+    expect(new Set(labels.values()).size).toBe(120);
   });
 });
