@@ -377,15 +377,20 @@ export function chartSeries(
     return out;
   }
   const push = (t: number, v: number | null) => out.push({ t, v });
-  const step = (to - from) / (maxPoints / 2);
+  // Each sample belongs to a step by its index relative to the range start. The index never decreases with
+  // time, every pass of the outer loop consumes at least one sample, and a zero span is a single step, so the
+  // loop always terminates (comparing against a rounded absolute bound could re-read one sample forever, #23).
+  const buckets = Math.max(1, Math.floor(maxPoints / 2));
+  const span = to - from;
+  const bucketOf = (t: number) => (span > 0 ? Math.min(buckets - 1, Math.max(0, Math.floor(((t - from) / span) * buckets))) : 0);
   let i = 0;
   while (i < pts.length) {
-    const b0 = from + Math.floor((pts[i]!.t - from) / step) * step;
+    const k = bucketOf(pts[i]!.t);
     let lo: HistoryPoint | null = null;
     let hi: HistoryPoint | null = null;
     let missing: HistoryPoint | null = null;
     let last = pts[i]!;
-    for (; i < pts.length && pts[i]!.t < b0 + step; i++) {
+    for (; i < pts.length && bucketOf(pts[i]!.t) === k; i++) {
       const p = pts[i]!;
       const v = pick(p);
       // A gap between two stored samples breaks the line, like a missing value.

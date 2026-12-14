@@ -191,6 +191,45 @@ describe("synchronized chart series (P06-M01)", () => {
     expect(s.map((x) => x.v)).toEqual([2, 2, 2, null, 3, null]);
   });
 
+  // #23: at epoch-scale times, rounding could leave a sample exactly on a step's upper bound and the loop
+  // re-read it forever. A bounded read counter turns a stall into a test failure instead of a hung worker.
+  const bounded = (budget: number) => {
+    let reads = 0;
+    return (p: HistoryPoint) => {
+      if (++reads > budget) throw new Error("chartSeries did not terminate");
+      return p.speed;
+    };
+  };
+  const epoch = 1797020000000;
+  const track = Array.from({ length: 901 }, (_, i) => ({ t: epoch + i * 100, speed: 3 + Math.sin(i / 7), hr: null, x: 0, y: 0 }));
+
+  it.each([699, 700, 701])("terminates for a 90 s track at 10 Hz with a %i-point budget (#23)", (max) => {
+    const s = chartSeries(track, bounded(901 * 10), epoch, epoch + 90_000, max);
+    for (let i = 1; i < s.length; i++) expect(s[i]!.t).toBeGreaterThanOrEqual(s[i - 1]!.t);
+    expect(s[s.length - 1]!.t).toBe(epoch + 90_000);
+    const vals = track.map((p) => p.speed);
+    const kept = s.map((p) => p.v).filter((v): v is number => v !== null);
+    expect(Math.max(...kept)).toBe(Math.max(...vals));
+    expect(Math.min(...kept)).toBe(Math.min(...vals));
+  });
+
+  it("terminates and keeps extrema for fractional steps, duplicate times and the final endpoint (#23)", () => {
+    for (let max = 3; max < 120; max++) {
+      const p = Array.from({ length: 301 }, (_, i) => ({ t: epoch + 333 * Math.floor(i / 2), speed: i === 300 ? 50 : i % 5, hr: null, x: 0, y: 0 }));
+      const s = chartSeries(p, bounded(301 * 10), epoch, epoch + 333 * 150, max);
+      for (let i = 1; i < s.length; i++) expect(s[i]!.t).toBeGreaterThanOrEqual(s[i - 1]!.t);
+      expect(s.some((x) => x.v === 50 && x.t === epoch + 333 * 150)).toBe(true);
+      expect(Math.min(...s.map((x) => x.v ?? Infinity))).toBe(0);
+    }
+  });
+
+  it("handles a zero span explicitly (#23)", () => {
+    const p = Array.from({ length: 10 }, (_, i) => ({ t: epoch, speed: i, hr: null, x: 0, y: 0 }));
+    const s = chartSeries(p, bounded(100), epoch, epoch, 4);
+    expect(s.map((x) => x.v).sort()).toEqual([0, 9]);
+    expect(s.every((x) => x.t === epoch)).toBe(true);
+  });
+
   it("reads the value at the playhead without interpolating", () => {
     const p = pts(5, (i) => (i === 3 ? null : i));
     expect(valueAt(p, (x) => x.speed, 350, 1000)).toEqual({ t: 200, v: 2 });
