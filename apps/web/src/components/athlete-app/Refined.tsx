@@ -1,10 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import { DEMO, clock, joinStepIndex, type FlowState } from "@/lib/athlete-flow";
+import { DEMO, JOIN_REQUEST_TEXT, clock, joinStepIndex, type FlowState } from "@/lib/athlete-flow";
 import { Guided, Screen } from "./Guided";
 import { PassCard } from "./Pass";
-import { Btn, ConfirmSheet, ROSTER, RosterPick, SafetyNote, StatusRows, Summary, readings, type ScreenProps } from "./parts";
+import { Btn, ConfirmSheet, JoinRequestNote, ROSTER, RosterPick, SafetyNote, StatusRows, Summary, readings, type ScreenProps } from "./parts";
 
 /*
  * P08-M02 refined direction (chosen by the owner 2026-12-13: "Go with your recommendation"):
@@ -55,15 +55,16 @@ export function Refined({ st, dispatch }: ScreenProps) {
               <RosterPick value={who} onChange={setWho} />
             )}
           </PassCard>
+          {st.code === "session" && <JoinRequestNote />}
           <p className="text-sm muted">If you don’t recognise this school or session, stop and ask your coach.</p>
         </Screen>
       );
     case "waiting":
       return (
-        <Screen title="Show your coach this number" step={joinStepIndex(step)} actions={<Btn kind="secondary" onClick={() => dispatch({ t: "restart" })} tip="Cancel: do not join; nothing is shared">Cancel</Btn>}>
+        <Screen title="Show your coach this number" step={joinStepIndex(step)} actions={<Btn kind="secondary" onClick={() => dispatch({ t: "restart" })} tip={JOIN_REQUEST_TEXT.cancelTip}>Cancel</Btn>}>
           <p className="text-[96px] leading-none font-bold num text-center tracking-[0.12em] py-6" data-testid="aa-match" aria-label={`Number ${DEMO.matchCode.split("").join(" ")}`}>{DEMO.matchCode}</p>
           <p className="text-[17px]" aria-live="polite">Waiting for your coach to approve {me?.label ?? "you"}… Your coach checks that their screen shows the same number. You don’t type it anywhere.</p>
-          <p className="text-[15px] muted">Nothing is shared until your coach approves. The request ends in 10 minutes.</p>
+          <p className="text-[15px]" data-testid="aa-waiting-note">{JOIN_REQUEST_TEXT.waiting(me?.label ?? "the name you chose")} {JOIN_REQUEST_TEXT.expires}</p>
         </Screen>
       );
     case "joined":

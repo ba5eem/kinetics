@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DRAIN_PER_SECOND, clock, flowReducer, initialFlow, joinStepIndex, sharesNothingYet, type FlowAction, type FlowState } from "./athlete-flow";
+import { DRAIN_PER_SECOND, JOIN_REQUEST_TEXT, clock, flowReducer, initialFlow, joinStepIndex, sharesNothingYet, type FlowAction, type FlowState } from "./athlete-flow";
 
 const run = (st: FlowState, ...actions: FlowAction[]) => actions.reduce(flowReducer, st);
 const toJoined = (st: FlowState) =>
@@ -141,5 +141,37 @@ describe("join attempts (#188)", () => {
     const back = run(toIdentity(s0), { t: "confirmIdentity" }, { t: "agree" }, { t: "back" }, { t: "back" });
     expect(back.step.s).toBe("identity");
     expect(back.attempt).toBe(s0.attempt);
+  });
+});
+
+describe("join request copy (audit #198)", () => {
+  const all = [JOIN_REQUEST_TEXT.review, JOIN_REQUEST_TEXT.waiting("Jordan Lee"), JOIN_REQUEST_TEXT.waitingShort, JOIN_REQUEST_TEXT.cancelTip, JOIN_REQUEST_TEXT.declined];
+
+  it("never says nothing is shared once a request can reach the coach", () => {
+    for (const t of all) expect(t.toLowerCase()).not.toContain("nothing is shared");
+    for (const t of all) expect(t.toLowerCase()).not.toContain("nothing was shared");
+  });
+
+  it("says what the coach receives before the request is sent and while it waits", () => {
+    expect(JOIN_REQUEST_TEXT.review).toMatch(/name and number you choose/);
+    expect(JOIN_REQUEST_TEXT.review).toMatch(/description of this phone/);
+    expect(JOIN_REQUEST_TEXT.review).toMatch(/4-digit number/);
+    expect(JOIN_REQUEST_TEXT.waiting("Jordan Lee")).toContain("Jordan Lee");
+    expect(JOIN_REQUEST_TEXT.waiting("Jordan Lee")).toMatch(/can see this join request now/);
+  });
+
+  it("keeps tracking separate: no location until approval and Start", () => {
+    expect(JOIN_REQUEST_TEXT.review).toMatch(/until your coach approves and you press Start recording/);
+    expect(JOIN_REQUEST_TEXT.waiting("x")).toMatch(/until your coach approves and you press Start recording/);
+    expect(JOIN_REQUEST_TEXT.declined).toMatch(/saw the join request/);
+    expect(JOIN_REQUEST_TEXT.declined).toMatch(/No location was recorded or sent/);
+  });
+
+  it("waiting, approval and decline record and send nothing before Start", () => {
+    const waiting = toJoined(initialFlow("session"));
+    expect(waiting.step.s).toBe("waiting");
+    for (const st of [waiting, flowReducer(waiting, { t: "coachApproves" }), flowReducer(waiting, { t: "coachDeclines" })]) {
+      expect(st).toMatchObject({ recorded: 0, sent: 0, queued: 0 });
+    }
   });
 });

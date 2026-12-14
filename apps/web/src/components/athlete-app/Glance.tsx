@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { DEMO, STOP_TEXT, clock } from "@/lib/athlete-flow";
+import { DEMO, JOIN_REQUEST_TEXT, STOP_TEXT, clock } from "@/lib/athlete-flow";
 import {
   Btn,
   CODE_PROBLEM,
@@ -9,6 +9,7 @@ import {
   ConfirmSheet,
   DisclosureText,
   IosLocationPrompt,
+  JoinRequestNote,
   PermissionProblem,
   ROSTER,
   RosterPick,
@@ -141,7 +142,8 @@ export function Glance({ st, dispatch }: ScreenProps) {
           ) : (
             <RosterPick value={who} onChange={setWho} />
           )}
-          <p className="text-[17px]">{DEMO.organization} · {DEMO.session}</p>
+          <p className="text-[17px]">{DEMO.organization}{DEMO.team ? <> · <span data-testid="aa-team">{DEMO.team}</span></> : null} · {DEMO.session}</p>
+          {st.code === "session" && <JoinRequestNote className="text-[17px]" />}
           <p className="text-[15px] muted num">{DEMO.server}</p>
         </Big>
       );
@@ -195,16 +197,16 @@ export function Glance({ st, dispatch }: ScreenProps) {
       );
     case "waiting":
       return (
-        <Big title="Show your coach" actions={<Btn kind="secondary" onClick={() => dispatch({ t: "restart" })} tip="Cancel: do not join; nothing is shared">Cancel</Btn>}>
+        <Big title="Show your coach" actions={<Btn kind="secondary" onClick={() => dispatch({ t: "restart" })} tip={JOIN_REQUEST_TEXT.cancelTip}>Cancel</Btn>}>
           <p className="text-[128px] leading-none font-extrabold num text-center py-6" data-testid="aa-match" aria-label={`Number ${DEMO.matchCode.split("").join(" ")}`}>{DEMO.matchCode}</p>
           <p className="text-[20px]" aria-live="polite">Your coach checks the same number on their screen and approves. You don’t type it.</p>
-          <p className="text-[17px] muted">Nothing is shared until then.</p>
+          <p className="text-[17px]" data-testid="aa-waiting-note">{JOIN_REQUEST_TEXT.waitingShort}</p>
         </Big>
       );
     case "declined":
       return (
         <Big glyph="✕" tone="warn" title="Not approved" actions={<Btn onClick={() => dispatch({ t: "back" })} tip="Start again from the beginning">Start again</Btn>}>
-          <p role="alert" className="text-[20px]">Your coach didn’t approve this phone. Nothing was shared.</p>
+          <p role="alert" className="text-[20px]">{JOIN_REQUEST_TEXT.declined}</p>
         </Big>
       );
     case "joined":

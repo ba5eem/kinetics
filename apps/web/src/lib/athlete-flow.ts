@@ -209,6 +209,24 @@ export const DEMO = {
   disclosure: TRACKING_DISCLOSURE,
 } as const;
 
+/**
+ * What the coach sees around a session-code join (audit #198). Sending the request already shows the coach the
+ * chosen name and number, a short description of the phone and the match number (`EnrollmentRequest`), so the
+ * copy never says "nothing is shared" once it is sent. Tracking is a separate thing: no location is recorded or
+ * sent until the coach approves and the athlete presses Start recording.
+ */
+export const JOIN_REQUEST_TEXT = {
+  /** Before the request is sent (session code only; an invitation already names the athlete). */
+  review:
+    "When you join, your coach gets a join request with the name and number you choose, a short description of this phone (for example “iPhone”) and a 4-digit number to compare. No location is recorded or sent until your coach approves and you press Start recording.",
+  waiting: (name: string) =>
+    `Your coach can see this join request now: ${name}, this phone’s description and this number. No location is recorded or sent until your coach approves and you press Start recording.`,
+  waitingShort: "Your coach sees your name and this number now. No location is recorded until you press Start.",
+  expires: "The request ends in 10 minutes if your coach doesn’t approve it.",
+  cancelTip: "Cancel: withdraw the join request; no location was recorded",
+  declined: "Your coach saw the join request and didn’t approve this phone. No location was recorded or sent.",
+} as const;
+
 export const STOP_TEXT: Record<StopReason, { title: string; body: string }> = {
   stoppedByPerson: { title: "You stopped sharing", body: "This phone stopped recording when you asked." },
   sessionEnded: { title: "Your coach ended the session", body: "This phone stopped recording when the session ended." },
