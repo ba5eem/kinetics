@@ -30,8 +30,15 @@ public enum JournalError: Error, Equatable, Sendable {
 ///
 /// Foundation only, so it is tested on Linux. On iOS the files are written with
 /// `completeFileProtectionUntilFirstUserAuthentication` (readable while the phone is locked after the first unlock,
-/// which background recording needs); the app also excludes the directory from backups. Used only from the
-/// `RecordingSession` actor, never from two places at once.
+/// which background recording needs). Where the files may live is decided by a `RecordingFileSystem`: before the
+/// first write (and whenever the directory has gone) it must provision the directory and verify its protection and
+/// backup exclusion, and after each file is created or replaced it must verify the file (#230). A failure is a
+/// failed write (shown, retried), never a silent fallback.
+///
+/// Each recording has its own directory (`RecordingStore`), and a journal stops for good once it is erased or
+/// retired: a late write from a recording that is over (a delayed upload answer or tick) can never recreate its
+/// files or touch another recording's (#226). Writes, erasure and retirement are serialized by a lock, so the app
+/// can retire a journal from the main thread while the recording actor is writing.
 public final class RecordingJournal: @unchecked Sendable {
     public struct Loaded: Equatable, Sendable {
         public var snapshot: RecordingSnapshot
@@ -47,6 +54,14 @@ public final class RecordingJournal: @unchecked Sendable {
     public let directory: URL
     /// Rewrite the queue file once this many removal lines have accumulated and they outnumber waiting samples.
     let compactAfter: Int
+    let fileSystem: RecordingFileSystem
+    private let lock = NSLock()
+    /// Erased or retired: nothing is written again by this journal (#226).
+    private var retired = false
+    /// `erase` succeeded: later calls do nothing.
+    private var erased = false
+    /// The directory was provisioned and verified by `fileSystem` (again whenever it is missing).
+    private var provisioned = false
     private var removalLines = 0
     private var lastSnapshot: RecordingSnapshot?
     /// A write failed: the next `persist` rebuilds both files from the current state.
@@ -59,10 +74,14 @@ public final class RecordingJournal: @unchecked Sendable {
     var stateURL: URL { directory.appendingPathComponent("state.json") }
     var queueURL: URL { directory.appendingPathComponent("queue.jsonl") }
 
-    public init(directory: URL, compactAfter: Int = 600) {
+    public init(directory: URL, compactAfter: Int = 600, fileSystem: RecordingFileSystem = PlainFileSystem()) {
         self.directory = directory
         self.compactAfter = compactAfter
+        self.fileSystem = fileSystem
     }
+
+    /// True once the journal was erased or retired.
+    public var isRetired: Bool { lock.withLock { retired } }
 
     #if os(iOS) || os(watchOS)
     static let atomicWrite: Data.WritingOptions = [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
@@ -100,14 +119,28 @@ public final class RecordingJournal: @unchecked Sendable {
 
     /// Records the queue changes and, if it changed, the snapshot. Call after every change to the engine. On a
     /// failure the journal is marked dirty and the next call rewrites everything from `snapshot` and `pending`.
+    ///
+    /// A retired or erased journal writes nothing and returns (the recording is over; #226).
     public func persist(_ changes: [QueueChange], snapshot: RecordingSnapshot, pending: [Sample]) throws {
+        try lock.withLock {
+            guard !retired else { return }
+            try persistLocked(changes, snapshot: snapshot, pending: pending)
+        }
+    }
+
+    private func persistLocked(_ changes: [QueueChange], snapshot: RecordingSnapshot, pending: [Sample]) throws {
         do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            if !provisioned || !FileManager.default.fileExists(atPath: directory.path) {
+                provisioned = false
+                try fileSystem.prepare(directory: directory)
+                provisioned = true
+            }
             // The snapshot first: it carries the next seq, so a crash before the queue is written can never make a
             // later recording reuse a number (replaying the lines also recovers the highest seq seen).
             if dirty || snapshot != lastSnapshot {
                 try beforeWrite?(.snapshot)
                 try encoder.encode(snapshot).write(to: stateURL, options: Self.atomicWrite)
+                try fileSystem.verify(file: stateURL) // the protection class survived the atomic replacement
                 lastSnapshot = snapshot
             }
             let cleared = changes.contains { if case .cleared = $0 { true } else { false } }
@@ -138,13 +171,28 @@ public final class RecordingJournal: @unchecked Sendable {
         }
     }
 
-    /// Deletes the recording from this phone: done when the person leaves, and when nothing is left to send.
-    public func erase() {
-        try? FileManager.default.removeItem(at: directory)
-        removalLines = 0
-        lastSnapshot = nil
-        dirty = false
-        lost = 0
+    /// Deletes the recording from this phone: done when the person leaves, and when nothing is left to send. The
+    /// journal is retired first, so nothing writes the files again. Throws when the files could not be removed
+    /// (they may still be on the phone): the caller must say so and try again, never report them gone (#230).
+    /// Calling it again retries; it succeeds once the directory no longer exists.
+    public func erase() throws {
+        try lock.withLock {
+            // Once gone, never again: the same path may belong to a later recording by now (#226).
+            guard !erased else { return }
+            retired = true
+            removalLines = 0
+            lastSnapshot = nil
+            dirty = false
+            lost = 0
+            try fileSystem.remove(directory)
+            erased = true
+        }
+    }
+
+    /// Ends this journal without deleting anything: later writes (a delayed answer or tick of a recording that is
+    /// over) do nothing. Waits for a write in progress to finish (#226).
+    public func retire() {
+        lock.withLock { retired = true }
     }
 
     // MARK: - Reading
@@ -153,6 +201,10 @@ public final class RecordingJournal: @unchecked Sendable {
     /// Throws `JournalError` when the files exist but cannot be read or make no sense: the caller must then keep
     /// them and not record or upload until a retry succeeds or the person discards them (#224).
     public func load() throws -> Loaded? {
+        try lock.withLock { try loadLocked() }
+    }
+
+    private func loadLocked() throws -> Loaded? {
         let fm = FileManager.default
         guard fm.fileExists(atPath: stateURL.path) else {
             if fm.fileExists(atPath: queueURL.path) { throw JournalError.damagedSnapshot }
@@ -238,6 +290,7 @@ public final class RecordingJournal: @unchecked Sendable {
         }
         try handle.write(contentsOf: out)
         try handle.synchronize()
+        try fileSystem.verify(file: queueURL)
     }
 
     /// Ends an unterminated last line with a newline. A complete record that only lacked its newline stays valid;
@@ -263,6 +316,130 @@ public final class RecordingJournal: @unchecked Sendable {
         var data = try encoder.encode(Line(c: base)) + Data("\n".utf8)
         for s in pending { data += try encoder.encode(Line(a: s)) + Data("\n".utf8) }
         try data.write(to: queueURL, options: Self.atomicWrite)
+        try fileSystem.verify(file: queueURL) // created or replaced: check its protection class
         removalLines = 0
+    }
+}
+
+// MARK: - Where recordings are kept (#226, #230)
+
+/// Why the recording's storage cannot be used. Shown to the person; recording data is never written elsewhere.
+public enum RecordingStorageError: LocalizedError, Equatable, Sendable, CustomStringConvertible {
+    /// The protected directory could not be created or found (no temporary-directory fallback).
+    case directoryUnavailable(String)
+    /// The directory could not be excluded from backups, or the exclusion could not be read back.
+    case backupExclusionNotVerified
+    /// A file or directory does not carry the expected data-protection class.
+    case protectionNotVerified(file: String)
+    /// Files could not be removed and may still be on the phone.
+    case removalFailed(file: String)
+
+    public var description: String {
+        switch self {
+        case .directoryUnavailable(let why): "the protected storage folder is not available (\(why))"
+        case .backupExclusionNotVerified: "this phone could not confirm the recording is kept out of backups"
+        case .protectionNotVerified(let file): "this phone could not confirm \(file) is encrypted while locked"
+        case .removalFailed(let file): "\(file) could not be deleted"
+        }
+    }
+
+    public var errorDescription: String? { description }
+}
+
+/// The file operations a journal depends on for safety, so the app can enforce iOS data protection and backup
+/// exclusion and tests can inject failures (#230). Every method throws when it cannot confirm its result.
+public protocol RecordingFileSystem: Sendable {
+    /// Creates `directory` if needed, applies the protection class and backup exclusion, and verifies both.
+    func prepare(directory: URL) throws
+    /// Checks a file just created or replaced (its protection class survived an atomic replacement).
+    func verify(file: URL) throws
+    /// Removes `url` and everything under it; succeeds when it is gone (also when it never existed).
+    func remove(_ url: URL) throws
+}
+
+/// Plain files with nothing to verify (Linux, tests, and the defaults of a journal built without a file system).
+public struct PlainFileSystem: RecordingFileSystem {
+    public init() {}
+    public func prepare(directory: URL) throws {
+        do { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
+        catch { throw RecordingStorageError.directoryUnavailable(error.localizedDescription) }
+    }
+    public func verify(file: URL) throws {}
+    public func remove(_ url: URL) throws {
+        do { try FileManager.default.removeItem(at: url) } catch {}
+        if FileManager.default.fileExists(atPath: url.path) {
+            throw RecordingStorageError.removalFailed(file: url.lastPathComponent)
+        }
+    }
+}
+
+/// Every recording in its own directory under one root (`Application Support/Recording` on the phone), keyed by
+/// session and device, so a recording that is over can never overwrite or erase another one's files (#226).
+public struct RecordingStore: Sendable {
+    public let root: URL
+    public let fileSystem: RecordingFileSystem
+
+    public init(root: URL, fileSystem: RecordingFileSystem = PlainFileSystem()) {
+        self.root = root; self.fileSystem = fileSystem
+    }
+
+    /// `<root>/<sessionId>.<deviceId>`; ids are the server's (letters, digits, `_`, `-`), anything else is replaced.
+    public func directory(sessionId: String, deviceId: String) -> URL {
+        func clean(_ s: String) -> String {
+            let allowed = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
+            let c = String(s.prefix(64).map { allowed.contains($0) ? $0 : "_" })
+            return c.isEmpty ? "_" : c
+        }
+        return root.appendingPathComponent("\(clean(sessionId)).\(clean(deviceId))", isDirectory: true)
+    }
+
+    /// The journal of this recording, its directory provisioned and verified now (throws when it cannot be).
+    public func journal(sessionId: String, deviceId: String, compactAfter: Int = 600) throws -> RecordingJournal {
+        let dir = directory(sessionId: sessionId, deviceId: deviceId)
+        try fileSystem.prepare(directory: dir)
+        return RecordingJournal(directory: dir, compactAfter: compactAfter, fileSystem: fileSystem)
+    }
+
+    /// A new, empty journal for a recording that is starting (anything left in its directory is removed first).
+    public func freshJournal(sessionId: String, deviceId: String, compactAfter: Int = 600) throws -> RecordingJournal {
+        try fileSystem.remove(directory(sessionId: sessionId, deviceId: deviceId))
+        return try journal(sessionId: sessionId, deviceId: deviceId, compactAfter: compactAfter)
+    }
+
+    /// Before P08-R01 the one recording lived directly in the root. Moves those files into `directory` (when it has
+    /// none of its own) so the restoration rules decide about them; otherwise removes them.
+    public func adoptLegacyFiles(into directory: URL) throws {
+        let fm = FileManager.default
+        let names = ["state.json", "queue.jsonl"]
+        guard names.contains(where: { fm.fileExists(atPath: root.appendingPathComponent($0).path) }) else { return }
+        try fileSystem.prepare(directory: directory)
+        let own = names.contains { fm.fileExists(atPath: directory.appendingPathComponent($0).path) }
+        for name in names {
+            let from = root.appendingPathComponent(name)
+            guard fm.fileExists(atPath: from.path) else { continue }
+            if !own {
+                do { try fm.moveItem(at: from, to: directory.appendingPathComponent(name)); try fileSystem.verify(file: directory.appendingPathComponent(name)); continue }
+                catch let e as RecordingStorageError { throw e }
+                catch {}
+            }
+            try fileSystem.remove(from)
+        }
+    }
+
+    /// Removes every recording kept under the root except `keep` (left over from an earlier session, or every one
+    /// when `keep` is nil). Throws when something could not be removed.
+    public func removeAll(except keep: URL? = nil) throws {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: root.path) else { return }
+        let items: [URL]
+        do { items = try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) }
+        catch { throw RecordingStorageError.removalFailed(file: root.lastPathComponent) }
+        var failed: RecordingStorageError?
+        for item in items where item.standardizedFileURL.path != keep?.standardizedFileURL.path {
+            do { try fileSystem.remove(item) } catch let e as RecordingStorageError { failed = e } catch {
+                failed = .removalFailed(file: item.lastPathComponent)
+            }
+        }
+        if let failed { throw failed }
     }
 }

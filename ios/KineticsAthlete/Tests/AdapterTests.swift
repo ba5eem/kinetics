@@ -87,28 +87,59 @@ final class AdapterTests: XCTestCase {
         XCTAssertTrue(AppModel.unavailableText(JournalError.unreadable(file: "queue.jsonl")).contains("queue.jsonl"))
     }
 
-    /// P08-M04: the recording on disk is protected, excluded from backups, and erased.
+    /// P08-M04, #226, #230: each recording in its own protected directory, excluded from backups (read back), both
+    /// files protected after creation, atomic replacement and compaction, and erased with a confirmed result.
     func testTheRecordingIsKeptProtectedOutOfBackupsAndErased() throws {
-        RecordingStorage.erase()
-        let journal = RecordingStorage.journal()
+        try RecordingStorage.eraseAll()
+        let credential = try JSONDecoder().decode(DeviceCredential.self, from: Data("""
+            {"sessionId":"ses_test","sessionName":"Test","deviceId":"dev_test","label":"Sim","marker":"7",
+             "synthetic":true,"credential":"kd_not_a_real_credential","expiresAt":"2099-01-01T00:00:00.000Z"}
+            """.utf8))
+        let journal = try RecordingStorage.freshJournal(for: credential)
         let t0 = Date()
         var engine = RecordingEngine(sessionId: "ses_test", deviceId: "dev_test", credentialExpiry: t0.addingTimeInterval(3600),
-                                     synthetic: true, config: { var c = RecordingEngine.Config(); c.simulatorBuild = true; return c }())
+                                     synthetic: true, config: { var c = RecordingEngine.Config(); c.simulatorBuild = true; c.maxPerBatch = 1; return c }())
         XCTAssertTrue(engine.start(now: t0))
-        engine.ingest(LocationFix(timestamp: t0, latitude: 21.26, longitude: -157.91, horizontalAccuracy: 5,
-                                  isSimulatedBySoftware: true), now: t0)
-        try journal.persist(engine.takeChanges(), snapshot: engine.snapshot, pending: engine.pending)
-
-        let dir = RecordingStorage.directory
-        XCTAssertEqual(try dir.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
-        let queueFile = dir.appendingPathComponent("queue.jsonl")
-        let protection = try FileManager.default.attributesOfItem(atPath: queueFile.path)[.protectionKey] as? FileProtectionType
-        // The Simulator may not report data protection; when it does, it is this class.
-        if let protection { XCTAssertEqual(protection, .completeUntilFirstUserAuthentication) }
+        func fix(_ s: Double) {
+            engine.ingest(LocationFix(timestamp: t0.addingTimeInterval(s), latitude: 21.26, longitude: -157.91,
+                                      horizontalAccuracy: 5, isSimulatedBySoftware: true), now: t0.addingTimeInterval(s))
+        }
+        let dir = journal.directory
+        XCTAssertEqual(dir.deletingLastPathComponent(), try RecordingStorage.root())
+        XCTAssertEqual(dir.lastPathComponent, "ses_test.dev_test")
+        func checkProtected() throws {
+            XCTAssertEqual(try dir.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+            for name in ["state.json", "queue.jsonl"] {
+                let protection = try FileManager.default.attributesOfItem(atPath: dir.appendingPathComponent(name).path)[.protectionKey] as? FileProtectionType
+                // The Simulator may not report data protection; when it does, it is this class.
+                if let protection { XCTAssertEqual(protection, .completeUntilFirstUserAuthentication, name) }
+            }
+        }
+        fix(0); fix(1); fix(2)
+        try journal.persist(engine.takeChanges(), snapshot: engine.snapshot, pending: engine.pending) // creation
+        try checkProtected()
+        fix(3)
+        try journal.persist(engine.takeChanges(), snapshot: engine.snapshot, pending: engine.pending) // replacement
+        try checkProtected()
+        let compacting = RecordingJournal(directory: dir, compactAfter: 1, fileSystem: ProtectedFileSystem())
+        _ = try compacting.load()
+        for i in 0..<3 { // removals come to outnumber what is waiting: the queue file is rewritten atomically
+            let at = t0.addingTimeInterval(Double(10 + 3 * i))
+            _ = engine.nextBatch(now: at)
+            engine.handle(.accepted(accepted: 1, duplicates: 0), now: at)
+            try compacting.persist(engine.takeChanges(), snapshot: engine.snapshot, pending: engine.pending)
+        }
+        let lines = try String(contentsOf: dir.appendingPathComponent("queue.jsonl"), encoding: .utf8).split(separator: "\n")
+        XCTAssertTrue(lines.first?.hasPrefix(#"{"c":"#) == true) // compacted
+        try checkProtected()
         XCTAssertEqual(try RecordingJournal(directory: dir).load()?.queue.count, 1)
-        XCTAssertGreaterThan(journal.bytesOnDisk, 0)
+        XCTAssertGreaterThan(compacting.bytesOnDisk, 0)
 
-        RecordingStorage.erase()
+        try compacting.erase()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.path))
+        // A late write after erasure recreates nothing.
+        fix(4)
+        try compacting.persist(engine.takeChanges(), snapshot: engine.snapshot, pending: engine.pending)
         XCTAssertFalse(FileManager.default.fileExists(atPath: dir.path))
     }
 }

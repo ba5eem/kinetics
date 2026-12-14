@@ -1,0 +1,18 @@
+{
+  "comment": "Sample cases (#177, #179). Both sides must agree: Swift Sample decoding (WireRemediationTests.swift) and the server's sampleSchema (packages/telemetry/src/ios-contract.test.ts). Every valid case must survive a Swift decode and re-encode unchanged.",
+  "valid": {
+    "geographic": { "seq": 0, "t": "2026-12-13T16:00:00.250Z", "lat": 21.3069, "lon": -157.8583, "x": null, "y": null, "hAcc": 4.5, "speed": null, "speedAcc": null, "heading": null, "headingAcc": null, "hr": null, "battery": null, "source": { "position": "ios.corelocation", "hr": null }, "synthetic": false },
+    "local": { "seq": 1, "t": "2026-12-13T16:00:01.250Z", "lat": null, "lon": null, "x": 3, "y": 5, "hAcc": null, "speed": null, "speedAcc": null, "heading": null, "headingAcc": null, "hr": null, "battery": null, "source": { "position": "phantom", "hr": null }, "synthetic": true },
+    "absent": { "seq": 2, "t": "2026-12-13T16:00:02.250Z", "lat": null, "lon": null, "x": null, "y": null, "hAcc": null, "speed": null, "speedAcc": null, "heading": null, "headingAcc": null, "hr": 120, "battery": null, "source": { "position": null, "hr": "ble.hrs" }, "synthetic": false },
+    "largestSafeSeq": { "seq": 9007199254740991, "t": "2026-12-13T16:00:03.250Z", "lat": 21.3, "lon": -157.8, "x": null, "y": null, "hAcc": 5, "speed": null, "speedAcc": null, "heading": null, "headingAcc": null, "hr": null, "battery": null, "source": { "position": "ios.corelocation", "hr": null }, "synthetic": false }
+  },
+  "invalid": {
+    "latWithoutLon": { "seq": 3, "t": "2026-12-13T16:00:03.250Z", "lat": 21.3, "lon": null, "x": null, "y": null, "synthetic": false },
+    "xWithoutY": { "seq": 4, "t": "2026-12-13T16:00:04.250Z", "lat": null, "lon": null, "x": 3, "y": null, "synthetic": true },
+    "mixed": { "seq": 5, "t": "2026-12-13T16:00:05.250Z", "lat": 21.3, "lon": -157.8, "x": 3, "y": 5, "synthetic": true },
+    "negativeSeq": { "seq": -1, "t": "2026-12-13T16:00:06.250Z", "lat": 21.3, "lon": -157.8, "synthetic": false },
+    "seqAboveSafe": { "seq": 9007199254740992, "t": "2026-12-13T16:00:07.250Z", "lat": 21.3, "lon": -157.8, "synthetic": false },
+    "impossibleDate": { "seq": 8, "t": "2026-02-30T00:00:00.000Z", "lat": 21.3, "lon": -157.8, "synthetic": false },
+    "trailingTime": { "seq": 9, "t": "2026-12-13T03:33:00Ztail", "lat": 21.3, "lon": -157.8, "synthetic": false }
+  }
+}

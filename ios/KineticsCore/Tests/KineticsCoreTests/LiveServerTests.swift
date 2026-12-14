@@ -81,6 +81,8 @@ struct LiveServerTests {
         #expect(path == "/enroll#" + EnrollmentCode.format(code))
         let link = try #require(EnrollmentCode.parseLink(base.absoluteString + path))
         #expect(link.code == EnrollmentCode.normalize(code))
+        // The same server, by the same policy as a typed address (#178).
+        #expect(link.server.base.scheme == base.scheme && link.server.base.host == base.host && link.server.base.port == base.port)
 
         let lookup = try await client.lookup(code: link.code)
         #expect(lookup.kind == .invite && lookup.mode == .participants && !lookup.synthetic)
@@ -110,7 +112,7 @@ struct LiveServerTests {
         // P08-R01 (#204): the device can ask whether its session is running without sending a reading.
         #expect(await client.checkSession(credential: cred.credential) == .active)
         let samples = try fixes(from: 0, count: 5, after: startedAt, gate: &gate)
-        for batch in BatchPlanner.batches(sessionId: session, deviceId: cred.deviceId, samples: samples, maxPerBatch: 3) {
+        for batch in try BatchPlanner.batches(sessionId: session, deviceId: cred.deviceId, samples: samples, maxPerBatch: 3) {
             let outcome = gate.apply(await client.send(batch, credential: cred.credential))
             #expect(outcome == .accepted(accepted: batch.samples.count, duplicates: 0))
         }
@@ -326,11 +328,12 @@ struct LiveServerTests {
         _ = strap.handle(.radio(.poweredOn), now: t0)
         _ = strap.choose(id: "strap", name: "Test strap", now: t0)
         _ = strap.handle(.connected(id: "strap"), now: t0)
-        _ = strap.handle(.characteristics([.init("2A37", notify: true)]), now: t0)
+        _ = strap.handle(.chars([.init("2A37", notify: true)], id: "strap"), now: t0)
+        _ = strap.handle(.hrOn("strap"), now: t0)
         let notifications: [[UInt8]] = [[0x16, 141, 0, 2], [0x17, 143, 0, 0, 2], [0x04, 0], [0x16, 145, 0, 2]]
         for (i, bytes) in notifications.enumerated() {
             let at = t0.addingTimeInterval(Double(i))
-            _ = strap.handle(.value(characteristic: "2A37", bytes: bytes), now: at)
+            _ = strap.handle(.hr(bytes, id: "strap"), now: at)
             await recording.fix(LocationFix(timestamp: at, latitude: 21.26, longitude: -157.91, horizontalAccuracy: 5),
                                 now: at, hr: strap.reading(now: at))
         }
@@ -384,8 +387,9 @@ struct LiveServerTests {
         await fix(6)                                    // watch 128, still fresh (5.5 s old)
         // The strap connects and sends: it is preferred.
         _ = strap.handle(.connected(id: "strap"), now: t0.addingTimeInterval(7))
-        _ = strap.handle(.characteristics([.init("2A37", notify: true)]), now: t0.addingTimeInterval(7))
-        _ = strap.handle(.value(characteristic: "2A37", bytes: [0x16, 133, 0, 2]), now: t0.addingTimeInterval(7))
+        _ = strap.handle(.chars([.init("2A37", notify: true)], id: "strap"), now: t0.addingTimeInterval(7))
+        _ = strap.handle(.hrOn("strap"), now: t0.addingTimeInterval(7))
+        _ = strap.handle(.hr([0x16, 133, 0, 2], id: "strap"), now: t0.addingTimeInterval(7))
         await fix(7.5)                                  // strap 133
         // Nothing from either for a while: no heart rate, never 0.
         await fix(20)

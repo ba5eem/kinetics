@@ -23,7 +23,9 @@ final class StrapController {
         let remembered = UserDefaults.standard.string(forKey: Self.idKey).map {
             (id: $0, name: UserDefaults.standard.string(forKey: Self.nameKey))
         }
-        strap = HeartRateStrap(config: config, remembered: remembered, paused: true)
+        // Paused, and the session not known yet: links iOS restores wait until the app says whether a session
+        // allows Bluetooth (#241).
+        strap = HeartRateStrap(config: config, remembered: remembered, paused: true, sessionKnown: false)
         radio = AppModel.simulatorBuild ? SimulatedStrapRadio() : CoreBluetoothStrapRadio()
         radio.onEvent = { [weak self] event in self?.handle(event) }
         if remembered != nil { start() }
@@ -52,7 +54,9 @@ final class StrapController {
 
     func stopSearching() { perform(strap.stopSearching()) }
 
-    /// In a session (joined or recording): connect the remembered strap. Outside one: disconnect it.
+    /// A session allows Bluetooth (a valid joined pass, or recording; `SensorEligibility`): connect the remembered
+    /// strap. Otherwise stop any scan, drop the nearby list and pending retries, and disconnect it (#240). Called
+    /// whenever the eligibility may have changed; repeated calls change nothing.
     func inSession(_ yes: Bool) {
         if yes, hasStrap { start() }
         perform(yes ? strap.resume() : strap.pause())
