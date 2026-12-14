@@ -256,6 +256,8 @@ test("a sent join cannot be contradicted by Do not join; refusals and repeated t
   };
   const invite = async (name: string) => {
     await row(name).getByRole("button", { name: "Invite" }).click();
+    // The previous invitation stays on screen until the new one arrives: wait for this athlete's, so its code is read.
+    await expect(page.getByRole("heading", { name: `Invitation for ${name}` })).toBeVisible();
     await expect(page.getByTestId("enroll-qr")).toBeVisible();
     return (await page.getByTestId("enroll-code-text").textContent())!.trim();
   };
@@ -309,6 +311,8 @@ test("a sent join cannot be contradicted by Do not join; refusals and repeated t
   // A session code, slow: the join is marked as sent, then waits for the coach, who approves.
   const c = await phone(browser);
   await page.getByRole("button", { name: "Open a session code" }).click();
+  // Wait for the session code itself, not the cancelled invitation still on screen.
+  await expect(page.getByRole("heading", { name: "Session code", exact: true })).toBeVisible();
   const sessionCode = (await page.getByTestId("enroll-code-text").textContent())!.trim();
   await c.page.route("**/v1/enroll/claim", async (route) => {
     await new Promise((r) => setTimeout(r, 1500));

@@ -26,6 +26,10 @@ test("a lab run of a drawn play: find snaps, compare, adjust, delete", async ({ 
   await page.getByLabel("Play", { exact: true }).selectOption(play.id);
   await page.getByLabel("Length (minutes)", { exact: true }).fill("2");
   await page.getByLabel("Device profile", { exact: true }).selectOption("vest-gnss-10hz");
+  // The form's rate stays 1 Hz unless chosen. At 1 Hz the finder misses about a third of the snaps
+  // (docs/execution.md §6: it needs standing speeds through a full second before a start, #77), so a two-minute
+  // run with a random seed can show only one; at 5 Hz (between the validated 2 and 10 Hz) 10× is still allowed.
+  await page.getByLabel("Sampling rate", { exact: true }).selectOption("5");
   await expect(page.getByTestId("lab-preview")).toContainText("22 synthetic athletes");
   await page.getByLabel("Simulation speed", { exact: true }).selectOption("10");
   await page.getByRole("button", { name: "Start simulation" }).click();
@@ -59,7 +63,8 @@ test("a lab run of a drawn play: find snaps, compare, adjust, delete", async ({ 
   await page.locator('[data-testid="rep-window"]:visible').selectOption("session");
   await page.waitForTimeout(1_800);
   await expect(page.locator('[data-testid="snap-candidate"]:visible')).toHaveCount(0);
-  await expect(page.locator('[data-testid="rep-finder-status"]:visible')).toHaveText("");
+  // An empty status paragraph has no height, so it is never ":visible": read it inside the visible finder.
+  await expect(page.getByTestId("rep-finder").locator('[data-testid="rep-finder-status"]')).toBeEmpty();
   await page.unroute(slow);
   await page.locator('[data-testid="rep-window"]:visible').selectOption(drillWindow);
   await page.locator('[data-testid="find-snaps"]:visible').click();

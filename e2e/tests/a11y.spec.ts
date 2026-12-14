@@ -126,7 +126,7 @@ test("accessibility and layout at every form factor (axe, 44 px targets, no side
   const exRep: PlayRep = await (
     await request.post(`${API}/v1/sessions/${exSession.id}/plays`, {
       headers: auth,
-      data: { playId: exPlay.id, label: "A11y rep", snapAt: exSnap.snapAt, spot: null, dir: null, assignments: exSnap.suggestion?.assignments ?? [] },
+      data: { playId: exPlay.id, playVersion: exFound.playVersion, label: "A11y rep", snapAt: exSnap.snapAt, spot: null, dir: null, assignments: exSnap.suggestion?.assignments ?? [] },
     })
   ).json();
   expect(exRep.id).toBeTruthy();
