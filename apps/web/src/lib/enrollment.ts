@@ -97,3 +97,30 @@ export function describeBrowser(ua: string): string {
 
 /** The code in the page address (/enroll#ABCD-EFGH), if any. */
 export const codeFromHash = (hash: string): string => decodeURIComponent(hash.replace(/^#/, "")).trim().slice(0, 20);
+
+/**
+ * How a joining device names each roster choice (#159): "#23 Synthetic Twin", or the name alone without a jersey.
+ * Choices whose name and number are the same (or the same name, both without a number) cannot be told apart on the
+ * device, which never sees school identifiers: they are marked ambiguous and numbered "entry 1 of 2" in the order
+ * the server lists them, and the coach, who sees which roster entry a request names, confirms it before approving.
+ */
+export function choiceLabels(choices: readonly { athleteId: string; label: string; jersey: string | null }[]): Map<string, { text: string; ambiguous: boolean }> {
+  // The same form as the coach's lists ("#23 Name"), so the coach and the person compare the same text.
+  const plain = (c: { label: string; jersey: string | null }) => (c.jersey ? `#${c.jersey} ${c.label}` : c.label);
+  const key = (c: { label: string; jersey: string | null }) => plain(c).trim().toLowerCase().replace(/\s+/g, " ");
+  const groups = new Map<string, string[]>();
+  for (const c of choices) groups.set(key(c), [...(groups.get(key(c)) ?? []), c.athleteId]);
+  const out = new Map<string, { text: string; ambiguous: boolean }>();
+  for (const c of choices) {
+    const g = groups.get(key(c))!;
+    out.set(c.athleteId, g.length > 1 ? { text: `${plain(c)} (entry ${g.indexOf(c.athleteId) + 1} of ${g.length})`, ambiguous: true } : { text: plain(c), ambiguous: false });
+  }
+  return out;
+}
+
+/** The next wait before asking the server again (#155): 2 s normally, backing off to 15 s after failures in a row. */
+export function pollDelayMs(failuresInARow: number): number {
+  return failuresInARow <= 0 ? 2000 : Math.min(15_000, 2000 * 2 ** failuresInARow);
+}
+/** After this many failed checks in a row the page stops asking by itself and offers to check again. */
+export const MAX_POLL_FAILURES = 8;
