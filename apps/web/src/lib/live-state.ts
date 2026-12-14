@@ -45,13 +45,16 @@ export interface StreamState {
 }
 
 /**
- * History kept per device: the last 3 minutes of device time (the longest chart),
- * and never more than HISTORY_LIMIT samples (3 minutes at 10 Hz). Before P04-M01
- * the live stream carried about one sample per transmission, so this was a count
- * of 180; now every received sample arrives (`recent`).
+ * History kept per device: the last 3 minutes of device time (the longest history
+ * window and chart). The window is by time, so it holds at every rate; HISTORY_LIMIT
+ * only bounds storage: 3 minutes at 20 Hz, the fastest supported device rate
+ * (docs/architecture.md), inclusive of both ends. A device faster than that keeps
+ * its newest HISTORY_LIMIT samples (#9). Before P04-M01 the live stream carried about
+ * one sample per transmission; now every received sample arrives (`recent`).
  */
 export const HISTORY_WINDOW_MS = 180_000;
-export const HISTORY_LIMIT = 1800;
+export const HISTORY_MAX_HZ = 20;
+export const HISTORY_LIMIT = (HISTORY_WINDOW_MS / 1000) * HISTORY_MAX_HZ + 1;
 
 export const initialLiveState: LiveState = { devices: {}, endedAt: null, updates: 0, history: {}, events: [], stream: { status: "waiting", lostAt: null } };
 
@@ -68,12 +71,18 @@ const fromRegistration = (d: SessionDevice): DeviceView => ({ ...d, state: "offl
 
 const point = (s: StoredSample): HistoryPoint => ({ t: Date.parse(s.t), speed: s.speed, hr: s.hr, x: s.x, y: s.y });
 
-function appendHistory(h: HistoryPoint[] | undefined, s: StoredSample): HistoryPoint[] {
-  const p = point(s);
-  const next = [...(h ?? []), p];
+/** Drops what is older than the history window before the newest point, then bounds the count (once per batch). */
+function trimHistory(next: HistoryPoint[]): HistoryPoint[] {
+  if (next.length === 0) return next;
+  const newest = next[next.length - 1]!.t;
   let from = Math.max(0, next.length - HISTORY_LIMIT);
-  while (from < next.length && next[from]!.t < p.t - HISTORY_WINDOW_MS) from++;
+  while (from < next.length && next[from]!.t < newest - HISTORY_WINDOW_MS) from++;
   return from > 0 ? next.slice(from) : next;
+}
+
+/** Appends newer samples (oldest first) to a device's history: one copy and one trim per batch, not per sample (#9). */
+function appendHistory(h: HistoryPoint[] | undefined, samples: StoredSample[]): HistoryPoint[] {
+  return trimHistory((h ?? []).concat(samples.map(point)));
 }
 
 /**
@@ -102,12 +111,7 @@ export function mergeBackfill(h: HistoryPoint[] | undefined, samples: StoredSamp
   const older = samples.map(point).filter((p) => p.t < first);
   older.sort((a, b) => a.t - b.t);
   const dedup = older.filter((p, i) => i === 0 || p.t !== older[i - 1]!.t);
-  const next = [...dedup, ...(h ?? [])];
-  if (next.length === 0) return next;
-  const newest = next[next.length - 1]!.t;
-  let from = Math.max(0, next.length - HISTORY_LIMIT);
-  while (from < next.length && next[from]!.t < newest - HISTORY_WINDOW_MS) from++;
-  return from > 0 ? next.slice(from) : next;
+  return trimHistory([...dedup, ...(h ?? [])]);
 }
 
 export function liveReducer(state: LiveState, m: LiveAction): LiveState {
@@ -126,7 +130,7 @@ export function liveReducer(state: LiveState, m: LiveAction): LiveState {
       for (const d of m.devices) {
         const h = history[d.deviceId];
         const last = h?.[h.length - 1];
-        if (d.latest && (!last || Date.parse(d.latest.t) > last.t)) history[d.deviceId] = appendHistory(h, d.latest);
+        if (d.latest && (!last || Date.parse(d.latest.t) > last.t)) history[d.deviceId] = appendHistory(h, [d.latest]);
       }
       return { ...state, devices, endedAt: m.endedAt, history, events: m.events, stream: { status: "current", lostAt: null } };
     }
@@ -142,15 +146,15 @@ export function liveReducer(state: LiveState, m: LiveAction): LiveState {
         // Late (older) samples are stored server-side but not drawn into the live history.
         let latest = d.latest;
         let lastFix = d.lastFix;
-        let h = history[u.deviceId];
+        const fresh: StoredSample[] = [];
         for (const x of u.recent?.length ? u.recent : u.sample ? [u.sample] : []) {
           if (!isNewer(x, latest)) continue;
           latest = x;
           lastFix = fixOf(x) ?? lastFix;
-          h = appendHistory(h, x);
+          fresh.push(x);
         }
         devices[u.deviceId] = { ...d, counters: u.counters, lastReceivedAt: u.lastReceivedAt, latest, lastFix };
-        if (h) history[u.deviceId] = h;
+        if (fresh.length) history[u.deviceId] = appendHistory(history[u.deviceId], fresh);
       }
       return { ...state, devices, history, updates };
     }

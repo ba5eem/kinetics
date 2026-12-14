@@ -171,3 +171,19 @@ export function parseBpm(text: string | null): number | null {
   const n = Number(text);
   return Number.isInteger(n) && n >= 100 && n <= 240 ? n : null;
 }
+
+/**
+ * The session whose timeline to show (#19). A selection (a click, or a link's `session`/`window`) names its session
+ * explicitly, so a link to a session outside the history page (older than the session limit, or left out by the
+ * sample budget) still opens that session's timeline; the timeline endpoint checks that the athlete was in it.
+ * Without a selection: the newest session in view. `inHistory` is false when the selected session is not among
+ * the loaded entries.
+ */
+export function timelineTarget(selected: string | null, entries: readonly Pick<HistoryEntry, "key" | "sessionId">[], newest: string | null): { sessionId: string | null; inHistory: boolean } {
+  if (selected === null) return { sessionId: newest, inHistory: true };
+  const hit = entries.find((e) => e.key === selected);
+  if (hit) return { sessionId: hit.sessionId, inHistory: true };
+  const slash = selected.indexOf("/");
+  const sessionId = slash < 0 ? selected : selected.slice(0, slash);
+  return { sessionId: sessionId === "" ? null : sessionId, inHistory: false };
+}

@@ -44,6 +44,7 @@ Each metric documents: definition · formula · required sensors · sampling req
 | Field | Definition | Units |
 |---|---|---|
 | `coverage` | Σ interval durations inside the window / window length | fraction 0–1 |
+| `movementSamples` | samples in the window with a position or a speed, as received (before the accuracy and gap rules); tells "nothing arrived" from "no usable interval" when coverage is 0 | count |
 | `effectiveHz` | samples in the window / covered time | Hz |
 | `medianAccuracyM` | median `hAcc` of accepted positions | m |
 | `gaps`, `longestGapS` | breaks longer than the gap rule that overlap the window; longest one | count, s |

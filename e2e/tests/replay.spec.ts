@@ -284,3 +284,160 @@ test("each compared athlete keeps one line pattern on every chart, whichever lac
   await toggle(3);
   await check([0, 1, 3]);
 });
+
+/** A 40 s, six-athlete recording at 5 Hz (device times from t0) with the given events, ended. */
+async function recording(request: import("@playwright/test").APIRequestContext, name: string, seconds: number, events: Record<string, unknown>[]) {
+  const roster = buildRoster(6, field, 5, "none");
+  const session = await createSyntheticSession(target, { field, hz: 5, name, roster });
+  const t0 = Date.now() - (seconds + 20) * 1000;
+  await runPhantomSquad({ target, sessionId: session.id, roster, field, hz: 5, count: seconds * 5, startMs: t0, sleep: noSleep });
+  const iso = (s: number) => new Date(t0 + s * 1000).toISOString();
+  for (const e of events) {
+    const r = await request.post(`${API}/v1/sessions/${session.id}/events`, { headers, data: { ...e, t: iso(e.t as number) } });
+    expect(r.ok()).toBe(true);
+  }
+  expect((await request.post(`${API}/v1/sessions/${session.id}/end`, { headers })).ok()).toBe(true);
+  const ids = (await (await request.get(`${API}/v1/sessions/${session.id}/events`)).json()).events as { id: string; label: string | null }[];
+  return { session, roster, idOf: (label: string) => ids.find((e) => e.label === label)!.id };
+}
+
+const posOf = async (page: Page) => Number(await page.getByTestId("replay-clock").getAttribute("data-pos-ms"));
+const urlT = (page: Page) => Number(new URL(page.url()).searchParams.get("t"));
+
+test("the URL follows uninterrupted playback, a reload resumes there, and nothing writes it after leaving (#5)", async ({ page, request }) => {
+  const { session } = await recording(request, "E2E replay URL", 40, []);
+  await page.goto(`/sessions/${session.id}/replay?t=0&speed=2`);
+  await expect(page.getByTestId("athlete-dot")).toHaveCount(6);
+  await page.getByTestId("play-button").click();
+  // Several distinct, increasing positions in the URL while playback never pauses.
+  const seen: number[] = [];
+  for (let i = 0; i < 6; i++) {
+    await page.waitForTimeout(400);
+    seen.push(urlT(page));
+  }
+  await expect(page.getByTestId("play-button")).toHaveText("❚❚ Pause");
+  expect(new Set(seen).size).toBeGreaterThanOrEqual(3);
+  for (let i = 1; i < seen.length; i++) expect(seen[i]!).toBeGreaterThanOrEqual(seen[i - 1]!);
+  expect(seen[seen.length - 1]!).toBeGreaterThan(2);
+  // Reload while playing: the restored moment is within one update interval (500 ms real time × 2) of the clock.
+  const before = await posOf(page);
+  await page.reload();
+  const restored = await posOf(page);
+  expect(restored).toBeGreaterThanOrEqual(before - 1000 - 250);
+  expect(restored).toBeLessThanOrEqual(before + 1500);
+  // Play, then leave the replay: no timer survives to rewrite the URL of the next page.
+  await page.getByTestId("play-button").click();
+  await page.waitForTimeout(300);
+  await page.getByRole("link", { name: "Session", exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`/sessions/${session.id}\\?theme=`));
+  await page.waitForTimeout(1500);
+  expect(new URL(page.url()).pathname).toBe(`/sessions/${session.id}`);
+  expect(new URL(page.url()).searchParams.get("t")).toBeNull();
+});
+
+test("range coverage and trails keep to the selected window; clearing the range resolves the trail once (#25) and drills select safely (#26)", async ({ page, request }) => {
+  // Athletes move from the start, so there is movement before the range. A drill spans the whole recording.
+  const { session } = await recording(request, "E2E replay range window", 40, [
+    { kind: "drill_start", label: "Whole session", t: -2 },
+    { kind: "drill_end", label: "Whole session", t: 45 },
+    { kind: "mark", label: "Early", t: 5 },
+  ]);
+  const summary = page.getByTestId("mode-summary");
+  const trailRadio = (name: string) => page.getByRole("radiogroup", { name: "Movement trail" }).getByRole("radio", { name, exact: true });
+  await page.goto(`/sessions/${session.id}/replay?from=20&to=30&t=20`);
+  await expect(page.getByTestId("athlete-dot")).toHaveCount(6);
+  await page.getByRole("radio", { name: "Coverage", exact: true }).click();
+  await trailRadio("Range").click();
+  // At the range start nothing has accumulated yet: no time from before the range.
+  await expect(summary).toHaveAttribute("data-window-ms", "0");
+  await expect(summary).toContainText("no positions on the playing surface in the selected range up to the playhead (0:00)");
+  // Later, only the range start to the playhead.
+  await page.getByTestId("replay-slider").fill("25000");
+  await expect(summary).toHaveAttribute("data-window-ms", "5000");
+  await expect(summary).toContainText("the selected range up to the playhead (0:05)");
+  // Clearing the range: the control, the field window and the summary agree (10 s).
+  await page.getByTestId("range-clear").click();
+  await expect(trailRadio("10 s")).toHaveAttribute("aria-checked", "true");
+  await expect(summary).toHaveAttribute("data-window-ms", "10000");
+  await expect(summary).toContainText("last 10 s");
+  // Reselecting a range keeps the chosen 10 s trail until Range is chosen again.
+  await page.getByTestId("replay-slider").fill("22000");
+  await page.getByTestId("range-start").click();
+  await expect(page.getByTestId("range-text")).toContainText("0:22–0:39");
+  await expect(trailRadio("10 s")).toHaveAttribute("aria-checked", "true");
+  await expect(summary).toHaveAttribute("data-window-ms", "10000");
+  await trailRadio("Range").click();
+  await expect(summary).toHaveAttribute("data-window-ms", "0");
+  // Jumping outside the range clears it; the trail falls back to the 10 s the control shows.
+  await page.getByTestId("mark-row").getByRole("button").click();
+  await expect(page.getByTestId("range-text")).toContainText("whole recording");
+  await expect(trailRadio("10 s")).toHaveAttribute("aria-checked", "true");
+  await expect(summary).toHaveAttribute("data-window-ms", "10000");
+
+  // #26: a drill covering the whole recording clears a narrower range and moves everything to the start,
+  // by pointer and by keyboard.
+  for (const how of ["pointer", "keyboard"] as const) {
+    await page.goto(`/sessions/${session.id}/replay?from=20&to=30&t=25`);
+    await expect(page.getByTestId("range-text")).toContainText("0:20–0:30");
+    const button = page.getByTestId("segment-row").filter({ hasText: "Whole session" }).getByRole("button");
+    if (how === "pointer") await button.click();
+    else {
+      await button.focus();
+      await page.keyboard.press("Enter");
+    }
+    await expect(page.getByTestId("range-text")).toContainText("whole recording");
+    await expect(page.getByTestId("range-note")).toContainText("covers the whole recording");
+    await expect(page.getByTestId("replay-clock")).toHaveAttribute("data-pos-ms", "0");
+    await expect(page.getByTestId("moment-clock")).toHaveText("0:00");
+    await expect(page.getByTestId("replay-slider")).toHaveValue("0");
+    await expect(page).toHaveURL(/[?&]t=0&/);
+    expect(new URL(page.url()).searchParams.get("from")).toBeNull();
+  }
+});
+
+test("close events are each visited, a pre-recording mark is not the current moment, and a short drill cannot be selected (#27, #26)", async ({ page, request }) => {
+  const { session, idOf } = await recording(request, "E2E replay events", 10, [
+    { kind: "mark", label: "Before the recording", t: -1 },
+    { kind: "mark", label: "A", t: 1 },
+    { kind: "mark", label: "B", t: 1.2 },
+    { kind: "mark", label: "C", t: 1.45 },
+    { kind: "drill_start", label: "Short", t: 5 },
+    { kind: "drill_end", label: "Short", t: 5.5 },
+  ]);
+  await page.goto(`/sessions/${session.id}/replay?t=0`);
+  await expect(page.getByTestId("athlete-dot")).toHaveCount(6);
+  // At zero, the mark from before the recording is listed as outside it, not shown as this moment.
+  await expect(page.getByTestId("mark-row").filter({ hasText: "Before the recording" })).toContainText("outside the recorded data");
+  await expect(page.getByTestId("moment-mark")).toHaveCount(0);
+  await expect(page.getByTestId("prev-event")).toBeDisabled();
+  // Next visits every distinct time, 200 and 250 ms apart, then the drill boundaries (pointer, then keyboard).
+  const stops = ["1000", "1200", "1450", "5000", "5500"];
+  for (const [i, ms] of stops.entries()) {
+    if (i % 2 === 0) await page.getByTestId("next-event").click();
+    else {
+      await page.getByTestId("next-event").focus();
+      await page.keyboard.press("Enter");
+    }
+    await expect(page.getByTestId("replay-clock")).toHaveAttribute("data-pos-ms", ms);
+  }
+  await expect(page.getByTestId("next-event")).toBeDisabled();
+  for (const ms of [...stops].reverse().slice(1)) {
+    await page.getByTestId("prev-event").click();
+    await expect(page.getByTestId("replay-clock")).toHaveAttribute("data-pos-ms", ms);
+  }
+  await expect(page.getByTestId("moment-mark")).toContainText("A");
+  await expect(page.getByTestId("prev-event")).toBeDisabled();
+
+  // The sub-second drill cannot be selected; a link naming it keeps the linked range and moment.
+  const short = page.getByTestId("segment-row").filter({ hasText: "Short" }).getByRole("button");
+  await expect(short).toBeDisabled();
+  await expect(short).toHaveAttribute("data-tip", /shorter than 1 second/);
+  await page.goto(`/sessions/${session.id}/replay?drill=${idOf("Short")}&from=2&to=8&t=3`);
+  await expect(page.getByTestId("range-text")).toContainText("0:02–0:08");
+  await expect(page.getByTestId("replay-clock")).toHaveAttribute("data-pos-ms", "3000");
+  // During playback the disabled drill changes nothing.
+  await page.getByTestId("play-button").click();
+  await expect(short).toBeDisabled();
+  await expect(page.getByTestId("play-button")).toHaveText("❚❚ Pause");
+  await expect(page.getByTestId("range-text")).toContainText("0:02–0:08");
+});

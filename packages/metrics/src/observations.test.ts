@@ -44,6 +44,7 @@ function entry(o: { marker: number; window?: MetricsWindow; q?: Partial<Quality>
     truncated: false,
     quality: {
       coverage: 1,
+      movementSamples: 6000,
       effectiveHz: 10,
       medianAccuracyM: 1,
       gaps: 0,
@@ -196,6 +197,55 @@ describe("from stored samples", () => {
   });
 });
 
+describe("movement and heart rate kept apart (P08-R01 #20)", () => {
+  const WATCH = { position: true, speed: true, heading: true, hr: true, battery: true };
+  const s: SessionSummary = { id: "s1", name: "Practice", sport: "american_football", synthetic: true, purpose: "synthetic_demo", startedAt: new Date(T0).toISOString(), endedAt: null, field: { originLat: 0, originLon: 0, bearingDeg: 0 }, kind: "other", opponent: null, team: null, venueField: null };
+  const device: SessionDevice = { deviceId: "d1", athleteId: "a1", athleteLabel: "Synthetic 1", marker: "1", team: null, playingPosition: "WR", capabilities: WATCH, expectedIntervalS: 0.1, synthetic: true, counters: { accepted: 0, duplicates: 0, late: 0 } };
+  const windows = [win("session", "session", 0, 40)];
+  const run = (samples: ReturnType<typeof gen>) => {
+    const es = historyEntries({ session: s, device, samples, windows, params: DEFAULT_PARAMS, hrMaxBpm: null, truncated: false });
+    const { observations } = observe(es, windows);
+    const byRule = (r: string) => observations.find((o) => o.rule === r);
+    const ev = (r: string) => Object.fromEntries((byRule(r)?.evidence ?? []).map((e) => [e.key, e.value]));
+    const metric = (id: string) => es[0]!.metrics.find((m) => m.id === id)!;
+    return { byRule, ev, metric };
+  };
+
+  it("heart rate only: no movement, but the heart-rate mean and maximum are available and not contradicted", () => {
+    // 40 s at 10 Hz, 140 bpm, no position and no speed.
+    const hrOnly = gen({ hz: 10, durationS: 40, speed: () => 0, hr: () => 140 }).map((x) => ({ ...x, x: null, y: null, speed: null, hAcc: null }));
+    const r = run(hrOnly);
+    expect(r.metric("hr.mean").value).toBeCloseTo(140, 5);
+    expect(r.metric("hr.max").value).toBe(140);
+    expect(r.ev("data.none")).toMatchObject({ coverage: 0, movementSamples: 0, hrSummaries: 1 });
+    expect(r.byRule("hr.partial")).toBeUndefined();
+  });
+
+  it("movement only on a heart-rate device: the partial heart-rate note says the summaries are absent, not flagged", () => {
+    const moveOnly = gen({ hz: 10, durationS: 40, speed: () => 2, deviceSpeed: true, hr: () => null });
+    const r = run(moveOnly);
+    expect(r.byRule("data.none")).toBeUndefined();
+    expect(r.metric("hr.mean")).toMatchObject({ value: null, reason: "no_hr_data", flags: [] });
+    expect(r.ev("hr.partial")).toMatchObject({ hrCoverage: 0, hrSummaries: 0, hrFlaggedPartial: 0 });
+  });
+
+  it("partial heart rate with summaries: they are flagged PARTIAL, as the evidence says", () => {
+    const half = gen({ hz: 10, durationS: 40, speed: () => 2, deviceSpeed: true, hr: (t) => (t < 15 ? 150 : null) });
+    const r = run(half);
+    expect(r.metric("hr.mean").flags).toContain("partial_coverage");
+    expect(r.ev("hr.partial")).toMatchObject({ hrSummaries: 1, hrFlaggedPartial: 1 });
+  });
+
+  it("a single isolated fix and a completely silent device are told apart", () => {
+    const one = gen({ hz: 10, durationS: 40, speed: () => 0, hr: () => null }).slice(100, 101);
+    const single = run(one);
+    expect(single.ev("data.none")).toMatchObject({ coverage: 0, movementSamples: 1, hrSummaries: 0 });
+    const silent = run([]);
+    expect(silent.ev("data.none")).toMatchObject({ coverage: 0, movementSamples: 0, hrSummaries: 0 });
+    expect(silent.ev("hr.partial")).toMatchObject({ hrCoverage: 0, hrSummaries: 0, hrFlaggedPartial: 0 });
+  });
+});
+
 describe("inclusive thresholds through computed inputs (P08-R01 #17)", () => {
   const VEST = { position: true, speed: true, heading: true, hr: false, battery: true };
   const s: SessionSummary = { id: "s1", name: "Practice", sport: "american_football", synthetic: true, purpose: "synthetic_demo", startedAt: new Date(T0).toISOString(), endedAt: null, field: { originLat: 0, originLon: 0, bearingDeg: 0 }, kind: "other", opponent: null, team: null, venueField: null };
@@ -259,5 +309,60 @@ describe("inclusive thresholds through computed inputs (P08-R01 #17)", () => {
   it("group coverage counts exactly 90 % as full", () => {
     const es = [1, 2, 3, 4].map((m) => entry({ marker: m, q: { coverage: m <= 3 ? 0.9 * (1 - 1e-15) : 0.5 } }));
     expect(observe(es, [WHOLE]).observations.filter((o) => o.rule === "group.few_full")).toHaveLength(0);
+  });
+});
+
+describe("samples cut at a read limit (audit #18)", () => {
+  const VEST = { position: true, speed: true, heading: true, hr: false, battery: true };
+  const s: SessionSummary = { id: "s1", name: "Practice", sport: "american_football", synthetic: true, purpose: "synthetic_demo", startedAt: new Date(T0).toISOString(), endedAt: null, field: { originLat: 0, originLon: 0, bearingDeg: 0 }, kind: "other", opponent: null, team: null, venueField: null };
+  const device: SessionDevice = { deviceId: "d1", athleteId: "a1", athleteLabel: "Synthetic 1", marker: "1", team: null, playingPosition: "WR", capabilities: VEST, expectedIntervalS: 0.1, synthetic: true, counters: { accepted: 0, duplicates: 0, late: 0 } };
+  // A 100 s drill at 10 Hz: six 3 s sprints with peaks 9, 9, 8, 8, 10, 10 m/s; 2 m/s in between.
+  const starts = [2, 12, 22, 32, 91, 96];
+  const peaks = [9, 9, 8, 8, 10, 10];
+  const speed = (t: number) => {
+    const i = starts.findIndex((a) => t >= a && t < a + 3);
+    return i < 0 ? 2 : peaks[i]!;
+  };
+  const all = gen({ hz: 10, durationS: 300, speed: (t) => (t <= 100 ? speed(t) : t >= 200 ? speed(t - 200) : 2), deviceSpeed: true, seed: 5 });
+  const at = (sec: number) => new Date(T0 + sec * 1000).toISOString();
+  /** The read as samplesBetween returns it when cut: a time-ordered prefix, every sample before `cutS` present. */
+  const prefix = (cutS: number) => all.filter((x) => Date.parse(x.t) < T0 + cutS * 1000);
+  const entries = (samples: typeof all, windows: MetricsWindow[], truncated: boolean) =>
+    historyEntries({ session: s, device, samples, windows, params: DEFAULT_PARAMS, hrMaxBpm: null, truncated });
+  const checkOf = (cs: RuleCheck[], r: string) => cs.find((c) => c.rule === r)!;
+
+  it("finds no decline from all six sprints, and does not invent one from the first 90.5 s", () => {
+    const windows = [win("session", "session", 0, 100), win("d1", "drill", 0, 100, "Sprints")];
+    const full = observe(entries(prefix(101), windows, false), windows);
+    expect(full.observations.filter((o) => o.rule === "sprint.peak_decline")).toEqual([]);
+    expect(checkOf(full.checks, "sprint.peak_decline")).toMatchObject({ checked: 1, fired: 0 });
+
+    const cut = entries(prefix(90.5), windows, true);
+    // Without knowing where the read stopped, the first four peaks look like a decline and coverage passes 90 %.
+    expect(observe(cut, windows).observations.map((o) => o.rule)).toContain("sprint.peak_decline");
+    // Knowing it, the cut windows are not checked, and say why.
+    const r = observe(cut, windows, { completeBefore: at(90.5) });
+    expect(r.observations).toEqual([]);
+    expect(checkOf(r.checks, "sprint.peak_decline")).toEqual({ rule: "sprint.peak_decline", checked: 0, fired: 0, notChecked: [{ reason: "truncated", count: 1 }] });
+    for (const rule of ["data.none", "data.partial", "data.low_rate"])
+      expect(checkOf(r.checks, rule)).toEqual({ rule, checked: 0, fired: 0, notChecked: [{ reason: "truncated", count: 1 }] });
+    expect(checkOf(r.checks, "group.few_full")).toEqual({ rule: "group.few_full", checked: 0, fired: 0, notChecked: [{ reason: "truncated", count: 2 }] });
+  });
+
+  it("skips a drill entirely after the cut, and checks a complete earlier drill exactly as from all samples", () => {
+    const windows = [win("session", "session", 0, 300), win("d1", "drill", 0, 100, "Early"), win("d2", "drill", 200, 300, "Late")];
+    const cut = entries(prefix(150), windows, true);
+    // Without the cut time, the later drill (no samples read) reads as "no athlete had data".
+    expect(observe(cut, windows).observations.map((o) => `${o.rule}/${o.window.id}`)).toContain("group.few_full/d2");
+    const r = observe(cut, windows, { completeBefore: at(150) });
+    expect(r.observations).toEqual([]);
+    expect(checkOf(r.checks, "group.few_full")).toEqual({ rule: "group.few_full", checked: 1, fired: 0, notChecked: [{ reason: "truncated", count: 2 }] });
+    expect(checkOf(r.checks, "sprint.peak_decline")).toEqual({ rule: "sprint.peak_decline", checked: 1, fired: 0, notChecked: [{ reason: "truncated", count: 1 }] });
+    // The complete drill: the same values as computed from every sample.
+    const fromAll = entries(all, windows, false).find((e) => e.window.id === "d1")!;
+    const fromCut = cut.find((e) => e.window.id === "d1")!;
+    expect(fromCut.sprints).toEqual(fromAll.sprints);
+    expect(fromCut.quality).toEqual(fromAll.quality);
+    expect(fromCut.sprints.map((x) => Math.round(x.peakSpeed))).toEqual(peaks);
   });
 });

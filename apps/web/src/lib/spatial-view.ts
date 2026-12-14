@@ -222,3 +222,15 @@ export function thinSeries(values: readonly (number | null)[], columns: number):
   if (run.length) runs.push(run);
   return runs;
 }
+
+/** The part of a query that decides which data is loaded (the window or range), without the routes. */
+export const windowKeyOf = (q: Pick<SpatialQuery, "window" | "start" | "end">) => (q.start !== null ? `start=${q.start}&end=${q.end}` : `window=${q.window}`);
+
+/**
+ * The chosen routes that can be drawn in the loaded window: athletes with positions in it, in the order chosen (#38).
+ * Only these count towards MAX_ROUTES, the legend and the drawn paths; the others are released.
+ */
+export function activeRoutes(chosen: readonly string[], athletes: readonly Pick<SpatialAthleteRow, "deviceId" | "quality">[]): string[] {
+  const drawable = new Set(athletes.filter((a) => a.quality.positions > 0).map((a) => a.deviceId));
+  return chosen.filter((id) => drawable.has(id));
+}

@@ -530,6 +530,41 @@ describe("WebSocket live stream", () => {
     c.ws.close();
   });
 
+  it("publishes only the rows PostgreSQL stored; duplicates move neither the live view nor late counts (audit #4)", async () => {
+    const id = await newSession();
+    const T = (s: number) => new Date(Date.UTC(2026, 0, 11, 15, 0, s)).toISOString();
+    const c = connect(id);
+    await c.waitFor((m) => m.type === "snapshot");
+    // seq 5 twice in one batch, the second with a later time and another position; then seq 6.
+    const r1 = await ingest(id, [sample(5, 10, 10), sample(5, 90, 40, { t: T(50) }), sample(6, 20, 10)]);
+    expect(r1.json()).toEqual({ accepted: 2, duplicates: 1 });
+    await c.waitFor((m) => m.type === "updates" && m.updates.some((u) => u.sample?.seq === 6));
+    // A resend of stored seq 6 with a later time, then a new point after the stored data.
+    const r2 = await ingest(id, [sample(6, 80, 40, { t: T(60) }), sample(7, 21, 10)]);
+    expect(r2.json()).toEqual({ accepted: 1, duplicates: 1 });
+    const live = await c.waitFor((m) => m.type === "updates" && m.updates.some((u) => u.sample?.seq === 7));
+    c.ws.close();
+
+    const { rows } = await pool.query("SELECT seq, device_time, x_m, late FROM telemetry_sample ORDER BY seq");
+    expect(rows.map((r) => [Number(r.seq), (r.device_time as Date).toISOString(), Math.round(r.x_m), r.late])).toEqual([
+      [5, T(5), 10, false], [6, T(6), 20, false], [7, T(7), 21, false],
+    ]);
+    const sd = await pool.query("SELECT max_device_time, late_count::int, duplicate_count::int FROM session_device WHERE session_id = $1", [id]);
+    expect(sd.rows[0]).toMatchObject({ max_device_time: new Date(T(7)), late_count: 0, duplicate_count: 2 });
+
+    // Every live sample matches a stored row; the discarded positions never appeared.
+    const shown = c.messages.flatMap((m) => (m.type === "updates" ? m.updates.flatMap((u) => [u.sample, ...u.recent]) : []))
+      .filter((s): s is NonNullable<typeof s> => s !== null);
+    expect(shown.length).toBeGreaterThan(0);
+    for (const s of shown) {
+      const row = rows.find((r) => Number(r.seq) === s.seq)!;
+      expect([s.t, Math.round(s.x!)]).toEqual([(row.device_time as Date).toISOString(), Math.round(row.x_m)]);
+    }
+    const u = live.type === "updates" ? live.updates[0]! : null;
+    expect(u!.sample).toMatchObject({ seq: 7, t: T(7) });
+    expect(u!.counters).toEqual({ accepted: 3, duplicates: 2, late: 0 });
+  });
+
   it("sends a snapshot, then live samples; late samples are not shown as current", async () => {
     const id = await newSession();
     await ingest(id, [sample(0, 10, 10)]);
@@ -816,5 +851,28 @@ describe("team analytics (P05-M03)", () => {
     expect(sprint).toEqual({ rule: "sprint.peak_decline", checked: 0, fired: 0, notChecked: [{ reason: "low_rate", count: 2 }, { reason: "no_movement_data", count: 1 }] });
     expect((await app.inject({ method: "GET", url: "/v1/sessions/ses_none/observations" })).statusCode).toBe(404);
     expect((await app.inject({ method: "GET", url: `/v1/sessions/${id}/observations?vSprint=1` })).json().error).toBe("invalid_vSprint");
+  });
+
+  it("does not check windows past a sample-limit cut, and says so (audit #18)", async () => {
+    const id = await teamPractice(15);
+    // 2 devices × 41 samples at 1 Hz; a cap of 50 rows reads seconds 0–24 (two rows per second).
+    const capped = await buildApp({ pool, config: { WEB_ORIGIN: "http://localhost:3000", LOG_LEVEL: "silent" }, auth: TEST_AUTH, maxMetricsRows: 50 });
+    try {
+      const body = (await capped.inject({ method: "GET", url: `/v1/sessions/${id}/observations`, headers: auth })).json();
+      const t0 = Date.UTC(2026, 0, 15, 15, 0, 0);
+      expect(body).toMatchObject({ truncated: true, completeBefore: new Date(t0 + 24_000).toISOString() });
+      // Both windows (session 0–40 s, drill 0–30 s) reach past the cut: nothing is concluded from them.
+      expect(body.observations).toEqual([]);
+      const check = (rule: string) => body.checks.find((c: { rule: string }) => c.rule === rule);
+      expect(check("sprint.peak_decline")).toEqual({ rule: "sprint.peak_decline", checked: 0, fired: 0, notChecked: [{ reason: "truncated", count: 3 }] });
+      expect(check("data.none")).toEqual({ rule: "data.none", checked: 0, fired: 0, notChecked: [{ reason: "truncated", count: 3 }] });
+      expect(check("group.few_full")).toEqual({ rule: "group.few_full", checked: 0, fired: 0, notChecked: [{ reason: "truncated", count: 2 }] });
+      // The uncapped read is complete and checked as before.
+      const full = (await app.inject({ method: "GET", url: `/v1/sessions/${id}/observations` })).json();
+      expect(full).toMatchObject({ truncated: false, completeBefore: null });
+      expect(full.observations.length).toBeGreaterThan(0);
+    } finally {
+      await capped.close();
+    }
   });
 });

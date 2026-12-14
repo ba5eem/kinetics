@@ -102,3 +102,33 @@ test("the publisher keeps no secret in the browser's storage, and telemetry need
   const r = await request.post(`${API}/v1/telemetry`, { data: { schema: "x", sessionId: "ses_x", deviceId: "d", samples: [] } });
   expect([401, 403]).toContain(r.status());
 });
+
+test("fixes taken while a batch is in flight stay queued and are all delivered (#6)", async ({ page, context, request }) => {
+  const name = `E2E delayed gateway ${Date.now()}`;
+  await page.goto("/publish");
+  await page.getByLabel("Session name").fill(name);
+  await page.getByRole("button", { name: "Use my current location" }).click();
+  await page.getByLabel(/I am an adult developer/).check();
+  await page.getByRole("button", { name: "Create session and continue" }).click();
+  await expect(page.getByTestId("publisher-state")).toHaveText("Ready");
+  // Hold the first telemetry batch for 3 s, so new fixes arrive while it is in flight.
+  let held = 0;
+  await page.route("**/v1/telemetry", async (route) => {
+    if (held++ === 0) await new Promise((r) => setTimeout(r, 3000));
+    await route.continue();
+  });
+  await page.getByRole("button", { name: "Start sending my location" }).click();
+  await expect(page.getByTestId("publisher-state")).toContainText("Recording");
+  await page.waitForTimeout(1300); // the first batch (the first fix) is now in flight
+  for (const p of WALK) {
+    const g = fieldToGeo(p, cal);
+    await context.setGeolocation({ latitude: g.lat, longitude: g.lon, accuracy: 3 });
+    await page.waitForTimeout(300);
+  }
+  await expect(page.getByTestId("counts")).toHaveText("4 taken · 4 sent · 0 queued", { timeout: 15_000 });
+  await page.getByRole("button", { name: "Stop" }).click();
+  const sessions = (await (await request.get(`${API}/v1/sessions`)).json()) as { sessions: SessionSummary[] };
+  const session = sessions.sessions.find((s) => s.name === name)!;
+  const traj = (await (await request.get(`${API}/v1/sessions/${session.id}/trajectory`)).json()) as TrajectoryResponse;
+  expect(traj.devices[0]!.samples.map((s) => s.seq)).toEqual([0, 1, 2, 3]);
+});

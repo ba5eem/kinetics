@@ -4,6 +4,7 @@ import type { FastifyInstance } from "fastify";
 import { SYNTHETIC_DEMO_FIELD } from "@kinetics/field";
 import type { RosterEntry, SeasonDetail, SessionSheet } from "@kinetics/telemetry";
 import { buildApp } from "../src/app";
+import { migrate } from "../src/migrate";
 import { makeOrg, resetDb, TEST_AUTH, type Headers, type TestOrg } from "./helpers";
 
 /** P07-M02: teams, seasons, rosters, device assignments, practices and games, attendance, notes, substitutions. */
@@ -230,5 +231,219 @@ describe("practices and games", () => {
     const s = (await call("GET", `/v1/sessions/${game}`, org.viewer)).json().session;
     expect(s).toMatchObject({ kind: "game", opponent: "Synthetic Rivals", team: null });
     expect((await call("GET", `/v1/teams/${teamId}`, org.viewer)).statusCode).toBe(404);
+  });
+});
+
+/** Audit #106 / #107: a fresh organization each, so the earlier describes' state does not matter. */
+const base = { synthetic: true, field: SYNTHETIC_DEMO_FIELD };
+async function seasonWith(o: TestOrg, name: string, athletes: { ref: string; name: string; jersey?: string; deviceId?: string }[]) {
+  const t = (await call("POST", "/v1/teams", o.coach, { name, synthetic: true })).json().id as string;
+  const se = (await call("POST", `/v1/teams/${t}/seasons`, o.coach, { name: "Fall", startsOn: "2026-08-10" })).json().id as string;
+  const ids: string[] = [];
+  for (const a of athletes) {
+    const r = await call("POST", `/v1/seasons/${se}/roster`, o.coach, { schoolRef: a.ref, displayName: a.name, jersey: a.jersey ?? null, ...(a.deviceId ? { deviceId: a.deviceId } : {}) });
+    expect(r.statusCode).toBe(201);
+    ids.push(r.json().athleteId);
+  }
+  return { teamId: t, seasonId: se, ids };
+}
+const startSession = async (o: TestOrg, seasonId: string, kind: "practice" | "game", name: string) => {
+  const r = await call("POST", "/v1/sessions", o.coach, { ...base, name, seasonId, kind, ...(kind === "game" ? { opponent: "Synthetic Rivals" } : {}) });
+  expect(r.statusCode).toBe(201);
+  return r.json().id as string;
+};
+const sheetOf = async (o: TestOrg, id: string) => (await call("GET", `/v1/sessions/${id}/sheet`, o.viewer)).json() as SessionSheet;
+const seasonCounts = async (o: TestOrg, seasonId: string, sessionId: string) =>
+  ((await call("GET", `/v1/seasons/${seasonId}`, o.viewer)).json() as SeasonDetail).sessions.find((x) => x.id === sessionId)!.attendance;
+
+describe("a session's record keeps its participants when the roster changes (audit #106)", () => {
+  let o: TestOrg;
+  beforeAll(async () => {
+    o = await makeOrg(pool, "Participants");
+  });
+
+  it("after a game, removing a member keeps totals, labels and corrections; a new member is not counted", async () => {
+    const { seasonId: se, ids: [a, b] } = await seasonWith(o, "Removal", [{ ref: "P-1", name: "Synthetic Removed", jersey: "21", deviceId: "phantom-01" }, { ref: "P-2", name: "Synthetic Stays", jersey: "22" }]);
+    const game = await startSession(o, se!, "game", "Week 1");
+    expect((await call("POST", `/v1/sessions/${game}/devices`, o.coach, device("phantom-01"))).json().athleteId).toBe(a);
+    expect((await call("PUT", `/v1/sessions/${game}/attendance/${a}`, o.coach, { status: "present" })).statusCode).toBe(200);
+    expect((await call("POST", `/v1/sessions/${game}/notes`, o.coach, { athleteId: a, body: "Synthetic note." })).statusCode).toBe(201);
+    expect((await call("POST", `/v1/sessions/${game}/substitutions`, o.coach, { inAthleteId: a, outAthleteId: b })).statusCode).toBe(201);
+    await call("POST", `/v1/sessions/${game}/end`, o.coach);
+
+    // After the game: one member leaves the roster, another joins, and the leaving member's jersey changed before.
+    expect((await call("DELETE", `/v1/seasons/${se}/roster/${a}`, o.coach)).statusCode).toBe(204);
+    const c = (await call("POST", `/v1/seasons/${se}/roster`, o.coach, { schoolRef: "P-3", displayName: "Synthetic Newcomer", jersey: "23" })).json().athleteId as string;
+    await call("PUT", `/v1/seasons/${se}/roster/${b}`, o.coach, { displayName: "Synthetic Stays", jersey: "99", positions: [], deviceId: null, status: "active" });
+
+    const sheet = await sheetOf(o, game);
+    expect(sheet.roster.map((e) => [e.athleteId, e.jersey, e.onRoster])).toEqual([[a, "21", false], [b, "22", true]]);
+    expect(sheet.attendance).toEqual({ [a!]: "present" });
+    expect(sheet.notInSession.map((e) => e.athleteId)).toEqual([c]);
+    expect(await seasonCounts(o, se!, game)).toEqual({ present: 1, late: 0, excused: 0, absent: 0 });
+    // The removed member's attendance can still be corrected; the newcomer's cannot be recorded silently.
+    expect((await call("PUT", `/v1/sessions/${game}/attendance/${a}`, o.coach, { status: "late" })).statusCode).toBe(200);
+    expect((await call("PUT", `/v1/sessions/${game}/attendance/${c}`, o.coach, { status: "present" })).json().error).toBe("not_on_roster");
+    expect((await sheetOf(o, game)).attendance).toEqual({ [a!]: "late" });
+  });
+
+  it("adds a later member to a finished session only explicitly, audited; a running session follows the roster", async () => {
+    const { seasonId: se, ids: [a] } = await seasonWith(o, "Late adds", [{ ref: "L-1", name: "Synthetic First", jersey: "5" }]);
+    const practice = await startSession(o, se!, "practice", "Running");
+    const game = await startSession(o, se!, "game", "Finished");
+    await call("POST", `/v1/sessions/${game}/end`, o.coach);
+    const c = (await call("POST", `/v1/seasons/${se}/roster`, o.coach, { schoolRef: "L-2", displayName: "Synthetic Later", jersey: "6" })).json().athleteId as string;
+    // The running practice includes the new member; the finished game does not.
+    expect((await sheetOf(o, practice)).roster.map((e) => e.athleteId)).toEqual([a, c]);
+    expect((await sheetOf(o, game)).roster.map((e) => e.athleteId)).toEqual([a]);
+    expect((await call("POST", `/v1/sessions/${game}/participants/${c}`, o.viewer)).statusCode).toBe(403);
+    expect((await call("POST", `/v1/sessions/${game}/participants/ra_nobody`, o.coach)).json().error).toBe("not_on_roster");
+    const add = await call("POST", `/v1/sessions/${game}/participants/${c}`, o.coach);
+    expect(add.statusCode).toBe(201);
+    expect(add.json()).toMatchObject({ athleteId: c, late: true, onRoster: true });
+    expect((await call("POST", `/v1/sessions/${game}/participants/${c}`, o.coach)).statusCode).toBe(200);
+    expect((await call("PUT", `/v1/sessions/${game}/attendance/${c}`, o.coach, { status: "present" })).statusCode).toBe(200);
+    expect(await auditRows(o.orgId, "participant.add")).toEqual([{ target_id: game, detail: { athlete: c } }]);
+    // Removing someone from the roster while a session runs drops them there only if nothing was recorded about them.
+    await call("PUT", `/v1/sessions/${practice}/attendance/${a}`, o.coach, { status: "present" });
+    await call("DELETE", `/v1/seasons/${se}/roster/${a}`, o.coach);
+    await call("DELETE", `/v1/seasons/${se}/roster/${c}`, o.coach);
+    expect((await sheetOf(o, practice)).roster.map((e) => [e.athleteId, e.onRoster])).toEqual([[a, false]]);
+  });
+
+  it("keeps the session's members and labels when someone rejoins, and allows duplicate numbers", async () => {
+    const { seasonId: se, ids: [a, b] } = await seasonWith(o, "Rejoin", [{ ref: "R-1", name: "Synthetic Twin A", jersey: "8" }, { ref: "R-2", name: "Synthetic Twin B", jersey: "8" }]);
+    const game = await startSession(o, se!, "game", "Week 2");
+    await call("PUT", `/v1/sessions/${game}/attendance/${a}`, o.coach, { status: "present" });
+    await call("PUT", `/v1/sessions/${game}/attendance/${b}`, o.coach, { status: "absent" });
+    await call("POST", `/v1/sessions/${game}/end`, o.coach);
+    await call("DELETE", `/v1/seasons/${se}/roster/${a}`, o.coach);
+    const again = await call("POST", `/v1/seasons/${se}/roster`, o.coach, { schoolRef: "R-1", displayName: "Synthetic Twin A", jersey: "44" });
+    expect(again.json().athleteId).toBe(a);
+    const sheet = await sheetOf(o, game);
+    expect(sheet.roster.map((e) => [e.athleteId, e.jersey, e.onRoster, e.late])).toEqual([[a, "8", true, false], [b, "8", true, false]]);
+    expect(sheet.notInSession).toEqual([]);
+    expect(await seasonCounts(o, se!, game)).toEqual({ present: 1, late: 0, excused: 0, absent: 1 });
+  });
+
+  it("still deletes everything about an athlete when an administrator deletes their record", async () => {
+    const { seasonId: se, ids: [a, b] } = await seasonWith(o, "Erase", [{ ref: "E-1", name: "Synthetic Erased", jersey: "1" }, { ref: "E-2", name: "Synthetic Kept", jersey: "2" }]);
+    const game = await startSession(o, se!, "game", "Week 3");
+    await call("PUT", `/v1/sessions/${game}/attendance/${a}`, o.coach, { status: "present" });
+    await call("POST", `/v1/sessions/${game}/end`, o.coach);
+    await call("DELETE", `/v1/seasons/${se}/roster/${a}`, o.coach);
+    expect((await call("DELETE", `/v1/roster-athletes/${a}`, o.admin)).statusCode).toBe(204);
+    const sheet = await sheetOf(o, game);
+    expect(sheet.roster.map((e) => e.athleteId)).toEqual([b]);
+    expect(sheet.attendance).toEqual({});
+    expect((await pool.query("SELECT 1 FROM session_participant WHERE athlete_id = $1", [a])).rowCount).toBe(0);
+  });
+});
+
+describe("deleting a team or a season deletes the attendance of its sessions (audit #107)", () => {
+  let o: TestOrg;
+  const failAudit = async (action: string | null) => {
+    await pool.query("CREATE TABLE IF NOT EXISTS audit_fail (action text PRIMARY KEY)");
+    await pool.query(`CREATE OR REPLACE FUNCTION audit_fail_fn() RETURNS trigger AS $$
+      BEGIN IF EXISTS (SELECT 1 FROM audit_fail WHERE action = NEW.action) THEN RAISE EXCEPTION 'injected audit failure'; END IF; RETURN NEW; END $$ LANGUAGE plpgsql`);
+    await pool.query("DROP TRIGGER IF EXISTS audit_fail_tr ON audit_event");
+    await pool.query("CREATE TRIGGER audit_fail_tr BEFORE INSERT ON audit_event FOR EACH ROW EXECUTE FUNCTION audit_fail_fn()");
+    await pool.query("DELETE FROM audit_fail");
+    if (action) await pool.query("INSERT INTO audit_fail (action) VALUES ($1)", [action]);
+  };
+  beforeAll(async () => {
+    o = await makeOrg(pool, "Deletions");
+  });
+  afterAll(async () => {
+    await pool.query("DROP TRIGGER IF EXISTS audit_fail_tr ON audit_event");
+  });
+  const count = async (sql: string, args: unknown[]) => (await pool.query(sql, args)).rowCount;
+  /** A season with one athlete, a finished game with attendance, a note, a substitution and one telemetry row. */
+  async function populated(name: string) {
+    const { teamId: t, seasonId: se, ids: [a] } = await seasonWith(o, name, [{ ref: `${name}-1`, name: "Synthetic Player", jersey: "3" }]);
+    const game = await startSession(o, se!, "game", `${name} game`);
+    await call("PUT", `/v1/sessions/${game}/attendance/${a}`, o.coach, { status: "present" });
+    await call("POST", `/v1/sessions/${game}/notes`, o.coach, { athleteId: a, body: "Synthetic note." });
+    await call("POST", `/v1/sessions/${game}/substitutions`, o.coach, { inAthleteId: a });
+    expect((await call("POST", `/v1/sessions/${game}/devices`, o.coach, device("dev-x"))).statusCode).toBe(201);
+    await pool.query(
+      "INSERT INTO telemetry_sample (session_id, device_id, seq, device_time, received_at, source, synthetic) VALUES ($1, 'dev-x', 0, now(), now(), '{}', true)",
+      [game],
+    );
+    await call("POST", `/v1/sessions/${game}/end`, o.coach);
+    return { teamId: t, seasonId: se!, athleteId: a!, game };
+  }
+  const kept = async (game: string) => ({
+    session: await count("SELECT 1 FROM session WHERE id = $1 AND season_id IS NULL", [game]),
+    telemetry: await count("SELECT 1 FROM telemetry_sample WHERE session_id = $1", [game]),
+    notes: await count("SELECT 1 FROM session_note WHERE session_id = $1", [game]),
+    substitutions: await count("SELECT 1 FROM substitution WHERE session_id = $1", [game]),
+  });
+
+  it("deleting a team: its sessions' attendance goes, the sessions and their telemetry stay, another team is unchanged", async () => {
+    const x = await populated("TeamGone");
+    const y = await populated("TeamStays");
+    expect((await call("DELETE", `/v1/teams/${x.teamId}`, o.coach)).statusCode).toBe(204);
+    expect(await count("SELECT 1 FROM attendance WHERE session_id = $1", [x.game])).toBe(0);
+    expect(await kept(x.game)).toEqual({ session: 1, telemetry: 1, notes: 1, substitutions: 1 });
+    const sheet = await sheetOf(o, x.game);
+    expect(sheet).toMatchObject({ season: null, roster: [], attendance: {} });
+    expect((await sheetOf(o, y.game)).attendance).toEqual({ [y.athleteId]: "present" });
+    expect((await auditRows(o.orgId, "team.delete")).at(-1)).toEqual({ target_id: x.teamId, detail: { seasons: 1, sessions: 1, attendanceDeleted: 1 } });
+  });
+
+  it("deleting a season directly does the same, and leaves the team's other season alone", async () => {
+    const x = await populated("SeasonGone");
+    const other = (await call("POST", `/v1/teams/${x.teamId}/seasons`, o.coach, { name: "Spring", startsOn: "2027-03-01" })).json().id as string;
+    const b = (await call("POST", `/v1/seasons/${other}/roster`, o.coach, { schoolRef: "SG-2", displayName: "Synthetic Spring" })).json().athleteId as string;
+    const spring = await startSession(o, other, "practice", "Spring practice");
+    await call("PUT", `/v1/sessions/${spring}/attendance/${b}`, o.coach, { status: "excused" });
+    expect((await call("DELETE", `/v1/seasons/${x.seasonId}`, o.coach)).statusCode).toBe(204);
+    expect(await count("SELECT 1 FROM attendance WHERE session_id = $1", [x.game])).toBe(0);
+    expect(await kept(x.game)).toEqual({ session: 1, telemetry: 1, notes: 1, substitutions: 1 });
+    expect((await sheetOf(o, x.game)).attendance).toEqual({});
+    expect((await sheetOf(o, spring)).attendance).toEqual({ [b]: "excused" });
+    expect((await auditRows(o.orgId, "season.delete")).at(-1)).toEqual({ target_id: x.seasonId, detail: { sessions: 1, attendanceDeleted: 1 } });
+  });
+
+  it("rolls back the whole deletion when its audit event cannot be written", async () => {
+    const x = await populated("Rollback");
+    for (const [action, url] of [["season.delete", `/v1/seasons/${x.seasonId}`], ["team.delete", `/v1/teams/${x.teamId}`]] as const) {
+      await failAudit(action);
+      expect((await call("DELETE", url, o.coach)).statusCode).toBe(500);
+      await failAudit(null);
+      expect(await count("SELECT 1 FROM session WHERE id = $1 AND season_id = $2", [x.game, x.seasonId])).toBe(1);
+      expect((await sheetOf(o, x.game)).attendance).toEqual({ [x.athleteId]: "present" });
+      expect((await sheetOf(o, x.game)).roster.map((e) => e.athleteId)).toEqual([x.athleteId]);
+    }
+    expect((await call("DELETE", `/v1/teams/${x.teamId}`, o.coach)).statusCode).toBe(204);
+  });
+});
+
+describe("migration 012 on an existing install (audit #106, #107)", () => {
+  it("fills participants from what is known and deletes attendance a team or season deletion left behind", async () => {
+    const o = await makeOrg(pool, "Upgrade");
+    const { teamId: t, seasonId: se, ids: [a] } = await seasonWith(o, "Upgrade", [{ ref: "U-1", name: "Synthetic Before", jersey: "4" }]);
+    const game = await startSession(o, se!, "game", "Old game");
+    await call("PUT", `/v1/sessions/${game}/attendance/${a}`, o.coach, { status: "present" });
+    await call("POST", `/v1/sessions/${game}/end`, o.coach);
+    // Joined after the game ended; was named in a note anyway (e.g. by an earlier version).
+    const late = (await call("POST", `/v1/seasons/${se}/roster`, o.coach, { schoolRef: "U-2", displayName: "Synthetic After" })).json().athleteId as string;
+    const later = (await call("POST", `/v1/seasons/${se}/roster`, o.coach, { schoolRef: "U-3", displayName: "Synthetic Later" })).json().athleteId as string;
+    await pool.query("UPDATE roster_entry SET added_at = now() + interval '1 hour' WHERE athlete_id = ANY($1::text[])", [[late, later]]);
+    await pool.query("INSERT INTO session_note (session_id, athlete_id, body, author) VALUES ($1, $2, 'Synthetic.', 'test')", [game, late]);
+    // A detached attendance record, as a team deletion before this fix left it.
+    const gone = (await call("POST", `/v1/teams/${t}/seasons`, o.coach, { name: "Gone", startsOn: "2025-08-10" })).json().id as string;
+    await call("POST", `/v1/seasons/${gone}/roster`, o.coach, { schoolRef: "U-1", displayName: "Synthetic Before" });
+    const old = await startSession(o, gone, "practice", "Detached");
+    await call("PUT", `/v1/sessions/${old}/attendance/${a}`, o.coach, { status: "absent" });
+    await pool.query("UPDATE session SET season_id = NULL WHERE id = $1", [old]);
+    // Back to the state before migration 012, then upgrade.
+    await pool.query("DROP TABLE session_participant; DELETE FROM schema_migration WHERE name = '012_session_participants.sql'");
+    expect(await migrate(pool)).toEqual(["012_session_participants.sql"]);
+    const parts = await pool.query<{ athlete_id: string; source: string }>("SELECT athlete_id, source FROM session_participant WHERE session_id = $1 ORDER BY source", [game]);
+    expect(parts.rows).toEqual([{ athlete_id: late, source: "recorded" }, { athlete_id: a, source: "roster" }]);
+    expect((await pool.query("SELECT 1 FROM attendance WHERE session_id = $1", [old])).rowCount).toBe(0);
+    expect((await pool.query("SELECT status FROM attendance WHERE session_id = $1", [game])).rows).toEqual([{ status: "present" }]);
   });
 });

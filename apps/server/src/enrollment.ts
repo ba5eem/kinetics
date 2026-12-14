@@ -654,7 +654,7 @@ export function registerEnrollmentRoutes(app: FastifyInstance, ctx: Ctx) {
 }
 
 /** For the coach registration route: records that a coach registered this device. */
-export async function recordCoachRegistration(pool: Pool, sessionId: string, deviceId: string, by: Principal) {
+export async function recordCoachRegistration(pool: Pool | PoolClient, sessionId: string, deviceId: string, by: Principal) {
   await pool.query(
     "INSERT INTO device_registration (session_id, device_id, method, approved_by) VALUES ($1, $2, 'coach', $3) ON CONFLICT DO NOTHING",
     [sessionId, deviceId, auth.actorLabel(by)],

@@ -112,7 +112,7 @@ export function TeamView({ id }: { id: string }) {
             <ConfirmButton
               label="Delete team"
               confirmLabel="Press again to delete"
-              tip="Delete team: delete this team with its seasons, rosters and attendance; its sessions and their recordings stay"
+              tip="Delete team: delete this team with its seasons, rosters and the attendance recorded in their sessions; the sessions, their recordings, notes and substitutions stay"
               disabled={pending}
               onConfirm={() =>
                 start(async () => {

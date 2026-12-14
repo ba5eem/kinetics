@@ -89,7 +89,8 @@ export function AthleteAppPreview({ concept }: { concept: AppConceptId }) {
               <Activity st={st} dispatch={dispatch} />
             </LockScreen>
           ) : (
-            <Screen st={st} dispatch={dispatch} />
+            // Keyed by the join attempt (#188): a new attempt starts with no name chosen, no agreement and the first disclosure card.
+            <Screen key={st.attempt} st={st} dispatch={dispatch} />
           )}
         </Phone>
 

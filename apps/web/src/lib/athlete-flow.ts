@@ -38,6 +38,12 @@ export type StepName = Step["s"];
 
 export interface FlowState {
   step: Step;
+  /**
+   * The join attempt (#188). It changes every time the flow returns to the first screen (Not me, Don't join, a
+   * declined or refused join, Back, Restart, a new code), so the screens can scope the chosen name, the disclosure
+   * progress and the agreement to one attempt: nothing chosen or agreed in an earlier attempt survives.
+   */
+  attempt: number;
   code: CodeCase;
   /** Simulated heart-rate strap paired. */
   strap: boolean;
@@ -84,8 +90,9 @@ export type FlowAction =
 /** Readings uploaded per second while finishing (a batch holds at most 500; one batch every 2 s is assumed). */
 export const DRAIN_PER_SECOND = 250;
 
-export const initialFlow = (code: CodeCase = "invite", strap = false, online = true, gps = true): FlowState => ({
+export const initialFlow = (code: CodeCase = "invite", strap = false, online = true, gps = true, attempt = 0): FlowState => ({
   step: { s: "start" },
+  attempt,
   code,
   strap,
   online,
@@ -103,12 +110,13 @@ export const sharesNothingYet = (s: FlowState) => BEFORE_JOIN.includes(s.step.s)
 
 export function flowReducer(st: FlowState, a: FlowAction): FlowState {
   const at = st.step.s;
-  const go = (step: Step): FlowState => ({ ...st, step });
+  // Returning to the first screen ends the attempt: a new one starts with nothing chosen or agreed.
+  const go = (step: Step): FlowState => ({ ...st, step, attempt: step.s === "start" && at !== "start" ? st.attempt + 1 : st.attempt });
   switch (a.t) {
     case "restart":
-      return initialFlow(st.code, st.strap, st.online, st.gps);
+      return initialFlow(st.code, st.strap, st.online, st.gps, st.attempt + 1);
     case "setCode":
-      return initialFlow(a.code, st.strap, st.online, st.gps);
+      return initialFlow(a.code, st.strap, st.online, st.gps, st.attempt + 1);
     case "setGps":
       return { ...st, gps: a.on };
     case "setStrap":

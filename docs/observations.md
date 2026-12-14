@@ -25,9 +25,9 @@ All thresholds are assumptions, chosen to match limits already used elsewhere in
 
 ### `data.none` v1 — No movement data
 - **Looks at:** each athlete, whole session.
-- **Fires when:** movement coverage is 0: the device is registered but no usable position or speed arrived.
-- **Evidence:** coverage, session length.
-- **Does not mean:** that the athlete did not take part. The device may have been off, out of range or not worn.
+- **Fires when:** movement coverage is 0: the device is registered but no stretch of movement (position or speed) could be measured.
+- **Evidence:** coverage, session length, samples with a position or speed (0 = nothing arrived; more = only isolated samples, no usable interval), and whether a heart-rate mean or maximum is available (devices with heart rate).
+- **Does not mean:** that the athlete did not take part. The device may have been off, out of range or not worn. It is about movement only: heart-rate values can still be available, and the sentence says so (#20).
 
 ### `data.partial` v1 — Partial movement data
 - **Looks at:** each athlete with some data, whole session.
@@ -44,8 +44,8 @@ All thresholds are assumptions, chosen to match limits already used elsewhere in
 ### `hr.partial` v1 — Partial heart rate
 - **Looks at:** each athlete whose device reports heart rate, whole session.
 - **Fires when:** heart-rate coverage is below 90 % (P05-M01 `hrMinCoverage`).
-- **Evidence:** heart-rate coverage, session length.
-- **Does not mean:** anything about the athlete's heart. It is about the readings; heart-rate summaries are flagged PARTIAL.
+- **Evidence:** heart-rate coverage, session length, whether a heart-rate mean or maximum is available, and whether they carry the `partial_coverage` flag.
+- **Does not mean:** anything about the athlete's heart. It is about the readings. When summaries exist they describe only the part with readings and are flagged PARTIAL; with too few readings there are no summaries (unknown, not zero), and the sentence says that instead (#20).
 
 ### `sprint.peak_decline` v1 — Peak sprint speed fell across repetitions
 - **Looks at:** each athlete in each marked drill. A drill is the coach's statement that its efforts belong together; sprints in one drill are treated as comparable repetitions.
@@ -54,7 +54,7 @@ All thresholds are assumptions, chosen to match limits already used elsewhere in
 - **Why both limits:** the relative limit keeps slow repetitions from firing on small absolute differences, and the absolute limit keeps fast ones from firing on noise. Medians of halves keep one odd sprint from deciding the result. Both limits are assumptions. No published test-retest error of peak speed was found for these devices; between-unit error grows with speed [S46].
 - **Evidence:** both medians, the difference in m/s and as a share, the number of sprints, and every sprint's peak with its start time. The page draws them in order with both medians.
 - **Does not mean:** fatigue, or any reason at all. Effort, the drill's design, rest between repetitions, the route run and the device can all change peak speed. Peak running intensity also depends on how efforts are measured [S42, S43].
-- **Not checked reasons:** `no_drills`, `no_movement_data`, `partial_data`, `low_rate`, `few_sprints`.
+- **Not checked reasons:** `no_drills`, `no_movement_data`, `partial_data`, `low_rate`, `few_sprints`, `truncated`.
 
 ### `group.few_full` v1 — Group summaries rest on few athletes
 - **Looks at:** each window (whole session and each drill).
@@ -69,7 +69,15 @@ All thresholds are assumptions, chosen to match limits already used elsewhere in
 - `rules`: every rule with its version, kind and scope;
 - `observations`: `{ id, rule, ruleVersion, kind, sessionId, window, subject, evidence[] }`;
 - `checks`: `{ rule, checked, fired, notChecked[] }` per rule;
-- `athletes` and `truncated`.
+- `athletes`, `truncated` and `completeBefore`.
+
+**Too much data (audit #18).** One request reads at most 1,800,000 samples, earliest device time first, so a
+cut result is a complete prefix of the session. When it is cut, `completeBefore` is the device time before
+which every stored sample was read. A window that ends at or after that time is incomplete, and no rule looks
+at it: the data rules on the whole session, `sprint.peak_decline` on such a drill and `group.few_full` on such a
+window are listed under `notChecked` with reason `truncated` ("too much data"). The missing samples are a
+computation limit; they must not read as missing device readings or as slower later sprints. Windows that end
+before the cut are checked as usual, from all their samples.
 
 Errors: 400 `invalid_session_id` or invalid thresholds; 404 `session_not_found`.
 
