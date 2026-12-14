@@ -12,7 +12,7 @@ import {
 import { cancelRequest, createEnrollment, decideRequest, recordConsent, removeDevice, revokeEnrollment, withdrawConsent } from "@/app/sessions/enroll-actions";
 import { CoachOnly, useCanEdit } from "@/components/account/CoachOnly";
 import { getJson } from "@/lib/api";
-import { CREDENTIAL_LABEL, ENROLLMENT_STATUS_LABEL, METHOD_LABEL, enrollmentLoadError, timeLeft } from "@/lib/enrollment";
+import { CREDENTIAL_LABEL, ENROLLMENT_STATUS_LABEL, METHOD_LABEL, SnapshotGate, enrollmentLoadError, timeLeft } from "@/lib/enrollment";
 import { fmtTime } from "@/lib/format";
 import { athleteName, rosterLabels } from "@/lib/teams";
 import { Card, ErrorText, Field, fieldStyle, inputCls, primaryCls, secondaryCls } from "../lab/ui";
@@ -123,8 +123,13 @@ function ConsentForm({ athlete, onDone, onState }: {
 
 export function EnrollmentView({ sessionId }: { sessionId: string }) {
   const canEdit = useCanEdit();
-  const [view, setView] = useState<SessionEnrollmentView | null>(null);
+  // #163: the snapshot shown is tagged with its session (an answer for a session left behind is never shown) and
+  // passes the gate (only the newest read, never one started before the last change finished).
+  const [snap, setSnap] = useState<{ sessionId: string; view: SessionEnrollmentView; at: number } | null>(null);
+  const view = snap?.sessionId === sessionId ? snap.view : null;
   const [error, setError] = useState<string | null>(null);
+  // A failed refresh, kept apart from the result of an action and cleared by the next successful one.
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [shown, setShown] = useState<{ created: CreatedEnrollment; who: string } | null>(null);
   const [ttl, setTtl] = useState<Ttl>(15);
@@ -137,31 +142,51 @@ export function EnrollmentView({ sessionId }: { sessionId: string }) {
   const [origin, setOrigin] = useState("");
   const [now, setNow] = useState(0);
   const [pending, run] = useTransition();
+  const gate = useRef<{ sessionId: string; gate: SnapshotGate } | null>(null);
 
   const load = useCallback(
-    (signal?: AbortSignal) =>
-      getJson<SessionEnrollmentView>(`/v1/sessions/${encodeURIComponent(sessionId)}/enrollment`, signal).then(setView, (e: Error) => {
-        if (!signal?.aborted) setError(enrollmentLoadError(e.message));
-      }),
+    async (signal?: AbortSignal) => {
+      if (gate.current?.sessionId !== sessionId) gate.current = { sessionId, gate: new SnapshotGate() };
+      const g = gate.current.gate;
+      const n = g.begin();
+      try {
+        const v = await getJson<SessionEnrollmentView>(`/v1/sessions/${encodeURIComponent(sessionId)}/enrollment`, signal);
+        if (signal?.aborted || gate.current?.gate !== g || !g.accept(n)) return;
+        setSnap({ sessionId, view: v, at: Date.now() });
+        setLoadError(null);
+      } catch (e) {
+        if (signal?.aborted || gate.current?.gate !== g || !g.current(n)) return;
+        setLoadError(enrollmentLoadError((e as Error).message));
+      }
+    },
     [sessionId],
   );
+  /** After a change: reads started before it finished may describe the state before it, so they are ignored. */
+  const reload = useCallback(() => {
+    gate.current?.gate.changed();
+    return load();
+  }, [load]);
   useEffect(() => {
     const ac = new AbortController();
-    void load(ac.signal);
-    // Joins arrive from phones: look again every 3 s while this page is in front.
+    const first = setTimeout(() => void load(ac.signal), 0);
+    // Joins arrive from phones: look again every 3 s while this page is in front, and at once when it comes back.
     const t = setInterval(() => {
       if (document.visibilityState === "visible") void load(ac.signal);
     }, 3000);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void load(ac.signal);
+    };
+    document.addEventListener("visibilitychange", onVisible);
     const tick = setInterval(() => setNow(Date.now()), 1000);
     const o = setTimeout(() => { setOrigin(window.location.origin); setNow(Date.now()); }, 0);
-    return () => { ac.abort(); clearInterval(t); clearInterval(tick); clearTimeout(o); };
+    return () => { ac.abort(); clearTimeout(first); clearInterval(t); clearInterval(tick); clearTimeout(o); document.removeEventListener("visibilitychange", onVisible); };
   }, [load]);
 
   if (!view) {
     return (
-      <main className="p-6 flex flex-col gap-3 items-start">
-        {error ? <ErrorText>{error}</ErrorText> : <p>Loading enrollment…</p>}
-        {error && <Link href={`/sessions/${encodeURIComponent(sessionId)}`} className="min-h-11 inline-flex items-center" data-tip="Back to the session: its live view">Back to the session</Link>}
+      <main className="p-6 flex flex-col gap-3 items-start min-w-0 [overflow-wrap:anywhere]">
+        {loadError ? <ErrorText>{loadError}</ErrorText> : <p>Loading enrollment…</p>}
+        {loadError && <Link href={`/sessions/${encodeURIComponent(sessionId)}`} className="min-h-11 inline-flex items-center" data-tip="Back to the session: its live view">Back to the session</Link>}
       </main>
     );
   }
@@ -182,8 +207,12 @@ export function EnrollmentView({ sessionId }: { sessionId: string }) {
       setError(null);
       setStatus(null);
       const r = await fn();
-      if (!r.ok) return setError(r.error);
-      await load();
+      if (!r.ok) {
+        setError(r.error);
+        await reload();
+        return;
+      }
+      await reload();
       if (done) setStatus(done);
     });
   const create = (input: Parameters<typeof createEnrollment>[1], who: string) =>
@@ -193,7 +222,7 @@ export function EnrollmentView({ sessionId }: { sessionId: string }) {
       const r = await createEnrollment(sessionId, input);
       if (!r.ok) return setError(r.error);
       setShown({ created: r.data, who });
-      await load();
+      await reload();
     });
 
   const nameOf = (athleteId: string | null, fallback: string | null) => {
@@ -217,7 +246,8 @@ export function EnrollmentView({ sessionId }: { sessionId: string }) {
   const open = !view.ended;
 
   return (
-    <main className="flex-1 w-full max-w-5xl mx-auto p-6 flex flex-col gap-5">
+    // #165: long names and labels wrap (overflow-wrap is inherited); tables keep their own scroll regions.
+    <main className="flex-1 w-full min-w-0 max-w-5xl mx-auto p-6 flex flex-col gap-5 [overflow-wrap:anywhere]">
       <header className="flex flex-col gap-1">
         <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1 text-sm">
           <Link href="/" className="min-h-11 inline-flex items-center font-bold no-underline" style={{ color: "var(--text)" }} data-tip="Kinetics: go to the start page (sessions and teams)">Kinetics</Link>
@@ -239,6 +269,12 @@ export function EnrollmentView({ sessionId }: { sessionId: string }) {
       </p>
       {view.ended && <p className="text-sm font-semibold" role="status">This session has ended: no device can join it. Devices marked “upload only” may still send what they measured before the end until their permission expires or you remove them.</p>}
       {error && <ErrorText>{error}</ErrorText>}
+      {loadError && snap && (
+        <p role="alert" className="text-sm" style={{ color: "var(--warn-fg)" }} data-testid="enroll-stale">
+          ! Could not refresh ({loadError}). Showing what was read at <span className="num">{fmtTime(new Date(snap.at).toISOString())}</span>; it may be out of
+          date. Trying again every few seconds.
+        </p>
+      )}
       {status && <p role="status" className="text-sm">{status}</p>}
 
       {shown && shownEnrollment && (
@@ -413,7 +449,7 @@ export function EnrollmentView({ sessionId }: { sessionId: string }) {
               onDone={(athleteId, msg, err) => {
                 if (err) {
                   setError(err);
-                  void load();
+                  void reload();
                   return;
                 }
                 // Only the form of the athlete this answer is for closes; another athlete's draft stays open.
@@ -421,7 +457,7 @@ export function EnrollmentView({ sessionId }: { sessionId: string }) {
                 if (msg) {
                   setError(null);
                   setStatus(msg);
-                  void load();
+                  void reload();
                 }
               }}
             />

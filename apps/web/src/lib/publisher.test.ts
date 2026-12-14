@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { telemetryBatchSchema } from "@kinetics/telemetry";
-import { batch, classifySendFailure, Outbox, positionToSample, randomId, type PositionLike } from "./publisher";
+import { batch, classifySendFailure, Outbox, positionToSample, randomId, sendResult, type PositionLike } from "./publisher";
 
 const fix = (coords: Partial<PositionLike["coords"]> = {}, timestamp = Date.UTC(2026, 0, 1, 15, 0, 0, 250)): PositionLike => ({
   timestamp,
@@ -123,6 +123,42 @@ describe("Outbox", () => {
     o.push(positionToSample(fix(), 6)!);
     expect(o.overflowed).toBe(1);
     expect(o.peek().map((s) => s.seq)).toEqual([4, 5, 6]);
+  });
+});
+
+describe("an ended-session answer (#236)", () => {
+  it("a mixed 202 splits the batch into sent and refused; together they are always the batch", () => {
+    expect(sendResult(202, { accepted: 3, sessionEnded: true, afterEnd: 1, beforeStart: 0 }, 4)).toEqual({ kind: "accepted", sent: 3, refused: 1, ended: true });
+    expect(sendResult(202, { sessionEnded: true, afterEnd: 2, beforeStart: 1 }, 4)).toEqual({ kind: "accepted", sent: 1, refused: 3, ended: true });
+    // Never more refused than sent, never negative, nothing refused while the session runs.
+    expect(sendResult(202, { sessionEnded: true, afterEnd: 50, beforeStart: -3 }, 4)).toEqual({ kind: "accepted", sent: 0, refused: 4, ended: true });
+    expect(sendResult(202, { accepted: 4, afterEnd: 2 }, 4)).toEqual({ kind: "accepted", sent: 4, refused: 0, ended: false });
+    expect(sendResult(202, null, 4)).toEqual({ kind: "accepted", sent: 4, refused: 0, ended: false });
+  });
+  it("other answers follow the shared classification", () => {
+    expect(sendResult(409, { error: "session_ended" }, 4)).toEqual({ kind: "stop-session" });
+    expect(sendResult(401, null, 4)).toEqual({ kind: "stop-unauthorized" });
+    expect(sendResult(null, null, 4)).toEqual({ kind: "retry" });
+    expect(sendResult(422, null, 4)).toEqual({ kind: "drop" });
+  });
+  it("a queue of more than 100 drains batch by batch; a terminal answer resolves the rest, counted", () => {
+    const o = new Outbox();
+    for (let i = 0; i < 250; i++) o.push(positionToSample(fix({}, Date.UTC(2026, 0, 1, 15, 0, i)), i)!);
+    let sent = 0;
+    let refused = 0;
+    const first = o.take(100);
+    const r1 = sendResult(202, { sessionEnded: true, afterEnd: 40, beforeStart: 0 }, first.length);
+    o.ack(first);
+    if (r1.kind === "accepted") ({ sent, refused } = { sent: sent + r1.sent, refused: refused + r1.refused });
+    expect(o.size).toBe(150); // the rest is still there to be sent, not stranded
+    const second = o.take(100);
+    expect(sendResult(409, { error: "session_ended" }, second.length).kind).toBe("stop-session");
+    o.ack(second);
+    refused += second.length;
+    const unsent = o.discardAll();
+    expect({ sent, refused, unsent, queued: o.size }).toEqual({ sent: 60, refused: 140, unsent: 50, queued: 0 });
+    expect(sent + refused + unsent).toBe(250);
+    expect(o.take(100)).toEqual([]);
   });
 });
 

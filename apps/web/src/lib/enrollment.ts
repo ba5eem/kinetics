@@ -124,3 +124,33 @@ export function pollDelayMs(failuresInARow: number): number {
 }
 /** After this many failed checks in a row the page stops asking by itself and offers to check again. */
 export const MAX_POLL_FAILURES = 8;
+
+/**
+ * Audit #163: the coach's enrollment page reads a snapshot every 3 s, on becoming visible and after each change.
+ * Answers can arrive out of order, and a read that started before a change finished may describe the state before
+ * it. The gate applies only the newest answer, and none from a read started before the last change finished, so an
+ * old snapshot can never bring back a cancelled code, a decided request or a removed device.
+ */
+export class SnapshotGate {
+  private started = 0;
+  private applied = 0;
+  private floor = 1;
+  /** A read starts: its number. */
+  begin(): number {
+    return ++this.started;
+  }
+  /** A change finished: every read already started may predate it. */
+  changed(): void {
+    this.floor = this.started + 1;
+  }
+  /** Whether a read's answer may still be shown (it is the newest, and started after the last change). */
+  current(n: number): boolean {
+    return n >= this.floor && n > this.applied;
+  }
+  /** Apply this read's answer? If so it becomes the newest applied. */
+  accept(n: number): boolean {
+    if (!this.current(n)) return false;
+    this.applied = n;
+    return true;
+  }
+}

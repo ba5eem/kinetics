@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { codeShapeOk, formatCode, normalizeCode } from "@kinetics/telemetry";
-import { choiceLabels, codeFromHash, CREDENTIAL_LABEL, describeBrowser, enrollErrorText, enrollmentLoadError, MAX_POLL_FAILURES, pollDelayMs, timeLeft } from "./enrollment";
+import { choiceLabels, codeFromHash, CREDENTIAL_LABEL, describeBrowser, enrollErrorText, enrollmentLoadError, MAX_POLL_FAILURES, pollDelayMs, SnapshotGate, timeLeft } from "./enrollment";
 
 describe("enrollment words", () => {
   it("explains API refusals in plain language", () => {
@@ -90,5 +90,37 @@ describe("waiting for approval (#155)", () => {
     expect(pollDelayMs(3)).toBe(15_000);
     expect(pollDelayMs(20)).toBe(15_000);
     expect(MAX_POLL_FAILURES).toBeGreaterThan(1);
+  });
+});
+
+describe("the coach's snapshots (#163)", () => {
+  it("a slow read that started before a cancellation never replaces the answer read after it", () => {
+    const g = new SnapshotGate();
+    const poll = g.begin(); // the 3 s refresh, delayed
+    g.changed(); // Cancel code finished
+    const after = g.begin(); // the read after the change
+    expect(g.accept(after)).toBe(true);
+    expect(g.accept(poll)).toBe(false); // arrives late: ignored
+    expect(g.current(poll)).toBe(false); // its failure is not shown either
+  });
+  it("even a delayed pre-change read that arrives first is not shown", () => {
+    const g = new SnapshotGate();
+    const poll = g.begin();
+    g.changed();
+    expect(g.accept(poll)).toBe(false);
+    expect(g.accept(g.begin())).toBe(true);
+  });
+  it("out-of-order refreshes: only the newest applies; reads during a change are superseded by the one after", () => {
+    const g = new SnapshotGate();
+    const a = g.begin();
+    const b = g.begin();
+    expect(g.accept(b)).toBe(true);
+    expect(g.accept(a)).toBe(false);
+    const during = g.begin(); // started while a removal was being sent
+    g.changed();
+    const next = g.begin();
+    expect(g.accept(during)).toBe(false);
+    expect(g.accept(next)).toBe(true);
+    expect(g.accept(next)).toBe(false); // the same answer twice: once
   });
 });
