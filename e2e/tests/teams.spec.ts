@@ -436,10 +436,11 @@ test("saving a roster row keeps every position code and its order, combined code
     expect(await stored(athleteId)).toEqual(before);
   }
   // Typing two positions with a comma gives two; a slash keeps one combined code.
-  await page.getByTestId("roster-row").filter({ hasText: `PC1${stamp}` }).getByRole("button", { name: "Edit" }).click();
-  await page.getByLabel("Positions").fill("wr/kr, rs");
-  await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page.getByLabel("Jersey number")).toHaveCount(0);
+  const combinedRow = page.getByTestId("roster-row").filter({ hasText: `PC1${stamp}` });
+  await combinedRow.getByRole("button", { name: "Edit" }).click();
+  await combinedRow.getByLabel("Positions").fill("wr/kr, rs");
+  await combinedRow.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(combinedRow.getByLabel("Jersey number")).toHaveCount(0);
   expect(await stored(combined.athleteId)).toEqual(["WR/KR", "RS"]);
   await page.reload();
   await expect(page.getByTestId("roster-row").filter({ hasText: `PC1${stamp}` })).toContainText("WR/KR, RS");
