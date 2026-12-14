@@ -44,13 +44,7 @@ final class AppModel {
     // MARK: State the screens read
 
     var step: Step = .start {
-        didSet {
-            let inSession = step == .joined || step == .recording
-            if inSession != (oldValue == .joined || oldValue == .recording) {
-                strap.inSession(inSession)
-                watch.inSession(inSession)
-            }
-        }
+        didSet { if step != oldValue { updateSensors() } }
     }
     var serverText: String = UserDefaults.standard.string(forKey: "server") ?? ""
     var codeText: String = ""
@@ -118,10 +112,81 @@ final class AppModel {
             guard let self, let session = self.session else { return }
             Task { await session.setOnline(online); await self.refresh(); self.schedulePump() }
         }
+        // A permission change is applied at once, without waiting for a fix or an upload (#173).
+        permission.onChange = { [weak self] state in self?.permissionChanged(state) }
         restoreAtLaunch()
-        // Property observers do not run in init: connect the remembered strap if this launch is in a session.
-        strap.inSession(step == .joined || step == .recording)
-        watch.inSession(step == .joined || step == .recording)
+        // Property observers do not run in init: connect the remembered strap only if a session allows it.
+        updateSensors()
+    }
+
+    // MARK: - Bluetooth eligibility (#240)
+
+    /// Whether the strap and the watch may be used: a valid joined pass, or a recording that is running; never
+    /// because of the screen shown or an upload still in progress (`SensorEligibility`).
+    private var sensorsAllowed: Bool?
+    /// Running engine state, as last read from the session (nil: no recording on this pass yet).
+    private var engineRecording: Bool?
+    private var passTimer: Task<Void, Never>?
+
+    private func updateSensors() {
+        let recording: Bool? = step == .recording ? (engineRecording ?? false) : nil
+        let allowed: Bool
+        switch step {
+        case .joined, .recording:
+            allowed = SensorEligibility.allowed(passExpiry: join?.credential.expiry, passStopped: join?.durable.isStopped ?? true,
+                                                recording: recording, now: Date())
+        default:
+            allowed = false
+        }
+        if allowed != sensorsAllowed {
+            sensorsAllowed = allowed
+            strap.inSession(allowed)
+            watch.inSession(allowed)
+        }
+        // While joined (not recording), the pass's own expiry must turn Bluetooth off even if nothing else happens.
+        passTimer?.cancel(); passTimer = nil
+        if allowed, step == .joined, let expiry = join?.credential.expiry {
+            passTimer = Task { [weak self] in
+                let wait = max(0, expiry.timeIntervalSinceNow)
+                try? await Task.sleep(for: .seconds(wait + 0.5))
+                guard !Task.isCancelled else { return }
+                self?.updateSensors()
+            }
+        }
+    }
+
+    // MARK: - Clock and permission without fixes (#173)
+
+    private static func authorization(_ state: LocationPermission.State) -> RecordingEngine.LocationAuthorization {
+        switch state {
+        case .allowed: .precise
+        case .approximate: .reduced
+        case .denied, .notAsked: .denied
+        }
+    }
+
+    private func permissionChanged(_ state: LocationPermission.State) {
+        guard let session else { return }
+        let authorization = Self.authorization(state)
+        if authorization != .precise { sensorsOff() } // at once, before anything is awaited
+        Task {
+            await session.authorizationChanged(authorization)
+            await self.refresh()
+            self.schedulePump()
+        }
+    }
+
+    /// The app came back to the foreground (or woke): the clock and the permission are checked at once, so a
+    /// deadline or a permission change that happened while it was suspended takes effect now.
+    func reconcileOnResume() {
+        updateSensors()
+        guard let session else { return }
+        let authorization = Self.authorization(permission.state)
+        Task {
+            await session.reconcile(authorization: authorization)
+            await self.refresh()
+            self.schedulePump()
+        }
     }
 
     /// Reads the pass and the recording kept on this phone. A pass or files that exist but cannot be read now are
@@ -137,7 +202,7 @@ final class AppModel {
         }
         guard let saved, let expiry = saved.credential.expiry, expiry > Date() else {
             CredentialStore.clear()
-            RecordingStorage.erase()
+            eraseLeftovers()
             return
         }
         join = saved
@@ -163,6 +228,8 @@ final class AppModel {
             case .unavailable(let k): why = k.errorDescription ?? "the Keychain is not available"
             case .damaged: why = "the saved pass cannot be read"
             }
+        } else if let e = error as? RecordingStorageError {
+            why = e.description
         } else if let e = error as? JournalError {
             switch e {
             case .unreadable(let file): why = "the file \(file) cannot be read now"
@@ -193,9 +260,11 @@ final class AppModel {
     /// had stopped only finishes its upload. Nothing is restored for another session or device. Returns false when
     /// there is no recording to continue; files that cannot be read leave the storage problem screen (#224).
     private func restoreRecording(_ saved: ActiveJoin) -> Bool {
-        let journal = RecordingStorage.journal()
+        let journal: RecordingJournal
         let loaded: RecordingJournal.Loaded?
         do {
+            // This pass's own directory, provisioned and verified; never a fallback location (#226, #230).
+            journal = try RecordingStorage.journal(for: saved.credential)
             loaded = try journal.load()
         } catch {
             log.error("recording unreadable at launch: \(String(describing: error), privacy: .public)")
@@ -206,9 +275,13 @@ final class AppModel {
               loaded.snapshot.sessionId == saved.credential.sessionId,
               loaded.snapshot.deviceId == saved.credential.deviceId,
               loaded.snapshot.startedAt != nil else {
-            RecordingStorage.erase()
+            do { try journal.erase() } catch {
+                log.error("recording files not erased: \(String(describing: error), privacy: .public)")
+            }
+            eraseLeftovers()
             return false
         }
+        eraseLeftovers(except: journal.directory)
         var config = RecordingEngine.Config()
         config.simulatorBuild = Self.simulatorBuild
         let durable = saved.durable
@@ -506,8 +579,17 @@ final class AppModel {
                                                config: config) else { return }
             engine.setOnline(device.online, now: Date())
             engine.setBattery(device.battery)
-            RecordingStorage.erase()
-            let journal = RecordingStorage.journal()
+            // Its own, verified directory before location starts; nothing is recorded where protection or backup
+            // exclusion cannot be confirmed (#226, #230).
+            let journal: RecordingJournal
+            do {
+                eraseLeftovers()
+                journal = try RecordingStorage.freshJournal(for: join.credential)
+            } catch {
+                log.error("recording storage unavailable: \(String(describing: error), privacy: .public)")
+                self.error = "Recording did not start: \(Self.storageText(error)). Nothing was recorded."
+                return
+            }
             let session = RecordingSession(engine: engine, client: KineticsClient(server: server),
                                            credential: join.credential.credential, journal: journal,
                                            durable: durable, store: KeychainStateStore(join: join))
@@ -518,6 +600,7 @@ final class AppModel {
                     return
                 }
                 status = await session.status
+                self.journal = journal // its (empty) directory is erased with the receipt
                 step = .recording
                 finishRecording()
                 return
@@ -534,9 +617,21 @@ final class AppModel {
     private func begin(_ session: RecordingSession, engine: RecordingEngine, journal: RecordingJournal, join: ActiveJoin) {
         self.session = session
         self.journal = journal
+        storageErased = nil
         interrupted = false
         status = engine.status
+        engineRecording = engine.isRecording
         step = .recording
+        // Whatever stops recording (the person, the server, the clock, the permission), the sensors and Bluetooth
+        // go off once, at once, without waiting for an upload (#173, #240).
+        Task {
+            await session.onStop { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self, self.session === session else { return } // only the current recording's stop
+                    self.sensorsOff()
+                }
+            }
+        }
         if engine.isRecording {
             recorder.start { [weak self] event in self?.locationEvent(event) }
             activity.start(RecordingActivityAttributes(organization: join.organization, sessionName: join.credential.sessionName,
@@ -560,7 +655,7 @@ final class AppModel {
                 await self.refresh()
             }
         case .permissionWithdrawn:
-            stopEverything() // at once, before anything is awaited
+            sensorsOff() // at once, before anything is awaited
             Task {
                 await session.stop(.permissionWithdrawn)
                 await self.refresh()
@@ -600,8 +695,9 @@ final class AppModel {
     private func refresh() async {
         guard let session else { return }
         let engine = await session.engine
+        guard session === self.session else { return } // a recording that is over changes nothing here (#226)
         // Sensors first: nothing below may delay turning them off, and nothing here ever turns them on (#203).
-        if !engine.isRecording { stopEverything() }
+        if !engine.isRecording { sensorsOff() }
         status = engine.status
         let fileProblem = await session.storageProblem
         let stateProblem = await session.stateProblem
@@ -629,11 +725,18 @@ final class AppModel {
         if recorder.isRunning { recorder.stop() }
     }
 
+    /// Recording stopped: location, the background session and Bluetooth off, before any upload is awaited (#240).
+    private func sensorsOff() {
+        stopEverything()
+        engineRecording = false
+        updateSensors()
+    }
+
     /// The person confirmed Stop sharing: the sensors stop before anything is awaited; the upload of what is left
     /// continues on its own (#203).
     func stopSharing() {
         guard let session else { return }
-        stopEverything()
+        sensorsOff()
         Task {
             await session.stop(.stoppedByPerson)
             await refresh()
@@ -644,7 +747,7 @@ final class AppModel {
     /// Leave now, even with readings still on the phone (they are discarded and counted on the receipt).
     func finishNow() {
         guard let session else { finishRecording(); return }
-        stopEverything()
+        sensorsOff()
         pumpTask?.cancel(); pumpTask = nil
         Task {
             await session.finish()
@@ -658,12 +761,45 @@ final class AppModel {
         log.notice("finished: phase=\(String(describing: self.status.phase))")
         ticker?.cancel(); ticker = nil
         pumpTask?.cancel(); pumpTask = nil
-        stopEverything()
+        sensorsOff()
+        // The recording is over: its journal refuses every later write at once, whatever its actor still does,
+        // and the actor ignores later answers and ticks (#226).
+        journal?.retire()
+        if let old = session { Task { await old.retire() } }
         CredentialStore.clear()
-        RecordingStorage.erase()
-        journal = nil
+        retryErase()
         activity.end(RecordingActivityContent(status: status))
         step = .done
+    }
+
+    /// Whether this recording's files are confirmed gone (nil: nothing to delete yet). The receipt says they are
+    /// gone only when this is true (#230).
+    private(set) var storageErased: Bool?
+
+    /// Deletes this recording's files, or says they could not be (and keeps trying when asked again).
+    func retryErase() {
+        guard let journal else { storageErased = true; return }
+        do {
+            try journal.erase()
+            storageErased = true
+            storageProblem = nil
+        } catch {
+            log.error("recording files not erased: \(String(describing: error), privacy: .public)")
+            storageErased = false
+            storageProblem = "Readings from this session could not be deleted from this phone (\(Self.storageText(error))). Try again."
+        }
+    }
+
+    static func storageText(_ error: Error) -> String {
+        (error as? RecordingStorageError)?.description ?? error.localizedDescription
+    }
+
+    /// Removes recordings left from earlier sessions (never one in use). A failure is logged and retried at the
+    /// next launch or start.
+    private func eraseLeftovers(except keep: URL? = nil) {
+        do { try RecordingStorage.eraseAll(except: keep) } catch {
+            log.error("old recording files not erased: \(String(describing: error), privacy: .public)")
+        }
     }
 
     /// From the receipt or a closed screen: forget everything about this session.
@@ -671,7 +807,15 @@ final class AppModel {
         ticker?.cancel(); ticker = nil
         pumpTask?.cancel(); pumpTask = nil
         stopEverything()
+        // Retire the old recording before anything new can start: its late answers and ticks write nothing (#226).
+        journal?.retire()
+        if let old = session { Task { await old.retire() } }
+        do { try journal?.erase() } catch {
+            log.error("recording files not erased: \(String(describing: error), privacy: .public)")
+        }
         session = nil
+        engineRecording = nil
+        storageErased = nil
         join = nil
         lookup = nil
         interrupted = false
@@ -681,7 +825,7 @@ final class AppModel {
         journal = nil
         status = RecordingEngine.Status(phase: .ready)
         CredentialStore.clear()
-        RecordingStorage.erase()
+        eraseLeftovers()
         codeText = ""
         step = .start
     }

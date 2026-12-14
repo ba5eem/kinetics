@@ -266,7 +266,11 @@ public struct RecordingEngine: Sendable {
         switch FixMapping.sample(from: fix, seq: nextSeq, previous: lastAcceptedFix, battery: status.battery, hr: hr,
                                    simulatorBuild: config.simulatorBuild) {
         case .failure(let e):
-            return reject(e.reason, now: now)
+            let result = reject(e.reason, now: now)
+            // An approximate fix means the location permission is reduced now: the same rule as the permission
+            // event (#173). Counted as a rejection, and recording stops.
+            if e.reason == .reducedAccuracy { stop(.permissionWithdrawn) }
+            return result
         case .success(let sample):
             let seq = nextSeq
             nextSeq += 1
@@ -301,6 +305,39 @@ public struct RecordingEngine: Sendable {
     public mutating func tick(now: Date) {
         if now >= gate.credentialExpiry, gate.state != .ready { expire(now: now); return }
         refreshGPS(now: now)
+    }
+
+    /// The location permission as the system reports it now, independent of fix delivery (#173).
+    public enum LocationAuthorization: Equatable, Sendable {
+        /// When In Use with precise location.
+        case precise
+        /// Approximate location only (kilometres): useless on a field.
+        case reduced
+        /// Not allowed (denied, restricted, or Location Services off).
+        case denied
+    }
+
+    /// The permission changed, or was read again on resumption. Withdrawal **and** reduction stop recording at
+    /// once with `permissionWithdrawn` (no later fix or upload is needed); what was measured before is still
+    /// uploaded. Restoring precise permission never restarts a stopped recording (a new enrollment is needed).
+    public mutating func authorizationChanged(_ authorization: LocationAuthorization, now: Date) {
+        guard authorization != .precise, gate.isRecording else { return }
+        stop(.permissionWithdrawn)
+    }
+
+    /// The app woke up or came back to the foreground (#173): the clock and the permission are checked at once,
+    /// so a deadline that passed while the app was suspended takes effect now, not at the next fix.
+    public mutating func reconcile(now: Date, authorization: LocationAuthorization?) {
+        tick(now: now)
+        if let authorization { authorizationChanged(authorization, now: now) }
+    }
+
+    /// The next instant at which the clock alone changes what this recording may do (the credential's expiry),
+    /// while recording or uploading; nil when nothing is pending. The app schedules a clock event for it.
+    public var nextDeadline: Date? {
+        if gate.state == .ready || uploadEnded != nil { return nil }
+        if !gate.isRecording && (queue.isEmpty || !mayStillSend) { return nil }
+        return gate.credentialExpiry
     }
 
     private mutating func expire(now: Date) {
@@ -370,9 +407,9 @@ public struct RecordingEngine: Sendable {
             nextSendAt = now.addingTimeInterval(wait)
         case .stop(let reason):
             // A refusal ends sending for good, even after the person stopped or permission was withdrawn: the
-            // first stop reason stays the one shown, but nothing is sent again (#202). After a late upload,
-            // `session_ended` means the rest was measured after the end: discard it.
-            if reason == .sessionEnded { lateUpload = false; status.finishingAfterEnd = false }
+            // first stop reason stays the one shown, but nothing is sent again (#202). This also ends a late upload
+            // the server had allowed, whatever the refusal (`session_ended`: the rest was measured after the end;
+            // `401`/`403`/`4xx`: permission or validity withdrawn), and the rest is discarded and counted (#229).
             closeUpload(reason)
         }
         // Sending may have ended while this batch was on its way (the credential expired): discard the rest now.
@@ -465,6 +502,10 @@ public struct RecordingEngine: Sendable {
     /// Ends sending for good (the first reason is kept).
     private mutating func closeUpload(_ reason: StopReason) {
         if uploadEnded == nil { uploadEnded = reason; status.uploadEnded = reason }
+        // Terminal for every reason, including a late upload the server had allowed (#229): the flag is persisted
+        // false, so a reopened app cannot resume the drain.
+        lateUpload = false
+        status.finishingAfterEnd = false
         syncStopped()
     }
 
@@ -629,6 +670,12 @@ public actor RecordingSession {
     public private(set) var stateProblem: String?
     /// The recording was erased from this phone: nothing is written again.
     private var closed = false
+    /// Retired (#226): the engine may still be asked for its status, but nothing is persisted or sent.
+    public private(set) var retired = false
+    private var stopHandler: (@Sendable (StopReason) -> Void)?
+    private var stopReported = false
+    /// Recording was running at some point in this process (a stop handler is for a recording that ran).
+    private var wasRecording = false
 
     public init(engine: RecordingEngine, client: KineticsClient, credential: String, journal: RecordingJournal? = nil,
                 durable: DurableRecordingState = .init(), store: DurableStateStore? = nil, reservationBlock: Int = 600) {
@@ -636,6 +683,7 @@ public actor RecordingSession {
         if store != nil { engine.setSequenceLimit(durable.reservedSeq) }
         self.engine = engine; self.client = client; self.credential = credential; self.journal = journal
         self.durable = durable; self.store = store; self.reservationBlock = max(1, reservationBlock)
+        wasRecording = engine.isRecording
     }
 
     public var status: RecordingEngine.Status { engine.status }
@@ -682,27 +730,81 @@ public actor RecordingSession {
         defer { afterChange() }
         return engine.ingest(fix, now: now, hr: hr)
     }
-    public func tick(now: Date = Date()) { engine.tick(now: now); afterChange() }
+    public func tick(now: Date = Date()) {
+        guard !retired else { return }
+        engine.tick(now: now); afterChange()
+    }
+    /// The location permission changed (#173).
+    public func authorizationChanged(_ a: RecordingEngine.LocationAuthorization, now: Date = Date()) {
+        engine.authorizationChanged(a, now: now); afterChange()
+    }
+    /// The app woke up or came to the foreground: clock and permission checked at once (#173).
+    public func reconcile(now: Date = Date(), authorization: RecordingEngine.LocationAuthorization?) {
+        engine.reconcile(now: now, authorization: authorization); afterChange()
+    }
+    /// Called exactly once, on the actor, when recording stops for any reason (the person, the server, the clock,
+    /// the permission). The owner stops Core Location, the background session and Bluetooth there (#173, #240).
+    public func onStop(_ handler: @escaping @Sendable (StopReason) -> Void) {
+        stopHandler = handler
+        reportStopIfNeeded()
+    }
     public func setOnline(_ online: Bool, now: Date = Date()) { engine.setOnline(online, now: now) }
     public func setBattery(_ level: Double?) { engine.setBattery(level) }
     public func stop(_ reason: StopReason) { engine.stop(reason); afterChange() }
 
-    /// The person left: discard what is left and erase the recording from this phone.
+    /// The person left: discard what is left and erase the recording from this phone. The recording is over: it
+    /// writes the stop to the durable record once, then nothing more (#226).
     public func finish() {
+        guard !retired else { return } // an earlier finish, reset or retirement already ended it (#226)
         engine.finish()
+        reportStopIfNeeded()
         _ = engine.takeChanges()
-        journal?.erase()
         closed = true
+        eraseFiles()
         syncDurable()
+        retired = true
     }
 
     /// Nothing more will be sent (stopped and empty, or stopped for a reason the server refuses): erase the files.
     public func eraseIfDone() {
-        if !engine.isRecording && (engine.pending.isEmpty || !engine.mayStillSend) {
+        if !retired, !engine.isRecording && (engine.pending.isEmpty || !engine.mayStillSend) {
             _ = engine.takeChanges()
-            journal?.erase()
             closed = true
+            eraseFiles()
             syncDurable()
+            retired = true
+        }
+    }
+
+    /// This recording is over for this phone (the person left or reset, or another recording is starting): nothing
+    /// is written again, and upload answers, ticks or stops that arrive later, even after an `await`, change
+    /// nothing on disk or in the durable record (#226). Does not delete anything (see `finish`).
+    public func retire() {
+        closed = true
+        retired = true
+        journal?.retire()
+    }
+
+    /// True once the recording's files were deleted (and confirmed gone).
+    public private(set) var erased = false
+
+    /// Tries again to delete files a previous attempt could not (#230).
+    @discardableResult
+    public func retryErase() -> Bool {
+        guard closed, !erased else { return erased }
+        eraseFiles()
+        return erased
+    }
+
+    private func eraseFiles() {
+        guard let journal else { erased = true; return }
+        do {
+            try journal.erase()
+            erased = true
+            storageProblem = nil
+        } catch {
+            erased = false
+            storageProblem = "Readings from this session could not be deleted from this phone (\(error)). Kinetics will try again."
         }
     }
 
@@ -711,9 +813,10 @@ public actor RecordingSession {
     @discardableResult
     public func pump(now: @Sendable () -> Date = { Date() }) async -> Int {
         var requests = 0
-        if engine.sessionCheckDue(now: now()) {
+        if !retired, engine.sessionCheckDue(now: now()) {
             requests += 1
             let check = await client.checkSession(credential: credential)
+            guard !retired else { return requests }
             engine.handleSessionCheck(check, now: now())
             afterChange()
         }
@@ -722,6 +825,7 @@ public actor RecordingSession {
             guard let batch = engine.nextBatch(now: now()) else { break }
             requests += 1
             let outcome = await client.send(batch, credential: credential)
+            guard !retired else { break } // the recording ended while this answer was on its way (#226)
             engine.handle(outcome, now: now())
             afterChange()
             if outcome == .retry || outcome == .unconfirmed { break }
@@ -733,13 +837,21 @@ public actor RecordingSession {
     // MARK: -
 
     private func afterChange() {
+        if engine.isRecording { wasRecording = true }
+        reportStopIfNeeded()
         persist()
         syncDurable()
     }
 
+    private func reportStopIfNeeded() {
+        guard !retired, wasRecording, !stopReported, let reason = engine.gate.stopReason, let stopHandler else { return }
+        stopReported = true
+        stopHandler(reason)
+    }
+
     /// Writes the terminal decision once recording stopped (retried on every change until it is written).
     private func syncDurable() {
-        guard let store, let reason = engine.gate.stopReason, !durable.isStopped else { return }
+        guard !retired, let store, let reason = engine.gate.stopReason, !durable.isStopped else { return }
         var next = durable
         next.recording = .stopped(reason)
         do {
@@ -753,7 +865,7 @@ public actor RecordingSession {
 
     /// Raises the durable sequence reservation before readings above it can be sent (#206).
     private func reserveIfNeeded() {
-        guard let store, let needed = engine.reservationNeeded else { return }
+        guard !retired, let store, let needed = engine.reservationNeeded else { return }
         var next = durable
         next.reservedSeq = needed + reservationBlock
         do {

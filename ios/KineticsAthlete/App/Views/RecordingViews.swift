@@ -161,10 +161,20 @@ struct DoneView: View {
                 }
             }
             Label("Tracking is off. Kinetics is not using your location.", systemImage: "location.slash")
-            Text("Nothing from this session is kept on this phone. Ask your coach to see, export or delete your data.")
-                .foregroundStyle(.secondary)
+            if model.storageErased == false {
+                // Never claim the files are gone before their deletion was confirmed (#230).
+                Label(model.storageProblem ?? "Readings from this session could not be deleted from this phone yet.",
+                      systemImage: "exclamationmark.triangle")
+                    .accessibilityIdentifier("erase-failed")
+            } else {
+                Text("Nothing from this session is kept on this phone. Ask your coach to see, export or delete your data.")
+                    .foregroundStyle(.secondary)
+            }
         } actions: {
-            BigButton("Join another session") { model.reset() }
+            if model.storageErased == false {
+                BigButton("Try deleting again") { model.retryErase() }
+            }
+            BigButton("Join another session", kind: model.storageErased == false ? .secondary : .primary) { model.reset() }
         }
     }
 }
