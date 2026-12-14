@@ -45,6 +45,13 @@ export function qualityText(c: Pick<FieldCalibrationRecord, "method" | "quality"
   if (c.method === "manual") {
     return { symbol: "○", label: "Entered by hand", detail: "Origin and bearing were typed in; nothing checks them. Calibrating from corners gives a check." };
   }
+  if (c.quality === "no_bearing") {
+    return {
+      symbol: "✕",
+      label: "Cannot fix the bearing",
+      detail: "The measured corners are (almost) in the same place, so they cannot show which way the field points. This fit cannot be saved or used; measure each corner where it is.",
+    };
+  }
   if (c.quality === "unchecked") {
     return { symbol: "○", label: "Not checked", detail: "Two corners define the field but cannot check each other. Measure a third or fourth corner to check the fit." };
   }
@@ -133,6 +140,7 @@ const ERRORS: Record<string, string> = {
   too_many_fields: "This venue has the most fields allowed (20).",
   synthetic_mismatch: "A synthetic (fictional) venue takes only synthetic positions, and a real venue never takes them.",
   calibration_failed: "These corners cannot define the field.",
+  outside_projection_domain: "Kinetics maps fields between 80° S and 80° N only.",
   field_not_calibrated: "This field is not calibrated yet.",
   field_kind_not_supported: "Sessions can use American football fields only, for now.",
   field_not_found: "The field no longer exists.",

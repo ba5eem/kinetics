@@ -81,6 +81,16 @@ test("team report and team across sessions: n, missing, intervals, drills, parti
   await expect(trends.getByTestId("attendance-row")).toHaveCount(8);
   await expect(trends.getByTestId("attendance-row").filter({ hasText: "2 of 2" })).toHaveCount(3);
   await expect(trends.getByTestId("attendance-row").filter({ hasText: "1 of 2" })).toHaveCount(5);
+  // A metric nobody has (accelerations need 10 Hz device speed): both sessions stay, n = 0 of the total, no dot, no median (#13).
+  await trends.getByTestId("trend-metric").selectOption("accel.count");
+  await expect(trends.getByTestId("trend-all-missing")).toBeVisible();
+  await expect(trends.getByTestId("trend-row")).toHaveCount(2);
+  await expect(trends.getByTestId("trend-point")).toHaveCount(0);
+  await expect(trends.getByTestId("trend-point-missing")).toHaveCount(2);
+  await expect(trends.getByTestId("trend-row").first()).toContainText("0 of 3 (3 missing): no values");
+  await expect(trends.getByTestId("trend-row").last()).toContainText("0 of 8 (8 missing): no values");
+  await trends.getByTestId("trend-metric").selectOption("distance.rate");
+  await expect(trends.getByTestId("trend-point")).toHaveCount(2);
   // The drill as the activity.
   await trends.getByTestId("trend-activity").selectOption("drill:gassers");
   await expect(trends.getByTestId("trend-summary")).toContainText("Gassers");

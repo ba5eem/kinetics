@@ -8,7 +8,7 @@ import { getJson } from "@/lib/api";
 import { DASH } from "@/lib/format";
 import { fmtDuration } from "@/lib/metrics-view";
 import { fmtDate, fmtShortDate } from "@/lib/athlete-view";
-import { CARE_TEXT, fmtCi, fmtMedianIqr, fmtRange, fmtTeam, teamLabel, teamReportPath, teamUnit, toDisplay } from "@/lib/team-view";
+import { CARE_TEXT, trendAthletesText, trendBaselineText, fmtCi, fmtMedianIqr, fmtRange, fmtTeam, teamLabel, teamReportPath, teamUnit, toDisplay } from "@/lib/team-view";
 import { useTheme } from "../concepts/shared";
 import { HR_DISCLAIMER } from "../HrProvenance";
 import { SessionTrendChart } from "./charts";
@@ -148,7 +148,7 @@ export function TeamTrends() {
               <select className="min-h-11 max-w-full rounded-full px-3 text-sm font-semibold" style={selectStyle} value={s?.comparison ?? ""} onChange={(e) => setCmp(e.target.value)} data-testid="trend-comparison" data-tip="Measured with: sessions measured with different kinds of device are never on one chart; choose which to show">
                 {series.map((x) => (
                   <option key={x.comparison} value={x.comparison}>
-                    {x.comparisonLabel} ({x.points.length} sessions)
+                    {x.comparisonLabel} ({x.withValues} of {x.points.length} sessions with values)
                   </option>
                 ))}
               </select>
@@ -171,12 +171,15 @@ export function TeamTrends() {
               {teamLabel(metricId)} · {groupName} · {activityName}
             </h2>
             {!s ? (
-              <p className="px-4 pb-3 text-sm muted">No session has a value for this metric with these choices.</p>
+              <p className="px-4 pb-3 text-sm muted">No session has an athlete for this metric with these choices.</p>
             ) : (
               <>
-                <p className="px-4 text-xs muted">{s.comparisonLabel}. Median (dot), middle half of the athletes (bar), 95 % interval for the median (whiskers), athletes with a value (n). A hollow dot with “!” means compare with care. No line is fitted.</p>
+                <p className="px-4 text-xs muted">{s.comparisonLabel}. Median (dot), middle half of the athletes (bar), 95 % interval for the median (whiskers), athletes with a value (n). A hollow dot with “!” means compare with care. A session where no athlete has a value shows “no values” and no dot. No line is fitted.</p>
+                {s.withValues === 0 && (
+                  <p className="px-4 pt-1 text-sm" data-testid="trend-all-missing">No athlete has a value for this metric in any of these sessions: there is no median to show. The table lists each session with its missing count.</p>
+                )}
                 <SessionTrendChart
-                  data={s.points.map((pt) => ({ key: pt.sessionId, date: fmtShortDate(pt.t), detail: pt.sessionName, stat: pt.stat, care: pt.care.map((c) => CARE_TEXT[c]) }))}
+                  data={s.points.map((pt) => ({ key: pt.sessionId, date: fmtShortDate(pt.t), detail: pt.sessionName, stat: pt.stat, care: pt.care.map((c) => CARE_TEXT[c]), missingText: `${pt.missing} of ${pt.total} missing` }))}
                   toDisplay={(v) => toDisplay(v, si)}
                   unit={unit}
                   fmt={fmt}
@@ -184,7 +187,7 @@ export function TeamTrends() {
                 />
                 <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Values per session">
                   <table className="w-full text-sm" data-testid="trend-table">
-                    <caption className="text-left px-3 pt-2 pb-1 text-xs muted">Newest first. Caveats compare each session with the one before it.</caption>
+                    <caption className="text-left px-3 pt-2 pb-1 text-xs muted">Newest first. Caveats compare each session with the previous session that has values, named in the row; sessions without values are listed but never compared.</caption>
                     <thead className="text-xs muted">
                       <tr style={{ borderBottom: "var(--border-w) solid var(--border)" }}>
                         <th scope="col" className="text-left px-3 py-1.5">Session</th>
@@ -205,11 +208,14 @@ export function TeamTrends() {
                             </Link>
                           </th>
                           <td className="px-2 py-1.5 num text-right whitespace-nowrap">{fmtDuration(pt.durationS)}</td>
-                          <td className="px-2 py-1.5 num text-right whitespace-nowrap">{pt.stat.n} of {pt.total}{pt.missing ? ` (${pt.missing} missing)` : ""}</td>
+                          <td className="px-2 py-1.5 num text-right whitespace-nowrap">{trendAthletesText(pt)}</td>
                           <td className="px-2 py-1.5 num text-right whitespace-nowrap">{fmtMedianIqr(pt.stat, si)}</td>
                           <td className="px-2 py-1.5 num text-right whitespace-nowrap">{fmtCi(pt.stat, si)}</td>
                           <td className="px-2 py-1.5 num text-right whitespace-nowrap">{fmtRange(pt.stat, si)}</td>
-                          <td className="px-3 py-1.5 text-xs">{pt.care.filter((c) => c !== "no_interval").map((c) => `! ${CARE_TEXT[c]}`).join(" · ") || DASH}</td>
+                          <td className="px-3 py-1.5 text-xs">
+                            {pt.care.filter((c) => c !== "no_interval").map((c) => `! ${CARE_TEXT[c]}`).join(" · ") || DASH}
+                            {trendBaselineText(pt, fmtDate) && <span className="block muted" data-testid="trend-baseline">{trendBaselineText(pt, fmtDate)}</span>}
+                          </td>
                         </tr>
                       ))}
                     </tbody>

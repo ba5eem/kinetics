@@ -63,6 +63,43 @@ describe("observation text (P05-M04)", () => {
     for (const r of RULES) expect(`${RULE_TEXT[r.id].short} ${RULE_TEXT[r.id].when}`).not.toMatch(/fatigue|tired|injur|risk|because/i);
   });
 
+  it("keeps movement apart from heart rate and states flags only when the metrics carry them (#20)", () => {
+    const none = (movementSamples: number | null, hrSummaries: number | null) =>
+      observationText(
+        obs({
+          rule: "data.none",
+          evidence: [
+            { key: "coverage", label: "", value: 0, unit: "fraction" },
+            ...(movementSamples === null ? [] : [{ key: "movementSamples", label: "", value: movementSamples, unit: "count" }]),
+            { key: "hrSummaries", label: "", value: hrSummaries, unit: "boolean" },
+          ],
+        }),
+      );
+    // Heart-rate-only session: movement unknown, heart rate available; never "every value is unknown".
+    const hrOnly = none(0, 1);
+    expect(hrOnly).toBe("No movement data arrived in this session. Distance, speed and the other movement values are unknown, not zero. Heart-rate values are available and shown separately.");
+    expect(hrOnly).not.toMatch(/every value/i);
+    expect(none(1, 0)).toBe("1 sample with a position or speed arrived, but no stretch of movement could be measured from it. Distance, speed and the other movement values are unknown, not zero.");
+    expect(none(5, null)).toContain("5 samples with a position or speed arrived");
+    expect(none(0, 0)).toBe("No movement data arrived in this session. Distance, speed and the other movement values are unknown, not zero.");
+    const hr = (cov: number, summaries: number, flagged: number) =>
+      observationText(
+        obs({
+          rule: "hr.partial",
+          evidence: [
+            { key: "hrCoverage", label: "", value: cov, unit: "fraction" },
+            { key: "hrSummaries", label: "", value: summaries, unit: "boolean" },
+            { key: "hrFlaggedPartial", label: "", value: flagged, unit: "boolean" },
+          ],
+        }),
+      );
+    expect(hr(0, 0, 0)).toBe("Heart rate for 0 % of the session: too few readings for a heart-rate mean or maximum, so they are unknown, not zero.");
+    expect(hr(0, 0, 0)).not.toContain("PARTIAL");
+    expect(hr(0.4, 1, 1)).toBe("Heart rate for 40 % of the session. Heart-rate summaries describe only the part with readings and are flagged PARTIAL.");
+    // Descriptive, non-diagnostic wording.
+    for (const t of [hrOnly, none(1, 0), hr(0, 0, 0), hr(0.4, 1, 1)]) expect(t).not.toMatch(/fatigue|tired|injur|risk|because|health/i);
+  });
+
   it("links an athlete's observation to their timeline and the window's metrics, and a group's to the team report", () => {
     const o = obs({ rule: "data.none", evidence: [] });
     expect(observationLinks(o, "dark").map((l) => l.href)).toEqual(["/athletes/ath%201?session=ses_1&window=session&theme=dark", "/sessions/ses_1/metrics?window=session&theme=dark", "/sessions/ses_1/replay?focus=dev-1&theme=dark"]);

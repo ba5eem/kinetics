@@ -292,7 +292,7 @@ function Tokens() {
     <section id="tokens" aria-labelledby="tokens-title" className="flex flex-col gap-3 scroll-mt-4">
       <h2 id="tokens-title" className="text-xl font-semibold">API tokens</h2>
       <p className="text-sm" style={{ color: "var(--text-2)" }}>
-        For tools that talk to Kinetics without a browser, such as the phantom simulator (<code>KINETICS_API_TOKEN=… pnpm simulate</code>). A token acts as
+        For tools that talk to Kinetics without a browser, such as the phantom simulator: put the token in the <code>.env</code> file next to <code>docker-compose.yml</code> as <code>KINETICS_API_TOKEN=…</code>, then run <code>docker compose run --rm simulator</code> (or <code>pnpm simulate</code> without Docker). A token acts as
         your account with at most the role you give it. It is shown once; Kinetics keeps only a fingerprint of it. Devices never use these tokens: each
         device gets its own credential for one session when it is registered.
       </p>

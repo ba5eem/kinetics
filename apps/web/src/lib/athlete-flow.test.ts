@@ -117,3 +117,29 @@ describe("waiting for GPS (P08-M02 refinement)", () => {
     expect(st).toMatchObject({ step: { s: "start" }, code: "session", strap: true, online: false, gps: false });
   });
 });
+
+describe("join attempts (#188)", () => {
+  const run = (st: FlowState, ...as: FlowAction[]) => as.reduce(flowReducer, st);
+  const toIdentity = (st: FlowState) => run(st, { t: "scan" }, { t: "codeRead" });
+  it("every return to the first screen starts a new attempt", () => {
+    const s0 = initialFlow("session");
+    const id = toIdentity(s0);
+    expect(id.attempt).toBe(s0.attempt); // moving forward stays in the attempt
+    const notMe = run(id, { t: "notMe" });
+    expect(notMe.step.s).toBe("start");
+    expect(notMe.attempt).toBe(s0.attempt + 1);
+    const declined = run(toIdentity(notMe), { t: "confirmIdentity" }, { t: "decline" });
+    expect(declined.attempt).toBe(notMe.attempt + 1);
+    const denied = run(toIdentity(declined), { t: "confirmIdentity" }, { t: "agree" }, { t: "askPermission" }, { t: "answer", answer: "denied" }, { t: "decline" });
+    expect(denied.step.s).toBe("start");
+    expect(denied.attempt).toBe(declined.attempt + 1);
+    const coachNo = run(toIdentity(denied), { t: "confirmIdentity" }, { t: "agree" }, { t: "askPermission" }, { t: "answer", answer: "precise" }, { t: "coachDeclines" }, { t: "back" });
+    expect(coachNo.attempt).toBe(denied.attempt + 1);
+    expect(run(coachNo, { t: "restart" }).attempt).toBe(coachNo.attempt + 1);
+    expect(run(coachNo, { t: "setCode", code: "invite" }).attempt).toBe(coachNo.attempt + 1);
+    // Going back within the attempt (permissions → disclosure → identity) keeps it.
+    const back = run(toIdentity(s0), { t: "confirmIdentity" }, { t: "agree" }, { t: "back" }, { t: "back" });
+    expect(back.step.s).toBe("identity");
+    expect(back.attempt).toBe(s0.attempt);
+  });
+});

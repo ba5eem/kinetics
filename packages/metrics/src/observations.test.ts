@@ -44,6 +44,7 @@ function entry(o: { marker: number; window?: MetricsWindow; q?: Partial<Quality>
     truncated: false,
     quality: {
       coverage: 1,
+      movementSamples: 6000,
       effectiveHz: 10,
       medianAccuracyM: 1,
       gaps: 0,
@@ -193,6 +194,55 @@ describe("from stored samples", () => {
     // A steady athlete: no observation.
     const flat = historyEntries({ session: s, device, samples: gen({ hz: 10, durationS: 190, speed: (t) => (t % 30 >= 10 && t % 30 < 14 && t < 180 ? 8 : 2), deviceSpeed: true, seed: 3 }), windows, params: DEFAULT_PARAMS, hrMaxBpm: null, truncated: false });
     expect(observe(flat, windows).observations).toEqual([]);
+  });
+});
+
+describe("movement and heart rate kept apart (P08-R01 #20)", () => {
+  const WATCH = { position: true, speed: true, heading: true, hr: true, battery: true };
+  const s: SessionSummary = { id: "s1", name: "Practice", sport: "american_football", synthetic: true, purpose: "synthetic_demo", startedAt: new Date(T0).toISOString(), endedAt: null, field: { originLat: 0, originLon: 0, bearingDeg: 0 }, kind: "other", opponent: null, team: null, venueField: null };
+  const device: SessionDevice = { deviceId: "d1", athleteId: "a1", athleteLabel: "Synthetic 1", marker: "1", team: null, playingPosition: "WR", capabilities: WATCH, expectedIntervalS: 0.1, synthetic: true, counters: { accepted: 0, duplicates: 0, late: 0 } };
+  const windows = [win("session", "session", 0, 40)];
+  const run = (samples: ReturnType<typeof gen>) => {
+    const es = historyEntries({ session: s, device, samples, windows, params: DEFAULT_PARAMS, hrMaxBpm: null, truncated: false });
+    const { observations } = observe(es, windows);
+    const byRule = (r: string) => observations.find((o) => o.rule === r);
+    const ev = (r: string) => Object.fromEntries((byRule(r)?.evidence ?? []).map((e) => [e.key, e.value]));
+    const metric = (id: string) => es[0]!.metrics.find((m) => m.id === id)!;
+    return { byRule, ev, metric };
+  };
+
+  it("heart rate only: no movement, but the heart-rate mean and maximum are available and not contradicted", () => {
+    // 40 s at 10 Hz, 140 bpm, no position and no speed.
+    const hrOnly = gen({ hz: 10, durationS: 40, speed: () => 0, hr: () => 140 }).map((x) => ({ ...x, x: null, y: null, speed: null, hAcc: null }));
+    const r = run(hrOnly);
+    expect(r.metric("hr.mean").value).toBeCloseTo(140, 5);
+    expect(r.metric("hr.max").value).toBe(140);
+    expect(r.ev("data.none")).toMatchObject({ coverage: 0, movementSamples: 0, hrSummaries: 1 });
+    expect(r.byRule("hr.partial")).toBeUndefined();
+  });
+
+  it("movement only on a heart-rate device: the partial heart-rate note says the summaries are absent, not flagged", () => {
+    const moveOnly = gen({ hz: 10, durationS: 40, speed: () => 2, deviceSpeed: true, hr: () => null });
+    const r = run(moveOnly);
+    expect(r.byRule("data.none")).toBeUndefined();
+    expect(r.metric("hr.mean")).toMatchObject({ value: null, reason: "no_hr_data", flags: [] });
+    expect(r.ev("hr.partial")).toMatchObject({ hrCoverage: 0, hrSummaries: 0, hrFlaggedPartial: 0 });
+  });
+
+  it("partial heart rate with summaries: they are flagged PARTIAL, as the evidence says", () => {
+    const half = gen({ hz: 10, durationS: 40, speed: () => 2, deviceSpeed: true, hr: (t) => (t < 15 ? 150 : null) });
+    const r = run(half);
+    expect(r.metric("hr.mean").flags).toContain("partial_coverage");
+    expect(r.ev("hr.partial")).toMatchObject({ hrSummaries: 1, hrFlaggedPartial: 1 });
+  });
+
+  it("a single isolated fix and a completely silent device are told apart", () => {
+    const one = gen({ hz: 10, durationS: 40, speed: () => 0, hr: () => null }).slice(100, 101);
+    const single = run(one);
+    expect(single.ev("data.none")).toMatchObject({ coverage: 0, movementSamples: 1, hrSummaries: 0 });
+    const silent = run([]);
+    expect(silent.ev("data.none")).toMatchObject({ coverage: 0, movementSamples: 0, hrSummaries: 0 });
+    expect(silent.ev("hr.partial")).toMatchObject({ hrCoverage: 0, hrSummaries: 0, hrFlaggedPartial: 0 });
   });
 });
 

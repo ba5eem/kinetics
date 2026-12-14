@@ -98,8 +98,11 @@ export interface FieldCalibrationRecord {
   rmsM: number | null;
   maxResidualM: number | null;
   scale: number | null;
-  /** consistent: every residual within typical phone accuracy (4.9 m); check_points: one is not; unchecked: nothing to check. */
-  quality: "consistent" | "check_points" | "unchecked";
+  /**
+   * consistent: every residual within typical phone accuracy (4.9 m); check_points: one is not; unchecked: nothing to check;
+   * no_bearing: the measured positions are (almost) in one place and cannot determine the bearing (preview only, never usable).
+   */
+  quality: "consistent" | "check_points" | "unchecked" | "no_bearing";
   manualSource: PointSource | null;
   points: FieldReferencePoint[];
   calibratedAt: string;

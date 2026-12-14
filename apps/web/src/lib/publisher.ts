@@ -56,28 +56,58 @@ export function classifySendFailure(status: number | null): SendOutcome {
 }
 
 /**
- * Samples waiting to be sent. Kept in order; a batch is removed only after the
- * server accepted (or definitively rejected) it, so nothing is lost on a
- * dropped connection. Resends are safe: the server deduplicates by seq.
+ * Samples waiting to be sent. Kept in order; a sample is removed only after the
+ * server accepted (or definitively rejected) the batch it was sent in, so nothing
+ * is lost on a dropped connection. Resends are safe: the server deduplicates by seq.
+ *
+ * A batch is taken with `take`, then settled with `ack` (accepted or definitively
+ * rejected) or `retry` (to be sent again). It is settled by the exact samples it
+ * carried (#6), never by a count: while it is in flight new fixes arrive, and a full
+ * queue evicts its oldest samples, so "the first n" would remove unsent fixes.
+ * A sample evicted while in flight counts as lost only if its batch is not accepted.
  */
 export class Outbox {
   private items: TelemetrySampleInput[] = [];
-  /** Samples discarded because the queue was full (oldest first). */
+  private inFlight = new Set<TelemetrySampleInput>();
+  /** In-flight samples evicted by overflow: delivered if their batch is accepted, lost otherwise. */
+  private evictedInFlight = new Set<TelemetrySampleInput>();
+  /** Samples discarded, never delivered, because the queue was full (oldest first). */
   overflowed = 0;
   constructor(private readonly capacity = 3600) {}
   push(s: TelemetrySampleInput) {
     this.items.push(s);
     if (this.items.length > this.capacity) {
-      this.items.splice(0, this.items.length - this.capacity);
-      this.overflowed++;
+      for (const old of this.items.splice(0, this.items.length - this.capacity)) {
+        if (this.inFlight.has(old)) this.evictedInFlight.add(old);
+        else this.overflowed++;
+      }
     }
   }
   peek(max = 100): TelemetrySampleInput[] {
     return this.items.slice(0, max);
   }
-  /** Removes the first `n` items (the batch that was just sent). */
-  ack(n: number) {
-    this.items.splice(0, n);
+  /** The next batch to send (oldest first), marked as in flight until `ack` or `retry`. */
+  take(max = 100): TelemetrySampleInput[] {
+    const batch = this.peek(max);
+    this.inFlight = new Set(batch);
+    this.evictedInFlight.clear();
+    return batch;
+  }
+  /** The batch was accepted or definitively rejected: its samples leave the queue; samples added since stay. */
+  ack(sent: readonly TelemetrySampleInput[]) {
+    const done = new Set(sent);
+    this.items = this.items.filter((s) => !done.has(s));
+    this.settle(sent, false);
+  }
+  /** The batch will be sent again: its samples stay queued, except those the queue evicted meanwhile, now lost. */
+  retry(sent: readonly TelemetrySampleInput[]) {
+    this.settle(sent, true);
+  }
+  private settle(sent: readonly TelemetrySampleInput[], failed: boolean) {
+    for (const s of sent) {
+      if (this.evictedInFlight.delete(s) && failed) this.overflowed++;
+      this.inFlight.delete(s);
+    }
   }
   get size() {
     return this.items.length;

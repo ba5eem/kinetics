@@ -53,7 +53,7 @@ The replay uses the same field as Live. The P06-M01 replay (timeline, range, dri
 |---|---|---|---|
 | ![](screens/D-Join.png) | ![](screens/D-Join-hc.png) | ![](screens/D-Recording.png) | ![](screens/D-Recording-dark.png) |
 
-P08-M02 designs the whole athlete-app workflow from these two screens: research and three working concepts (Guided steps, Session pass, Glance) are in [`athlete-app-concepts.md`](athlete-app-concepts.md) (direction pending the owner's choice).
+P08-M02 designed the whole athlete-app workflow from these two screens. The **approved design** is the refined direction (A · Guided steps as the base, with B's pass card and C's full-screen recording state): working preview **`/athlete-app/refined`** (`/athlete-app` opens it), specified in [`athlete-app-concepts.md` §7](athlete-app-concepts.md#7-refined-direction-owners-choice-and-approval-2026-12-13--the-current-design), approved by the owner with P08-M02 on 2026-12-13 ([D-046](../../DECISIONS.md#d-046--p08-m02-iphone-athlete-app-design-guided-steps-with-a-pass-card-and-a-full-screen-recording-state)). The research and the three initial concepts (Guided steps, Session pass, Glance) in the same document are the historical comparison it came from.
 
 ---
 

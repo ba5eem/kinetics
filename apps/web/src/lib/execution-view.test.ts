@@ -10,12 +10,17 @@ import {
   drawnAt,
   fromSnapText,
   matchDistanceText,
+  noMatchText,
+  placementText,
+  placementToSave,
   offsetText,
   parsePlaysQuery,
   placed,
   recordedAt,
   spotAcrossText,
+  snapStartersText,
   spotLineText,
+  startText,
   statusText,
   timeDiffText,
   trailOf,
@@ -100,12 +105,22 @@ describe("trailOf (P06-M04)", () => {
 });
 
 describe("snap finder wording and saving (P08-R01 #69, #70)", () => {
-  const base = { assignments: [{ playerId: "o1", deviceId: "a" }, { playerId: "d1", deviceId: "b" }], spot: { x: 30, y: 20 }, dir: 1 as const, excluded: [], sideUnknown: [] as string[] };
+  const base = {
+    assignments: [{ playerId: "o1", deviceId: "a" }, { playerId: "d1", deviceId: "b" }],
+    spot: { x: 30, y: 20 },
+    dir: 1 as const,
+    dirFrom: "alignment" as const,
+    spotUncertaintyM: 1,
+    withoutUnconfirmed: null,
+    excluded: [],
+    sideUnknown: [] as string[],
+  };
   const snap = (sg: Partial<NonNullable<SnapSuggestion["suggestion"]>>): SnapSuggestion => ({
     snapAt: "2026-01-11T15:00:10.000Z",
     started: null,
     of: null,
     suggestion: { ...base, meanDistanceM: null, meanDistanceUncertaintyM: null, meanDistanceOf: 0, meanDistanceUnavailable: "accuracy", ...sg },
+    devicesAtSnap: ["a", "b"],
   });
   const players = [{ id: "o1", side: "offense" as const }, { id: "d1", side: "defense" as const }];
 
@@ -128,5 +143,48 @@ describe("snap finder wording and saving (P08-R01 #69, #70)", () => {
 
   it("a fitted spot of unknown error explains why the player is not compared", () => {
     expect(statusText({ status: "spot", medianAccM: 1 } as PlayerComparison, { compareMaxAccuracyM: 5 })).toMatch(/possible error is unknown/);
+  });
+
+  it("the alignment shown is the one saved: with or without the unconfirmed defenders (#71)", () => {
+    const without = { spot: { x: 31, y: 21 }, dir: -1 as const, dirFrom: "movement" as const, uncertaintyM: 1 };
+    const s = snap({ sideUnknown: ["d1"], withoutUnconfirmed: without });
+    expect(placementToSave(s, players, true)).toEqual({ spot: base.spot, dir: 1, dirFrom: "alignment", uncertaintyM: 1 });
+    expect(placementToSave(s, players, false)).toEqual(without);
+    expect(placementToSave(snap({}), players, false)).toMatchObject({ spot: base.spot, dir: 1 });
+    // Only an unconfirmed defender matched: nothing to fit until it is confirmed.
+    const onlyD = snap({ assignments: [{ playerId: "d1", deviceId: "b" }], sideUnknown: ["d1"], withoutUnconfirmed: null });
+    expect(placementToSave(onlyD, players, false)).toBeNull();
+    expect(placementText({ ...base, dirFrom: "none" })).toMatch(/not determined by the positions/);
+    expect(placementText(base)).not.toMatch(/not determined/);
+  });
+
+  it("explains a snap without an automatic match, with or without devices (#76)", () => {
+    const none: SnapSuggestion = { snapAt: "2026-01-11T15:00:10.000Z", started: null, of: null, suggestion: null, devicesAtSnap: [] };
+    expect(noMatchText(none)).toMatch(/No athlete has a stored position at this moment/);
+    expect(noMatchText({ ...none, devicesAtSnap: ["a"] })).toMatch(/Only 1 device has a position.*Choose who wore it and the direction/);
+    expect(noMatchText({ ...none, devicesAtSnap: ["a", "b"] })).toMatch(/2 devices have a position/);
+  });
+});
+
+describe("snap starters and movement starts (#78, #79)", () => {
+  const snap: SnapSuggestion = { snapAt: "2026-01-11T15:00:10.000Z", started: 2, of: 2, suggestion: null, devicesAtSnap: [] };
+
+  it("an all-speed group conveys timing without implying positions", () => {
+    expect(snapStartersText(snap)).toBe("2 of 2 athletes with data started moving together (timing from speed only: none has a stored position at this moment)");
+  });
+
+  it("a mixed group says how many can be matched; a fully positioned group says nothing more", () => {
+    expect(snapStartersText({ ...snap, of: 3, devicesAtSnap: ["b"] })).toBe("2 of 3 athletes with data started moving together (1 of the 3 has a stored position at this moment)");
+    expect(snapStartersText({ ...snap, of: 3, devicesAtSnap: ["b", "c"] })).toMatch(/\(2 of the 3 have a stored position/);
+    expect(snapStartersText({ ...snap, devicesAtSnap: ["a", "b"] })).toBe("2 of 2 athletes with data started moving together");
+    expect(snapStartersText({ ...snap, started: null, of: null })).toBe("your snap time");
+  });
+
+  it("a start, continuous movement and no start are told apart", () => {
+    const a = { kind: "route" as const, plannedStartS: 0.4 };
+    expect(startText({ ...a, startedS: 0.6, startEvidence: "start" })).toBe("+0.6 s (0.2 s later than drawn)");
+    expect(startText({ ...a, startedS: null, startEvidence: "moving" })).toMatch(/already moving at the drawn start/);
+    expect(startText({ ...a, startedS: null, startEvidence: "none" })).toMatch(/no start from standing within 1 s/);
+    expect(startText({ ...a, kind: "motion", startedS: 0, startEvidence: "start" })).toBe("—");
   });
 });

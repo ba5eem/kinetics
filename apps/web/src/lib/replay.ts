@@ -159,21 +159,7 @@ export function historyOf(tr: ReplayTrack): HistoryPoint[] {
 
 /** The points with from ≤ t ≤ to (binary search; points in time order). */
 export function between(points: HistoryPoint[], from: number, to: number): HistoryPoint[] {
-  let lo = 0;
-  let hi = points.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (points[mid]!.t < from) lo = mid + 1;
-    else hi = mid;
-  }
-  let end = lo;
-  let h2 = points.length;
-  while (end < h2) {
-    const mid = (end + h2) >> 1;
-    if (points[mid]!.t <= to) end = mid + 1;
-    else h2 = mid;
-  }
-  return points.slice(lo, end);
+  return points.slice(...indexBounds(points, from, to));
 }
 
 /** Time span covered by the recorded samples (ms since epoch), or null if nothing was recorded. */
@@ -213,6 +199,17 @@ export function clampRange(r: Range | null, durationMs: number): Range | null {
   const to = Math.max(0, Math.min(durationMs, Math.max(r.from, r.to)));
   if (to - from < MIN_RANGE_MS || (from === 0 && to === durationMs)) return null;
   return { from: Math.round(from), to: Math.round(to) };
+}
+
+/**
+ * What selecting a drill does (#26): its span as the range, the whole recording (range null) when it covers all
+ * of it, or null when it is shorter than MIN_RANGE_MS and cannot be selected (nothing must change then).
+ * `startMs` is where the playhead goes.
+ */
+export function drillSelection(seg: Range, durationMs: number): { range: Range | null; startMs: number } | null {
+  if (!(seg.to - seg.from >= MIN_RANGE_MS)) return null;
+  const range = clampRange(seg, durationMs);
+  return { range, startMs: range ? range.from : 0 };
 }
 
 export interface ReplayQuery {
@@ -334,18 +331,30 @@ export function markersOf(events: readonly SessionEvent[], span: { start: number
     });
 }
 
-/** The latest coach mark at or before `pos` and no more than `withinMs` earlier (for "at this moment"). */
+/**
+ * The events that lie inside the recording: the one set used for event navigation and for "at this moment" (#27).
+ * Events outside the recorded data stay in the annotated list only.
+ */
+export function insideMarkers(markers: readonly Marker[]): Marker[] {
+  return markers.filter((m) => m.inside);
+}
+
+/** The latest coach mark inside the recording at or before `pos` and no more than `withinMs` earlier (for "at this moment"). */
 export function recentMark(markers: readonly Marker[], pos: number, withinMs = 10_000): Marker | null {
   let best: Marker | null = null;
-  for (const m of markers) if (m.kind === "mark" && m.at <= pos && pos - m.at <= withinMs) best = m;
+  for (const m of insideMarkers(markers)) if (m.kind === "mark" && m.at <= pos && pos - m.at <= withinMs) best = m;
   return best;
 }
 
-/** The previous / next event or segment boundary from `pos` (keyboard "jump to event"). */
+/**
+ * The nearest event or drill boundary strictly before (dir -1) or after (dir 1) `pos`, among the events inside
+ * the recording (keyboard "jump to event"). Coincident events are one stop; distinct times are never skipped,
+ * however close (#27).
+ */
 export function stepEvent(markers: readonly Marker[], pos: number, dir: 1 | -1): number | null {
-  const times = [...new Set(markers.filter((m) => m.inside).map((m) => m.at))].sort((a, b) => a - b);
-  if (dir > 0) return times.find((t) => t > pos + 250) ?? null;
-  for (let i = times.length - 1; i >= 0; i--) if (times[i]! < pos - 250) return times[i]!;
+  const times = [...new Set(insideMarkers(markers).map((m) => m.at))].sort((a, b) => a - b);
+  if (dir > 0) return times.find((t) => t > pos) ?? null;
+  for (let i = times.length - 1; i >= 0; i--) if (times[i]! < pos) return times[i]!;
   return null;
 }
 
@@ -383,37 +392,89 @@ export function chartSeries(
   const buckets = Math.max(1, Math.floor(maxPoints / 2));
   const span = to - from;
   const bucketOf = (t: number) => (span > 0 ? Math.min(buckets - 1, Math.max(0, Math.floor(((t - from) / span) * buckets))) : 0);
+  // A missing value or a long gap anywhere between two kept samples breaks the line between them (#28): the
+  // break is carried across steps, so the line never joins two kept extrema over an unknown interval.
+  let breakAt: number | null = null;
+  const brk = (t: number) => {
+    breakAt ??= t;
+  };
+  const keep = (t: number, v: number) => {
+    if (breakAt !== null && (out.length === 0 || out[out.length - 1]!.v !== null)) push(breakAt, null);
+    breakAt = null;
+    push(t, v);
+  };
   let i = 0;
   while (i < pts.length) {
     const k = bucketOf(pts[i]!.t);
-    let lo: HistoryPoint | null = null;
-    let hi: HistoryPoint | null = null;
-    let missing: HistoryPoint | null = null;
-    let last = pts[i]!;
+    const first = i;
+    const vals: (number | null)[] = [];
+    let lo = -1;
+    let hi = -1;
     for (; i < pts.length && bucketOf(pts[i]!.t) === k; i++) {
-      const p = pts[i]!;
-      const v = pick(p);
-      // A gap between two stored samples breaks the line, like a missing value.
-      if (i > 0 && p.t - pts[i - 1]!.t > gapMs) missing ??= { ...p, t: pts[i - 1]!.t + 1 };
-      if (v === null) missing ??= p;
-      else {
-        if (!lo || v < pick(lo)!) lo = p;
-        if (!hi || v > pick(hi)!) hi = p;
-      }
-      last = p;
+      const v = pick(pts[i]!);
+      vals.push(v);
+      if (v === null) continue;
+      if (lo < 0 || v < vals[lo - first]!) lo = i;
+      if (hi < 0 || v > vals[hi - first]!) hi = i;
     }
-    if (!lo || !hi) {
-      push(last.t, null);
-      continue;
+    // The lowest and highest value of the step, in time order, with a break before either when a value was
+    // missing (or the samples were far apart) since the previously kept sample.
+    for (let j = first; j < i; j++) {
+      const p = pts[j]!;
+      if (j > 0 && p.t - pts[j - 1]!.t > gapMs) brk(pts[j - 1]!.t + 1);
+      const v = vals[j - first]!;
+      if (v === null) brk(p.t);
+      else if (j === lo || j === hi) keep(p.t, v);
     }
-    // The lowest and highest value of the step, and a break where a value was missing, in time order.
-    const keep: { t: number; v: number | null }[] = [{ t: lo.t, v: pick(lo) }];
-    if (hi !== lo) keep.push({ t: hi.t, v: pick(hi) });
-    if (missing) keep.push({ t: missing.t, v: null });
-    keep.sort((p, q) => p.t - q.t);
-    for (const k of keep) push(k.t, k.v);
   }
+  if (breakAt !== null && (out.length === 0 || out[out.length - 1]!.v !== null)) push(breakAt, null);
   return out;
+}
+
+/** Index bounds [lo, hi) of the points with from ≤ t ≤ to (binary search, no copy). */
+function indexBounds(points: readonly HistoryPoint[], from: number, to: number): [number, number] {
+  let lo = 0;
+  let hi = points.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (points[mid]!.t < from) lo = mid + 1;
+    else hi = mid;
+  }
+  let end = lo;
+  let h2 = points.length;
+  while (end < h2) {
+    const mid = (end + h2) >> 1;
+    if (points[mid]!.t <= to) end = mid + 1;
+    else h2 = mid;
+  }
+  return [lo, end];
+}
+
+/** The highest known value in [from, to] with its sample time (the earliest on a tie), by a direct scan without temporary arrays. */
+export function peakOf(points: readonly HistoryPoint[], pick: (p: HistoryPoint) => number | null, from: number, to: number): { t: number; v: number } | null {
+  const [lo, hi] = indexBounds(points, from, to);
+  let best: { t: number; v: number } | null = null;
+  for (let i = lo; i < hi; i++) {
+    const v = pick(points[i]!);
+    if (v !== null && (!best || v > best.v)) best = { t: points[i]!.t, v };
+  }
+  return best;
+}
+
+const peakCache = new WeakMap<readonly HistoryPoint[], Map<string, { t: number; v: number } | null>>();
+/**
+ * `peakOf`, cached per track, measure and range (#29): playhead and hover changes repeat the same question on
+ * every frame, so only a new track, measure or range scans the samples again. `measure` names `pick`.
+ */
+export function cachedPeak(points: readonly HistoryPoint[], measure: string, pick: (p: HistoryPoint) => number | null, from: number, to: number): { t: number; v: number } | null {
+  let m = peakCache.get(points);
+  if (!m) peakCache.set(points, (m = new Map()));
+  const key = `${measure}:${from}:${to}`;
+  if (m.has(key)) return m.get(key)!;
+  if (m.size >= 64) m.clear();
+  const v = peakOf(points, pick, from, to);
+  m.set(key, v);
+  return v;
 }
 
 /**

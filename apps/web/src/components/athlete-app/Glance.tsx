@@ -58,8 +58,15 @@ const CARDS = [
 ];
 
 export function Glance({ st, dispatch }: ScreenProps) {
-  const [who, setWho] = useState("");
+  // One join attempt's choices (#188): the screen is remounted for every new attempt; a different athlete reads
+  // the disclosure cards from the first one again.
+  const [who, setWhoRaw] = useState("");
   const [card, setCard] = useState(0);
+  const setWho = (id: string) => {
+    if (id === who) return;
+    setWhoRaw(id);
+    setCard(0);
+  };
   const [full, setFull] = useState(false);
   const [confirmStop, setConfirmStop] = useState(false);
   const me = st.code === "invite" ? ROSTER[0] : ROSTER.find((r) => r.id === who);

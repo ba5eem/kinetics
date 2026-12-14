@@ -32,8 +32,18 @@ const windowName = (o: Observation) => (o.window.kind === "session" ? "the whole
 /** The observation as one plain sentence. It says what the data shows; it never suggests a cause. */
 export function observationText(o: Observation): string {
   switch (o.rule) {
-    case "data.none":
-      return "No usable movement data in this session. Every value for this athlete is unknown, not zero.";
+    case "data.none": {
+      // About movement only (#20): heart rate can be available, and "no usable stretch" differs from "nothing arrived".
+      const n = ev(o, "movementSamples").value;
+      const what =
+        n === null
+          ? "No usable movement data in this session."
+          : n === 0
+            ? "No movement data arrived in this session."
+            : `${n} ${n === 1 ? "sample" : "samples"} with a position or speed arrived, but no stretch of movement could be measured from ${n === 1 ? "it" : "them"}.`;
+      const hr = ev(o, "hrSummaries").value === 1 ? " Heart-rate values are available and shown separately." : "";
+      return `${what} Distance, speed and the other movement values are unknown, not zero.${hr}`;
+    }
     case "data.partial": {
       const gaps = ev(o, "gaps").value ?? 0;
       const where = gaps === 0 ? "the missing time is at the start or the end" : `${gaps} ${gaps === 1 ? "break" : "breaks"}, the longest ${fmtEvidence(ev(o, "longestGap"))}`;
@@ -41,8 +51,14 @@ export function observationText(o: Observation): string {
     }
     case "data.low_rate":
       return `About ${fmtEvidence(ev(o, "effectiveHz"))} of usable samples. Below ${OBS.lowRateHz} Hz, short sprints can be missed or merged, peak speeds can read low, and accelerations are not computed.`;
-    case "hr.partial":
-      return `Heart rate for ${fmtEvidence(ev(o, "hrCoverage"))} of the session. Heart-rate summaries describe only the part with readings and are flagged PARTIAL.`;
+    case "hr.partial": {
+      // What the heart-rate summaries actually are (#20): absent ones are not "flagged PARTIAL".
+      const cov = fmtEvidence(ev(o, "hrCoverage"));
+      const available = ev(o, "hrSummaries").value;
+      if (available === 0) return `Heart rate for ${cov} of the session: too few readings for a heart-rate mean or maximum, so they are unknown, not zero.`;
+      const flagged = ev(o, "hrFlaggedPartial").value === 1 ? " and are flagged PARTIAL" : "";
+      return `Heart rate for ${cov} of the session. Heart-rate summaries describe only the part with readings${flagged}.`;
+    }
     case "sprint.peak_decline":
       return `In ${windowName(o)}, the median peak speed of the later sprints was ${fmtEvidence(ev(o, "dropShare"))} lower than that of the earlier ones (${fmtEvidence(ev(o, "earlier"))} → ${fmtEvidence(ev(o, "later"))}, ${ev(o, "reps").value} sprints).`;
     case "group.few_full":
@@ -54,8 +70,8 @@ export function observationText(o: Observation): string {
 export const RULE_TEXT: Record<RuleId, { short: string; when: string; notMeaning: string }> = {
   "data.none": {
     short: "No movement data",
-    when: "An athlete's device is registered but no usable position or speed arrived for the whole session.",
-    notMeaning: "It does not say whether the athlete took part; the device may have been off, out of range or not worn.",
+    when: "An athlete's device is registered but no stretch of movement (position or speed) could be measured in the whole session: nothing arrived, or only isolated samples.",
+    notMeaning: "It does not say whether the athlete took part; the device may have been off, out of range or not worn. It is about movement only: heart rate is judged on its own.",
   },
   "data.partial": {
     short: "Partial movement data",

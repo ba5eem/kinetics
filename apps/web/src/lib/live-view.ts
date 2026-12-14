@@ -2,6 +2,7 @@ import { POSITION_GROUPS } from "@kinetics/metrics";
 import { headingToField, type FieldCalibration } from "@kinetics/field";
 import type { SessionEvent } from "@kinetics/telemetry";
 import { attentionOf, type DeviceView } from "./live-state";
+import { roleAllows, type Role } from "./account";
 
 /*
  * Pure helpers for the production live view (P04-M01): teams, filters, the
@@ -146,3 +147,33 @@ export function eventText(e: SessionEvent, markerOf: (deviceId: string) => strin
       return `Drill ended${e.label ? `: ${e.label}` : ""}`;
   }
 }
+
+/** The Compose command that connects the phantom squad to a session (needs KINETICS_API_TOKEN, see below). */
+export const simulatorCommand = (sessionId: string) => `docker compose run --rm simulator --session ${sessionId}`;
+
+/**
+ * How the live view helps while no device has joined, by role (audit #103, #168). Enrolling devices
+ * and the simulator need the coach role at the API (`GET /v1/sessions/:id/enrollment` is coach-only,
+ * the simulator needs a coach API token), so a coach or administrator gets the enrollment link and
+ * the command with how to give it its token, and a viewer is told who connects devices instead of
+ * being sent to a page that refuses them. While the role is not known yet, nothing is offered.
+ */
+export type WaitingHelp =
+  | { kind: "coach"; command: string; tokenNote: string }
+  | { kind: "viewer"; note: string }
+  | { kind: "unknown" };
+export function waitingHelp(sessionId: string, role: Role | null | undefined): WaitingHelp {
+  if (role == null) return { kind: "unknown" };
+  if (!roleAllows(role, "coach")) {
+    return { kind: "viewer", note: "A coach or administrator connects devices to this session. Your role is viewer: you see the athletes here as soon as they send." };
+  }
+  return {
+    kind: "coach",
+    command: simulatorCommand(sessionId),
+    tokenNote:
+      "The simulator needs a coach API token (an administrator creates it under Administration → API tokens). Put it in the .env file next to docker-compose.yml as KINETICS_API_TOKEN=kt_…, not in the command, so it stays out of shell history.",
+  };
+}
+
+/** Whether to link to Devices and enrollment (`/sessions/:id/enroll`): the API serves it to coaches and administrators only. */
+export const showsEnrollment = (role: Role | null | undefined) => roleAllows(role, "coach");

@@ -173,7 +173,7 @@ import Testing
         #expect(lines.count == 4)
         #expect(lines.first?.hasPrefix(#"{"c":"#) == true)
         #expect(try RecordingJournal(directory: dir).load()?.queue.map(\.seq) == [4])
-        journal.erase()
+        try journal.erase()
         #expect(!FileManager.default.fileExists(atPath: dir.path))
         #expect(try RecordingJournal(directory: dir).load() == nil)
     }

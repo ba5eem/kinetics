@@ -4,7 +4,7 @@ import { useMemo, useRef, type PointerEvent, type ReactNode } from "react";
 import { mpsToMph } from "@kinetics/field";
 import { DASH } from "@/lib/format";
 import type { HistoryPoint } from "@/lib/live-state";
-import { chartSeries, fmtElapsed, linePatterns, valueAt, type Marker, type Segment } from "@/lib/replay";
+import { cachedPeak, chartSeries, fmtElapsed, linePatterns, valueAt, type Marker, type Segment } from "@/lib/replay";
 import { niceTicks, useWidth } from "../athlete/charts";
 
 /*
@@ -53,7 +53,11 @@ export function SyncCharts(p: {
   simulatedHr: boolean;
 }) {
   const [ref, w] = useWidth<HTMLDivElement>();
-  const anyHr = p.athletes.some((a) => a.hasHr && a.points.some((x) => x.hr !== null));
+  // Depend on the charted athletes only (stable per selection), never on the playhead or hover (#29): the
+  // heart-rate panel gets the same array on every frame, so its series are not recomputed.
+  const { athletes } = p;
+  const anyHr = useMemo(() => athletes.some((a) => a.hasHr && a.points.some((x) => x.hr !== null)), [athletes]);
+  const hrAthletes = useMemo(() => athletes.filter((a) => a.hasHr), [athletes]);
   const rel = (abs: number) => fmtElapsed(abs - p.start);
   // One line pattern per athlete, assigned in the full comparison order and shared by the legend and every
   // panel, so a panel that leaves out an athlete (no heart-rate sensor) never shifts the others' patterns (#24).
@@ -89,7 +93,7 @@ export function SyncCharts(p: {
         rel={rel}
       />
       {anyHr ? (
-        <Panel title={`Heart rate${p.simulatedHr ? " (simulated)" : ""}`} unit="bpm" pick={hrPick} w={w} {...p} athletes={p.athletes.filter((a) => a.hasHr)} patterns={patterns} rel={rel} />
+        <Panel title={`Heart rate${p.simulatedHr ? " (simulated)" : ""}`} unit="bpm" pick={hrPick} w={w} {...p} athletes={hrAthletes} patterns={patterns} rel={rel} />
       ) : (
         <p className="text-sm muted" data-testid="chart-no-hr">Heart rate: {DASH} none of the charted athletes has a heart-rate reading in the recording.</p>
       )}
@@ -286,11 +290,8 @@ function ValuesTable(p: {
 }) {
   const th = "text-left font-semibold px-3 py-1.5 whitespace-nowrap";
   const td = "px-3 py-1 whitespace-nowrap num";
-  const peak = (a: ChartAthlete, pick: (h: HistoryPoint) => number | null) => {
-    let best: { t: number; v: number } | null = null;
-    for (const s of chartSeries(a.points, pick, p.from, p.to, Number.MAX_SAFE_INTEGER)) if (s.v !== null && (!best || s.v > best.v)) best = { t: s.t, v: s.v };
-    return best;
-  };
+  // Peaks are cached per track, measure and range (#29): playhead and hover frames never rescan the tracks.
+  const peak = (a: ChartAthlete, measure: "speed" | "hr", pick: (h: HistoryPoint) => number | null) => cachedPeak(a.points, measure, pick, p.from, p.to);
   return (
     <details className="text-sm" data-testid="chart-table">
       <summary className="min-h-11 inline-flex items-center cursor-pointer font-semibold" data-tip="Chart values: the same values as a table, at the playhead and the highest in the shown part">
@@ -313,9 +314,9 @@ function ValuesTable(p: {
           <tbody>
             {p.athletes.map((a) => {
               const s = valueAt(a.points, speedPick, p.pos, MAX_AGE_MS);
-              const sp = peak(a, speedPick);
+              const sp = peak(a, "speed", speedPick);
               const h = a.hasHr ? valueAt(a.points, hrPick, p.pos, MAX_AGE_MS) : null;
-              const hp = a.hasHr ? peak(a, hrPick) : null;
+              const hp = a.hasHr ? peak(a, "hr", hrPick) : null;
               return (
                 <tr key={a.deviceId} data-testid="chart-row">
                   <td className={td}>#{a.marker} {a.label}</td>

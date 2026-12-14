@@ -250,7 +250,7 @@ describe("planned versus executed plays API (P06-M04)", () => {
 });
 
 describe("audit regressions (P08-R01)", () => {
-  type Fix = { s: number; x: number; y: number; hAcc: number | null; v?: number };
+  type Fix = { s: number; x: number; y: number; hAcc: number | null; v?: number } | { s: number; x: null; y: null; hAcc: null; v: number };
   /** A play, a synthetic session and one device per entry, each with its team and SYNTHETIC samples (s from T0, field metres). */
   async function custom(doc: PlayDoc, devices: { id: string; team: string | null; fixes: Fix[] }[]) {
     const col = (await post("/v1/playbook/collections", { name: "Audit" })).json();
@@ -264,7 +264,8 @@ describe("audit regressions (P08-R01)", () => {
         expectedIntervalS: 0.1, synthetic: true, capabilities: { position: true, speed: true, heading: false, hr: false, battery: false },
       });
       expect(r.statusCode).toBe(201);
-      const samples = d.fixes.map((f, i) => ({ seq: i, t: new Date(T0 + Math.round(f.s * 1000)).toISOString(), ...fieldToGeo({ x: f.x, y: f.y }, SYNTHETIC_DEMO_FIELD), hAcc: f.hAcc, speed: f.v ?? 0, synthetic: true }));
+      // x null: a speed-only sample (no position).
+      const samples = d.fixes.map((f, i) => ({ seq: i, t: new Date(T0 + Math.round(f.s * 1000)).toISOString(), ...(f.x === null ? { lat: null, lon: null } : fieldToGeo({ x: f.x, y: f.y! }, SYNTHETIC_DEMO_FIELD)), hAcc: f.hAcc, speed: f.v ?? 0, synthetic: true }));
       const ing = await app.inject({ method: "POST", url: "/v1/telemetry", payload: { schema: TELEMETRY_SCHEMA_ID, sessionId, deviceId: d.id, samples } });
       expect(ing.statusCode).toBe(202);
     }
@@ -359,5 +360,136 @@ describe("audit regressions (P08-R01)", () => {
       expect(sug).toMatchObject({ meanDistanceM: null, meanDistanceUncertaintyM: null, meanDistanceUnavailable: "accuracy" });
       expect(sug.excluded).toHaveLength(3);
     }
+  });
+
+  describe("#78: starters and the athletes they are counted against are one population", () => {
+    const two = () => {
+      const d = newPlay("Two", null);
+      d.players.push({ id: "p", side: "offense", label: "P", x: 0, y: 0 }, { id: "q", side: "offense", label: "Q", x: 0, y: 6 });
+      d.actions.push({ id: "a1", playerId: "p", kind: "route", points: [{ x: 15, y: 0 }], speedMps: 6, delayS: 0 }, { id: "a2", playerId: "q", kind: "route", points: [{ x: 15, y: 6 }], speedMps: 6, delayS: 0 });
+      return d;
+    };
+    /** Standing at −1 and 0 s from the snap, 3 m/s at +0.5 and +1 s (the audit fixture). */
+    const speedOnly: Fix[] = [[-1, 0], [0, 0], [0.5, 3], [1, 3]].map(([t, v]) => ({ s: SNAP_S + t!, x: null, y: null, hAcc: null, v: v! }));
+    const positioned = (y: number): Fix[] => [[-1, 0], [0, 0], [0.5, 3], [1, 3]].map(([t, v]) => ({ s: SNAP_S + t!, x: 30 + (t! > 0 ? 3 * t! : 0), y, hAcc: 1, v: v! }));
+    const range = { from: new Date(T0).toISOString(), to: new Date(T0 + 20_000).toISOString() };
+
+    it("all speed-only: 2 of 2 started, with no device to match", async () => {
+      const { sessionId, play } = await custom(two(), [
+        { id: "dev-A", team: null, fixes: speedOnly },
+        { id: "dev-B", team: null, fixes: speedOnly },
+      ]);
+      const s: SuggestResponse = (await post(`/v1/sessions/${sessionId}/plays/suggest`, { playId: play.id, ...range })).json();
+      expect(s.snaps).toHaveLength(1);
+      expect(s.snaps[0]).toMatchObject({ snapAt, started: 2, of: 2, suggestion: null, devicesAtSnap: [] });
+    });
+
+    it("mixed and missing positions: never more starters than athletes counted", async () => {
+      const { sessionId, play } = await custom(two(), [
+        { id: "dev-A", team: null, fixes: speedOnly },
+        { id: "dev-B", team: null, fixes: positioned(24) },
+        // Positions only long before the snap: not counted at the snap.
+        { id: "dev-C", team: null, fixes: still(40, 24, SNAP_S - 6, SNAP_S - 4, 1) },
+      ]);
+      const s: SuggestResponse = (await post(`/v1/sessions/${sessionId}/plays/suggest`, { playId: play.id, ...range })).json();
+      expect(s.snaps).toHaveLength(1);
+      expect(s.snaps[0]).toMatchObject({ started: 2, of: 2, devicesAtSnap: ["dev-B"] });
+      for (const x of s.snaps) expect(x.started!).toBeLessThanOrEqual(x.of!);
+    });
+  });
+
+  it("#79: one acceleration is attributed to one movement; the next is continuous movement", async () => {
+    const d = newPlay("Two moves", null);
+    d.players.push({ id: "p", side: "offense", label: "P", x: 0, y: 0 });
+    d.actions.push(
+      { id: "a1", playerId: "p", kind: "route", points: [{ x: 2, y: 0 }], speedMps: 5, delayS: 0 },
+      { id: "a2", playerId: "p", kind: "route", points: [{ x: 2, y: 2 }], speedMps: 5, delayS: 0 },
+    );
+    const run: Fix[] = Array.from({ length: 30 }, (_, k) => ({ s: SNAP_S + 0.1 * (k + 1), x: 30 + 0.5 * (k + 1), y: 24, hAcc: 1, v: 5 }));
+    const { sessionId, play } = await custom(d, [{ id: "dev-P", team: null, fixes: [...still(30, 24, SNAP_S - 3, SNAP_S, 1), ...run] }]);
+    const r = await post(`/v1/sessions/${sessionId}/plays`, { playId: play.id, playVersion: play.version, snapAt, spot: { x: 30, y: 24 }, dir: 1, assignments: [{ playerId: "p", deviceId: "dev-P" }] });
+    expect(r.statusCode).toBe(201);
+    const c: PlayRepResponse = (await get(`/v1/sessions/${sessionId}/plays/${(r.json() as PlayRep).id}`)).json();
+    expect(c.comparison.players[0]!.actions.map((a) => [a.startedS, a.startEvidence])).toEqual([
+      [0, "start"],
+      [null, "moving"],
+    ]);
+  });
+
+  describe("#71 and #76: the saved alignment is the one shown; manual matching when the finder cannot", () => {
+    const pq = () => {
+      const d = newPlay("P and Q", null);
+      d.players.push({ id: "p", side: "offense", label: "P", x: 0, y: 0 }, { id: "q", side: "offense", label: "Q", x: 0, y: 6 });
+      d.actions.push({ id: "a1", playerId: "p", kind: "route", points: [{ x: 15, y: 0 }], speedMps: 6, delayS: 0 });
+      return d;
+    };
+    // P drifts 0.2 m backward after the snap with 1 m accuracy; Q stands.
+    const drift: Fix[] = [
+      ...still(30, 24, SNAP_S - 5, SNAP_S, 1),
+      ...[[0.5, 30.1], [1, 30.2], [1.5, 30.3], [2, 29.8], [2.5, 29.9], [3, 29.9]].map(([t, x]) => ({ s: SNAP_S + t!, x: x!, y: 24, hAcc: 1 })),
+    ];
+
+    it("#71: a confirmed fit is saved as shown; changed evidence asks for confirmation first", async () => {
+      const { sessionId, play } = await custom(pq(), [
+        { id: "dev-P", team: "Offense", fixes: drift },
+        { id: "dev-Q", team: "Offense", fixes: still(30, 30, SNAP_S - 5, SNAP_S + 5, 1) },
+      ]);
+      const sug = ((await post(`/v1/sessions/${sessionId}/plays/suggest`, { playId: play.id, at: snapAt })).json() as SuggestResponse).snaps[0]!.suggestion!;
+      expect(sug.dir).toBe(1);
+      expect(sug.spot.x).toBeCloseTo(30, 2);
+      expect(sug.spot.y).toBeCloseTo(24, 2);
+      const body = { playId: play.id, playVersion: play.version, snapAt, spot: null, dir: null, assignments: sug.assignments };
+      const ok = await post(`/v1/sessions/${sessionId}/plays`, { ...body, expectFit: { spot: sug.spot, dir: sug.dir } });
+      expect(ok.statusCode).toBe(201);
+      const rep: PlayRep = ok.json();
+      expect(rep).toMatchObject({ spotSource: "fitted", dir: sug.dir });
+      expect(rep.spot.x).toBeCloseTo(sug.spot.x, 6);
+      expect(rep.spot.y).toBeCloseTo(sug.spot.y, 6);
+      // Without a confirmation the same fit is saved too (one fit for preview and save).
+      const plain: PlayRep = (await post(`/v1/sessions/${sessionId}/plays`, body)).json();
+      expect(plain.dir).toBe(sug.dir);
+      expect(plain.spot.x).toBeCloseTo(sug.spot.x, 6);
+      // A preview that no longer matches the stored positions: nothing saved, the revised fit returned.
+      const before = ((await get(`/v1/sessions/${sessionId}/plays`)).json() as PlayRepListResponse).reps.length;
+      const changed = await post(`/v1/sessions/${sessionId}/plays`, { ...body, expectFit: { spot: { x: 30, y: 30 }, dir: -1 } });
+      expect(changed.statusCode).toBe(409);
+      expect(changed.json()).toMatchObject({ error: "fit_changed", fit: { dir: 1, dirFrom: "alignment" } });
+      expect(((await get(`/v1/sessions/${sessionId}/plays`)).json() as PlayRepListResponse).reps.length).toBe(before);
+      const revised = changed.json().fit as { spot: { x: number; y: number }; dir: 1 | -1 };
+      expect((await post(`/v1/sessions/${sessionId}/plays`, { ...body, expectFit: { spot: revised.spot, dir: revised.dir } })).statusCode).toBe(201);
+      // On update too.
+      const upd = await put(`/v1/sessions/${sessionId}/plays/${rep.id}`, { label: null, snapAt, spot: null, dir: null, assignments: sug.assignments, version: 1, expectFit: { spot: { x: 31, y: 24 }, dir: 1 } });
+      expect(upd.statusCode).toBe(409);
+      expect(upd.json().error).toBe("fit_changed");
+      // A coach spot cannot carry a fit to confirm.
+      expect((await post(`/v1/sessions/${sessionId}/plays`, { ...body, spot: { x: 30, y: 24 }, dir: 1, expectFit: { spot: sug.spot, dir: 1 } })).statusCode).toBe(400);
+    });
+
+    it("#76: one device at the snap can be matched by hand with the coach's direction; with none, nothing is offered", async () => {
+      const { sessionId, play } = await custom(pq(), [{ id: "dev-P", team: null, fixes: still(30, 24, SNAP_S - 5, SNAP_S + 5, 1) }]);
+      const snap = ((await post(`/v1/sessions/${sessionId}/plays/suggest`, { playId: play.id, at: snapAt })).json() as SuggestResponse).snaps[0]!;
+      expect(snap.suggestion).toBeNull();
+      expect(snap.devicesAtSnap).toEqual(["dev-P"]);
+      const r = await post(`/v1/sessions/${sessionId}/plays`, { playId: play.id, playVersion: play.version, snapAt, spot: null, dir: -1, assignments: [{ playerId: "p", deviceId: "dev-P" }] });
+      expect(r.statusCode).toBe(201);
+      const rep: PlayRep = r.json();
+      expect(rep).toMatchObject({ spotSource: "fitted", dir: -1 });
+      const c: PlayRepResponse = (await get(`/v1/sessions/${sessionId}/plays/${rep.id}`)).json();
+      expect(c.comparison.players.find((p) => p.label === "P")!.status).toBe("compared");
+      expect(c.comparison.players.find((p) => p.label === "Q")!.status).toBe("untracked");
+      // A moment with no stored position: no suggestion and no device to match.
+      const empty = ((await post(`/v1/sessions/${sessionId}/plays/suggest`, { playId: play.id, at: new Date(T0 + 60_000).toISOString() })).json() as SuggestResponse).snaps[0]!;
+      expect(empty).toMatchObject({ suggestion: null, devicesAtSnap: [] });
+    });
+
+    it("normal automatic matching still lists every device at the snap", async () => {
+      const { sessionId, play } = await custom(pq(), [
+        { id: "dev-P", team: null, fixes: still(30, 24, SNAP_S - 5, SNAP_S + 5, 1) },
+        { id: "dev-Q", team: null, fixes: still(30, 30, SNAP_S - 5, SNAP_S + 5, 1) },
+      ]);
+      const snap = ((await post(`/v1/sessions/${sessionId}/plays/suggest`, { playId: play.id, at: snapAt })).json() as SuggestResponse).snaps[0]!;
+      expect(snap.suggestion!.assignments).toHaveLength(2);
+      expect([...snap.devicesAtSnap].sort()).toEqual(["dev-P", "dev-Q"]);
+    });
   });
 });

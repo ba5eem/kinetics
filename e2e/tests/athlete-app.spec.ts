@@ -18,6 +18,9 @@ async function join(page: Page, concept: (typeof CONCEPTS)[number], answer = "Al
   if (concept === "pass") {
     await expect(p.getByTestId("aa-join")).toHaveAttribute("aria-disabled", "true");
     await p.getByTestId("aa-agree-box").check();
+    // The invitation's athlete must confirm explicitly (#188).
+    await expect(p.getByTestId("aa-join")).toHaveAttribute("aria-disabled", "true");
+    await p.getByTestId("aa-confirm-box").check();
     await p.getByTestId("aa-join").click();
   } else {
     await p.getByTestId("aa-confirm-identity").click();
@@ -85,6 +88,7 @@ for (const concept of CONCEPTS) {
     await p.getByTestId("aa-code-continue").click();
     await p.getByText("Jordan Lee").click();
     if (concept === "pass") {
+      await p.getByTestId("aa-confirm-box").check();
       await p.getByTestId("aa-agree-box").check();
       await p.getByTestId("aa-join").click();
     } else {
@@ -209,4 +213,112 @@ for (const size of [{ width: 320, height: 568 }, { width: 390, height: 844 }]) {
       await expect(p.getByTestId("aa-match")).toBeInViewport();
     });
   }
+}
+
+/* #188: the chosen name, the disclosure progress and the agreement belong to one join attempt. */
+test("session pass: changing the athlete clears the confirmation and the agreement; Not me starts a clean attempt (#188)", async ({ page }) => {
+  await page.goto("/athlete-app/pass");
+  const controls = page.locator('[data-testid="aa-controls"]:visible');
+  await controls.getByRole("radio", { name: "Session code" }).click();
+  const p = phone(page);
+  await p.getByTestId("aa-start-type").click();
+  await p.getByTestId("aa-code-continue").click();
+  await p.getByText("Jordan Lee").click();
+  await p.getByTestId("aa-confirm-box").check();
+  await p.getByTestId("aa-agree-box").check();
+  await expect(p.getByTestId("aa-join")).not.toHaveAttribute("aria-disabled", "true");
+  // Another athlete: nothing of Jordan's consent carries over.
+  await p.getByText("Alex Kim").click();
+  await expect(p.getByTestId("aa-agree-box")).not.toBeChecked();
+  await expect(p.getByTestId("aa-confirm-box")).not.toBeChecked();
+  await expect(p.getByTestId("aa-confirm-box").locator("..")).toContainText("I am Alex Kim");
+  await expect(p.getByTestId("aa-join")).toHaveAttribute("aria-disabled", "true");
+  await p.getByTestId("aa-agree-box").check();
+  await expect(p.getByTestId("aa-join")).toHaveAttribute("aria-disabled", "true"); // Alex has not confirmed yet
+  await p.getByTestId("aa-confirm-box").check();
+  await expect(p.getByTestId("aa-join")).not.toHaveAttribute("aria-disabled", "true");
+  // Not me: back to the start; a new code finds nothing chosen or agreed.
+  await p.getByRole("button", { name: "Not me · don’t join" }).click();
+  await expect(step(page)).toHaveText("start");
+  await p.getByTestId("aa-start-scan").click();
+  await p.getByTestId("aa-simulate-scan").click();
+  await expect(step(page)).toHaveText("identity");
+  await expect(p.getByRole("radio", { checked: true })).toHaveCount(0);
+  await expect(p.getByTestId("aa-agree-box")).not.toBeChecked();
+  await expect(p.getByTestId("aa-confirm-box")).toHaveCount(0); // no name chosen yet
+  await expect(p.getByTestId("aa-join")).toHaveAttribute("aria-disabled", "true");
+  // Denying location, then Don't join: again a clean attempt.
+  await p.getByText("Jordan Lee").click();
+  await p.getByTestId("aa-confirm-box").check();
+  await p.getByTestId("aa-agree-box").check();
+  await p.getByTestId("aa-join").click();
+  await p.getByTestId("aa-ios-prompt").getByRole("button", { name: "Don’t Allow" }).click();
+  await expect(p.getByRole("alert")).toContainText("Location is off for Kinetics");
+  await p.getByRole("button", { name: "Don't join" }).click();
+  await expect(step(page)).toHaveText("start");
+  await p.getByTestId("aa-start-scan").click();
+  await p.getByTestId("aa-simulate-scan").click();
+  await expect(p.getByRole("radio", { checked: true })).toHaveCount(0);
+  await expect(p.getByTestId("aa-agree-box")).not.toBeChecked();
+});
+
+test("glance: declining on the last card and starting again opens card 1 (#188)", async ({ page }) => {
+  await page.goto("/athlete-app/glance");
+  const p = phone(page);
+  await p.getByTestId("aa-start-scan").click();
+  await p.getByTestId("aa-simulate-scan").click();
+  await p.getByTestId("aa-confirm-identity").click();
+  await p.getByTestId("aa-next-card").click();
+  await p.getByTestId("aa-next-card").click();
+  await expect(p.getByText("3 OF 3 · BEFORE YOU JOIN")).toBeVisible();
+  await expect(p.getByTestId("aa-agree")).toBeVisible();
+  await p.getByRole("button", { name: "Don’t join" }).click();
+  await expect(step(page)).toHaveText("start");
+  await p.getByTestId("aa-start-scan").click();
+  await p.getByTestId("aa-simulate-scan").click();
+  await p.getByTestId("aa-confirm-identity").click();
+  await expect(p.getByText("1 OF 3 · BEFORE YOU JOIN")).toBeVisible();
+  await expect(p.getByTestId("aa-agree")).toHaveCount(0);
+});
+
+for (const concept of ["refined", "guided", "glance"] as const) {
+  test(`concept ${concept}: no name chosen in an earlier attempt survives Not me, Don't join or a denied location (#188)`, async ({ page }) => {
+    await page.goto(`/athlete-app/${concept}`);
+    await page.locator('[data-testid="aa-controls"]:visible').getByRole("radio", { name: "Session code" }).click();
+    const p = phone(page);
+    const toIdentity = async () => {
+      await p.getByTestId("aa-start-scan").click();
+      await p.getByTestId("aa-simulate-scan").click();
+      await expect(step(page)).toHaveText("identity");
+    };
+    const clean = async () => {
+      await expect(p.getByRole("radio", { checked: true })).toHaveCount(0);
+      await expect(p.getByTestId("aa-confirm-identity")).toHaveAttribute("aria-disabled", "true");
+    };
+    await toIdentity();
+    await p.getByText("Jordan Lee").click();
+    await p.getByRole("button", { name: /^(No, this isn’t me|Not me)$/ }).click();
+    await expect(step(page)).toHaveText("start");
+    await toIdentity();
+    await clean();
+    // Declining the disclosure.
+    await p.getByText("Alex Kim").click();
+    await p.getByTestId("aa-confirm-identity").click();
+    await p.getByRole("button", { name: "Don’t join" }).click();
+    await toIdentity();
+    await clean();
+    // Denying location.
+    await p.getByText("Jordan Lee").click();
+    await p.getByTestId("aa-confirm-identity").click();
+    if (concept === "glance") {
+      await p.getByTestId("aa-next-card").click();
+      await p.getByTestId("aa-next-card").click();
+    }
+    await p.getByTestId("aa-agree").click();
+    await p.getByTestId("aa-perm-continue").click();
+    await p.getByTestId("aa-ios-prompt").getByRole("button", { name: "Don’t Allow" }).click();
+    await p.getByRole("button", { name: "Don't join" }).click();
+    await toIdentity();
+    await clean();
+  });
 }

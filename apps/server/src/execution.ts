@@ -9,6 +9,7 @@ import {
   buildTrack,
   compareExecution,
   comparisonWindow,
+  devicesAt,
   findSnaps,
   fitPlacement,
   sideOfTeam,
@@ -47,6 +48,8 @@ const PLAY_IN_ORG = "SELECT p.id, p.version, p.document FROM play p JOIN play_co
  */
 
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+/** A confirmed fit still holds when the refitted spot is within this, m (and the direction is the same). */
+const FIT_MATCH_M = 0.01;
 export const newRepId = () => `rep_${randomBytes(9).toString("base64url")}`;
 
 interface Ctx {
@@ -66,10 +69,16 @@ const assignments = z
 const placement = {
   label: z.string().trim().min(1).max(PLAY_REP_LIMITS.labelChars).nullable().default(null),
   snapAt: iso,
-  /** null: fit the spot and direction from the players' alignment. */
+  /** null: fit the spot (and, when `dir` is null too, the direction) from the players' alignment. */
   spot: z.object({ x: coord, y: coord }).strict().nullable(),
   dir: z.union([z.literal(1), z.literal(-1)]).nullable(),
   assignments,
+  /**
+   * With a fitted spot: the fit the coach was shown and confirmed. When the fit from the stored
+   * positions differs (by more than 1 cm, or in direction), nothing is saved: 409 `fit_changed` with the
+   * revised fit, for the coach to confirm (#71).
+   */
+  expectFit: z.object({ spot: z.object({ x: coord, y: coord }).strict(), dir: z.union([z.literal(1), z.literal(-1)]) }).strict().optional(),
 };
 /** `playVersion`: the version of the play the assignments were made against (a suggestion's `playVersion`; audit #72). */
 const createSchema = z.object({ playId: id, playVersion: z.number().int().min(1), ...placement }).strict();
@@ -183,7 +192,13 @@ export function registerExecutionRoutes(app: FastifyInstance, ctx: Ctx) {
   const resolvePlacement = async (
     sessionId: string,
     doc: PlayDoc,
-    body: { snapAt: string; spot: { x: number; y: number } | null; dir: AttackDir | null; assignments: Assignment[] },
+    body: {
+      snapAt: string;
+      spot: { x: number; y: number } | null;
+      dir: AttackDir | null;
+      assignments: Assignment[];
+      expectFit?: { spot: { x: number; y: number }; dir: AttackDir };
+    },
     reply: FastifyReply,
   ) => {
     const devices = new Map((await repo.listDevices(pool, sessionId)).map((d) => [d.deviceId, d]));
@@ -198,7 +213,8 @@ export function registerExecutionRoutes(app: FastifyInstance, ctx: Ctx) {
       const side = sideOfTeam(dev?.team);
       if (pl && dev && side !== null && side !== pl.side) problems.push(`device ${a.deviceId} is registered to ${dev.team}, but ${pl.label} is on ${pl.side}`);
     }
-    if ((body.spot === null) !== (body.dir === null)) problems.push("give both the spot and the direction, or neither (to fit them)");
+    if (body.spot !== null && body.dir === null) problems.push("give the direction with the spot (or neither, to fit both)");
+    if (body.spot !== null && body.expectFit) problems.push("expectFit applies only to a fitted spot");
     if (problems.length) {
       void reply.code(400).send({ error: "invalid_rep", problems });
       return null;
@@ -206,9 +222,15 @@ export function registerExecutionRoutes(app: FastifyInstance, ctx: Ctx) {
     const snapMs = Date.parse(body.snapAt);
     if (body.spot && body.dir) return { snapMs, spot: body.spot, dir: body.dir, spotSource: "coach" as const };
     const tracks = await tracksAround(pool, sessionId, doc, snapMs, body.assignments.map((a) => a.deviceId));
-    const fit = fitPlacement(doc, tracks, body.assignments, snapMs);
+    // The same fit the suggestion showed (#71); the direction is the coach's when given (#76).
+    const fit = fitPlacement(doc, tracks, body.assignments, snapMs, EXECUTION_PARAMS, body.dir === null ? {} : { dir: body.dir });
     if (!fit) {
       void reply.code(400).send({ error: "cannot_fit", problems: ["No assigned athlete has a stored position at the snap: place the ball by hand, or assign athletes."] });
+      return null;
+    }
+    const e = body.expectFit;
+    if (e && (e.dir !== fit.dir || Math.abs(e.spot.x - fit.spot.x) > FIT_MATCH_M || Math.abs(e.spot.y - fit.spot.y) > FIT_MATCH_M)) {
+      void reply.code(409).send({ error: "fit_changed", fit });
       return null;
     }
     return { snapMs, spot: fit.spot, dir: fit.dir, spotSource: "fitted" as const };
@@ -252,7 +274,13 @@ export function registerExecutionRoutes(app: FastifyInstance, ctx: Ctx) {
       from: at === null ? new Date(from).toISOString() : null,
       to: at === null ? new Date(to).toISOString() : null,
       minStarted,
-      snaps: snaps.map((s) => ({ snapAt: new Date(s.t).toISOString(), started: s.started, of: s.of, suggestion: suggestAssignments(doc, tracks, s.t) })),
+      snaps: snaps.map((s) => ({
+        snapAt: new Date(s.t).toISOString(),
+        started: s.started,
+        of: s.of,
+        suggestion: suggestAssignments(doc, tracks, s.t),
+        devicesAtSnap: devicesAt(tracks, s.t),
+      })),
       athletes: devices.map(athleteOf),
       truncated,
     };

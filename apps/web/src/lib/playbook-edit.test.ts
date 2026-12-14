@@ -17,6 +17,7 @@ import {
   snapStart,
   splitText,
   updateAction,
+  updateNote,
 } from "./playbook-edit";
 
 const base = () => newPlay("t", "gun-2x2");
@@ -85,6 +86,22 @@ describe("playbook editing (P06-M03)", () => {
     const r = addNote(base(), { x: 3, y: 0 }, "Read the safety");
     expect(r.doc.notesOnField).toHaveLength(1);
     expect(deleteNote(r.doc, r.id).notesOnField).toHaveLength(0);
+  });
+
+  it("note ids stay unique after deleting and adding notes; each note edits and deletes alone (#61)", () => {
+    let d = base();
+    const a = addNote(d, { x: 1, y: 0 }, "one");
+    const b = addNote(a.doc, { x: 2, y: 0 }, "two");
+    const c = addNote(b.doc, { x: 3, y: 0 }, "three");
+    d = deleteNote(c.doc, a.id);
+    const e = addNote(d, { x: 4, y: 0 }, "four");
+    const f = addNote(e.doc, { x: 5, y: 0 }, "five");
+    const ids = f.doc.notesOnField.map((n) => n.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(validatePlay(f.doc)).toEqual([]);
+    const edited = updateNote(f.doc, b.id, { text: "two edited" });
+    expect(edited.notesOnField.map((n) => n.text)).toEqual(["two edited", "three", "four", "five"]);
+    expect(deleteNote(edited, e.id).notesOnField.map((n) => n.text)).toEqual(["two edited", "three", "five"]);
   });
 
   it("describes alignments and plans in words", () => {

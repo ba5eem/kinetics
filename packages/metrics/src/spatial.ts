@@ -1,6 +1,6 @@
 import { FIELD_LENGTH_M, FIELD_WIDTH_M, YARD_M } from "@kinetics/field";
 import type { StoredSample } from "@kinetics/telemetry";
-import { gapRuleS } from "./metrics";
+import { atLeast, below, gapRuleS } from "./metrics";
 import { median, prepare, speedSeries, type Point } from "./series";
 
 /*
@@ -128,10 +128,15 @@ export interface SpatialQuality {
   lowAccuracy: number;
   /** Used positions that came without a reported accuracy. */
   accuracyUnknown: number;
-  /** Median reported accuracy of the used positions (null when none reported one), m. */
+  /**
+   * Median reported accuracy of the used positions in the window (null when none reported one), m. Full
+   * precision: thresholds (grid, spacing) are applied to this value, never to a rounded one (#37).
+   */
   medianHAccM: number | null;
-  /** Time between consecutive used positions (no gap) / window length, 0–1. */
+  /** Time between consecutive used positions (no gap) / window length, 0–1. Can be above 0 with no position inside the window (#42). */
   positionCoverage: number;
+  /** Covered time: the clipped part of every interval between consecutive used positions within the gap rule (on and off the field), s. */
+  coveredS: number;
   /** Used positions per second of covered time, Hz. */
   effectiveHz: number | null;
   duplicates: number;
@@ -171,6 +176,12 @@ export interface AthleteSpatial {
    * (null when none reported one), how many had no accuracy, and how many snapshots there are.
    */
   trackHAcc: { medianM: number | null; unknown: number; n: number };
+  /**
+   * Reported accuracy of the positions that are ends of the counted intervals (what the time, distance,
+   * squares and regions rest on; each position once, including ends just outside the window): median
+   * (full precision, null when none reported one), how many had no accuracy, and how many there are (#42).
+   */
+  areaHAcc: { medianM: number | null; unknown: number; n: number };
   /** Stored positions in the window, one list per unbroken run (x, y pairs), simplified to routeToleranceM; empty unless asked for. */
   route: number[][];
 }
@@ -267,10 +278,13 @@ const flat = (map: Map<number, [number, number, number]>): CellValues =>
  * Spatial values of one athlete in [from, to) from stored samples.
  *
  * Intervals: consecutive used positions no further apart than the gap rule (P05-M01). Each interval
- * counts, clipped to the window, for the square and region of its midpoint; its distance is its
- * duration × the mean of the speeds at its ends (device speed, or speed from positions over ±0.5 s,
- * as for the distance metric), so position noise does not add distance. Nothing is interpolated
- * across a gap.
+ * counts, clipped to the window, for one location: the position, on the straight line between its
+ * ends, at the midpoint time of the part inside the window (#36). Its square, region, the centroid and
+ * the ranges all use that location. Its distance is its clipped duration × the mean of the speeds at
+ * the clipped ends (device speed, or speed from positions over ±0.5 s, as for the distance metric),
+ * so position noise does not add distance. Nothing is interpolated across a gap. An interval whose
+ * ends are both outside the window still counts for the part inside it (#42); routes and snapshots use
+ * only stored positions inside the window.
  */
 export function athleteSpatial(input: AthleteSpatialInput): AthleteSpatial {
   const { from, to, params: P } = input;
@@ -312,6 +326,8 @@ export function athleteSpatial(input: AthleteSpatialInput): AthleteSpatial {
   const mx: number[] = [];
   const my: number[] = [];
   const mw: number[] = [];
+  // Ends of counted intervals (indices into pos), for the accuracy the area aggregates rest on.
+  const ends = new Set<number>();
   for (let i = 1; i < pos.length; i++) {
     const a = pos[i - 1]!;
     const b = pos[i]!;
@@ -319,10 +335,15 @@ export function athleteSpatial(input: AthleteSpatialInput): AthleteSpatial {
     const t0 = Math.max(a.t, from);
     const t1 = Math.min(b.t, to);
     if (t1 <= t0) continue;
+    ends.add(i - 1);
+    ends.add(i);
     const dtMs = t1 - t0;
     const dt = dtMs / 1000;
-    const x = (a.x! + b.x!) / 2;
-    const y = (a.y! + b.y!) / 2;
+    // Where the athlete was at the middle of the admitted part, on the line between the ends.
+    const f = (t0 + t1) / 2 - a.t;
+    const span = b.t - a.t;
+    const x = a.x! + ((b.x! - a.x!) * f) / span;
+    const y = a.y! + ((b.y! - a.y!) * f) / span;
     const cell = baseCellOf(x, y);
     if (cell < 0) {
       offFieldMs += dtMs;
@@ -384,6 +405,14 @@ export function athleteSpatial(input: AthleteSpatialInput): AthleteSpatial {
     }
   }
 
+  const endAccs: number[] = [];
+  let endUnknown = 0;
+  for (const i of ends) {
+    const h = pos[i]!.hAcc;
+    if (h === null) endUnknown++;
+    else endAccs.push(h);
+  }
+
   // Routes: runs of used positions in the window without a gap, simplified.
   const route: number[][] = [];
   let rx: number[] = [];
@@ -410,8 +439,9 @@ export function athleteSpatial(input: AthleteSpatialInput): AthleteSpatial {
       positions: inWindow,
       lowAccuracy,
       accuracyUnknown,
-      medianHAccM: accs.length ? r2(median(accs)!) : null,
+      medianHAccM: accs.length ? median(accs)! : null,
       positionCoverage: windowS > 0 ? Math.round(Math.min(1, covered / windowS) * 1000) / 1000 : 0,
+      coveredS: covered,
       effectiveHz: covered > 0 ? r2(inWindow / covered) : null,
       duplicates: prep.duplicates,
       outOfOrder: prep.outOfOrder,
@@ -427,7 +457,8 @@ export function athleteSpatial(input: AthleteSpatialInput): AthleteSpatial {
     rangeX: onFieldS > 0 ? [pct(mx, 0.1), pct(mx, 0.9)] : null,
     rangeY: onFieldS > 0 ? [pct(my, 0.1), pct(my, 0.9)] : null,
     track,
-    trackHAcc: { medianM: trackAccs.length ? r2(median(trackAccs)!) : null, unknown: trackUnknown, n: trackN },
+    trackHAcc: { medianM: trackAccs.length ? median(trackAccs)! : null, unknown: trackUnknown, n: trackN },
+    areaHAcc: { medianM: endAccs.length ? median(endAccs)! : null, unknown: endUnknown, n: ends.size },
     route,
   };
 }
@@ -439,9 +470,21 @@ export type SpatialMeasure = "time" | "distance" | "hsr";
 const MEASURE_COL: Record<SpatialMeasure, number> = { time: 1, distance: 2, hsr: 3 };
 
 type WithQuality = { quality: Pick<SpatialQuality, "positions" | "accuracyUnknown" | "medianHAccM"> };
+type WithArea = WithQuality & { areaHAcc?: AthleteSpatial["areaHAcc"] };
 
 /** An athlete whose used positions mostly came without a reported accuracy. */
 export const accuracyUnknownFor = (a: WithQuality) => a.quality.positions > 0 && (a.quality.medianHAccM === null || a.quality.accuracyUnknown * 2 > a.quality.positions);
+
+/**
+ * The accuracy the area aggregates (time, distance, squares, regions) of an athlete rest on: the ends of
+ * the counted intervals (`areaHAcc`), which can lie just outside the window; without it, the used
+ * positions in the window. `positions` is then the number of those ends (#42).
+ */
+export const areaQuality = (a: WithArea): WithQuality =>
+  a.areaHAcc ? { quality: { positions: a.areaHAcc.n, accuracyUnknown: a.areaHAcc.unknown, medianHAccM: a.areaHAcc.medianM } } : a;
+
+/** Whether an athlete has anything in the area aggregates: at least one counted interval (or, without `areaHAcc`, a position in the window). */
+export const hasArea = (a: WithArea) => areaQuality(a).quality.positions > 0;
 
 export interface GridLimit {
   /** The finest grid the group's accuracy allows. */
@@ -455,17 +498,19 @@ export interface GridLimit {
 /**
  * The finest grid whose squares are at least as wide as the worst typical (median) reported accuracy
  * in the group. A square narrower than the accuracy would mostly show where the error put an athlete.
- * When accuracy is unknown for anyone, 5-yard squares are not offered.
+ * When accuracy is unknown for anyone, 5-yard squares are not offered. Accuracy is that of the positions
+ * the squares rest on (`areaQuality`), at full precision; "at least as wide" allows only floating-point
+ * error (#37).
  */
-export function gridLimit(athletes: readonly WithQuality[]): GridLimit {
-  const used = athletes.filter((a) => a.quality.positions > 0);
+export function gridLimit(athletes: readonly WithArea[]): GridLimit {
+  const used = athletes.filter(hasArea).map(areaQuality);
   const unknown = used.filter(accuracyUnknownFor).length;
   const known = used.filter((a) => a.quality.medianHAccM !== null).map((a) => a.quality.medianHAccM!);
   const worst = known.length ? Math.max(...known) : null;
   let finest: GridYards = 20;
   for (const g of GRID_YARDS) {
     if (unknown > 0 && g === 5) continue;
-    if (worst === null || worst <= g * YARD_M) {
+    if (worst === null || atLeast(g * YARD_M, worst)) {
       finest = g;
       break;
     }
@@ -576,7 +621,7 @@ export interface SpacingStep {
   widthM: number;
   depthM: number;
   hullAreaM2: number;
-  /** Median over athletes of the distance to the nearest teammate in the group. */
+  /** Median over athletes of the distance to the nearest other athlete of the group (a teammate when `nearestOf` is "teammate"). */
   nearestM: number;
   centroidX: number;
   centroidY: number;
@@ -602,8 +647,13 @@ export interface GroupSpacing {
   minAthletes: number;
   stepsUsed: number;
   summary: Record<SpacingKey, SpreadSummary> | null;
-  /** Median over usable steps of each athlete's distance to the nearest teammate, m. */
+  /** Median over usable steps of each athlete's distance to the nearest other athlete of the group, m. */
   nearestByAthlete: Record<string, number>;
+  /**
+   * Who "nearest" is among (#40): "teammate" only when every athlete of the group has the same, known team;
+   * otherwise "athlete" (a mixed or unassigned group: the nearest may be an opponent or of unknown team).
+   */
+  nearestOf: "teammate" | "athlete";
   /** A distance between two athletes can be off by up to this (sum of the two worst median accuracies), m. */
   uncertaintyM: number | null;
   /** Why spacing is not given, when it is not. */
@@ -618,14 +668,21 @@ function percentile(sorted: readonly number[], q: number): number {
   return sorted[lo]! + (sorted[hi]! - sorted[lo]!) * (i - lo);
 }
 
+/** Counts kept by `groupSpacing` when asked (profiling and regression tests): one append per athlete per used step (#41). */
+export interface SpacingProbe {
+  appends: number;
+}
+
 /**
  * Spacing of a group over time, from each athlete's snapshots (`track`). A step is used when at least
  * 3 athletes and `spacingMinShare` of the group have a position on the playing surface at it.
  * Withheld when the group's accuracy does not permit distances between athletes (see SpatialParams).
+ * Linear in steps: each athlete's nearest distances are appended in place and their medians taken after the scan.
  */
 export function groupSpacing(
-  athletes: readonly (WithQuality & { deviceId: string; track: (number | null)[]; trackHAcc?: AthleteSpatial["trackHAcc"] })[],
+  athletes: readonly (WithQuality & { deviceId: string; track: (number | null)[]; trackHAcc?: AthleteSpatial["trackHAcc"]; team?: string | null })[],
   params: SpatialParams,
+  probe?: SpacingProbe,
 ): GroupSpacing {
   const group = athletes.filter((a) => a.quality.positions > 0);
   const minAthletes = Math.max(3, Math.ceil(params.spacingMinShare * group.length - 1e-9));
@@ -634,13 +691,16 @@ export function groupSpacing(
     a.trackHAcc && a.trackHAcc.n > 0 ? { quality: { positions: a.trackHAcc.n, accuracyUnknown: a.trackHAcc.unknown, medianHAccM: a.trackHAcc.medianM } } : a;
   const known = group.map(accOf).filter((a) => a.quality.medianHAccM !== null).map((a) => a.quality.medianHAccM!).sort((a, b) => b - a);
   const worst = known.length ? known[0]! : null;
-  const uncertaintyM = known.length ? Math.round((known[0]! + (known[1] ?? known[0]!)) * 100) / 100 : null;
-  const base = { groupSize: group.length, minAthletes, worstHAccM: worst, uncertaintyM, nearestByAthlete: {} as Record<string, number> };
+  // An upper bound: rounded up to the centimetre, never down.
+  const uncertaintyM = known.length ? Math.ceil((known[0]! + (known[1] ?? known[0]!)) * 100 - 1e-9) / 100 : null;
+  const team0 = group[0]?.team ?? null;
+  const nearestOf: GroupSpacing["nearestOf"] = team0 !== null && group.every((a) => a.team === team0) ? "teammate" : "athlete";
+  const base = { groupSize: group.length, minAthletes, worstHAccM: worst, uncertaintyM, nearestByAthlete: {} as Record<string, number>, nearestOf };
   const steps = Math.max(0, ...group.map((a) => a.track.length / 2));
   const none = (withheld: SpacingWithheld): GroupSpacing => ({ ...base, steps: new Array(steps).fill(null), stepsUsed: 0, summary: null, withheld });
   if (group.length < 3) return none("too_few_athletes");
   if (group.some((a) => accuracyUnknownFor(accOf(a)))) return none("accuracy_unknown");
-  if (worst !== null && worst > params.spacingMaxAccuracyM) return none("accuracy_too_low");
+  if (worst !== null && below(params.spacingMaxAccuracyM, worst)) return none("accuracy_too_low");
 
   const out: (SpacingStep | null)[] = [];
   const nearest = new Map<string, number[]>();
@@ -658,8 +718,17 @@ export function groupSpacing(
     }
     const xs = pts.map((p) => p.x);
     const ys = pts.map((p) => p.y);
-    const near = pts.map((p) => Math.min(...pts.filter((q) => q !== p).map((q) => Math.hypot(p.x - q.x, p.y - q.y))));
-    pts.forEach((p, i) => nearest.set(p.id, [...(nearest.get(p.id) ?? []), near[i]!]));
+    const near = pts.map((p) => {
+      let d = Infinity;
+      for (const q of pts) if (q !== p) d = Math.min(d, Math.hypot(p.x - q.x, p.y - q.y));
+      return d;
+    });
+    pts.forEach((p, i) => {
+      const list = nearest.get(p.id);
+      if (list) list.push(near[i]!);
+      else nearest.set(p.id, [near[i]!]);
+      if (probe) probe.appends++;
+    });
     out.push({
       n: pts.length,
       widthM: r2(Math.max(...ys) - Math.min(...ys)),

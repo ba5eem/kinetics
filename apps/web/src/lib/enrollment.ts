@@ -32,6 +32,18 @@ const ERRORS: Record<string, string> = {
   consent_overlaps: "This period overlaps consent already on record for this athlete. Review it below: replace it, or change the dates.",
 };
 
+/**
+ * Why Devices and enrollment does not open (`GET /v1/sessions/:id/enrollment`, coach role; audit #168).
+ * A viewer is told the role it needs and why, without any consent or device detail.
+ */
+export function enrollmentLoadError(message: string): string {
+  if (message.startsWith("404")) return "This session does not exist, or belongs to another organization.";
+  if (message.startsWith("403")) {
+    return "Devices and enrollment is for coaches and administrators: it shows consent records and athletes' devices. Your role cannot open it; ask an administrator for the coach role.";
+  }
+  return `Cannot load enrollment (${message}).`;
+}
+
 export function enrollErrorText(status: number, body: unknown): string {
   const code = (body as { error?: string } | null)?.error;
   if (code && ERRORS[code]) return ERRORS[code];

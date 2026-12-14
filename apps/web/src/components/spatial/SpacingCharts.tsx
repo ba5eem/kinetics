@@ -3,7 +3,7 @@
 import { useMemo, useRef, useState, type PointerEvent } from "react";
 import type { GroupSpacing, SpacingKey, SpatialResponse } from "@kinetics/metrics";
 import { fmtElapsed } from "@/lib/replay";
-import { thinSeries, yardLineText, yd } from "@/lib/spatial-view";
+import { nearestText, thinSeries, yardLineText, yd } from "@/lib/spatial-view";
 import { niceTicks, useWidth } from "../athlete/charts";
 
 /*
@@ -37,16 +37,19 @@ export function SpacingCharts({ data, spacing }: { data: SpatialResponse; spacin
       ? data.windows.filter((x) => x.kind === "drill").map((x) => ({ id: x.id, a: (Date.parse(x.from) - from) / stepMs, b: (Date.parse(x.to) - from) / stepMs }))
       : [];
   const h = hover === null ? null : spacing.steps[hover];
+  const near = nearestText(spacing.nearestOf);
+  // The nearest panel's wording follows who "nearest" is among (#40).
+  const panels = PANELS.map((x) => (x.key === "nearestM" ? { ...x, title: `${near.label} (median)` } : x));
   return (
     <div ref={ref} className="flex flex-col gap-1" data-testid="spacing-charts">
-      {PANELS.map((p) => (
+      {panels.map((p) => (
         <Panel key={p.key} panel={p} spacing={spacing} w={w} n={n} stepMs={stepMs} hover={hover} setHover={setHover} drills={drills} />
       ))}
       <p className="text-xs min-h-5" aria-live="polite" data-testid="spacing-hover">
         {hover === null
           ? "Point at a chart to read the values at that moment."
           : h
-            ? `At ${fmtElapsed(hover * stepMs)}: ${h.n} athletes on the field · width ${PANELS[0]!.fmt(h.widthM)} · depth ${PANELS[1]!.fmt(h.depthM)} · nearest teammate ${PANELS[2]!.fmt(h.nearestM)} · centre ${yardLineText(h.centroidX)}`
+            ? `At ${fmtElapsed(hover * stepMs)}: ${h.n} athletes on the field · width ${PANELS[0]!.fmt(h.widthM)} · depth ${PANELS[1]!.fmt(h.depthM)} · ${near.short} ${PANELS[2]!.fmt(h.nearestM)} · centre ${yardLineText(h.centroidX)}`
             : `At ${fmtElapsed(hover * stepMs)}: too few athletes on the field for a snapshot.`}
       </p>
     </div>

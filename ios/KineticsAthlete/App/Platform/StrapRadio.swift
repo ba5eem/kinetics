@@ -46,11 +46,13 @@ final class CoreBluetoothStrapRadio: NSObject, StrapRadio, CBCentralManagerDeleg
             if let p = peripherals[id] { central.cancelPeripheralConnection(p) }
         case .discover(let id):
             found[id] = []
-            peripherals[id]?.discoverServices(Self.services)
-        case .subscribe(let uuid):
-            if let c = characteristic(uuid) { c.service?.peripheral?.setNotifyValue(true, for: c) }
-        case .read(let uuid):
-            if let c = characteristic(uuid) { c.service?.peripheral?.readValue(for: c) }
+            pendingServices[id] = nil
+            guard let p = peripherals[id], p.state == .connected else { return }
+            p.discoverServices(Self.services)
+        case .subscribe(let id, let service, let uuid):
+            if let c = characteristic(id, service, uuid) { c.service?.peripheral?.setNotifyValue(true, for: c) }
+        case .read(let id, let service, let uuid):
+            if let c = characteristic(id, service, uuid) { c.service?.peripheral?.readValue(for: c) }
         }
     }
 
@@ -62,14 +64,12 @@ final class CoreBluetoothStrapRadio: NSObject, StrapRadio, CBCentralManagerDeleg
         return p
     }
 
-    private func characteristic(_ uuid: String) -> CBCharacteristic? {
-        let target = CBUUID(string: uuid)
-        for p in peripherals.values where p.state == .connected {
-            for s in p.services ?? [] {
-                if let c = s.characteristics?.first(where: { $0.uuid == target }) { return c }
-            }
-        }
-        return nil
+    /// The characteristic of exactly this service on exactly this connected peripheral (#239): never another
+    /// peripheral that happens to expose the same UUID.
+    private func characteristic(_ id: String, _ service: String, _ uuid: String) -> CBCharacteristic? {
+        guard let p = peripherals[id], p.state == .connected else { return nil }
+        let s = (p.services ?? []).first { $0.uuid == CBUUID(string: service) }
+        return s?.characteristics?.first { $0.uuid == CBUUID(string: uuid) }
     }
 
     private func emit(_ event: HeartRateStrap.Event) { onEvent?(event) }
@@ -92,14 +92,27 @@ final class CoreBluetoothStrapRadio: NSObject, StrapRadio, CBCentralManagerDeleg
         MainActor.assumeIsolated { emit(.radio(radio)) }
     }
 
+    /// iOS relaunched the app and hands back its peripherals and scan (#241). They are reported to the rules,
+    /// which cancel what no session allows and adopt the chosen strap's existing connection once the radio is on.
     nonisolated func centralManager(_ central: CBCentralManager, willRestoreState dict: [String: Any]) {
         let restored = (dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral]) ?? []
+        let scanning = dict[CBCentralManagerRestoredStateScanServicesKey] != nil
+        let links = restored.map { p -> HeartRateStrap.RestoredLink in
+            let state: HeartRateStrap.RestoredLink.State
+            switch p.state {
+            case .connected: state = .connected
+            case .connecting: state = .connecting
+            default: state = .disconnected
+            }
+            return HeartRateStrap.RestoredLink(id: p.identifier.uuidString, state: state)
+        }
         nonisolated(unsafe) let list = restored
         MainActor.assumeIsolated {
             for p in list {
                 p.delegate = self
                 peripherals[p.identifier.uuidString] = p
             }
+            emit(.restored(links, scanning: scanning))
         }
     }
 
@@ -135,32 +148,46 @@ final class CoreBluetoothStrapRadio: NSObject, StrapRadio, CBCentralManagerDeleg
     nonisolated func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         nonisolated(unsafe) let p = peripheral
         MainActor.assumeIsolated {
+            let id = p.identifier.uuidString
             let services = p.services ?? []
-            pendingServices[p.identifier.uuidString] = services.count
-            if services.isEmpty { emit(.characteristics([])) }
+            pendingServices[id] = services.count
+            if services.isEmpty { emit(.characteristics(id: id, [])) }
             for s in services { p.discoverCharacteristics(nil, for: s) }
         }
     }
 
     nonisolated func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
         let id = peripheral.identifier.uuidString
+        let serviceID = service.uuid.uuidString
         let list = (service.characteristics ?? []).map {
-            HeartRateStrap.Characteristic($0.uuid.uuidString,
+            HeartRateStrap.Characteristic($0.uuid.uuidString, service: serviceID,
                                           notify: $0.properties.contains(.notify) || $0.properties.contains(.indicate),
                                           read: $0.properties.contains(.read))
         }
         MainActor.assumeIsolated {
+            guard let pending = pendingServices[id] else { return } // not from the current discovery
             found[id, default: []] += list
-            pendingServices[id, default: 1] -= 1
-            if pendingServices[id] == 0 { emit(.characteristics(found[id] ?? [])) }
+            pendingServices[id] = pending - 1
+            if pending - 1 == 0 { pendingServices[id] = nil; emit(.characteristics(id: id, found[id] ?? [])) }
         }
+    }
+
+    nonisolated func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic,
+                                error: Error?) {
+        let id = peripheral.identifier.uuidString
+        let service = characteristic.service?.uuid.uuidString ?? ""
+        let uuid = characteristic.uuid.uuidString
+        let on = error == nil && characteristic.isNotifying
+        MainActor.assumeIsolated { emit(.notifying(id: id, service: service, characteristic: uuid, on: on)) }
     }
 
     nonisolated func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
         guard error == nil, let data = characteristic.value else { return }
+        let id = peripheral.identifier.uuidString
+        let service = characteristic.service?.uuid.uuidString ?? ""
         let uuid = characteristic.uuid.uuidString
         let bytes = [UInt8](data)
-        MainActor.assumeIsolated { emit(.value(characteristic: uuid, bytes: bytes)) }
+        MainActor.assumeIsolated { emit(.value(id: id, service: service, characteristic: uuid, bytes: bytes)) }
     }
 }
 
@@ -198,17 +225,23 @@ final class SimulatedStrapRadio: StrapRadio {
         case .disconnect:
             pendingConnect = false
             if connected { connected = false; subscribed = false; after(0.1) { self.onEvent?(.disconnected(id: SimulatedStrap.id)) } }
-        case .discover:
-            after(0.3) { self.onEvent?(.characteristics(SimulatedStrap.characteristics)) }
-        case .subscribe(let uuid):
-            if uuid == GATT.heartRateMeasurement { subscribed = true }
-        case .read(let uuid):
+        case .discover(let id):
+            guard id == SimulatedStrap.id else { return }
+            after(0.3) { self.onEvent?(.characteristics(id: id, SimulatedStrap.characteristics)) }
+        case .subscribe(let id, let service, let uuid):
+            guard id == SimulatedStrap.id, connected else { return }
+            if uuid == GATT.heartRateMeasurement {
+                subscribed = true
+                after(0.1) { self.onEvent?(.notifying(id: id, service: service, characteristic: uuid, on: true)) }
+            }
+        case .read(let id, let service, let uuid):
+            guard id == SimulatedStrap.id else { return }
             let bytes: [UInt8]? = switch uuid {
             case GATT.batteryLevel: SimulatedStrap.battery
             case GATT.bodySensorLocation: SimulatedStrap.bodyLocation
             default: nil
             }
-            if let bytes { after(0.2) { self.onEvent?(.value(characteristic: uuid, bytes: bytes)) } }
+            if let bytes { after(0.2) { self.onEvent?(.value(id: id, service: service, characteristic: uuid, bytes: bytes)) } }
         }
     }
 
@@ -233,7 +266,10 @@ final class SimulatedStrapRadio: StrapRadio {
             onEvent?(.disconnected(id: SimulatedStrap.id))
             return
         }
-        if subscribed { onEvent?(.value(characteristic: GATT.heartRateMeasurement, bytes: strap.measurement(at: now))) }
+        if subscribed {
+            onEvent?(.value(id: SimulatedStrap.id, service: GATT.heartRateService, characteristic: GATT.heartRateMeasurement,
+                            bytes: strap.measurement(at: now)))
+        }
     }
 
     private func after(_ s: TimeInterval, _ work: @escaping @MainActor () -> Void) {

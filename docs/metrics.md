@@ -44,6 +44,7 @@ Each metric documents: definition · formula · required sensors · sampling req
 | Field | Definition | Units |
 |---|---|---|
 | `coverage` | Σ interval durations inside the window / window length | fraction 0–1 |
+| `movementSamples` | samples in the window with a position or a speed, as received (before the accuracy and gap rules); tells "nothing arrived" from "no usable interval" when coverage is 0 | count |
 | `effectiveHz` | samples in the window / covered time | Hz |
 | `medianAccuracyM` | median `hAcc` of accepted positions | m |
 | `gaps`, `longestGapS` | breaks longer than the gap rule that overlap the window; longest one | count, s |
@@ -148,7 +149,7 @@ Shown on the live field only; not stored or exported. Code: `apps/web/src/lib/fi
 Equal steps (4 mph; 30 bpm from 100) used only to colour and thicken the movement history so differences are visible. They are **not** physiological, training or heart-rate zones (those depend on the individual; `hr.zones` above is separate).
 
 ## Planned versus executed plays (P06-M04, implemented)
-Snap suggestion, assignment suggestion, fitted ball spot and the per-player comparison (alignment offset, start, distance to the drawn path, closest approach to each drawn point): definitions, formulas, parameters, measured synthetic validation and limitations in [`execution.md`](execution.md). **Sensors:** position (and speed for starts). **Units:** m and s (shown in yards). Every distance is shown with its possible error (median `hAcc` + the fitted spot's); players with median `hAcc` over 5 m are not compared. Descriptions of one rep, not grades.
+Snap suggestion, assignment suggestion, fitted ball spot and the per-player comparison (alignment offset, start, distance to the drawn path, closest approach to each drawn point): definitions, formulas, parameters, measured synthetic validation and limitations in [`execution.md`](execution.md). **Sensors:** position (and speed for starts). **Units:** m and s (shown in yards). Every distance is shown with its possible error (median `hAcc` + the fitted spot's); players with median `hAcc` over 5 m are not compared. Descriptions of one rep, not grades. A snap's "started of" counts one population at the candidate time (devices with speed or position; starters included, so never more starters than athletes; audit #78), and each start from standing is attributed to at most one drawn movement, continuous movement being reported as such (audit #79).
 
 ## Out of scope (permanently)
 Injury prediction, fatigue diagnosis, concussion detection, heat-illness detection, any clinical monitoring claim.

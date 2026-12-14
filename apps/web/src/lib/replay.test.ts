@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { StoredSample } from "@kinetics/telemetry";
 import type { ReplayColumns, SessionDevice, SessionEvent } from "@kinetics/telemetry";
 import {
-  advance, between, buildTrack, chartSeries, clampRange, linePatterns, deviceViewAt, fmtElapsed, historyOf, lastAtOrBefore, markersOf,
+  advance, between, buildTrack, cachedPeak, chartSeries, clampRange, drillSelection, insideMarkers, linePatterns, peakOf, deviceViewAt, fmtElapsed, historyOf, lastAtOrBefore, markersOf,
   parseReplayQuery, recentMark, replayQuery, segmentsOf, stateAt, stepEvent, timeline, trackFromColumns, valueAt,
 } from "./replay";
 import type { HistoryPoint } from "./live-state";
@@ -86,6 +86,16 @@ describe("replay engine", () => {
     expect(clampRange(null, 10_000)).toBeNull();
   });
 
+  it("validates a drill selection before anything changes (#26)", () => {
+    // A drill over the whole recording is the whole recording, starting at its start.
+    expect(drillSelection({ from: 0, to: 39_800 }, 39_800)).toEqual({ range: null, startMs: 0 });
+    expect(drillSelection({ from: 20_000, to: 30_000 }, 39_800)).toEqual({ range: { from: 20_000, to: 30_000 }, startMs: 20_000 });
+    // Too short: refused (the caller changes nothing).
+    expect(drillSelection({ from: 5000, to: 5600 }, 39_800)).toBeNull();
+    expect(drillSelection({ from: 5000, to: 5000 }, 39_800)).toBeNull();
+    expect(drillSelection({ from: 5000, to: 6000 }, 39_800)).toEqual({ range: { from: 5000, to: 6000 }, startMs: 5000 });
+  });
+
   it("formats elapsed time", () => {
     expect(fmtElapsed(0)).toBe("0:00");
     expect(fmtElapsed(75_900)).toBe("1:15");
@@ -160,6 +170,46 @@ describe("drill segments and event markers (P06-M01)", () => {
     expect(stepEvent(m, 10_000, 1)).toBe(20_000);
     expect(stepEvent(m, 20_000, -1)).toBe(10_000);
     expect(stepEvent(m, 40_000, 1)).toBeNull();
+  });
+
+  // #27: distinct timestamps are never skipped, however close; coincident ones are one stop.
+  it.each([1, 200, 250, 251])("steps both ways between events %i ms apart (#27)", (gap) => {
+    const m = markersOf([ev("a", "mark", 1), ev("b", "mark", 1 + gap / 1000), ev("c", "mark", 5)], span);
+    const [a, b, c] = [1000, 1000 + gap, 5000];
+    expect(stepEvent(m, 0, 1)).toBe(a);
+    expect(stepEvent(m, a, 1)).toBe(b);
+    expect(stepEvent(m, b, 1)).toBe(c);
+    expect(stepEvent(m, c, 1)).toBeNull();
+    expect(stepEvent(m, c, -1)).toBe(b);
+    expect(stepEvent(m, b, -1)).toBe(a);
+    expect(stepEvent(m, a, -1)).toBeNull();
+    // Between two events during playback.
+    expect(stepEvent(m, a + gap / 2, -1)).toBe(a);
+    expect(stepEvent(m, a + gap / 2, 1)).toBe(b);
+  });
+
+  it("treats coincident events and drill boundaries as one stop each (#27)", () => {
+    const m = markersOf([ev("ds", "drill_start", 2), ev("mk", "mark", 2, "Same time"), ev("de", "drill_end", 2.2), ev("m2", "mark", 3)], span);
+    expect(stepEvent(m, 0, 1)).toBe(2000);
+    expect(stepEvent(m, 2000, 1)).toBe(2200);
+    expect(stepEvent(m, 2200, 1)).toBe(3000);
+    expect(stepEvent(m, 3000, -1)).toBe(2200);
+    expect(stepEvent(m, 2200, -1)).toBe(2000);
+  });
+
+  it("leaves marks outside the recording out of navigation and the current moment, keeping a genuine mark at zero (#27)", () => {
+    const m = markersOf([ev("pre", "mark", -1, "Before"), ev("zero", "mark", 0, "Start"), ev("post", "mark", 101, "After")], span);
+    expect(m.map((x) => [x.id, x.inside])).toEqual([["pre", false], ["zero", true], ["post", false]]);
+    expect(insideMarkers(m).map((x) => x.id)).toEqual(["zero"]);
+    expect(recentMark(m, 0)?.id).toBe("zero");
+    expect(stepEvent(m, 50_000, -1)).toBe(0);
+    expect(stepEvent(m, 0, -1)).toBeNull();
+    expect(stepEvent(m, 0, 1)).toBeNull();
+    // Only the pre-recording mark: nothing at this moment.
+    const pre = markersOf([ev("pre", "mark", -1, "Before")], span);
+    expect(recentMark(pre, 0)).toBeNull();
+    expect(stepEvent(pre, 0, -1)).toBeNull();
+    expect(stepEvent(pre, 0, 1)).toBeNull();
   });
 });
 
@@ -237,6 +287,96 @@ describe("synchronized chart series (P06-M01)", () => {
     expect(pat.get("d2")).toBe(0);
     // Reordering reassigns by the new order.
     expect([...linePatterns(["d4", "d2", "d1"])]).toEqual([["d4", 0], ["d2", 1], ["d1", 2]]);
+  });
+
+  /** No two consecutive kept values may have a missing value or a long gap between them in the source (#28). */
+  const assertNoBridge = (src: HistoryPoint[], series: { t: number; v: number | null }[], gapMs = 3000) => {
+    for (let i = 1; i < series.length; i++) {
+      const a = series[i - 1]!;
+      const b = series[i]!;
+      if (a.v === null || b.v === null) continue;
+      const inside = src.filter((p) => p.t >= a.t && p.t <= b.t);
+      expect(inside.every((p) => p.speed !== null), `segment ${a.t}→${b.t} crosses an unknown value`).toBe(true);
+      for (let k = 1; k < inside.length; k++) expect(inside[k]!.t - inside[k - 1]!.t).toBeLessThanOrEqual(gapMs);
+    }
+  };
+
+  it("never joins kept extrema across a missing value in the same step (#28)", () => {
+    // 30 minutes at 10 Hz; the first step (3 s at a 600 budget) has nulls at 0 and 2 s, a low at 1 s and a high at 3 s.
+    const epoch = 1797020000000;
+    const src: HistoryPoint[] = Array.from({ length: 18_000 }, (_, i) => {
+      const t = epoch + i * 100;
+      const speed = i === 0 || i === 20 ? null : i === 10 ? 1 : i === 30 ? 9 : 3;
+      return { t, speed, hr: null, x: 0, y: 0 };
+    });
+    const s = chartSeries(src, (p) => p.speed, epoch, epoch + 1_800_000, 600);
+    expect(s.length).toBeLessThanOrEqual(1300);
+    const head = s.filter((p) => p.t <= epoch + 3000);
+    // The low and the high keep their actual times, with a break between them.
+    expect(head).toEqual([
+      { t: epoch, v: null },
+      { t: epoch + 1000, v: 1 },
+      { t: epoch + 2000, v: null },
+      { t: epoch + 3000, v: 9 },
+    ]);
+    assertNoBridge(src, s);
+  });
+
+  it("carries a break across steps: a long gap after an earlier null, and nulls between kept values of different steps (#28)", () => {
+    const src: HistoryPoint[] = [];
+    for (let i = 0; i < 3000; i++) {
+      const t = i < 1500 ? i * 100 : i * 100 + 20_000; // a 20 s gap after 150 s
+      const speed = i === 700 || i === 1499 ? null : 3 + Math.sin(i / 13) * 2;
+      src.push({ t, speed, hr: null, x: 0, y: 0 });
+    }
+    // Several budgets, as when the chart is resized.
+    for (const max of [60, 61, 200, 333, 600, 1000]) {
+      const s = chartSeries(src, (p) => p.speed, 0, 320_000, max);
+      assertNoBridge(src, s);
+      for (let i = 1; i < s.length; i++) expect(s[i]!.t).toBeGreaterThanOrEqual(s[i - 1]!.t);
+      // Every kept value is a real sample at its real time.
+      for (const k of s) if (k.v !== null) expect(src.find((p) => p.t === k.t)?.speed).toBe(k.v);
+      expect(s.some((p) => p.v === null && p.t >= 149_900 && p.t <= 170_000)).toBe(true);
+    }
+    // Within one 60 s step: a null at 5 s, the low at 10 s, a gap from 20 s to 30 s, the high at 40 s.
+    const one: HistoryPoint[] = [];
+    for (let t = 0; t < 600_000; t += 100) {
+      if (t > 20_000 && t < 30_000) continue;
+      one.push({ t, speed: t === 5000 ? null : t === 10_000 ? 1 : t === 40_000 ? 9 : 3, hr: null, x: 0, y: 0 });
+    }
+    const s1 = chartSeries(one, (p) => p.speed, 0, 600_000, 20);
+    assertNoBridge(one, s1);
+    expect(s1.filter((p) => p.t <= 40_000)).toEqual([
+      { t: 5000, v: null },
+      { t: 10_000, v: 1 },
+      { t: 20_001, v: null },
+      { t: 40_000, v: 9 },
+    ]);
+  });
+
+  it("finds the same peak as a direct scan, and repeated frames do not rescan (#29)", () => {
+    const src: HistoryPoint[] = Array.from({ length: 36_000 }, (_, i) => ({ t: i * 100, speed: i % 997 === 0 ? null : (i * 7919) % 1000 / 100, hr: null, x: 0, y: 0 }));
+    for (const [from, to] of [[0, 3_600_000], [120_000, 240_000], [1_000_050, 1_000_050]] as const) {
+      let direct: { t: number; v: number } | null = null;
+      for (const p of src) if (p.t >= from && p.t <= to && p.speed !== null && (!direct || p.speed > direct.v)) direct = { t: p.t, v: p.speed };
+      expect(peakOf(src, (p) => p.speed, from, to)).toEqual(direct);
+    }
+    let reads = 0;
+    const pick = (p: HistoryPoint) => {
+      reads++;
+      return p.speed;
+    };
+    const first = cachedPeak(src, "speed", pick, 0, 3_600_000);
+    const afterFirst = reads;
+    expect(afterFirst).toBe(36_000);
+    // 600 playhead / hover frames with the same track, measure and range: no further reads.
+    for (let f = 0; f < 600; f++) expect(cachedPeak(src, "speed", pick, 0, 3_600_000)).toBe(first);
+    expect(reads).toBe(afterFirst);
+    // A new range reads only the samples inside it.
+    cachedPeak(src, "speed", pick, 120_000, 240_000);
+    expect(reads - afterFirst).toBe(1201);
+    // Another measure on the same track is its own entry.
+    expect(cachedPeak(src, "hr", (p) => p.hr, 0, 3_600_000)).toBeNull();
   });
 
   it("reads the value at the playhead without interpolating", () => {

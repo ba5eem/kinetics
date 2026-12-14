@@ -212,9 +212,36 @@ export function positionAt(track: Track, tMs: number, withinS: number): TrackPos
 }
 
 /**
- * Times a device started moving: it stood (speed ≤ stillMps throughout the preceding window,
- * with at least two speeds in it) and then reached `movingMps` within the window. The start is
- * the last standing speed before the run (ms). Searches [fromMs, toMs].
+ * Sampling tolerance of the standing interval, s: the still speeds must reach back to within this of
+ * the start of the `startWindowS` window (absorbs timestamp jitter at 1–10 Hz; #77).
+ */
+export const STILL_TOLERANCE_S = 0.1;
+
+/**
+ * Whether the speeds before index `i` show the device standing for the whole window [t − w, t]: an
+ * unbroken run of still speeds (≤ stillMps) ending at `i` reaches back to t − w + STILL_TOLERANCE_S or
+ * earlier, with no two consecutive speeds further apart than the gap rule (max(2 s, 3 × the track's
+ * interval), as in P05-M01). A recording that begins, or a gap that ends, less than a window before t
+ * does not establish standing (#77).
+ */
+function stoodBefore(sp: Track["speed"], i: number, intervalS: number | null, params: ExecutionParams): boolean {
+  const t = sp[i]!.t;
+  const reach = t - params.startWindowS * 1000 + STILL_TOLERANCE_S * 1000;
+  const gapMs = Math.max(2, 3 * (intervalS ?? 0)) * 1000;
+  let k = i;
+  while (sp[k]!.t > reach) {
+    const prev = sp[k - 1];
+    if (!prev || prev.v > params.stillMps || sp[k]!.t - prev.t > gapMs) return false;
+    k--;
+  }
+  return true;
+}
+
+/**
+ * Times a device started moving: it stood for the whole `startWindowS` before (`stoodBefore`: still
+ * speeds covering the window, with a sampling tolerance and no gap) and then reached `movingMps`
+ * within the following `startWindowS` (a separate window after the start). The start is the last
+ * standing speed before the run (ms). Searches [fromMs, toMs].
  */
 export function startsOf(track: Track, fromMs: number, toMs: number, params: ExecutionParams = EXECUTION_PARAMS): number[] {
   const sp = track.speed;
@@ -226,16 +253,7 @@ export function startsOf(track: Track, fromMs: number, toMs: number, params: Exe
     if (s.t < fromMs || s.v > params.stillMps) continue;
     const next = sp[i + 1];
     if (!next || next.v <= params.stillMps) continue;
-    // Standing before: every speed in [t − w, t] is low, and there are at least two.
-    let k = i;
-    let n = 0;
-    let still = true;
-    while (k >= 0 && sp[k]!.t >= s.t - w) {
-      if (sp[k]!.v > params.stillMps) still = false;
-      n++;
-      k--;
-    }
-    if (!still || n < 2) continue;
+    if (!stoodBefore(sp, i, track.intervalS, params)) continue;
     // Moving soon after: some speed in (t, t + w] reaches movingMps.
     let j = i + 1;
     let moved = false;
@@ -255,8 +273,13 @@ export function startsOf(track: Track, fromMs: number, toMs: number, params: Exe
 export interface SnapCandidate {
   /** When the group started moving, device ms (the median start of the devices that started). */
   t: number;
-  /** Devices that started within the window, and devices with positions around then. */
+  /** Devices that started within the window. */
   started: number;
+  /**
+   * Devices with data (a speed or a position) within `startWindowS` of `t`, the devices that started
+   * included, so `started ≤ of` always (#78). Speed-only devices count here: this is timing evidence,
+   * not positions; which devices have a position to match is `devicesAt`.
+   */
   of: number;
 }
 
@@ -277,20 +300,29 @@ export function findSnaps(
   const w = params.startWindowS * 1000;
   const starts = tracks.flatMap((tr, d) => startsOf(tr, fromMs, toMs, params).map((t) => ({ t, d })));
   starts.sort((a, b) => a.t - b.t);
-  const active = (t: number) =>
-    tracks.filter((tr) => {
-      const i = lowerBound(tr.pos, t - w);
-      return i < tr.pos.length && tr.pos[i]!.t <= t + w;
-    }).length;
+  const near = <T extends { t: number }>(xs: readonly T[], t: number) => {
+    const i = lowerBound(xs, t - w);
+    return i < xs.length && xs[i]!.t <= t + w;
+  };
+  // Devices with data (a speed or a position) within `startWindowS` of the candidate time, always
+  // including the devices that started: the same population, at the same time, as the starts (#78).
+  const eligible = (t: number, startedDevs: Iterable<number>) => {
+    const set = new Set(startedDevs);
+    tracks.forEach((tr, d) => {
+      if (near(tr.speed, t) || near(tr.pos, t)) set.add(d);
+    });
+    return set.size;
+  };
   // Every window of `startWindowS` that starts at a start: one start per device (its first).
   const windows: SnapCandidate[] = [];
   for (let i = 0; i < starts.length; i++) {
     if (i > 0 && starts[i - 1]!.t === starts[i]!.t) continue;
     const seen = new Map<number, number>();
     for (let j = i; j < starts.length && starts[j]!.t <= starts[i]!.t + w; j++) if (!seen.has(starts[j]!.d)) seen.set(starts[j]!.d, starts[j]!.t);
-    const of = active(starts[i]!.t);
+    const t = Math.round(median([...seen.values()])!);
+    const of = eligible(t, seen.keys());
     if (seen.size >= 2 && (opts.minStarted !== undefined ? seen.size >= opts.minStarted : seen.size >= params.snapMinShare * of)) {
-      windows.push({ t: Math.round(median([...seen.values()])!), started: seen.size, of });
+      windows.push({ t, started: seen.size, of });
     }
   }
   // The window where most started wins; others within `snapMinGapS` of a kept one are dropped
@@ -384,10 +416,30 @@ export interface Assignment {
 /** Times (s from the snap) whose drawn positions are matched: the alignment, early movement, and before any motion. */
 const matchTimes = (timing: PlayTiming) => [0, 1.5, ...(timing.startS < 0 ? [timing.startS - 0.5] : [])];
 
-export interface AssignmentSuggestion {
-  assignments: Assignment[];
+/** A fitted spot and direction, as `fitPlacement` gives them. */
+export interface PlacementSummary {
   spot: PlayPoint;
   dir: AttackDir;
+  dirFrom: PlacementFit["dirFrom"];
+  /** Possible error of the fitted spot, m; null when unknown. */
+  uncertaintyM: number | null;
+}
+
+export interface AssignmentSuggestion {
+  assignments: Assignment[];
+  /**
+   * The spot and direction a rep saved with exactly these assignments and no placement gets: the one
+   * canonical fit (`fitPlacement`), so the preview and the saved rep agree (#71).
+   */
+  spot: PlayPoint;
+  dir: AttackDir;
+  dirFrom: PlacementFit["dirFrom"];
+  spotUncertaintyM: number | null;
+  /**
+   * The canonical fit when the drawn defenders listed in `sideUnknown` are left out (they are saved only
+   * once the coach confirms them); null when there are none, or nothing is left to fit.
+   */
+  withoutUnconfirmed: PlacementSummary | null;
   /**
    * Mean distance between drawn and recorded positions over the suggested pairs whose device's accuracy
    * around this snap permits a distance (known, at most `compareMaxAccuracyM`), m. Null when none does,
@@ -411,7 +463,9 @@ export interface AssignmentSuggestion {
 }
 
 /**
- * Suggests which device each drawn player wore, with the spot and direction that fit best.
+ * Suggests which device each drawn player wore, with the spot and direction that fit best. The
+ * search below chooses the pairs; the spot and direction reported are then those of `fitPlacement`
+ * for those pairs, the same fit a saved rep uses (#71).
  * For each direction and each device as the anchor of the drawn player nearest the ball, the
  * spot follows; devices are assigned optimally to drawn players by the mean distance between drawn
  * and recorded positions at the snap, 1.5 s after it and, when motions are drawn, 0.5 s before the first; the spot is refitted to the pairs;
@@ -488,25 +542,33 @@ export function suggestAssignments(
       }
       if (pairs.length >= 1 && score < bestScore - 1e-9) {
         bestScore = score;
+        // The canonical placement for these pairs: what saving them without a placement gives (#71).
+        const asg = pairs.map(([i, j]) => ({ playerId: players[i]!.id, deviceId: tracks[j]!.deviceId }));
+        const fit = fitPlacement(doc, tracks, asg, snapMs, params)!;
+        const sideUnknown = pairs.filter(([, j]) => tracks[j]!.side === null).map(([i]) => players[i]!.id);
+        const pending = new Set(sideUnknown.filter((id) => players.find((p) => p.id === id)!.side === "defense"));
+        const rest = pending.size ? fitPlacement(doc, tracks, asg.filter((a) => !pending.has(a.playerId)), snapMs, params) : null;
         // A displayable mean: only pairs whose device's accuracy permits a distance, with its possible error.
         const eligible = pairs.filter(([, j]) => accuracyPermits(local[j]!.medianAccM, params));
         const excluded = pairs
           .filter(([, j]) => !accuracyPermits(local[j]!.medianAccM, params))
           .map(([, j]) => ({ deviceId: tracks[j]!.deviceId, reason: local[j]!.medianAccM === null ? ("accuracy_unknown" as const) : ("accuracy" as const) }));
-        // The spot was refitted from every pair's position at the snap: its error is rms(accuracy) / √n, unknown if any is.
-        const snapAccs = pairs.map(([, j]) => rec[j]![0]!.hAcc);
-        const spotErr = snapAccs.some((a) => a === null) ? null : Math.sqrt(snapAccs.reduce((s: number, a) => s + a! * a!, 0) / snapAccs.length) / Math.sqrt(snapAccs.length);
+        // The spot was fitted from every pair's position at the snap: its error is rms(accuracy) / √n, unknown if any is.
+        const spotErr = fit.uncertaintyM;
         const unavailable = eligible.length === 0 ? (excluded.some((e) => e.reason === "accuracy_unknown") ? "accuracy_unknown" : "accuracy") : spotErr === null ? "accuracy_unknown" : null;
         best = {
-          assignments: pairs.map(([i, j]) => ({ playerId: players[i]!.id, deviceId: tracks[j]!.deviceId })),
-          spot,
-          dir,
-          meanDistanceM: unavailable ? null : eligible.reduce((s, [i, j]) => s + pairCost(i, j, spot, dir), 0) / eligible.length,
+          assignments: asg,
+          spot: fit.spot,
+          dir: fit.dir,
+          dirFrom: fit.dirFrom,
+          spotUncertaintyM: fit.uncertaintyM,
+          withoutUnconfirmed: rest ? { spot: rest.spot, dir: rest.dir, dirFrom: rest.dirFrom, uncertaintyM: rest.uncertaintyM } : null,
+          meanDistanceM: unavailable ? null : eligible.reduce((s, [i, j]) => s + pairCost(i, j, fit.spot, fit.dir), 0) / eligible.length,
           meanDistanceUncertaintyM: unavailable ? null : eligible.reduce((s, [, j]) => s + local[j]!.medianAccM!, 0) / eligible.length + spotErr!,
           meanDistanceOf: unavailable ? 0 : eligible.length,
           meanDistanceUnavailable: unavailable,
           excluded,
-          sideUnknown: pairs.filter(([, j]) => tracks[j]!.side === null).map(([i]) => players[i]!.id),
+          sideUnknown,
         };
       }
     }
@@ -526,14 +588,25 @@ export interface PlacementFit {
   residualM: number;
   /** Possible error of the fitted spot from the devices' accuracy: rms accuracy / √used, m; null when unknown. */
   uncertaintyM: number | null;
-  /** How the direction was chosen. */
-  dirFrom: "movement" | "alignment";
+  /**
+   * How the direction was chosen: "movement" (recorded movement beyond the position error agrees with the
+   * drawing), "alignment" (one direction's alignment residual is smaller by more than the position error),
+   * "coach" (given), or "none" (no evidence either way: the smaller residual, +1 on a tie; the coach should
+   * check it).
+   */
+  dirFrom: "movement" | "alignment" | "coach" | "none";
 }
 
 /**
  * Least-squares spot for each direction (the mean offset between recorded and drawn alignment at
- * the snap). The direction is the one whose drawn movement in the first 2 s agrees with the
- * recorded movement; when the drawing has no movement then, the one with the smaller residual.
+ * the snap). The direction (#71):
+ *   1. given by the coach (`opts.dir`), or
+ *   2. the one whose drawn movement in the first 2 s agrees with the recorded movement, counting only
+ *      devices that moved further than their position error (the reported accuracy at both ends, or
+ *      `compareMaxAccuracyM` each when not reported): drift inside the error is not a direction; else
+ *   3. the one whose alignment residual is smaller by more than the position error (rms accuracy at
+ *      the snap, or `compareMaxAccuracyM` when not reported); else
+ *   4. none: the smaller residual (+1 on a tie), marked "none".
  */
 export function fitPlacement(
   doc: PlayDoc,
@@ -541,6 +614,7 @@ export function fitPlacement(
   assignments: readonly Assignment[],
   snapMs: number,
   params: ExecutionParams = EXECUTION_PARAMS,
+  opts: { dir?: AttackDir } = {},
 ): PlacementFit | null {
   const timing = playTiming(doc);
   const p0 = positionsAt(doc, timing, 0);
@@ -567,23 +641,37 @@ export function fitPlacement(
     );
     return { dir, spot, res };
   });
-  // Agreement of movement: Σ (recorded displacement) · (drawn displacement, in field terms for dir +1).
+  const errOf = (p: TrackPos | null) => (p && p.hAcc !== null ? p.hAcc : params.compareMaxAccuracyM);
+  // Agreement of movement: Σ (recorded displacement) · (drawn displacement, in field terms for dir +1),
+  // over devices whose recorded displacement is larger than its possible error.
   let agree = 0;
   let planned = 0;
   for (const p of pairs) {
+    if (!p.r2) continue;
+    const mx = p.r2.x - p.r0.x;
+    const my = p.r2.y - p.r0.y;
+    if (Math.hypot(mx, my) <= errOf(p.r0) + errOf(p.r2)) continue;
     const dx = p.q2.x - p.q0.x;
     const dy = p.q2.y - p.q0.y;
     planned += Math.hypot(dx, dy);
-    if (p.r2) agree += (p.r2.x - p.r0.x) * dx + (p.r2.y - p.r0.y) * dy;
+    agree += mx * dx + my * dy;
   }
+  const alignErr = Math.sqrt(pairs.reduce((s, p) => s + errOf(p.r0) ** 2, 0) / pairs.length);
+  const smaller = fits[0]!.res <= fits[1]!.res ? fits[0]! : fits[1]!;
   let pick: (typeof fits)[number];
   let dirFrom: PlacementFit["dirFrom"];
-  if (planned >= 1 && Math.abs(agree) > 1e-6) {
+  if (opts.dir !== undefined) {
+    pick = fits.find((f) => f.dir === opts.dir)!;
+    dirFrom = "coach";
+  } else if (planned >= 1 && Math.abs(agree) > 1e-6) {
     pick = fits.find((f) => f.dir === (agree > 0 ? 1 : -1))!;
     dirFrom = "movement";
-  } else {
-    pick = fits[0]!.res <= fits[1]!.res ? fits[0]! : fits[1]!;
+  } else if (Math.abs(fits[0]!.res - fits[1]!.res) > alignErr) {
+    pick = smaller;
     dirFrom = "alignment";
+  } else {
+    pick = smaller;
+    dirFrom = "none";
   }
   const accs = pairs.flatMap((p) => (p.r0.hAcc === null ? [] : [p.r0.hAcc]));
   const uncertaintyM = accs.length < pairs.length
@@ -621,8 +709,16 @@ export interface ActionComparison {
   kind: PlayDoc["actions"][number]["kind"];
   plannedStartS: number;
   plannedEndS: number;
-  /** When the player started moving for this action, s from the snap; null when not seen (or already moving). */
+  /** When the player started moving for this action, s from the snap; null when no start is attributed to it. */
   startedS: number | null;
+  /**
+   * What the start evidence is (#79): "start" (a start from standing within ±`startWindowS` of the
+   * drawn start, not already attributed to an earlier movement of this player); "moving" (no such
+   * start, and the stored speed nearest the drawn start, within `nearestS`, is above `stillMps`: the
+   * player was already moving, continuing an earlier movement, so no start can be seen); "none"
+   * (neither: no start seen, or no speed near the drawn start).
+   */
+  startEvidence: "start" | "moving" | "none";
   /** Distance of the recorded positions in the action's window from the drawn path: median and 90th percentile, m. */
   pathMedianM: number | null;
   pathP90M: number | null;
@@ -688,6 +784,64 @@ export function distanceToPath(p: PlayPoint, path: readonly PlayPoint[]): number
   return best;
 }
 
+/**
+ * Starts of one player's drawn movements (#79). The starts found within ±`startWindowS` of any of the
+ * movements are attributed in time order: each movement, in order of its drawn start, takes the
+ * earliest start in its own window that comes after the start attributed to the previous movement.
+ * One acceleration therefore never counts as the start of two movements; a genuine second start
+ * (which needs the player to stand again for `startWindowS`) can be attributed to a later one.
+ */
+export function attributeStarts(
+  track: Track,
+  actions: readonly { startS: number }[],
+  snapMs: number,
+  params: ExecutionParams = EXECUTION_PARAMS,
+): { startedS: number | null; startEvidence: ActionComparison["startEvidence"] }[] {
+  const w = params.startWindowS * 1000;
+  const out = actions.map(() => ({ startedS: null as number | null, startEvidence: "none" as ActionComparison["startEvidence"] }));
+  if (actions.length === 0) return out;
+  const order = actions.map((_, k) => k).sort((a, b) => actions[a]!.startS - actions[b]!.startS || a - b);
+  const plannedMs = (k: number) => snapMs + actions[k]!.startS * 1000;
+  const all = startsOf(track, plannedMs(order[0]!) - w, plannedMs(order[order.length - 1]!) + w, params);
+  let last = -Infinity;
+  for (const k of order) {
+    const p = plannedMs(k);
+    const st = all.find((t) => t > last && t >= p - w && t <= p + w);
+    if (st !== undefined) {
+      last = st;
+      out[k] = { startedS: (st - snapMs) / 1000, startEvidence: "start" };
+      continue;
+    }
+    const v = speedAt(track, p, params.nearestS);
+    out[k] = { startedS: null, startEvidence: v !== null && v > params.stillMps ? "moving" : "none" };
+  }
+  return out;
+}
+
+/** The stored speed nearest tMs within `withinS`, or null. */
+function speedAt(track: Track, tMs: number, withinS: number): number | null {
+  const i = lowerBound(track.speed, tMs);
+  let best: { t: number; v: number } | null = null;
+  for (const j of [i - 1, i]) {
+    const s = track.speed[j];
+    if (s && Math.abs(s.t - tMs) <= withinS * 1000 && (!best || Math.abs(s.t - tMs) < Math.abs(best.t - tMs))) best = s;
+  }
+  return best ? best.v : null;
+}
+
+/**
+ * Whether the comparison shows a start near the snap (#79): of the compared routes and blocks drawn to
+ * start at the snap (drawn start at most 0.5 s, players in motion left out, as `snapStarters` counts them), how many had a start
+ * attributed within ±`startWindowS` of the snap. Movements drawn later never count: a delayed route
+ * that starts on time says nothing about the snap. `tested` 0 means this rep cannot test it.
+ */
+export function snapStartCheck(c: ExecutionComparison, params: Pick<ExecutionParams, "startWindowS"> = EXECUTION_PARAMS): { tested: number; startedNearSnap: number } {
+  const acts = c.players
+    .filter((p) => p.status === "compared" && !p.actions.some((a) => a.kind === "motion"))
+    .flatMap((p) => p.actions.filter((a) => a.kind !== "motion" && a.samples > 0 && a.plannedStartS <= 0.5));
+  return { tested: acts.length, startedNearSnap: acts.filter((a) => a.startedS !== null && Math.abs(a.startedS) <= params.startWindowS).length };
+}
+
 /** Window of the comparison around a plan: from its first movement − 1 s to its end + max(3 s, 50 %). */
 export function comparisonWindow(timing: PlayTiming): { fromS: number; toS: number } {
   const span = timing.endS - Math.min(0, timing.startS);
@@ -749,6 +903,7 @@ export function compareExecution(
       base.alignment = { ...base.alignment, distanceM: Math.hypot(r0.x - plannedAlign.x, r0.y - plannedAlign.y), alongM: v.along, acrossM: v.across };
     }
     const mine = timing.actions.filter((a) => a.playerId === pl.id);
+    const starts = attributeStarts(tr, mine, rep.snapMs, params);
     base.actions = mine.map((a, k) => {
       const next = mine[k + 1];
       const dur = a.endS - a.startS;
@@ -760,9 +915,8 @@ export function compareExecution(
       const pts = inWin.filter((p) => p.t >= at(startS) && p.t <= at(endS));
       const path = a.path.map((q) => toField(q, rep));
       const ds = pts.map((p) => distanceToPath(p, path));
-      // Started moving: a start within ±1 s of the planned start, when the player was standing.
-      const st = startsOf(tr, at(a.startS - params.startWindowS), at(a.startS + params.startWindowS), params);
-      const startedS = st.length ? (st[0]! - rep.snapMs) / 1000 : null;
+      // Started moving: a start within ±1 s of the planned start, each start attributed once (#79).
+      const { startedS, startEvidence } = starts[k]!;
       // Each drawn point, in order: the closest recorded position strictly after the previous point's
       // (whether or not that point was reached). None left: no evidence (closestM null), not a miss.
       let afterMs = at(startS);
@@ -799,6 +953,7 @@ export function compareExecution(
         plannedStartS: a.startS,
         plannedEndS: a.endS,
         startedS,
+        startEvidence,
         pathMedianM: median(ds),
         pathP90M: quantile([...ds].sort((x, y) => x - y), 0.9),
         samples: pts.length,
@@ -868,11 +1023,26 @@ export interface PlayRepResponse {
 
 export interface SnapSuggestion {
   snapAt: string;
-  /** Devices that started moving together, and devices with data then; null for a time given by the coach. */
+  /**
+   * Devices that started moving together, and devices with data (speed or position) within
+   * `startWindowS` of the snap, the starters included (`started ≤ of`, #78); null for a time given by
+   * the coach. Timing evidence only: `devicesAtSnap` says which of them have a position to match.
+   */
   started: number | null;
   of: number | null;
-  /** Who wore which device, where the ball was and which way the offense went, as the positions suggest. */
+  /**
+   * Who wore which device, where the ball was and which way the offense went, as the positions suggest.
+   * Null when the evidence is not enough for an automatic match (fewer than two devices at the snap, or
+   * none near a drawn player): `devicesAtSnap` then says whether a manual match is possible (#76).
+   */
   suggestion: AssignmentSuggestion | null;
+  /** Devices with a stored position at the snap (within `nearestS`): the ones that can be matched by hand. */
+  devicesAtSnap: string[];
+}
+
+/** Devices with a stored position within `nearestS` of the snap, in the order given. */
+export function devicesAt(tracks: readonly Track[], snapMs: number, params: ExecutionParams = EXECUTION_PARAMS): string[] {
+  return tracks.filter((t) => positionAt(t, snapMs, params.nearestS) !== null).map((t) => t.deviceId);
 }
 
 export interface SuggestResponse {

@@ -43,7 +43,7 @@ export function PhoneTracker({
   const [phase, setPhase] = useState<Phase>("ready");
   const [fix, setFix] = useState<Fix | null>(null);
   const [geoError, setGeoError] = useState<string | null>(null);
-  const [stats, setStats] = useState({ taken: 0, sent: 0, queued: 0, rejected: 0, lastSentAt: null as number | null, failing: false });
+  const [stats, setStats] = useState({ taken: 0, sent: 0, queued: 0, rejected: 0, lost: 0, lastSentAt: null as number | null, failing: false });
   const [stopReason, setStopReason] = useState<string | null>(null);
   const [wake, setWake] = useState<"on" | "unsupported" | "failed" | "off">("off");
   const [hiddenGapS, setHiddenGapS] = useState<number | null>(null);
@@ -75,8 +75,8 @@ export function PhoneTracker({
 
   const flush = useCallback(async () => {
     if (sending.current) return;
-    const items = outbox.current.peek(100);
-    if (items.length === 0) return;
+    if (outbox.current.size === 0) return;
+    const items = outbox.current.take(100);
     sending.current = true;
     let status: number | null = null;
     let ended = false;
@@ -101,17 +101,19 @@ export function PhoneTracker({
       status = null;
     }
     sending.current = false;
+    // Settle exactly the samples this batch carried (#6): fixes taken while it was in flight stay queued.
     if (status === 202) {
-      outbox.current.ack(items.length);
-      setStats((st) => ({ ...st, sent: st.sent + items.length - refused, queued: outbox.current.size, lastSentAt: Date.now(), failing: false }));
+      outbox.current.ack(items);
+      setStats((st) => ({ ...st, sent: st.sent + items.length - refused, queued: outbox.current.size, lost: outbox.current.overflowed, lastSentAt: Date.now(), failing: false }));
       if (!ended) return;
     }
     const outcome = ended ? "stop-session" : classifySendFailure(status);
     if (outcome === "drop") {
-      outbox.current.ack(items.length);
-      setStats((st) => ({ ...st, rejected: st.rejected + items.length, queued: outbox.current.size }));
+      outbox.current.ack(items);
+      setStats((st) => ({ ...st, rejected: st.rejected + items.length, queued: outbox.current.size, lost: outbox.current.overflowed }));
     } else if (outcome === "retry") {
-      setStats((st) => ({ ...st, queued: outbox.current.size, failing: true }));
+      outbox.current.retry(items);
+      setStats((st) => ({ ...st, queued: outbox.current.size, lost: outbox.current.overflowed, failing: true }));
     } else {
       setStopReason(
         outcome === "stop-unauthorized"
@@ -172,7 +174,7 @@ export function PhoneTracker({
         localStorage.setItem(seqKey(session.id, deviceId), String(seq.current));
         outbox.current.push(s);
         setFix({ lat: p.coords.latitude, lon: p.coords.longitude, acc: s.hAcc ?? null, speed: s.speed ?? null, heading: s.heading ?? null, at: p.timestamp });
-        setStats((st) => ({ ...st, taken: st.taken + 1, queued: outbox.current.size }));
+        setStats((st) => ({ ...st, taken: st.taken + 1, queued: outbox.current.size, lost: outbox.current.overflowed }));
       },
       (e) => setGeoError(geoErrorText(e)),
       { enableHighAccuracy: true, maximumAge: 0, timeout: 30_000 },
@@ -222,7 +224,7 @@ export function PhoneTracker({
           {stats.failing ? `! retrying · ${stats.queued} queued` : stats.lastSentAt ? `sent ${Math.max(0, Math.round((now - stats.lastSentAt) / 1000))} s ago` : `${DASH} nothing sent yet`}
         </dd>
         <dt style={{ color: "var(--text-2)" }}>Samples</dt>
-        <dd className="num" data-testid="counts">{stats.taken} taken · {stats.sent} sent · {stats.queued} queued{stats.rejected ? ` · ${stats.rejected} rejected` : ""}</dd>
+        <dd className="num" data-testid="counts">{stats.taken} taken · {stats.sent} sent · {stats.queued} queued{stats.rejected ? ` · ${stats.rejected} rejected` : ""}{stats.lost ? ` · ${stats.lost} lost (queue full)` : ""}</dd>
         <dt style={{ color: "var(--text-2)" }}>Screen</dt>
         <dd>{wake === "on" ? "kept awake" : wake === "off" ? DASH : "may sleep — keep it awake manually"}</dd>
       </dl>

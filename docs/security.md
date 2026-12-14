@@ -24,6 +24,13 @@ Athletes are not accounts. Athletes still appear only through opaque ids and lab
 
 A new install has no accounts. The API prints a **setup code** at start (or uses `KINETICS_SETUP_CODE`, at least 12 characters). `/setup` takes the code, an organization name and the first administrator, creates both and signs the administrator in. Data recorded before P07-M01 is assigned to that first organization. Setup is refused once any account exists, and failed setup attempts are counted like failed sign-ins. Further organizations are made with the command-line tool on the server (`pnpm admin create-org`), which also resets a password (`reset-password`) and lists organizations (`list-orgs`).
 
+**Running the command-line tool.** It needs the server's database settings, so it runs where the server runs. Below,
+`pnpm admin <command>` is short for one of:
+- with Docker Compose (from the folder with `docker-compose.yml`, stack running):
+  `docker compose exec server node_modules/.bin/tsx src/admin-cli.ts <command>`;
+- without Docker, from the repository root: `pnpm --filter @kinetics/server admin <command>` (reads `DATABASE_URL` from
+  `.env`), or `pnpm admin <command>` inside `apps/server`. The repository root has no `admin` script.
+
 **Data from before organizations (audit #85).** Migration 008 puts sessions, Simulation Lab teams and playbook collections recorded before P07-M01 into one organization (`org_default`) with no account. Whichever way the first administrator is made, that decision is taken once, under one lock, in the same transaction that creates the account:
 - `/setup` in the browser claims that organization (renamed to the name given) for the first administrator.
 - `pnpm admin create-org` on such an install **stops before creating anything** and says to use `/setup` or to run it again with `--claim-existing`, which claims the organization exactly as `/setup` does. On any other install it creates a separate, empty organization; a later organization never takes another one's data.

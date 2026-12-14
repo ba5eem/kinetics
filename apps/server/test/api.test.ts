@@ -551,6 +551,28 @@ describe("spatial analytics (P06-M02)", () => {
     expect(part.athletes[0]!.trackHAcc).toEqual({ medianM: 3, unknown: 0, n: 1 });
   });
 
+  it("places a clipped interval at its admitted midpoint, and counts a range between two fixes (P08-R01 #36, #42)", async () => {
+    const id = await newSession();
+    // x = 6 → 12 m at y = 5 m over 0–2 s, device speed 3 m/s.
+    await ingest(id, [sample(0, 6, 5, { speed: 3 }), sample(2, 12, 5, { speed: 3 })]);
+    const clipped = (await get(id, "?from=2026-01-11T15:00:01.600Z&to=2026-01-11T15:00:02.600Z")).json() as SpatialResponse;
+    const c = clipped.athletes[0]!;
+    expect(c.onFieldS).toBeCloseTo(0.4, 9);
+    expect(c.centroid).toEqual({ x: 11.4, y: 5 });
+    expect(c.regions[0]).toBe(1); // goal line to 20, not the end zone
+    // 0.5–1.5 s: no fix inside the range, both ends within the gap rule.
+    const mid = (await get(id, "?from=2026-01-11T15:00:00.500Z&to=2026-01-11T15:00:01.500Z")).json() as SpatialResponse;
+    const m = mid.athletes[0]!;
+    expect(m.quality).toMatchObject({ positions: 0, positionCoverage: 1, coveredS: 1 });
+    expect(m.onFieldS).toBe(1);
+    expect(m.distanceM).toBe(3);
+    expect(m.areaHAcc).toEqual({ medianM: 3, unknown: 0, n: 2 });
+    expect(m.track.every((v) => v === null)).toBe(true);
+    let cellS = 0;
+    for (let i = 0; i < m.cells.length; i += 4) cellS += m.cells[i + 1]!;
+    expect(cellS).toBe(1);
+  });
+
   it("validates its parameters", async () => {
     const id = await newSession();
     expect((await get(id)).statusCode).toBe(200);

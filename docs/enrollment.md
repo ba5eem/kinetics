@@ -1,6 +1,6 @@
 # Secure enrollment of devices (P07-M04)
 
-Status: **implemented in P07-M04, awaiting owner approval** (D-044). Code: `apps/server/src/enrollment.ts` (API), `apps/server/migrations/011_enrollment.sql`, `packages/telemetry/src/enrollment.ts` (shapes, code alphabet, tracking disclosure), screens `/sessions/:id/enroll` (coach) and `/enroll` (the person's device), see `design/enrollment.md`. Tests: `apps/server/test/enrollment.test.ts`, `apps/server/test/security.test.ts`, `apps/web/src/lib/enrollment.test.ts`, `e2e/tests/enroll.spec.ts`, `e2e/tests/a11y.spec.ts`.
+Status: **implemented in P07-M04, approved by the owner 2026-12-13** ([D-044](../DECISIONS.md#d-044--p07-m04-secure-enrollment-invitations-session-codes-consent-records-disclosures-expiring-credentials), [ROADMAP P07-M04](../ROADMAP.md#p07-m04--secure-enrollment)). Code: `apps/server/src/enrollment.ts` (API), `apps/server/migrations/011_enrollment.sql`, `packages/telemetry/src/enrollment.ts` (shapes, code alphabet, tracking disclosure), screens `/sessions/:id/enroll` (coach or administrator, like its API routes in [`telemetry-schema.md`](telemetry-schema.md) §6k; viewers are refused and the live view shows them no link to it) and `/enroll` (the person's device), see `design/enrollment.md`. Tests: `apps/server/test/enrollment.test.ts`, `apps/server/test/security.test.ts`, `apps/web/src/lib/enrollment.test.ts`, `e2e/tests/enroll.spec.ts`, `e2e/tests/a11y.spec.ts`.
 
 ## 1. What it does
 

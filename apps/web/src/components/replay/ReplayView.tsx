@@ -14,9 +14,11 @@ import {
   between,
   clampRange,
   deviceViewAt,
+  drillSelection,
   fmtElapsed,
   historyOf,
   markersOf,
+  MIN_RANGE_MS,
   parseReplayQuery,
   PLAYBACK_SPEEDS,
   recentMark,
@@ -89,6 +91,9 @@ async function fetchRecording(sessionId: string, signal?: AbortSignal): Promise<
 
 type TrailChoice = HistoryWindow | "range";
 
+/** While playing, the URL is updated this often (ms of real time). */
+const URL_INTERVAL_MS = 500;
+
 export function ReplayView({ sessionId }: { sessionId: string }) {
   const [theme, setTheme] = useTheme();
   const [data, setData] = useState<Loaded | null>(null);
@@ -134,9 +139,11 @@ export function ReplayView({ sessionId }: { sessionId: string }) {
       let pos = q.posMs;
       if (q.drill && loaded.span) {
         const seg = segmentsOf(loaded.events, loaded.span).find((s) => s.id === q.drill);
-        if (seg) {
-          r = clampRange({ from: seg.from, to: seg.to }, dur);
-          pos = seg.from;
+        // A drill too short to select leaves the linked range and position as they are (#26).
+        const chosen = seg ? drillSelection(seg, dur) : null;
+        if (chosen) {
+          r = chosen.range;
+          pos = chosen.startMs;
         }
       }
       setRangeRaw(r);
@@ -162,12 +169,26 @@ export function ReplayView({ sessionId }: { sessionId: string }) {
     return () => ac.abort();
   }, [sessionId, apply, fail]);
 
-  // Keep the URL in step (throttled while playing).
-  useEffect(() => {
+  // Keep the URL in step, so a refresh or a shared link opens at the same moment (#5). While paused every
+  // change is written at once. While playing, a stable timer writes the current position every
+  // URL_INTERVAL_MS (the playback frames do not restart it), and a change of speed, range or theme, a pause,
+  // the end of playback and a seek write at once. Nothing survives unmount.
+  const urlState = useRef({ speed, range, theme });
+  const writeUrl = useCallback(() => {
     if (!restored.current) return;
-    const t = setTimeout(() => window.history.replaceState(null, "", replayQuery(posMs, speed, range, { theme })), playing ? 500 : 0);
-    return () => clearTimeout(t);
-  }, [posMs, speed, range, playing, theme]);
+    const u = urlState.current;
+    window.history.replaceState(null, "", replayQuery(posRef.current, u.speed, u.range, { theme: u.theme }));
+  }, []);
+  useEffect(() => {
+    urlState.current = { speed, range, theme };
+    if (!playing) writeUrl();
+  }, [posMs, speed, range, playing, theme, writeUrl]);
+  useEffect(() => {
+    if (!playing) return;
+    writeUrl();
+    const id = setInterval(writeUrl, URL_INTERVAL_MS);
+    return () => clearInterval(id);
+  }, [playing, speed, range, theme, writeUrl]);
 
   const startMs = range?.from ?? 0;
   const endMs = range?.to ?? durationMs;
@@ -190,7 +211,10 @@ export function ReplayView({ sessionId }: { sessionId: string }) {
 
   const t = (data?.span?.start ?? 0) + posMs;
   const list: DeviceView[] = useMemo(() => (data ? data.devices.map((d) => deviceViewAt(d, data.tracks.get(d.deviceId)!, t)) : []), [data, t]);
-  const trailMs = trail === "range" ? (range ? posMs - range.from : HISTORY_MS["3m"]) : HISTORY_MS[trail];
+  // The trail actually in effect, resolved once for the control, the history, the field and its summary (#25):
+  // "Range" without a range is shown and drawn as 10 s. At the range start the range trail is zero long.
+  const effTrail: TrailChoice = trail === "range" && !range ? "10s" : trail;
+  const trailMs = effTrail === "range" && range ? Math.max(0, posMs - range.from) : HISTORY_MS[effTrail === "range" ? "10s" : effTrail];
   // History up to the playhead only: trails, coverage and sparklines never show what happens later.
   const history = useMemo(() => {
     if (!data) return {};
@@ -206,7 +230,12 @@ export function ReplayView({ sessionId }: { sessionId: string }) {
   const activeMode: FieldMode = unavailable[mode] ? "positions" : mode;
   const setMode = (m: FieldMode) => {
     setModeRaw(m);
-    if ((m === "speed" || m === "hr") && trail === "off") setTrail("10s");
+    if ((m === "speed" || m === "hr") && effTrail === "off") setTrail("10s");
+  };
+  /** Sets the range; clearing it turns a "Range" trail into the 10 s trail the control then shows (#25). */
+  const setRangeState = (r: Range | null) => {
+    setRangeRaw(r);
+    if (!r) setTrail((x) => (x === "range" ? "10s" : x));
   };
 
   if (error) return <p role="alert" className="p-6">{error}</p>;
@@ -215,15 +244,19 @@ export function ReplayView({ sessionId }: { sessionId: string }) {
   const { session, span } = data;
   const simulatedHr = showsSimulatedHr(session.synthetic, list);
   const clampToRange = (ms: number) => Math.max(startMs, Math.min(endMs, ms));
-  const seek = (ms: number) => setPosMs(clampToRange(ms));
+  const seek = (ms: number) => {
+    setPosMs(clampToRange(ms));
+    if (playing) writeUrl();
+  };
   /** A jump to a moment outside the selected range shows the whole recording again. */
   const jump = (ms: number) => {
     const m = Math.max(0, Math.min(durationMs, ms));
     if (range && (m < range.from || m > range.to)) {
-      setRangeRaw(null);
+      setRangeState(null);
       setNote("Range cleared: that moment is outside it.");
     }
     setPosMs(m);
+    if (playing) writeUrl();
   };
   const setRange = (r: Range | null, why: string) => {
     const c = clampRange(r, durationMs);
@@ -231,7 +264,7 @@ export function ReplayView({ sessionId }: { sessionId: string }) {
       setNote("That range is shorter than 1 second or covers the whole recording; nothing was changed.");
       return;
     }
-    setRangeRaw(c);
+    setRangeState(c);
     if (c && (posRef.current < c.from || posRef.current > c.to)) setPosMs(c.from);
     setNote(c ? `${why} Range ${fmtElapsed(c.from)}–${fmtElapsed(c.to)}.` : "Showing the whole recording.");
   };
@@ -250,7 +283,7 @@ export function ReplayView({ sessionId }: { sessionId: string }) {
   const chartAthletes = chartAthletesOf(data, charted);
   const prevEvent = stepEvent(markers, posMs, -1);
   const nextEvent = stepEvent(markers, posMs, 1);
-  const trailText = trail === "range" && range ? `the selected range up to the playhead (${fmtElapsed(Math.max(0, posMs - range.from))})` : undefined;
+  const trailText = effTrail === "range" && range ? `the selected range up to the playhead (${fmtElapsed(Math.max(0, posMs - range.from))})` : undefined;
 
   const dimTip = isFiltering(filter) ? null : "Choose a team or position filter first.";
   const toolbar = (
@@ -279,7 +312,7 @@ export function ReplayView({ sessionId }: { sessionId: string }) {
             { id: "3m", label: "3 min", tip: "3 min: draw the recorded positions of the 3 minutes before the playhead" },
             { id: "range", label: "Range", unavailable: range ? null : "Select a time range first.", tip: "Range: draw the recorded positions from the start of the selected range to the playhead" },
           ]}
-          value={trail === "range" && !range ? "10s" : trail}
+          value={effTrail}
           onChange={setTrail}
         />
         {activeMode === "positions" && (
@@ -431,8 +464,8 @@ export function ReplayView({ sessionId }: { sessionId: string }) {
               others={others}
               isolated={isolatedOn}
               mode={activeMode}
-              historyWindow={trail === "range" ? "3m" : trail}
-              historyMs={trail === "range" && range ? trailMs : undefined}
+              historyWindow={effTrail === "range" ? "3m" : effTrail}
+              historyMs={effTrail === "range" ? trailMs : undefined}
               historyText={trailText}
               avail={avail}
               simulatedHr={simulatedHr}
@@ -598,9 +631,17 @@ export function ReplayView({ sessionId }: { sessionId: string }) {
               durationMs={durationMs}
               markerOf={markerOf}
               onDrill={(s) => {
-                setRange({ from: s.from, to: s.to }, `Drill “${s.label}” selected.`);
+                // Validated before anything changes (#26): a drill too short to be a range leaves playback, the
+                // playhead and the range as they are; a drill covering the whole recording shows the whole recording.
+                const chosen = drillSelection(s, durationMs);
+                if (!chosen) {
+                  setNote(`Drill “${s.label}” is shorter than 1 second, so it cannot be selected as a range; nothing was changed.`);
+                  return;
+                }
                 setPlaying(false);
-                setPosMs(Math.max(0, Math.round(s.from)));
+                setRangeState(chosen.range);
+                setPosMs(chosen.startMs);
+                setNote(chosen.range ? `Drill “${s.label}” selected. Range ${fmtElapsed(chosen.range.from)}–${fmtElapsed(chosen.range.to)}.` : `Drill “${s.label}” covers the whole recording: showing the whole recording.`);
               }}
               onGo={jump}
             />
@@ -710,8 +751,15 @@ function Segments(p: {
                   className={btn}
                   style={isSel(s) ? { background: "var(--accent)", color: "var(--on-accent)" } : outline}
                   aria-pressed={isSel(s)}
+                  disabled={s.to - s.from < MIN_RANGE_MS}
                   onClick={() => p.onDrill(s)}
-                  data-tip={`Select drill: make “${s.label}” the range (${fmtElapsed(s.from)}–${fmtElapsed(s.to)}) and move to its start`}
+                  data-tip={
+                    s.to - s.from < MIN_RANGE_MS
+                      ? `Select drill: not available. “${s.label}” is shorter than 1 second, the shortest range the replay accepts`
+                      : s.from <= 0 && s.to >= p.durationMs
+                        ? `Select drill: “${s.label}” covers the whole recording; show the whole recording and move to its start`
+                        : `Select drill: make “${s.label}” the range (${fmtElapsed(s.from)}–${fmtElapsed(s.to)}) and move to its start`
+                  }
                 >
                   {isSel(s) ? "✓ Selected" : "Select drill"}
                 </button>

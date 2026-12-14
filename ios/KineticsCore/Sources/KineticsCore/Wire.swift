@@ -29,13 +29,25 @@ public struct SampleSource: Codable, Equatable, Sendable {
 }
 
 /// One telemetry sample (`sampleSchema`). SI units: degrees, metres, m/s, bpm, 0–1.
+///
+/// Supported wire values (docs/ios/architecture.md §4): a sample carries a geographic pair (`lat`/`lon`, what the
+/// phone records), a local field pair (`x`/`y`, metres, from phantoms and local positioning systems), or no
+/// position; never one half of a pair and never both pairs (#179). Both pairs survive a decode and re-encode.
+/// `seq` is in `Sample.seqRange` and `t` is a valid wire time (`WireTime`); anything else is refused when decoding
+/// and when encoding (an `EncodingError`, never a trap: #175, #177).
 public struct Sample: Codable, Equatable, Sendable {
+    /// The sequence numbers the server accepts: non-negative integers up to JavaScript's `Number.MAX_SAFE_INTEGER`.
+    public static let seqRange: ClosedRange<Int> = 0...9_007_199_254_740_991
+
     /// Per-device monotonic sequence number; the server deduplicates on session + device + seq.
     public var seq: Int
     /// Device-measured time, UTC.
     public var t: Date
     public var lat: Double?
     public var lon: Double?
+    /// Local field-frame position, metres (never set by the phone; kept so a decoded sample is not altered).
+    public var x: Double?
+    public var y: Double?
     /// Horizontal accuracy radius, metres.
     public var hAcc: Double?
     /// Ground speed, m/s.
@@ -53,10 +65,21 @@ public struct Sample: Codable, Equatable, Sendable {
     public var synthetic: Bool
 
     public init(seq: Int, t: Date, lat: Double?, lon: Double?, hAcc: Double?, speed: Double?, speedAcc: Double?,
-                heading: Double?, headingAcc: Double?, hr: Double?, battery: Double?, source: SampleSource, synthetic: Bool) {
+                heading: Double?, headingAcc: Double?, hr: Double?, battery: Double?, source: SampleSource, synthetic: Bool,
+                x: Double? = nil, y: Double? = nil) {
         self.seq = seq; self.t = t; self.lat = lat; self.lon = lon; self.hAcc = hAcc; self.speed = speed
         self.speedAcc = speedAcc; self.heading = heading; self.headingAcc = headingAcc; self.hr = hr
-        self.battery = battery; self.source = source; self.synthetic = synthetic
+        self.battery = battery; self.source = source; self.synthetic = synthetic; self.x = x; self.y = y
+    }
+
+    /// Why a sample cannot be put on the wire, or nil when it can: the same pair rules as `sampleSchema`.
+    public var wireProblem: String? {
+        if !Self.seqRange.contains(seq) { return "seq \(seq) is outside 0…\(Self.seqRange.upperBound)" }
+        if WireTime.format(t) == nil { return "t is not a representable time" }
+        if (lat == nil) != (lon == nil) { return "lat and lon must both be present or both be null" }
+        if (x == nil) != (y == nil) { return "x and y must both be present or both be null" }
+        if lat != nil && x != nil { return "send geographic (lat/lon) or local (x/y) coordinates, not both" }
+        return nil
     }
 
     enum CodingKeys: String, CodingKey { case seq, t, lat, lon, x, y, hAcc, speed, speedAcc, heading, headingAcc, hr, battery, source, synthetic }
@@ -64,6 +87,9 @@ public struct Sample: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         seq = try c.decode(Int.self, forKey: .seq)
+        guard Self.seqRange.contains(seq) else {
+            throw DecodingError.dataCorruptedError(forKey: .seq, in: c, debugDescription: "seq outside the wire range")
+        }
         let ts = try c.decode(String.self, forKey: .t)
         guard let date = WireTime.parse(ts) else {
             throw DecodingError.dataCorruptedError(forKey: .t, in: c, debugDescription: "not an ISO 8601 time: \(ts)")
@@ -71,6 +97,8 @@ public struct Sample: Codable, Equatable, Sendable {
         t = date
         lat = try c.decodeIfPresent(Double.self, forKey: .lat)
         lon = try c.decodeIfPresent(Double.self, forKey: .lon)
+        x = try c.decodeIfPresent(Double.self, forKey: .x)
+        y = try c.decodeIfPresent(Double.self, forKey: .y)
         hAcc = try c.decodeIfPresent(Double.self, forKey: .hAcc)
         speed = try c.decodeIfPresent(Double.self, forKey: .speed)
         speedAcc = try c.decodeIfPresent(Double.self, forKey: .speedAcc)
@@ -80,17 +108,22 @@ public struct Sample: Codable, Equatable, Sendable {
         battery = try c.decodeIfPresent(Double.self, forKey: .battery)
         source = try c.decodeIfPresent(SampleSource.self, forKey: .source) ?? SampleSource(position: nil, hr: nil)
         synthetic = try c.decode(Bool.self, forKey: .synthetic)
+        if let problem = wireProblem {
+            throw DecodingError.dataCorruptedError(forKey: .x, in: c, debugDescription: problem)
+        }
     }
 
     public func encode(to encoder: Encoder) throws {
+        if let problem = wireProblem {
+            throw EncodingError.invalidValue(self, .init(codingPath: encoder.codingPath, debugDescription: problem))
+        }
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(seq, forKey: .seq)
         try c.encode(WireTime.format(t), forKey: .t)
         try c.encode(lat, forKey: .lat)
         try c.encode(lon, forKey: .lon)
-        // A phone positions itself geographically; local field coordinates are for phantoms and local systems.
-        try c.encodeNil(forKey: .x)
-        try c.encodeNil(forKey: .y)
+        try c.encode(x, forKey: .x)
+        try c.encode(y, forKey: .y)
         try c.encode(hAcc, forKey: .hAcc)
         try c.encode(speed, forKey: .speed)
         try c.encode(speedAcc, forKey: .speedAcc)

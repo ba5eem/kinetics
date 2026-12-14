@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { FIELD_WIDTH_M } from "@kinetics/field";
 import {
   REGION_COUNT,
@@ -10,6 +10,8 @@ import {
   groupRegions,
   groupSpacing,
   gridLimit,
+  areaQuality,
+  hasArea,
   regionBox,
   regionText,
   visitedArea,
@@ -24,6 +26,8 @@ import { fmtTime } from "@/lib/format";
 import {
   DEFAULT_QUERY,
   MAX_ROUTES,
+  activeRoutes,
+  windowKeyOf,
   MEASURES,
   MEASURE_TEXT,
   ROUTE_DASHES,
@@ -38,6 +42,7 @@ import {
   gridExplanation,
   gridOptions,
   gridUsed,
+  nearestText,
   groupsOf,
   hsrText,
   inGroup,
@@ -72,7 +77,16 @@ export function SpatialView({ sessionId }: { sessionId: string }) {
   const [theme, setTheme] = useTheme();
   const [q, setQ] = useState<SpatialQuery | null>(null);
   const [data, setData] = useState<SpatialResponse | null>(null);
+  /** The window (or range) `data` was computed for. */
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // The current view and theme, for reconciling the chosen routes when a window's data arrives (#38).
+  const qRef = useRef<SpatialQuery | null>(null);
+  const themeRef = useRef(theme);
+  useEffect(() => {
+    qRef.current = q;
+    themeRef.current = theme;
+  });
   const [busy, setBusy] = useState(false);
 
   // The URL holds the view (window or range, group, mode, measure, grid, routes), so a refresh or a link opens the same view.
@@ -99,12 +113,26 @@ export function SpatialView({ sessionId }: { sessionId: string }) {
     const ac = new AbortController();
     const params = new URLSearchParams(q.start !== null && q.end !== null ? { from: new Date(q.start).toISOString(), to: new Date(q.end).toISOString() } : { window: q.window });
     if (q.routes.length) params.set("routes", q.routes.join(","));
+    const wk = windowKeyOf(q);
     const t = setTimeout(() => setBusy(true), 0);
     getJson<SpatialResponse>(`/v1/sessions/${encodeURIComponent(sessionId)}/spatial?${params}`, ac.signal).then(
       (d) => {
         setData(d);
+        setLoadedKey(wk);
         setError(null);
         setBusy(false);
+        // #38: release chosen routes that cannot be drawn in this window (no positions in it), so the URL, the
+        // limit, the legend and the paths agree. Only with the data of the window still shown, never on a guess
+        // while another window is loading; the URL only while this page is the one open.
+        const cur = qRef.current;
+        if (cur && windowKeyOf(cur) === wk) {
+          const kept = activeRoutes(cur.routes, d.athletes);
+          if (kept.length !== cur.routes.length) {
+            const next = { ...cur, routes: kept };
+            setQ(next);
+            if (window.location.pathname === `/sessions/${sessionId}/spatial`) write(next, themeRef.current);
+          }
+        }
       },
       (e) => {
         if (ac.signal.aborted) return;
@@ -129,10 +157,12 @@ export function SpatialView({ sessionId }: { sessionId: string }) {
   const athletes = useMemo(() => data?.athletes ?? [], [data]);
   const teams = groupsOf(athletes);
   const group = useMemo(() => athletes.filter((a) => inGroup(a, s.group)), [athletes, s.group]);
-  const measured = group.filter((a) => a.quality.positions > 0);
+  // Athletes with any counted interval in the window, including one between two fixes either side of a short range (#42).
+  const measured = useMemo(() => group.filter(hasArea), [group]);
   const grid = gridUsed(s.grid, measured);
   const spacing = useMemo(() => (data ? groupSpacing(group, data.params) : null), [data, group]);
-  const routes = s.routes.filter((id) => athletes.some((a) => a.deviceId === id));
+  // Routes that can be drawn in the loaded window (#38); while another window is loading, the shown data's athletes.
+  const routes = loadedKey === windowKeyOf(s) ? activeRoutes(s.routes, athletes) : s.routes.filter((id) => athletes.some((a) => a.deviceId === id));
   const toggleRoute = (id: string) =>
     set({ routes: routes.includes(id) ? routes.filter((r) => r !== id) : routes.length >= MAX_ROUTES ? routes : [...routes, id], mode: "routes" });
 
@@ -205,7 +235,7 @@ export function SpatialView({ sessionId }: { sessionId: string }) {
 
             <p className="text-xs muted" aria-live="polite" data-testid="spatial-summary">
               {windowText(data.window)} · {fmtTime(data.window.from)} to {data.window.open ? "now" : fmtTime(data.window.to)} ({fmtSeconds((Date.parse(data.window.to) - Date.parse(data.window.from)) / 1000)}) ·{" "}
-              {measured.length} of {group.length} athletes with positions · computed {fmtTime(data.computedAt)} · spatial {data.version}
+              {measured.length} of {group.length} athletes with covered time · computed {fmtTime(data.computedAt)} · spatial {data.version}
               {busy ? " · updating…" : ""}
               {data.truncated ? " · TOO MUCH DATA: the newest samples were left out" : ""}
             </p>
@@ -359,7 +389,7 @@ function FieldNote(p: { data: SpatialResponse; group: SpatialAthleteRow[]; grid:
   const lim = gridLimit(p.group);
   const m = MEASURE_TEXT[p.measure];
   const box = "text-xs flex flex-col gap-1";
-  if (p.group.length === 0) return <p className="text-sm muted" data-testid="field-note">No athlete in this group has a position in this window.</p>;
+  if (p.group.length === 0) return <p className="text-sm muted" data-testid="field-note">No athlete in this group has covered time (positions within the gap rule) in this window.</p>;
   if (p.mode === "routes") {
     const chosen = p.routes.map((id) => p.data.athletes.find((a) => a.deviceId === id)!).filter(Boolean);
     return (
@@ -479,7 +509,7 @@ function SpacingCard({ data, spacing }: { data: SpatialResponse; spacing: GroupS
     { key: "widthM", label: "Width (across the field)", fmt: (v) => fmtYd(v), tip: "from the athlete nearest the far sideline to the one nearest the near sideline" },
     { key: "depthM", label: "Depth (along the field)", fmt: (v) => fmtYd(v), tip: "from the athlete nearest the left end line to the one nearest the right" },
     { key: "hullAreaM2", label: "Area of the outline", fmt: (v) => fmtSqYd(v), tip: "inside a line around the group" },
-    { key: "nearestM", label: "Nearest teammate (median)", fmt: (v) => fmtYd(v, 1), tip: "each athlete's distance to the nearest athlete in the group; the middle value" },
+    { key: "nearestM", label: `${nearestText(spacing.nearestOf).label} (median)`, fmt: (v) => fmtYd(v, 1), tip: nearestText(spacing.nearestOf).tip },
     { key: "centroidX", label: "Centre along the field", fmt: (v) => yardLineText(v), tip: "the mean position of the group, as a yard line" },
     { key: "centroidY", label: "Centre across the field", fmt: (v) => acrossText(v), tip: "the mean position of the group, across" },
   ];
@@ -490,7 +520,7 @@ function SpacingCard({ data, spacing }: { data: SpatialResponse; spacing: GroupS
       </h2>
       {spacing.withheld ? (
         <p className="text-sm" data-testid="spacing-withheld" data-reason={spacing.withheld}>
-          {withheldText(spacing.withheld, data.params)}
+          {withheldText(spacing.withheld, data.params, spacing.worstHAccM)}
         </p>
       ) : !spacing.summary ? (
         <p className="text-sm" data-testid="spacing-withheld" data-reason="no_steps">
@@ -567,7 +597,7 @@ function AthletesTable(p: {
               <th scope="col" className="text-right px-2 py-1.5">High-speed</th>
               <th scope="col" className="text-right px-2 py-1.5">Area visited</th>
               <th scope="col" className="text-left px-2 py-1.5">Mostly along (middle 80 %)</th>
-              <th scope="col" className="text-right px-2 py-1.5">Nearest teammate</th>
+              <th scope="col" className="text-right px-2 py-1.5" data-testid="athlete-nearest-head">{nearestText(p.spacing?.nearestOf ?? "athlete").label}</th>
               <th scope="col" className="text-left px-3 py-1.5">Accuracy</th>
             </tr>
           </thead>
@@ -576,7 +606,10 @@ function AthletesTable(p: {
               const on = p.routes.includes(a.deviceId);
               const area = visitedArea(a.cells, p.grid);
               const near = p.spacing?.nearestByAthlete[a.deviceId];
-              const none = a.quality.positions === 0;
+              // No counted interval: nothing to show. No stored position inside the window: no route or snapshot (#42).
+              const none = !hasArea(a);
+              const noPositions = a.quality.positions === 0;
+              const acc = areaQuality(a).quality.medianHAccM;
               return (
                 <tr key={a.deviceId} style={{ borderBottom: "1px solid var(--border)" }} data-testid="spatial-athlete" data-device={a.deviceId}>
                   <th scope="row" className="text-left px-3 py-1.5 font-semibold whitespace-nowrap">
@@ -587,12 +620,12 @@ function AthletesTable(p: {
                     <button
                       type="button"
                       aria-pressed={on}
-                      disabled={none || (!on && full)}
+                      disabled={!on && (none || noPositions || full)}
                       onClick={() => p.toggleRoute(a.deviceId)}
                       className="min-h-11 min-w-11 rounded-full px-3 text-xs font-semibold disabled:opacity-50"
                       style={{ border: "var(--border-w) solid var(--border)", background: on ? "var(--accent)" : "transparent", color: on ? "var(--on-accent)" : "var(--text)" }}
                       data-testid="route-toggle"
-                      data-tip={none ? "Route: no positions in this window" : on ? "Route: stop drawing this athlete's path" : full ? "Route: four paths are drawn already; remove one first" : "Route: draw this athlete's path on the field"}
+                      data-tip={on ? "Route: stop drawing this athlete's path" : none || noPositions ? "Route: no stored position inside this window" : full ? "Route: four paths are drawn already; remove one first" : "Route: draw this athlete's path on the field"}
                     >
                       {on ? "✓ Shown" : "Show"}
                     </button>
@@ -615,8 +648,9 @@ function AthletesTable(p: {
                     </>
                   )}
                   <td className="px-3 py-1.5 text-xs whitespace-nowrap">
-                    {fmtAcc(a.quality.medianHAccM)}
+                    {fmtAcc(acc)}
                     {a.quality.lowAccuracy ? ` · ${a.quality.lowAccuracy} left out` : ""}
+                    {!none && <span data-testid="athlete-covered">{` · covered ${fmtSeconds(a.quality.coveredS)} from ${a.quality.positions} position${a.quality.positions === 1 ? "" : "s"} in the window${noPositions ? " (and the fixes either side of it)" : ""}`}</span>}
                     {a.quality.positionCoverage < 0.9 && !none ? ` · positions for ${Math.round(a.quality.positionCoverage * 100)}% of the window` : ""}
                   </td>
                 </tr>
@@ -636,7 +670,7 @@ function Limits({ data }: { data: SpatialResponse }) {
       <ul className="list-disc pl-5 flex flex-col gap-1 text-xs mt-1">
         <li>Positions come from the athletes’ devices. Consumer GPS is typically good to a few metres outdoors and can drift; it does not work reliably indoors. Values from different kinds of device are not directly comparable.</li>
         <li>Positions reported with an accuracy worse than {data.params.maxAccuracyM} m are left out (and counted in the athletes table). Gaps are left open: no time, distance or path is invented for them.</li>
-        <li>Each stretch between two stored positions counts for the square and region of its midpoint. A square narrower than the accuracy would mostly show where the error put an athlete, so finer squares are not offered.</li>
+        <li>Each stretch between two stored positions counts for the square and region of where the athlete was halfway through the part inside the window (on the straight line between the two positions); a short window between two positions still gets that stretch. A square narrower than the accuracy would mostly show where the error put an athlete, so finer squares are not offered.</li>
         <li>Spacing measures distances between athletes, which carry both athletes’ errors. It is not shown when an athlete’s typical accuracy is worse than {data.params.spacingMaxAccuracyM} m or unknown.</li>
         <li>Nothing here recognises formations, plays or assignments, and nothing judges whether a position was right. Opponents, the ball and anyone without a device are not in the data.</li>
         {data.synthetic && <li>This session is synthetic: the positions come from the simulator, not from real athletes.</li>}

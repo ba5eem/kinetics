@@ -133,7 +133,8 @@ export function LiveField(p: {
   const pick = p.mode === "speed" ? (h: HistoryPoint) => h.speed : p.mode === "hr" ? (h: HistoryPoint) => h.hr : null;
 
   // Coverage and spacing measure the group (filter and isolation), never the dimmed athletes.
-  const coverWindow = p.historyMs || HISTORY_MS[p.historyWindow] || HISTORY_MS["3m"];
+  // An explicit window of zero (replay, at the start of a range) is a window of zero, not "unspecified" (#25).
+  const coverWindow = p.historyMs ?? (HISTORY_MS[p.historyWindow] || HISTORY_MS["3m"]);
   const coverage = p.mode === "coverage" && p.end !== null ? coverageOf(group.map((d) => p.history[d.deviceId] ?? []), p.end, coverWindow) : null;
   const groupTeams = new Set(group.map((d) => d.team));
   const mixedTeams = p.teams.length >= 2 && groupTeams.size > 1;
@@ -432,7 +433,7 @@ export function LiveField(p: {
         )}
         {(p.mode === "coverage" || p.mode === "spacing") && (
           <InfoRow label={p.mode === "coverage" ? "Coverage" : "Spacing"}>
-            <ModeSummary mode={p.mode} coverage={coverage} coverWindow={coverWindow} spacing={spacing} mixedTeams={mixedTeams} group={group} avail={p.avail} markerOf={(id) => p.list.find((d) => d.deviceId === id)?.marker ?? "?"} />
+            <ModeSummary mode={p.mode} coverage={coverage} coverWindow={coverWindow} windowText={p.historyMs !== undefined ? p.historyText : undefined} spacing={spacing} mixedTeams={mixedTeams} group={group} avail={p.avail} markerOf={(id) => p.list.find((d) => d.deviceId === id)?.marker ?? "?"} />
           </InfoRow>
         )}
         <InfoRow label="Accuracy">
@@ -524,6 +525,8 @@ function ModeSummary(p: {
   mode: FieldMode;
   coverage: ReturnType<typeof coverageOf> | null;
   coverWindow: number;
+  /** How to say the coverage period when it is not "the last …" (replay: the selected range up to the playhead). */
+  windowText?: string;
   spacing: ReturnType<typeof spacingOf>;
   mixedTeams: boolean;
   group: DeviceView[];
@@ -534,11 +537,12 @@ function ModeSummary(p: {
   if (p.mode === "coverage") {
     const c = p.coverage;
     const mins = p.coverWindow / 60_000;
-    if (!c || c.totalS === 0) return <p className={box} data-testid="mode-summary">Coverage: no positions on the playing surface in the last {mins < 1 ? `${Math.round(p.coverWindow / 1000)} s` : `${+mins.toFixed(1)} min`} for the athletes shown.</p>;
+    const period = p.windowText ?? `the last ${mins < 1 ? `${Math.round(p.coverWindow / 1000)} s` : `${+mins.toFixed(1)} min`}`;
+    if (!c || c.totalS === 0) return <p className={box} data-testid="mode-summary" data-window-ms={p.coverWindow}>Coverage: no positions on the playing surface in {period} for the athletes shown.</p>;
     const top = c.seconds.indexOf(c.maxS);
     return (
-      <p className={box} data-testid="mode-summary">
-        <b>Coverage</b> · {c.athletes} athlete{c.athletes === 1 ? "" : "s"}, last {mins < 1 ? `${Math.round(p.coverWindow / 1000)} s` : `${+mins.toFixed(1)} min`}: time in {c.visited} of {COVERAGE_COLS * COVERAGE_ROWS} five-yard squares. Most time ({Math.round((c.maxS / c.totalS) * 100)}%): {coverageCellText(top % COVERAGE_COLS, Math.floor(top / COVERAGE_COLS))}. Brighter = more time; from received positions only, gaps are not filled in.
+      <p className={box} data-testid="mode-summary" data-window-ms={p.coverWindow}>
+        <b>Coverage</b> · {c.athletes} athlete{c.athletes === 1 ? "" : "s"}, {p.windowText ?? `last ${mins < 1 ? `${Math.round(p.coverWindow / 1000)} s` : `${+mins.toFixed(1)} min`}`}: time in {c.visited} of {COVERAGE_COLS * COVERAGE_ROWS} five-yard squares. Most time ({Math.round((c.maxS / c.totalS) * 100)}%): {coverageCellText(top % COVERAGE_COLS, Math.floor(top / COVERAGE_COLS))}. Brighter = more time; from received positions only, gaps are not filled in.
       </p>
     );
   }

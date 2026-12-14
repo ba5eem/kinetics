@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { LiveDeviceState, StoredSample } from "@kinetics/telemetry";
+import { coverageOf, trailRuns } from "./field-modes";
 import { HISTORY_LIMIT, HISTORY_WINDOW_MS, attentionOf, initialLiveState, insertEvent, liveReducer, mergeBackfill, streamNote, type LiveState } from "./live-state";
 
 const sample = (seq: number, sec: number, over: Partial<StoredSample> = {}): StoredSample => ({
@@ -73,6 +74,68 @@ describe("liveReducer", () => {
     for (let i = 0; i < HISTORY_LIMIT + 50; i++) f = update(f, "2", fast(i));
     expect(f.history["2"]).toHaveLength(HISTORY_LIMIT);
     expect(f.history["2"]![0]!.t).toBe(Date.parse(fast(50).t));
+  });
+
+  // #9: three minutes of history at 1, 10 and 20 Hz, with a thinned backfill (2 Hz, as on page load), live
+  // batches of 20 samples and a 10 s recording gap.
+  describe.each([1, 10, 20])("three-minute history at %i Hz (#9)", (hz) => {
+    const T = Date.UTC(2026, 11, 11, 10, 0, 0);
+    const at = (ms: number, seq: number) => {
+      const iso = new Date(T + ms).toISOString();
+      // Moves 0.3 m/s along the field, so positions encode time.
+      return sample(seq, 0, { t: iso, receivedAt: iso, x: 10 + (ms / 1000) * 0.3, y: 20 });
+    };
+    const build = () => {
+      let st = snap([device("1", at(60_000, 600))]);
+      // Backfill: 0–60 s at 2 Hz.
+      const back = Array.from({ length: 121 }, (_, i) => at(i * 500, i));
+      st = liveReducer(st, { type: "backfill", devices: [{ deviceId: "1", samples: back }] });
+      // Live: 60–180 s at `hz`, nothing from 100 s to 110 s, in batches of 20.
+      const step = 1000 / hz;
+      const live: StoredSample[] = [];
+      for (let ms = 60_000 + step, k = 1000; ms <= 180_000 + 1e-6; ms += step, k++) if (ms <= 100_000 || ms >= 110_000) live.push(at(Math.round(ms), k));
+      for (let i = 0; i < live.length; i += 20) {
+        const batch = live.slice(i, i + 20);
+        st = liveReducer(st, { type: "updates", sessionId: "s", updates: [{ deviceId: "1", sample: batch[batch.length - 1]!, recent: batch, counters: { accepted: 0, duplicates: 0, late: 0 }, lastReceivedAt: batch[batch.length - 1]!.receivedAt }] });
+      }
+      return st;
+    };
+
+    it("keeps every position of the window until it really expires, within the storage bound", () => {
+      const st = build();
+      const h = st.history["1"]!;
+      expect(h[0]!.t).toBe(T); // the earliest backfilled point is still exactly inside the 3-minute window
+      expect(h[h.length - 1]!.t).toBe(T + 180_000);
+      expect(h.length).toBeLessThanOrEqual(HISTORY_LIMIT);
+      // Coverage over 3 minutes counts the whole span except the gap: 60 + 40 + 70 s.
+      const c = coverageOf([h], T + 180_000, HISTORY_WINDOW_MS);
+      expect(c.totalS).toBeCloseTo(170, 0);
+      // One more second of data: the first second expires, and only it.
+      const next = [at(180_500, 5000), at(181_000, 5001)];
+      const st2 = liveReducer(st, { type: "updates", sessionId: "s", updates: [{ deviceId: "1", sample: next[1]!, recent: next, counters: { accepted: 0, duplicates: 0, late: 0 }, lastReceivedAt: next[1]!.receivedAt }] });
+      expect(st2.history["1"]![0]!.t).toBe(T + 1000);
+    });
+
+    it("never draws a trail across the gap", () => {
+      const h = build().history["1"]!;
+      const runs = trailRuns(h, T + 180_000, HISTORY_WINDOW_MS, null, null);
+      expect(runs.length).toBeGreaterThan(1);
+      // Consecutive drawn points are never more than the 3 s gap limit apart (0.9 m at 0.3 m/s); the gap is 3 m.
+      for (const r of runs) for (let i = 2; i < r.pts.length; i += 2) expect(r.pts[i]! - r.pts[i - 2]!).toBeLessThanOrEqual(0.9 + 1e-9);
+      const xs = runs.flatMap((r) => r.pts.filter((_, i) => i % 2 === 0));
+      expect(Math.min(...xs)).toBeCloseTo(10, 5); // early positions still drawn
+    });
+  });
+
+  it("bounds the storage of a device faster than the supported rate", () => {
+    let st = snap([device("1", null)]);
+    const T = Date.UTC(2026, 11, 11, 10, 0, 0);
+    for (let b = 0; b < 100; b++) {
+      const batch = Array.from({ length: 100 }, (_, i) => sample(b * 100 + i, 0, { t: new Date(T + (b * 100 + i) * 10).toISOString() })); // 100 Hz
+      st = liveReducer(st, { type: "updates", sessionId: "s", updates: [{ deviceId: "1", sample: batch[99]!, recent: batch, counters: { accepted: 0, duplicates: 0, late: 0 }, lastReceivedAt: batch[99]!.receivedAt }] });
+    }
+    expect(st.history["1"]).toHaveLength(HISTORY_LIMIT);
+    expect(st.history["1"]![HISTORY_LIMIT - 1]!.t).toBe(T + 9999 * 10);
   });
 
   it("does not duplicate history when a reconnect snapshot repeats the latest sample", () => {

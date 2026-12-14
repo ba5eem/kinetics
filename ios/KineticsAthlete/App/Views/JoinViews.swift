@@ -26,7 +26,10 @@ struct RootView: View {
             }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { model.recheckPermission() }
+            if phase == .active {
+                model.recheckPermission()
+                model.reconcileOnResume() // clock and permission checked at once after a suspension (#173)
+            }
         }
     }
 }
