@@ -418,6 +418,106 @@ test("keyboard attendance keeps focus in the athlete's group through saves, clea
   await page.unroute(sheetPage);
 });
 
+test("saving a roster row keeps every position code and its order, combined codes included (audit #117)", async ({ page }) => {
+  const { stamp, post, season } = await fixture(page, "positions");
+  const combined = await post(`/v1/seasons/${season.id}/roster`, { schoolRef: `PC1${stamp}`, displayName: "Synthetic Combined", jersey: "4", positions: ["WR/KR"] });
+  const four = await post(`/v1/seasons/${season.id}/roster`, { schoolRef: `PC2${stamp}`, displayName: "Synthetic Four", jersey: "5", positions: ["ls", "QB", "p/k", "H"] });
+  const stored = async (athleteId: string) =>
+    ((await (await page.request.get(`/v1/seasons/${season.id}`, { headers: bearer() })).json()) as { roster: { athleteId: string; positions: string[] }[] }).roster.find((e) => e.athleteId === athleteId)!.positions;
+  expect(await stored(four.athleteId)).toEqual(["LS", "QB", "P/K", "H"]);
+  await page.goto(`/seasons/${season.id}`);
+  // Unchanged save, and a save changing only another field: the codes stay as they were.
+  for (const [athleteId, ref] of [[combined.athleteId, `PC1${stamp}`], [four.athleteId, `PC2${stamp}`]] as const) {
+    const before = await stored(athleteId);
+    await page.getByTestId("roster-row").filter({ hasText: ref }).getByRole("button", { name: "Edit" }).click();
+    await page.getByLabel("Jersey number").fill("44");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByLabel("Jersey number")).toHaveCount(0);
+    expect(await stored(athleteId)).toEqual(before);
+  }
+  // Typing two positions with a comma gives two; a slash keeps one combined code.
+  await page.getByTestId("roster-row").filter({ hasText: `PC1${stamp}` }).getByRole("button", { name: "Edit" }).click();
+  await page.getByLabel("Positions").fill("wr/kr, rs");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByLabel("Jersey number")).toHaveCount(0);
+  expect(await stored(combined.athleteId)).toEqual(["WR/KR", "RS"]);
+  await page.reload();
+  await expect(page.getByTestId("roster-row").filter({ hasText: `PC1${stamp}` })).toContainText("WR/KR, RS");
+});
+
+test("a game whose season was deleted shows its record without roster forms (audit #118)", async ({ page }) => {
+  const { stamp, post, season } = await fixture(page, "detached");
+  const athlete = await post(`/v1/seasons/${season.id}/roster`, { schoolRef: `DT${stamp}`, displayName: "Synthetic Detached", jersey: "3", positions: [] });
+  const game = await post("/v1/sessions", { name: `E2E detached ${stamp}`, synthetic: true, field, kind: "game", seasonId: season.id, opponent: null });
+  await post(`/v1/sessions/${game.id}/substitutions`, { inAthleteId: athlete.athleteId });
+  const detail = (await (await page.request.get(`/v1/seasons/${season.id}`, { headers: bearer() })).json()) as { season: { revision: string } };
+  expect((await page.request.delete(`/v1/seasons/${season.id}?revision=${detail.season.revision}`, { headers: bearer() })).status()).toBe(204);
+  // Creating a new game without a season is refused.
+  expect((await page.request.post("/v1/sessions", { headers: bearer(), data: { name: "No season", synthetic: true, field, kind: "game" } })).status()).toBe(400);
+  await page.goto(`/sessions/${game.id}/sheet`);
+  await expect(page.getByTestId("no-season")).toContainText("its team or season was deleted");
+  await expect(page.getByTestId("sub-item")).toHaveCount(1);
+  await expect(page.getByTestId("sub-unavailable")).toBeVisible();
+  await expect(page.locator("#sub-in")).toHaveCount(0);
+});
+
+test("substitution times stay within the game, in the browser's time zone (audit #113)", async ({ page }) => {
+  const { stamp, post, season } = await fixture(page, "subtime");
+  const athlete = await post(`/v1/seasons/${season.id}/roster`, { schoolRef: `ST${stamp}`, displayName: "Synthetic Timer", jersey: "21", positions: [] });
+  const game = await post("/v1/sessions", { name: `E2E subtime ${stamp}`, synthetic: true, field, kind: "game", seasonId: season.id, opponent: null });
+  // The current local time, and one three hours earlier (before the game), as the time input expects them.
+  const [nowHms, earlyHms] = await page.evaluate(() => {
+    const f = (d: Date) => [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, "0")).join(":");
+    return [f(new Date()), f(new Date(Date.now() - 3 * 3_600_000))];
+  });
+  expect((await page.request.post(`/v1/sessions/${game.id}/end`, { headers: bearer() })).status()).toBe(200);
+  await page.goto(`/sessions/${game.id}/sheet`);
+  await page.locator("#sub-in").selectOption(athlete.athleteId);
+  // After the end, a blank time is refused (the input is required) and an earlier time is outside the game.
+  await expect(page.locator("#sub-time")).toHaveAttribute("required", "");
+  await page.locator("#sub-time").fill(earlyHms);
+  await page.getByRole("button", { name: "Record substitution" }).click();
+  await expect(page.getByText(/is not within the game/)).toBeVisible();
+  await expect(page.getByTestId("sub-item")).toHaveCount(0);
+  // A time within the game is stored and survives a reload.
+  await page.locator("#sub-time").fill(nowHms);
+  await page.getByRole("button", { name: "Record substitution" }).click();
+  await expect(page.getByTestId("sub-item")).toHaveCount(1);
+  await page.reload();
+  await expect(page.getByTestId("sub-item")).toHaveCount(1);
+  const subs = ((await (await page.request.get(`/v1/sessions/${game.id}/sheet`, { headers: bearer() })).json()) as { session: { startedAt: string; endedAt: string }; substitutions: { t: string }[] });
+  const t = Date.parse(subs.substitutions[0]!.t);
+  expect(t).toBeGreaterThanOrEqual(Date.parse(subs.session.startedAt) - 300_000);
+  expect(t).toBeLessThanOrEqual(Date.parse(subs.session.endedAt) + 300_000);
+});
+
+test("a season with more practices than one page shows the true total and reaches the oldest (audit #119)", async ({ page }) => {
+  test.setTimeout(180_000);
+  const { stamp, post, season } = await fixture(page, "pages");
+  const ids: string[] = [];
+  for (let i = 0; i < 101; i++) {
+    const s = await post("/v1/sessions", { name: `E2E page ${stamp} ${String(i).padStart(3, "0")}`, synthetic: true, field, kind: "practice", seasonId: season.id, opponent: null });
+    ids.push(s.id);
+    await page.request.post(`/v1/sessions/${s.id}/end`, { headers: bearer() });
+  }
+  await page.goto(`/seasons/${season.id}`);
+  await expect(page.locator("#season-sessions")).toContainText("Practices and games (101)");
+  await expect(page.getByTestId("season-session")).toHaveCount(100);
+  await expect(page.getByTestId("season-sessions-range")).toContainText("newest 100 of 101");
+  const oldest = page.getByTestId("season-session").filter({ hasText: `E2E page ${stamp} 000` });
+  await expect(oldest).toHaveCount(0);
+  await page.getByTestId("season-sessions-more").click();
+  await expect(page.getByTestId("season-session")).toHaveCount(101);
+  await expect(oldest).toHaveCount(1);
+  await expect(page.getByTestId("season-sessions-more")).toHaveCount(0);
+  // A roster change reloads the newest page only, and keeps the older one shown, without repeats.
+  await page.getByLabel("School ID").fill(`PG${stamp}`);
+  await page.getByLabel("Name", { exact: true }).fill("Synthetic Pager");
+  await page.getByRole("button", { name: "Add athlete" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Added Synthetic Pager to the roster." })).toBeVisible();
+  await expect(page.getByTestId("season-session")).toHaveCount(101);
+});
+
 test("a note or substitution whose athlete leaves the record is kept, shown as unavailable and needs a new choice (#124)", async ({ page }) => {
   test.setTimeout(90_000);
   const { stamp, post, season } = await fixture(page, "reconcile");

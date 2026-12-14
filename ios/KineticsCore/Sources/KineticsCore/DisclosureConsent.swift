@@ -18,8 +18,9 @@ public struct DisclosureConsent: Equatable, Sendable {
         public init(code: String, disclosureVersion: String, athleteId: String? = nil, label: String = "",
                     marker: String = "", confirmedInvitee: Bool = false) {
             self.code = code; self.disclosureVersion = disclosureVersion; self.athleteId = athleteId
-            self.label = label.trimmingCharacters(in: .whitespacesAndNewlines)
-            self.marker = marker.trimmingCharacters(in: .whitespacesAndNewlines)
+            // Trimmed exactly as the server trims (#219), so the text agreed to is the text stored.
+            self.label = ParticipantFields.trimmed(label)
+            self.marker = ParticipantFields.trimmed(marker)
             self.confirmedInvitee = confirmedInvitee
         }
     }

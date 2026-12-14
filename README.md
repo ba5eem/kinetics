@@ -72,7 +72,7 @@ docker compose up --build
 
 This starts PostgreSQL 16, the Fastify API (`http://localhost:4000`), and the Next.js web app (`http://localhost:3000`).
 
-1. **Create the first organization & admin:** Read the one-time setup code printed by the server (`docker compose logs server`, or set `KINETICS_SETUP_CODE` in `.env`), then open `http://localhost:3000` to complete first-run setup.
+1. **Create the first organization & admin:** Read the one-time setup code printed by the server (`docker compose logs server`, or set `KINETICS_SETUP_CODE`, 12 to 40 characters, in `.env`), then open `http://localhost:3000` to complete first-run setup.
 2. **Create a Coach API token:** Under **Administration → API tokens**, create a **Coach** token and save it to `.env` (git-ignored):
    ```bash
    KINETICS_API_TOKEN=<the kt_… token>

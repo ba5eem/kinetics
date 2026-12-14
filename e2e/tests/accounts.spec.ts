@@ -197,6 +197,33 @@ test("past 200 tokens, the oldest active one can still be found and revoked (aud
   for (const id of newer) await page.request.delete(`/v1/admin/tokens/${id}`);
 });
 
+test("the token inventory shows effective state: disabled owner, capped role, and expiry while the page is open (audit #101)", async ({ page }) => {
+  // A mocked inventory (synthetic, no secrets): the server's clock is the browser's, one token expires in 3 s.
+  const now = Date.now();
+  const tok = (id: string, extra: Record<string, unknown>) => ({
+    id, name: `e2e ${id}`, role: "admin", effectiveRole: "admin", hint: "abcd", account: { username: "e2e-owner" }, createdAt: new Date(now - 60_000).toISOString(),
+    expiresAt: null, lastUsedAt: null, revokedAt: null, state: "active", ownerDisabled: false, usable: true, ...extra,
+  });
+  await page.route("**/v1/admin/tokens?*", (route) =>
+    route.fulfill({ json: {
+      tokens: [
+        tok("soon", { expiresAt: new Date(now + 3_000).toISOString() }),
+        tok("disabled", { ownerDisabled: true, usable: false }),
+        tok("capped", { effectiveRole: "viewer" }),
+      ],
+      next: null, counts: { active: 3, expired: 0, revoked: 0 }, serverTime: new Date(now).toISOString(),
+    } }),
+  );
+  await page.goto("/admin#tokens");
+  const row = (id: string) => page.locator(`[data-testid="token-row"][data-token="${id}"]`);
+  await expect(row("disabled")).toHaveAttribute("data-state", "owner_disabled");
+  await expect(row("disabled").getByTestId("token-state")).toContainText("owner disabled");
+  await expect(row("capped").getByTestId("token-role")).toContainText("Viewer (set as administrator");
+  await expect(row("soon")).toHaveAttribute("data-state", "active");
+  await expect(row("soon")).toHaveAttribute("data-state", "expired", { timeout: 10_000 });
+  await expect(row("soon").getByTestId("token-state")).toContainText("Expired");
+});
+
 /** A synthetic audit event for a mocked audit page (no real data). */
 const auditEvent = (id: string, action: string) => ({ id, at: "2026-12-14T12:00:00Z", actor: "e2e-admin", action, outcome: "ok", targetType: null, targetId: null, detail: {} });
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
