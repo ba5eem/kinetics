@@ -15,7 +15,9 @@ import {
   playTiming,
   pointAlong,
   positionsAt,
+  normalizePlay,
   removePlayer,
+  repairNoteIds,
   roundPlay,
   routePoints,
   unplacePoint,
@@ -110,6 +112,61 @@ describe("play document", () => {
     const d = sample();
     d.players[0]!.x = -0.914_44;
     expect(roundPlay(d).players[0]!.x).toBe(-0.91);
+  });
+
+  it("boundary coordinates stay valid after normalization, and normalizing twice changes nothing (#60)", () => {
+    const L = PLAY_LIMITS;
+    for (const y of [L.maxAbsY, -L.maxAbsY]) {
+      for (const x of [L.minX, L.maxX]) {
+        const d = sample();
+        d.players[0]!.x = x;
+        d.players[0]!.y = y;
+        d.actions[0]!.points = [{ x, y }];
+        d.notesOnField = [{ id: "n1", x, y, text: "edge" }];
+        expect(validatePlay(d)).toEqual([]);
+        const once = normalizePlay(d);
+        expect(validatePlay(once)).toEqual([]);
+        expect(normalizePlay(once)).toEqual(once);
+        expect(JSON.parse(JSON.stringify(once))).toEqual(once);
+      }
+    }
+    // Stored by the earlier code: 48.768 m was saved as 48.77 m; it must remain editable.
+    const legacy = sample();
+    legacy.players[0]!.y = 48.77;
+    legacy.notesOnField = [{ id: "n1", x: 0, y: -48.77, text: "old" }];
+    expect(validatePlay(legacy)).toEqual([]);
+    // Genuinely outside: beyond the limit taken outward to the next centimetre.
+    for (const bad of [{ x: 0, y: 48.78 }, { x: 0, y: -48.78 }, { x: 54.88, y: 0 }, { x: L.minX - 0.01, y: 0 }, { x: 0, y: 48.775 }, { x: 0, y: 60 }]) {
+      const d = sample();
+      d.players[0]!.x = bad.x;
+      d.players[0]!.y = bad.y;
+      expect(validatePlay(d)).toEqual(["players[0]: outside the play area."]);
+      const r = sample();
+      r.actions[0]!.points = [bad];
+      expect(validatePlay(r)).toEqual(["actions[0].points[0]: outside the play area."]);
+      const n = sample();
+      n.notesOnField = [{ id: "n1", ...bad, text: "x" }];
+      expect(validatePlay(n)).toEqual(["notesOnField[0]: outside the play area."]);
+    }
+  });
+
+  it("duplicate note ids are refused, and stored duplicates are repaired without losing notes (#61)", () => {
+    const d = sample();
+    d.notesOnField = [
+      { id: "n1", x: 1, y: 2, text: "first" },
+      { id: "n1", x: 3, y: 4, text: "second" },
+      { id: "n2", x: 5, y: 6, text: "third" },
+      { id: "n2", x: 7, y: 8, text: "fourth" },
+    ];
+    expect(validatePlay(d)).toEqual([
+      "notesOnField[1]: id n1 is already used by notesOnField[0]; give each note its own id.",
+      "notesOnField[3]: id n2 is already used by notesOnField[2]; give each note its own id.",
+    ]);
+    const fixed = repairNoteIds(d);
+    expect(validatePlay(fixed)).toEqual([]);
+    expect(fixed.notesOnField.map((n) => [n.x, n.y, n.text])).toEqual(d.notesOnField.map((n) => [n.x, n.y, n.text]));
+    expect(fixed.notesOnField.map((n) => n.id)).toEqual(["n1", "n3", "n2", "n4"]);
+    expect(repairNoteIds(fixed)).toBe(fixed);
   });
 
   it("placement puts the ball on the hash and the line of scrimmage", () => {
