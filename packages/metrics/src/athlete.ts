@@ -1,5 +1,5 @@
 import type { DeviceCapabilities, SessionDevice, SessionEvent, SessionSummary, StoredSample } from "@kinetics/telemetry";
-import { athleteMetrics, below, DEFAULT_PARAMS, gapRuleS, hrSeries, type AthleteMetrics, type MetricParams, type MetricValue, type Sprint } from "./metrics";
+import { athleteMetricsIn, below, prepareAthlete, DEFAULT_PARAMS, gapRuleS, hrSeries, type AthleteMetrics, type MetricParams, type MetricValue, type Sprint } from "./metrics";
 import { median, prepare, speedSeries } from "./series";
 import type { MetricsWindow } from "./session";
 
@@ -52,14 +52,17 @@ export function rateBandOf(intervalS: number | null): number {
  * position) and the median interval between samples, s. The rate is observed, not declared: a device
  * registers its transmission interval, which can be longer than its sampling interval.
  */
-export function observedOf(samples: readonly StoredSample[]): { position: "geographic" | "field" | null; medianIntervalS: number | null } {
+export function observedOf(
+  samples: readonly StoredSample[],
+  points: readonly { t: number }[] = prepare(samples).points,
+): { position: "geographic" | "field" | null; medianIntervalS: number | null } {
   let geo = 0;
   let field = 0;
   for (const s of samples) {
     if (s.positionInput === "geographic") geo++;
     else if (s.positionInput === "field") field++;
   }
-  const pts = prepare(samples).points;
+  const pts = points;
   const dts: number[] = [];
   for (let i = 1; i < pts.length; i++) dts.push((pts[i]!.t - pts[i - 1]!.t) / 1000);
   return { position: geo + field === 0 ? null : geo >= field ? "geographic" : "field", medianIntervalS: median(dts) };
@@ -152,19 +155,13 @@ export function historyEntries(o: {
   hrMaxBpm: number | null;
   truncated: boolean;
 }): HistoryEntry[] {
-  const observed = observedOf(o.samples);
+  // Audit #21: the samples are prepared once for every window, not once per window.
+  const prepared = prepareAthlete(o.samples, o.device.expectedIntervalS, o.params);
+  const observed = observedOf(o.samples, prepared.prep.points);
   return o.windows.map((w) => {
     const from = Date.parse(w.from);
     const to = Date.parse(w.to);
-    const { params: _p, ...m } = athleteMetrics({
-      samples: o.samples,
-      from,
-      to,
-      expectedIntervalS: o.device.expectedIntervalS,
-      hrCapable: o.device.capabilities.hr,
-      hrMaxBpm: o.hrMaxBpm,
-      params: o.params,
-    });
+    const { params: _p, ...m } = athleteMetricsIn(prepared, { from, to, hrCapable: o.device.capabilities.hr, hrMaxBpm: o.hrMaxBpm });
     return {
       ...m,
       key: `${o.session.id}/${w.id}`,

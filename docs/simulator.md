@@ -32,7 +32,7 @@ The runner then POSTs each transmission at its arrival time.
 | `capabilities` | Which measurements the device can ever provide | A missing capability is always `null`, never 0 |
 | `positionInput` | `geographic` (lat/lon) or `field` (x/y, a local positioning system) | |
 | `samplingHz` | Sensor rate, 0 < Hz ≤ 20 | **0.1, 1, 5, 10 and 20 Hz verified** end to end |
-| `transmitIntervalS` | Seconds between transmissions; samples in between are batched | `null` = send each sample. When a recording ends between transmissions, the rest is sent once more |
+| `transmitIntervalS` | Seconds between transmissions; samples in between are batched | `null` = send each sample. Kept on the simulated clock independently of sampling: 1 Hz sent every 1.5 s sends at 0.5, 2, 3.5, 5 s and so on, between samples when the interval is not a whole number of sampling intervals, with no accumulated drift (P08-R01, audit #16; before, sends waited for the next sample and went every 2 s). The first goes one interval after the time just before the first sample. A send that could not go on time (outage, nothing waiting) goes at the next sample, and the schedule continues from there. Between samples the connection state is the one at the last sample. When a recording ends between transmissions, the rest is sent once more |
 | `accuracy.noiseM` | White position noise, SD per axis, m | |
 | `accuracy.reportedHAccM` | The accuracy radius the device reports | Default: 2 × the total simulated error SD |
 | `accuracy.speedNoiseMps`, `headingNoiseDeg` | Speed and heading noise SDs | Speed is never negative; heading stays within [0, 360) |

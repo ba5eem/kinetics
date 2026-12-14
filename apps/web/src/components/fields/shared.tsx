@@ -7,7 +7,7 @@ import { qualityText } from "@/lib/fields";
 
 export function VenuesHeader({ trail, title, chips }: { trail: { href: string; label: string; tip: string }[]; title: string; chips?: ReactNode }) {
   return (
-    <header className="flex flex-col gap-1">
+    <header className="flex flex-col gap-1 min-w-0 [overflow-wrap:anywhere]">
       <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1 text-sm">
         <Link href="/" className="min-h-11 inline-flex items-center font-bold no-underline" style={{ color: "var(--text)" }} data-tip="Kinetics: go to the start page (sessions, teams and venues)">Kinetics</Link>
         <span aria-hidden="true" style={{ color: "var(--text-2)" }}>›</span>
@@ -20,7 +20,7 @@ export function VenuesHeader({ trail, title, chips }: { trail: { href: string; l
         ))}
       </nav>
       <div className="flex flex-wrap items-center gap-3">
-        <h1 className="text-2xl font-bold tracking-tight">{title}</h1>
+        <h1 className="text-2xl font-bold tracking-tight min-w-0 max-w-full">{title}</h1>
         {chips}
       </div>
     </header>

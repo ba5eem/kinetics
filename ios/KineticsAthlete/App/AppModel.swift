@@ -315,12 +315,14 @@ final class AppModel {
         recoveryTask?.cancel()
         recoveryDeclined = false
         step = .recovering
-        var config = RecordingEngine.Config()
-        config.simulatorBuild = Self.simulatorBuild
+        var settings = RecordingEngine.Config()
+        settings.simulatorBuild = Self.simulatorBuild
+        // Immutable copies: the background read captures values only, never main-actor state.
+        let config = settings
         let credential = saved.credential
         let durable = saved.durable
         recoveryTask = Task { [weak self] in
-            let result: Result<KeptRecording, Error> = await Task.detached(priority: .userInitiated) {
+            let result: Result<KeptRecording, Error> = await Task.detached(priority: .userInitiated) { @Sendable () -> Result<KeptRecording, Error> in
                 do { return .success(try AppModel.readKeptRecording(credential: credential, durable: durable, config: config)) }
                 catch { return .failure(error) }
             }.value

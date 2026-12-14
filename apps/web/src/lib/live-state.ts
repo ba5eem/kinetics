@@ -153,7 +153,10 @@ export function liveReducer(state: LiveState, m: LiveAction): LiveState {
           lastFix = fixOf(x) ?? lastFix;
           fresh.push(x);
         }
-        devices[u.deviceId] = { ...d, counters: u.counters, lastReceivedAt: u.lastReceivedAt, latest, lastFix };
+        // A receipt is not a fresh measurement (audit #274): the measurement time and the state come from the
+        // server, which keeps them unchanged for a drained backlog or a retry of duplicates.
+        const measuredAt = u.measuredAt === undefined ? d.measuredAt : u.measuredAt;
+        devices[u.deviceId] = { ...d, counters: u.counters, lastReceivedAt: u.lastReceivedAt, measuredAt, latest, lastFix };
         if (fresh.length) history[u.deviceId] = appendHistory(history[u.deviceId], fresh);
       }
       return { ...state, devices, history, updates };
@@ -164,7 +167,9 @@ export function liveReducer(state: LiveState, m: LiveAction): LiveState {
         : { ...state, devices: { ...state.devices, [m.device.deviceId]: fromRegistration(m.device) } };
     case "connection": {
       const d = state.devices[m.deviceId];
-      return d ? { ...state, devices: { ...state.devices, [m.deviceId]: { ...d, state: m.state, lastReceivedAt: m.lastReceivedAt } } } : state;
+      if (!d) return state;
+      const measuredAt = m.measuredAt === undefined ? d.measuredAt : m.measuredAt;
+      return { ...state, devices: { ...state.devices, [m.deviceId]: { ...d, state: m.state, lastReceivedAt: m.lastReceivedAt, measuredAt } } };
     }
     case "event":
       return state.events.some((e) => e.id === m.event.id) ? state : { ...state, events: insertEvent(state.events, m.event) };
@@ -224,6 +229,15 @@ export function streamNote(stream: StreamState, socketOpen: boolean, now: number
 
 /** Why a device needs the coach's attention, or null when it is live with a position. */
 export type Attention = "offline" | "stale" | "no-fix" | "waiting";
+
+/**
+ * Age of what is shown for a device, in seconds: since its newest measurement was taken when the server knows it
+ * (audit #274: a queued backlog received just now is still old), otherwise since the last receipt.
+ */
+export const ageOf = (d: Pick<DeviceView, "measuredAt" | "lastReceivedAt">, now: number): number | null => {
+  const at = d.measuredAt ?? d.lastReceivedAt;
+  return at ? Math.max(0, (now - Date.parse(at)) / 1000) : null;
+};
 
 export function attentionOf(d: DeviceView): Attention | null {
   if (d.latest === null) return "waiting";

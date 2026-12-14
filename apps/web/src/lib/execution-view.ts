@@ -1,5 +1,5 @@
 import { FIELD_WIDTH_M, FIELD_LENGTH_M, YARD_M } from "@kinetics/field";
-import { gapRuleS, type ActionComparison, type AttackDir, type ExecutionComparison, type PlacementFit, type PlacementSummary, type PlayerComparison, type PlayRep, type RepAthlete, type SnapSuggestion } from "@kinetics/metrics";
+import { gapRuleS, type ActionComparison, type AttackDir, type ExecutionComparison, type PlacementFit, type PlacementSummary, type PlayerComparison, type PlayRep, type RepAthlete, type SnapSuggestion, type SuggestResponse } from "@kinetics/metrics";
 import { HASH_Y_M, playTiming, positionsAt, type PlayDoc, type PlayPoint, type PlayTiming } from "@kinetics/playbook";
 
 /*
@@ -334,3 +334,24 @@ export function noMatchText(s: SnapSuggestion): string {
     return "No athlete has a stored position at this moment, so nothing can be matched or compared. Choose another window, or another moment in the replay.";
   return `${s.devicesAtSnap.length === 1 ? "Only 1 device has" : `${s.devicesAtSnap.length} devices have`} a position at this moment: not enough to match athletes to drawn players automatically. Choose who wore ${s.devicesAtSnap.length === 1 ? "it" : "them"} and the direction below.`;
 }
+
+/**
+ * What a snap search found, in words (audit #82): a search that stopped early says where, why, and what to do,
+ * so a full list of 40 never reads as the whole window.
+ */
+export function findStatus(r: Pick<SuggestResponse, "snaps" | "minStarted" | "truncated" | "moreSnaps" | "searchedTo" | "continueFrom" | "from">): string {
+  const n = r.snaps.length;
+  const found = `${n} snap${n === 1 ? "" : "s"} suggested`;
+  if (r.moreSnaps) {
+    const why = r.truncated ? "the window holds more telemetry than one search reads" : `at most ${n} snaps are listed at a time`;
+    if (!r.continueFrom) {
+      return `${n ? `${found}, but the` : "The"} search could not cover this window: ${why}. Choose a shorter range in the replay.`;
+    }
+    const upTo = r.searchedTo ? ` up to ${clockText(r.searchedTo)}` : "";
+    return `${n ? found : "No snap found"}${upTo}. The search stopped there because ${why}: more snaps may follow. Use “Find the next snaps” to continue.`;
+  }
+  return n
+    ? `${found}.`
+    : `No snap found: no moment when at least ${r.minStarted} athletes started moving together after standing. Choose another window, or a moment in the replay.`;
+}
+

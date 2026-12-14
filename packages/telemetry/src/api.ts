@@ -161,8 +161,18 @@ export interface IngestResponse {
 }
 
 export interface LiveDeviceState extends SessionDevice {
+  /**
+   * live / stale / offline, judged by the older of the last receipt and the newest measurement (audit #274): a
+   * drained offline queue or a retry of duplicates is received now but measured earlier, and stays stale or offline.
+   */
   state: ConnectionState;
+  /** When the server last received telemetry from the device (connectivity). */
   lastReceivedAt: string | null;
+  /**
+   * When the newest current measurement was taken, on the server clock (device time corrected for the device's
+   * clock offset, or the Simulation Lab clock), or null when unknown. Ages shown to the coach use this.
+   */
+  measuredAt?: string | null;
   latest: StoredSample | null;
 }
 
@@ -180,6 +190,8 @@ export interface LiveDeviceUpdate {
   recent: StoredSample[];
   counters: DeviceCounters;
   lastReceivedAt: string;
+  /** As in LiveDeviceState (audit #274): unchanged by a receipt that brought no newer measurement. */
+  measuredAt?: string | null;
 }
 
 /** Most samples one live update carries per device in `recent`. */
@@ -205,7 +217,7 @@ export type LiveMessage =
   | { type: "event"; sessionId: string; event: SessionEvent }
   | { type: "updates"; sessionId: string; updates: LiveDeviceUpdate[] }
   | { type: "device_registered"; sessionId: string; device: SessionDevice }
-  | { type: "connection"; sessionId: string; deviceId: string; state: ConnectionState; lastReceivedAt: string | null }
+  | { type: "connection"; sessionId: string; deviceId: string; state: ConnectionState; lastReceivedAt: string | null; measuredAt?: string | null }
   | { type: "session_ended"; sessionId: string; endedAt: string };
 
 /** `source.hr` of heart rate produced by the synthetic physiology model (P03-M03). */

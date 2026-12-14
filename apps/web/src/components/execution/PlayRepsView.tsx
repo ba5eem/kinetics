@@ -9,7 +9,7 @@ import { createRep, suggestReps, type Placement } from "@/app/sessions/play-rep-
 import { getJson } from "@/lib/api";
 import { choicePrompt, chosenText, groupPlays } from "@/lib/play-choices";
 import { PlayChoiceControls, useChosenPlay, usePlayChoices } from "../playbook/play-choices";
-import { assignmentsToSave, clockText, matchDistanceText, noMatchText, parsePlaysQuery, placementText, placementToSave, repName, snapStartersText, spotAcrossText, spotLineText, unconfirmedDefenders } from "@/lib/execution-view";
+import { assignmentsToSave, clockText, findStatus, matchDistanceText, noMatchText, parsePlaysQuery, placementText, placementToSave, repName, snapStartersText, spotAcrossText, spotLineText, unconfirmedDefenders } from "@/lib/execution-view";
 import { useTheme } from "../concepts/shared";
 import { TeamHeader, selectStyle } from "../team/parts";
 
@@ -97,12 +97,13 @@ export function PlayRepsView({ sessionId }: { sessionId: string }) {
     setStatus("");
   };
 
-  const find = async () => {
+  /** Searches the selected window, or (audit #82) continues an incomplete search from where it stopped. */
+  const find = async (continueFrom?: string) => {
     if (!play || !range || !inputsKey) return;
     const mine = ++searchRef.current;
     setBusy(true);
-    setStatus("Looking for snaps…");
-    const r = await suggestReps(sessionId, play.id, range);
+    setStatus(continueFrom ? "Looking for the next snaps…" : "Looking for snaps…");
+    const r = await suggestReps(sessionId, play.id, continueFrom && range.to !== undefined ? { from: continueFrom, to: range.to } : range);
     if (mine !== searchRef.current) return; // a later search or a changed selection replaced this one
     setBusy(false);
     if (!r.ok) {
@@ -114,11 +115,7 @@ export function PlayRepsView({ sessionId }: { sessionId: string }) {
     setConfirmed({});
     setRevised({});
     setManual({});
-    setStatus(
-      r.data.snaps.length
-        ? `${r.data.snaps.length} snap${r.data.snaps.length === 1 ? "" : "s"} suggested.`
-        : `No snap found: no moment when at least ${r.data.minStarted} athletes started moving together after standing. Choose another window, or a moment in the replay.`,
-    );
+    setStatus(findStatus(r.data));
   };
 
   /** The alignment saved for a snap: the fit shown (or a revised one the coach accepted), or the coach's manual match. */
@@ -232,7 +229,7 @@ export function PlayRepsView({ sessionId }: { sessionId: string }) {
                 type="button"
                 className={btn}
                 style={solid}
-                onClick={find}
+                onClick={() => void find()}
                 disabled={!play || busy}
                 aria-disabled={!play || busy || undefined}
                 data-testid="find-snaps"
@@ -253,6 +250,18 @@ export function PlayRepsView({ sessionId }: { sessionId: string }) {
             <p className="text-sm" aria-live="polite" data-testid="rep-finder-status">
               {status}
             </p>
+            {shown?.continueFrom && play && (
+              <button
+                type="button"
+                className="btn self-start min-h-11"
+                disabled={busy}
+                onClick={() => void find(shown.continueFrom!)}
+                data-testid="find-more-snaps"
+                data-tip="Search the rest of this window, from where the last search stopped"
+              >
+                Find the next snaps
+              </button>
+            )}
             {shown && shown.snaps.length > 0 && play && (
               <ol className="flex flex-col gap-2" data-testid="snap-list" data-play={shown.playId} data-play-version={shown.playVersion}>
                 {shown.snaps.map((s, k) => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { codeShapeOk, formatCode, normalizeCode } from "@kinetics/telemetry";
-import { codeFromHash, CREDENTIAL_LABEL, describeBrowser, enrollErrorText, enrollmentLoadError, timeLeft } from "./enrollment";
+import { choiceLabels, codeFromHash, CREDENTIAL_LABEL, describeBrowser, enrollErrorText, enrollmentLoadError, MAX_POLL_FAILURES, pollDelayMs, timeLeft } from "./enrollment";
 
 describe("enrollment words", () => {
   it("explains API refusals in plain language", () => {
@@ -49,5 +49,46 @@ describe("Devices and enrollment refused (#168)", () => {
     expect(t).toMatch(/ask an administrator for the coach role/);
     expect(enrollmentLoadError("404 not found")).toMatch(/does not exist/);
     expect(enrollmentLoadError("500 oops")).toBe("Cannot load enrollment (500 oops).");
+  });
+});
+
+describe("roster choices on a joining device (#159)", () => {
+  it("keeps same-name athletes with different jerseys distinct", () => {
+    const l = choiceLabels([
+      { athleteId: "a1", label: "Synthetic Twin", jersey: "23" },
+      { athleteId: "a2", label: "Synthetic Twin", jersey: "42" },
+      { athleteId: "a3", label: "Synthetic Solo", jersey: null },
+    ]);
+    expect(l.get("a1")).toEqual({ text: "#23 Synthetic Twin", ambiguous: false });
+    expect(l.get("a2")).toEqual({ text: "#42 Synthetic Twin", ambiguous: false });
+    expect(l.get("a3")).toEqual({ text: "Synthetic Solo", ambiguous: false });
+  });
+
+  it("marks same name and number, or same name without numbers, as ambiguous and numbers the entries", () => {
+    const l = choiceLabels([
+      { athleteId: "a1", label: "Synthetic Twin", jersey: "23" },
+      { athleteId: "a2", label: "synthetic  twin", jersey: "23" },
+      { athleteId: "b1", label: "Synthetic Pair", jersey: null },
+      { athleteId: "b2", label: "Synthetic Pair", jersey: null },
+      { athleteId: "c1", label: "Synthetic Pair", jersey: "5" },
+    ]);
+    expect(l.get("a1")).toEqual({ text: "#23 Synthetic Twin (entry 1 of 2)", ambiguous: true });
+    expect(l.get("a2")).toEqual({ text: "#23 synthetic  twin (entry 2 of 2)", ambiguous: true });
+    expect(l.get("b1")!.text).toBe("Synthetic Pair (entry 1 of 2)");
+    expect(l.get("b2")!.ambiguous).toBe(true);
+    expect(l.get("c1")).toEqual({ text: "#5 Synthetic Pair", ambiguous: false });
+    // Every choice has its own text (its accessible name).
+    expect(new Set([...l.values()].map((v) => v.text)).size).toBe(5);
+  });
+});
+
+describe("waiting for approval (#155)", () => {
+  it("asks every 2 s, backs off after failures, and gives up after a bounded number", () => {
+    expect(pollDelayMs(0)).toBe(2000);
+    expect(pollDelayMs(1)).toBe(4000);
+    expect(pollDelayMs(2)).toBe(8000);
+    expect(pollDelayMs(3)).toBe(15_000);
+    expect(pollDelayMs(20)).toBe(15_000);
+    expect(MAX_POLL_FAILURES).toBeGreaterThan(1);
   });
 });

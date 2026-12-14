@@ -54,6 +54,11 @@ interface Ctx {
   pool: Pool;
   config: AuthConfig;
   parse: <S extends z.ZodType>(schema: S, body: unknown, reply: FastifyReply) => z.output<S> | undefined;
+  /**
+   * Runs a change that may end someone's access, holding the live updates of the subscriptions it names (by
+   * `key`, see auth.accessKeys) until their access has been re-checked after it (audit #269).
+   */
+  accessChange?: <T>(key: string, change: () => Promise<T>) => Promise<T | undefined>;
 }
 
 export interface Me {
@@ -68,6 +73,9 @@ export interface Me {
 
 export function registerAuthRoutes(app: FastifyInstance, ctx: Ctx) {
   const { pool, config, parse } = ctx;
+  /** A change after which the live subscriptions named by `key` are re-checked (audit #269). */
+  const changing = async <T>(key: string, change: () => Promise<T>): Promise<T> =>
+    ctx.accessChange ? ((await ctx.accessChange(key, change)) as T) : change();
 
   const setCookie = (req: FastifyRequest, reply: FastifyReply, value: string, maxAgeS: number) =>
     reply.header(
@@ -147,10 +155,10 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: Ctx) {
   app.post("/v1/auth/signout", open, async (req, reply) => {
     const p = req.principal;
     if (p?.kind === "user") {
-      await tx(pool, async (c) => {
+      await changing(`signin:${p.sessionHash.toString("hex")}`, () => tx(pool, async (c) => {
         await auth.revokeAuthSession(c, p.sessionHash);
         await auth.audit(c, { orgId: p.orgId, actor: p, action: "auth.signout", outcome: "ok" });
-      });
+      }));
     }
     setCookie(req, reply, "", 0);
     return reply.code(204).send();
@@ -172,11 +180,11 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: Ctx) {
     const problem = passwordProblem(body.next, [account.username, org?.name ?? ""]);
     if (problem) return reply.code(400).send({ error: "weak_password", message: problem });
     const hash = await hashPassword(body.next, config.scrypt);
-    await tx(pool, async (c) => {
+    await changing(`account:${p.accountId}`, () => tx(pool, async (c) => {
       await auth.setPasswordHash(c, p.accountId, hash);
       const ended = await auth.revokeAccountSessions(c, p.accountId, p.sessionHash);
       await auth.audit(c, { orgId: p.orgId, actor: p, action: "account.password_change", outcome: "ok", targetType: "account", targetId: p.accountId, detail: { otherSignInsEnded: ended } });
-    });
+    }));
     return reply.code(204).send();
   });
 
@@ -217,13 +225,13 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: Ctx) {
     const body = parse(updateAccountSchema, req.body, reply);
     if (!body) return;
     // Checked and changed under a per-organization lock, with its audit event (audit #86, #87).
-    const r = await auth.updateAccountGuarded(pool, p.orgId, id, body, ({ before, after }) => {
+    const r = await changing(`account:${id}`, () => auth.updateAccountGuarded(pool, p.orgId, id, body, ({ before, after }) => {
       const changes: Record<string, unknown> = {};
       if (body.role !== undefined && body.role !== before.role) changes.role = { from: before.role, to: body.role };
       if (body.disabled !== undefined && body.disabled !== before.disabled) changes.disabled = body.disabled;
       if (body.displayName !== undefined && body.displayName !== before.displayName) changes.displayName = true;
       return { orgId: p.orgId, actor: p, action: "account.update", outcome: "ok", targetType: "account", targetId: id, detail: { username: after.username, ...changes } };
-    });
+    }));
     if ("conflict" in r) {
       if (r.conflict === "not_found") return reply.code(404).send({ error: "account_not_found" });
       return reply.code(409).send({ error: "last_admin", message: "The organization must keep at least one enabled administrator: make another account an administrator first." });
@@ -244,11 +252,11 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: Ctx) {
     const problem = passwordProblem(body.password, [account.username, org?.name ?? ""]);
     if (problem) return reply.code(400).send({ error: "weak_password", message: problem });
     const hash = await hashPassword(body.password, config.scrypt);
-    await tx(pool, async (c) => {
+    await changing(`account:${id}`, () => tx(pool, async (c) => {
       await auth.setPasswordHash(c, id, hash);
       await auth.revokeAccountSessions(c, id, p.kind === "user" && id === p.accountId ? p.sessionHash : null);
       await auth.audit(c, { orgId: p.orgId, actor: p, action: "account.password_reset", outcome: "ok", targetType: "account", targetId: id, detail: { username: account.username } });
-    });
+    }));
     return reply.code(204).send();
   });
 
@@ -281,12 +289,12 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: Ctx) {
     const p = memberOf(req);
     const id = accountId(req, reply);
     if (!id) return;
-    const done = await tx(pool, async (c) => {
+    const done = await changing(`token:${id}`, () => tx(pool, async (c) => {
       const r = await auth.revokeApiToken(c, p.orgId, id);
       // One success event per revocation: repeating it changes nothing and records nothing.
       if (r === "revoked") await auth.audit(c, { orgId: p.orgId, actor: p, action: "token.revoke", outcome: "ok", targetType: "api_token", targetId: id });
       return r !== false;
-    });
+    }));
     if (!done) return reply.code(404).send({ error: "token_not_found" });
     return reply.code(204).send();
   });

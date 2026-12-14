@@ -224,6 +224,17 @@ describe("session codes", () => {
     expect(v.devices.some((d) => d.athleteId === roster[2]!.athleteId)).toBe(false);
   });
 
+  it("the coach's view carries school ID and positions to tell same-name athletes apart; the device's list never does (#159)", async () => {
+    const v = await view(practice);
+    const entry = v.roster.find((a) => a.athleteId === roster[2]!.athleteId)!;
+    expect(entry).toMatchObject({ schoolRef: roster[2]!.schoolRef, positions: roster[2]!.positions, jersey: roster[2]!.jersey });
+    const l = (await anon("/v1/enroll/lookup", { code })).json() as CodeLookup;
+    expect(l.choices).toEqual([{ athleteId: roster[2]!.athleteId, label: roster[2]!.displayName, jersey: roster[2]!.jersey }]);
+    expect(JSON.stringify(l)).not.toContain(roster[2]!.schoolRef);
+    // The request the coach approves names the chosen entry and its number.
+    expect(v.requests.find((q) => q.id === pending.requestId)).toMatchObject({ athleteId: roster[2]!.athleteId, marker: roster[2]!.jersey ?? expect.any(String) });
+  });
+
   it("issues the credential to the waiting device once after approval", async () => {
     expect((await call("POST", `/v1/sessions/${practice}/enrollment-requests/${pending.requestId}/approve`, org.viewer)).statusCode).toBe(403);
     expect((await call("POST", `/v1/sessions/${practice}/enrollment-requests/${pending.requestId}/approve`, other.coach)).statusCode).toBe(404);

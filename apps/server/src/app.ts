@@ -21,9 +21,8 @@ import { installAccess, memberOf, open, orgOf, ownedSession, viewer, coach } fro
 import { OWASP_SCRYPT } from "./auth/crypto";
 import * as authRepo from "./auth/repo";
 import { DEFAULT_AUTH, registerAuthRoutes, type AuthConfig } from "./auth/routes";
-import { exportFilename, exportStream } from "./export";
+import { exportFilename, openExport, type ExportOptions } from "./export";
 import type { LabManager } from "./lab/manager";
-import { getRunBySession } from "./lab/repo";
 import { registerLabRoutes } from "./lab/routes";
 import { registerAthleteRoutes, sessionOnDataTimeline } from "./athletes";
 import { registerTeamRoutes } from "./team";
@@ -50,7 +49,15 @@ export interface AppDeps {
   lab?: LabManager;
   /** Enrollment settings (P07-M04); defaults in DEFAULT_ENROLLMENT. */
   enrollment?: Partial<EnrollmentConfig>;
-  /** Most samples one observations request reads (default MAX_METRICS_ROWS); tests use a small cap (audit #18). */
+  /** Spatial work budget in athlete-steps (default MAX_ATHLETE_STEPS); tests inject a small one (audit #43). */
+  maxSpatialAthleteSteps?: number;
+  /** Export paging (audit #7): tests use small pages and a hook between them. */
+  exportOptions?: ExportOptions;
+  /** Tests only (audit #3): awaited between the live route's snapshot reads and sending the snapshot. */
+  liveSnapshotGate?: (sessionId: string) => Promise<void>;
+  /** How often live subscriptions re-check their access (ms, default 60 s; audit #269). */
+  liveRecheckMs?: number;
+  /** Most samples one observations or play-rep read holds (default MAX_METRICS_ROWS); tests use a small cap (audit #18, #82). */
   maxMetricsRows?: number;
 }
 
@@ -64,6 +71,18 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const { pool, config } = deps;
   const hub = deps.hub ?? new LiveHub();
   const now = deps.now ?? (() => new Date());
+  const liveSnapshotGate = deps.liveSnapshotGate;
+  /** Simulation Lab clocks for the data timeline of active runs (audit #271). */
+  const sim = deps.lab ?? null;
+  // Simulation Lab sessions are judged by their simulated clock (audit #274).
+  if (deps.lab && !hub.simClock) hub.simClock = (id) => deps.lab!.simClockOf(id);
+  // A run's session is ended in the database with the run (audit #270); live viewers are told here.
+  if (deps.lab) {
+    deps.lab.onClosed = (c) => {
+      if (c.drillEnd) hub.announce({ type: "event", sessionId: c.sessionId, event: c.drillEnd });
+      hub.endSession(c.sessionId, c.endedAt);
+    };
+  }
   const app = Fastify({ logger: { level: config.LOG_LEVEL }, bodyLimit: 1024 * 1024 });
 
   const webOrigins = config.WEB_ORIGIN.split(",").map((o) => o.trim()).filter(Boolean);
@@ -400,10 +419,11 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     if (params.vSprint < params.vHsr) return reply.code(400).send({ error: "sprint_below_hsr" });
     const stored = await repo.getSession(pool, id);
     if (!stored) return reply.code(404).send({ error: "session_not_found" });
-    const session = await sessionOnDataTimeline(pool, stored);
+    const tl = await sessionOnDataTimeline(pool, stored, sim);
+    const session = tl.session;
     const t = now().getTime();
     const [devices, events] = await Promise.all([repo.listDevices(pool, id), repo.listEvents(pool, id)]);
-    const windows = windowsOf(session, events, t);
+    const windows = windowsOf(session, events, tl.nowMs(t));
     const window = windows.find((w) => w.id === windowId);
     if (!window) return reply.code(404).send({ error: "window_not_found" });
     // Read a little either side: speeds at the edges, and heart-rate recovery after the window.
@@ -416,32 +436,56 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
 
   app.get("/v1/sessions/:id/live", { websocket: true, ...ownedSession("viewer") }, async (socket, req) => {
     const id = (req.params as { id?: string }).id ?? "";
-    const session = ID_RE.test(id) ? await repo.getSession(pool, id) : null;
-    if (!session) {
+    if (!ID_RE.test(id)) {
       socket.close(4404, "session_not_found");
       return;
     }
-    const [devices, latest, received, events] = await Promise.all([
-      repo.listDevices(pool, id),
-      repo.latestPerDevice(pool, id),
-      repo.lastReceivedPerDevice(pool, id),
-      repo.listEvents(pool, id, LIVE_EVENTS),
-    ]);
-    const states: LiveDeviceState[] = devices.map((d) => {
-      const lastReceivedAt = received.get(d.deviceId) ?? null;
-      const l = latest.get(d.deviceId) ?? null;
-      hub.ensureDevice(id, d.deviceId, d.expectedIntervalS, { latest: l, lastReceivedAt: lastReceivedAt?.getTime() ?? null });
-      return {
-        ...d,
-        state: session.endedAt ? "offline" : (hub.deviceState(id, d.deviceId) ?? "offline"),
-        lastReceivedAt: lastReceivedAt ? lastReceivedAt.toISOString() : null,
-        latest: l,
-      };
-    });
-    const snapshot: LiveMessage = { type: "snapshot", sessionId: id, endedAt: session.endedAt, devices: states, events };
-    const unsubscribe = hub.subscribe(id, socket, snapshot);
-    socket.on("close", unsubscribe);
-    socket.on("error", unsubscribe);
+    // Bound to the sign-in or token that opened it (audit #269): ends when that access ends, and never extends it.
+    const p = req.principal!;
+    const grant = { keys: authRepo.accessKeys(p), expiresAt: null as number | null, check: () => authRepo.accessDeadline(pool, p, authConfig.idleS) };
+    // Registered before the snapshot is read (audit #3): what is published meanwhile is held, then sent once after it.
+    const pending = hub.open(id, socket, grant);
+    socket.on("close", pending.cancel);
+    socket.on("error", pending.cancel);
+    try {
+      const access = await grant.check();
+      if (!access) {
+        pending.cancel();
+        socket.close(4401, "access_ended");
+        return;
+      }
+      grant.expiresAt = access.expiresAt;
+      const session = await repo.getSession(pool, id);
+      if (!session) {
+        pending.cancel();
+        socket.close(4404, "session_not_found");
+        return;
+      }
+      const [devices, latest, received, events] = await Promise.all([
+        repo.listDevices(pool, id),
+        repo.latestPerDevice(pool, id),
+        repo.lastReceivedPerDevice(pool, id),
+        repo.listEvents(pool, id, LIVE_EVENTS),
+      ]);
+      const states: LiveDeviceState[] = devices.map((d) => {
+        const lastReceivedAt = received.get(d.deviceId) ?? null;
+        const l = latest.get(d.deviceId) ?? null;
+        hub.ensureDevice(id, d.deviceId, d.expectedIntervalS, { latest: l, lastReceivedAt: lastReceivedAt?.getTime() ?? null });
+        return {
+          ...d,
+          state: session.endedAt ? "offline" : (hub.deviceState(id, d.deviceId) ?? "offline"),
+          lastReceivedAt: lastReceivedAt ? lastReceivedAt.toISOString() : null,
+          measuredAt: hub.measuredAt(id, d.deviceId),
+          latest: l,
+        };
+      });
+      await liveSnapshotGate?.(id);
+      pending.ready({ type: "snapshot", sessionId: id, endedAt: session.endedAt, devices: states, events });
+    } catch (e) {
+      pending.cancel();
+      req.log.error(e);
+      socket.close(1011, "internal_error");
+    }
   });
 
   // Export (P03-M04): every sample of a session, with provenance and the synthetic flag on every row.
@@ -451,33 +495,47 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     if (!id) return;
     const format = (req.query as { format?: string }).format ?? "csv";
     if (format !== "csv" && format !== "json") return reply.code(400).send({ error: "invalid_format" });
-    const session = await repo.getSession(pool, id);
-    if (!session) return reply.code(404).send({ error: "session_not_found" });
-    const [devices, run, events] = await Promise.all([repo.listDevices(pool, id), getRunBySession(pool, id), repo.listEvents(pool, id)]);
-    await authRepo.audit(pool, { orgId: orgOf(req), actor: req.principal, action: "session.export", outcome: "ok", targetType: "session", targetId: id, detail: { format, synthetic: session.synthetic } });
+    // One consistent snapshot of the session, its devices, events and every sample (audit #7).
+    const snap = await openExport(pool, id, deps.exportOptions);
+    if (!snap) return reply.code(404).send({ error: "session_not_found" });
+    const { session } = snap;
+    try {
+      await authRepo.audit(pool, { orgId: orgOf(req), actor: req.principal, action: "session.export", outcome: "ok", targetType: "session", targetId: id, detail: { format, synthetic: session.synthetic } });
+    } catch (e) {
+      await snap.close();
+      throw e;
+    }
     return reply
       .header("content-type", format === "csv" ? "text/csv; charset=utf-8" : "application/json; charset=utf-8")
       .header("content-disposition", `attachment; filename="${exportFilename(session, format)}"`)
       .header("x-kinetics-synthetic", String(session.synthetic))
-      .send(exportStream(pool, format, session, devices, run, events));
+      .send(snap.stream(format));
   });
 
-  registerAuthRoutes(app, { pool, config: authConfig, parse });
-  registerAthleteRoutes(app, { pool, now });
-  registerTeamRoutes(app, { pool, now });
-  registerObservationRoutes(app, { pool, now, maxRows: deps.maxMetricsRows });
+  registerAuthRoutes(app, { pool, config: authConfig, parse, accessChange: (key, change) => hub.revalidate(key, change) });
+  registerAthleteRoutes(app, { pool, now, sim });
+  registerTeamRoutes(app, { pool, now, sim });
+  registerObservationRoutes(app, { pool, now, maxRows: deps.maxMetricsRows, sim });
   registerReplayRoutes(app, { pool });
-  registerSpatialRoutes(app, { pool, now });
+  registerSpatialRoutes(app, { pool, now, sim, maxAthleteSteps: deps.maxSpatialAthleteSteps });
   registerPlaybookRoutes(app, { pool, parse });
-  registerExecutionRoutes(app, { pool, now, parse });
+  registerExecutionRoutes(app, { pool, now, parse, sim, maxRows: deps.maxMetricsRows });
   registerTeamsRoutes(app, { pool, now, parse });
   registerFieldRoutes(app, { pool, parse });
   registerEnrollmentRoutes(app, { pool, parse, hub, config: enrollmentConfig });
 
   if (deps.lab) registerLabRoutes(app, { pool, lab: deps.lab, parse });
 
-  app.addHook("onReady", async () => hub.start());
+  // Live subscriptions re-check their access now and then (audit #269), which also catches changes made outside
+  // this process (the admin command line). Changes made through the API end them at once.
+  let recheck: NodeJS.Timeout | null = null;
+  app.addHook("onReady", async () => {
+    hub.start();
+    recheck = setInterval(() => void hub.revalidateAll().catch((e: Error) => app.log.error(e)), deps.liveRecheckMs ?? 60_000);
+    recheck.unref?.();
+  });
   app.addHook("onClose", async () => {
+    if (recheck) clearInterval(recheck);
     await deps.lab?.close();
     hub.stop();
   });

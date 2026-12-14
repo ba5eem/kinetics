@@ -5,9 +5,10 @@ import { SYNTHETIC_DEMO_FIELD } from "@kinetics/field";
 import type { LabRun, LabTeam } from "@kinetics/telemetry";
 import { newPlay } from "@kinetics/playbook";
 import { buildApp } from "../src/app";
-import { actAs, makeOrg, resetDb, TEST_AUTH, type Headers, type TestOrg } from "./helpers";
+import { actAs, failAudit, makeOrg, resetDb, TEST_AUTH, type Headers, type TestOrg } from "./helpers";
 import { CSV_COLUMNS } from "../src/export";
 import { LabManager } from "../src/lab/manager";
+import { onDataTimeline } from "../src/athletes";
 
 /**
  * P03-M04 Simulation Lab, end to end against a real PostgreSQL database: lab
@@ -327,3 +328,168 @@ describe("Simulation Lab: runs", () => {
     expect((await app.inject({ method: "GET", url: `/v1/sessions/${s.id}` })).json().session.endedAt).not.toBeNull();
   });
 });
+
+/** The run's session and events as stored, for the closing tests (audit #270). */
+async function closing(runId: string) {
+  const { rows } = await pool.query(
+    `SELECT r.status, r.ended_at AS run_ended, r.sim_elapsed_s, r.result, s.id AS session_id, s.ended_at AS session_ended
+     FROM lab_run r JOIN session s ON s.id = r.session_id WHERE r.id = $1`,
+    [runId],
+  );
+  const r = rows[0];
+  const events = (await pool.query("SELECT kind, t FROM session_event WHERE session_id = $1 ORDER BY t, id", [r.session_id])).rows;
+  const ends = (await pool.query("SELECT actor_label FROM audit_event WHERE action = 'session.end' AND target_id = $1", [r.session_id])).rows;
+  return { ...r, events: events.map((e) => e.kind as string), drillEnd: events.find((e) => e.kind === "drill_end")?.t as Date | undefined, ends: ends.length };
+}
+
+describe("Simulation Lab: runs end atomically with their sessions (audit #270)", () => {
+  it("shutting the API down while one run is running and another paused closes both runs and both sessions", async () => {
+    const lab2 = new LabManager({ pool });
+    const app2 = await buildApp({ pool, lab: lab2, config: { WEB_ORIGIN: "http://localhost:3000", LOG_LEVEL: "silent" }, auth: TEST_AUTH });
+    lab2.baseUrl = await app2.listen({ port: 0, host: "127.0.0.1" });
+    const start = async () => {
+      const r = await app2.inject({ method: "POST", url: "/v1/lab/runs", headers: auth, payload: runBody({ rate: 4 }) });
+      expect(r.statusCode).toBe(201);
+      return r.json() as LabRun;
+    };
+    const [running, paused] = [await start(), await start()];
+    const elapsed = async (id: string) => ((await app2.inject({ method: "GET", url: `/v1/lab/runs/${id}`, headers: auth })).json() as LabRun).simElapsedS ?? 0;
+    for (const id of [running.id, paused.id]) while ((await elapsed(id)) < 2) await new Promise((r) => setTimeout(r, 100));
+    expect((await app2.inject({ method: "POST", url: `/v1/lab/runs/${paused.id}/control`, headers: auth, payload: { action: "pause" } })).statusCode).toBe(200);
+    const pausedAt = await elapsed(paused.id);
+    await app2.close();
+    for (const id of [running.id, paused.id]) {
+      const c = await closing(id);
+      expect(c.status).toBe("interrupted");
+      expect(c.run_ended).not.toBeNull();
+      expect(c.session_ended).not.toBeNull();
+      expect(c.events).toEqual(["drill_start", "drill_end"]);
+      expect(c.ends).toBe(1);
+      expect(c.sim_elapsed_s).toBeGreaterThan(1.5);
+    }
+    expect((await closing(paused.id)).sim_elapsed_s).toBeCloseTo(pausedAt, 3);
+    // Startup afterwards finds nothing to repair and repeats nothing.
+    expect(await lab.recover()).toEqual([]);
+    expect((await closing(paused.id)).events).toEqual(["drill_start", "drill_end"]);
+  }, 30_000);
+
+  it("startup closes an ended run whose session stayed open, without repeating its events", async () => {
+    const s = (await post("/v1/sessions", { name: "Lab", synthetic: true, field: SYNTHETIC_DEMO_FIELD })).json();
+    const simStart = new Date(Date.now() - 3_600_000);
+    await pool.query(
+      `INSERT INTO lab_run (id, name, session_id, spec, sim_start, duration_s, devices, rate, status, ended_at, sim_elapsed_s)
+       VALUES ('run_half', 'x', $1, $2, $3, 60, '[]', 1, 'interrupted', now(), 12.5)`,
+      [s.id, JSON.stringify({ device: { samplingHz: 1 }, failures: [] }), simStart],
+    );
+    // An earlier version recorded the drill's end, then failed to end the session.
+    await pool.query("INSERT INTO session_event (session_id, kind, t, label, source) VALUES ($1, 'drill_start', $2, 'Routes (synthetic)', 'simulator')", [s.id, simStart]);
+    await pool.query("INSERT INTO session_event (session_id, kind, t, label, source) VALUES ($1, 'drill_end', $2, 'Routes (synthetic)', 'simulator')", [s.id, new Date(simStart.getTime() + 12_500)]);
+    expect(await lab.recover()).toEqual(["run_half"]);
+    const c = await closing("run_half");
+    expect(c.status).toBe("interrupted");
+    expect(c.session_ended).not.toBeNull();
+    expect(c.events).toEqual(["drill_start", "drill_end"]);
+    expect(c.ends).toBe(1);
+    expect(await lab.recover()).toEqual([]);
+    expect((await closing("run_half")).ends).toBe(1);
+  });
+
+  it("an orphaned active run is closed at its last stored sample (conservative), with one drill end", async () => {
+    const s = (await post("/v1/sessions", { name: "Lab", synthetic: true, field: SYNTHETIC_DEMO_FIELD })).json();
+    const simStart = new Date(Date.now() - 3_600_000);
+    await pool.query(
+      `INSERT INTO lab_run (id, name, session_id, spec, sim_start, duration_s, devices, rate, status)
+       VALUES ('run_lost', 'x', $1, $2, $3, 60, '[]', 1, 'paused')`,
+      [s.id, JSON.stringify({ device: { samplingHz: 1 }, failures: [] }), simStart],
+    );
+    await pool.query("INSERT INTO session_event (session_id, kind, t, label, source) VALUES ($1, 'drill_start', $2, 'Routes (synthetic)', 'simulator')", [s.id, simStart]);
+    await post(`/v1/sessions/${s.id}/devices`, { deviceId: "p1", athleteId: "pa1", athleteLabel: "Synthetic 1", marker: "1", expectedIntervalS: 1, synthetic: true, capabilities: { position: true, speed: true, heading: false, hr: false, battery: false } });
+    const r = await app.inject({ method: "POST", url: "/v1/telemetry", payload: { schema: "kinetics.telemetry/1", sessionId: s.id, deviceId: "p1", samples: [0, 1, 2, 3, 4, 5, 6, 7].map((i) => ({ seq: i, t: new Date(simStart.getTime() + i * 1000).toISOString(), x: 10, y: 10, synthetic: true })) } });
+    expect(r.statusCode).toBe(202);
+    expect(await lab.recover()).toEqual(["run_lost"]);
+    const c = await closing("run_lost");
+    expect([c.status, c.sim_elapsed_s, c.ends]).toEqual(["interrupted", 7, 1]);
+    expect(c.drillEnd!.getTime()).toBe(simStart.getTime() + 7000);
+  });
+
+  it("a closing that fails leaves the run and its session consistently open; the next start closes both once", async () => {
+    await failAudit(pool, "session.end");
+    try {
+      const run = (await post("/v1/lab/runs", runBody({ rate: 4 }))).json() as LabRun;
+      await until(run.id, (r) => (r.simElapsedS ?? 0) > 2);
+      await post(`/v1/lab/runs/${run.id}/control`, { action: "stop" });
+      const failed = await closing(run.id);
+      expect([failed.status, failed.run_ended, failed.session_ended, failed.ends]).toEqual(["running", null, null, 0]);
+      expect(failed.events).toEqual(["drill_start"]);
+      await failAudit(pool, null);
+      expect(await lab.recover()).toEqual([run.id]);
+      const c = await closing(run.id);
+      expect([c.status, c.ends, c.events]).toEqual(["interrupted", 1, ["drill_start", "drill_end"]]);
+      expect(c.session_ended).not.toBeNull();
+    } finally {
+      await failAudit(pool, null);
+    }
+  }, 30_000);
+});
+
+describe("Simulation Lab: analytics use the simulated time reached (audit #271)", () => {
+  const windowsAt = async (run: LabRun) => {
+    const athleteId = run.devices.length ? (await app.inject({ method: "GET", url: `/v1/sessions/${run.sessionId}` })).json().devices[0].athleteId as string : "";
+    const metrics = (await app.inject({ method: "GET", url: `/v1/sessions/${run.sessionId}/metrics` })).json();
+    const team = (await app.inject({ method: "GET", url: `/v1/sessions/${run.sessionId}/team` })).json();
+    const spatial = (await app.inject({ method: "GET", url: `/v1/sessions/${run.sessionId}/spatial` })).json();
+    const timeline = (await app.inject({ method: "GET", url: `/v1/athletes/${athleteId}/sessions/${run.sessionId}/timeline` })).json();
+    const history = (await app.inject({ method: "GET", url: `/v1/athletes/${athleteId}/history` })).json();
+    const whole = (ws: { kind: string; to: string }[]) => ws.find((w) => w.kind === "session")!.to;
+    const histWhole = history.entries.find((e: { sessionId: string; window: { kind: string } }) => e.sessionId === run.sessionId && e.window.kind === "session").window.to;
+    return { metrics: whole(metrics.windows), team: whole(team.windows), spatial: whole(spatial.windows), timeline: whole(timeline.windows), history: histWhole, drills: metrics.windows.filter((w: { kind: string }) => w.kind === "drill") };
+  };
+
+  it("a run stopped early ends every whole-session window where it stopped, like its drill", async () => {
+    const run = (await post("/v1/lab/runs", runBody({ rate: 4 }))).json() as LabRun;
+    await until(run.id, (r) => (r.simElapsedS ?? 0) > 3);
+    const stopped = (await post(`/v1/lab/runs/${run.id}/control`, { action: "stop" })).json() as LabRun;
+    expect(stopped.simElapsedS!).toBeLessThan(stopped.durationS / 2);
+    const end = new Date(Date.parse(run.simStart) + stopped.simElapsedS! * 1000).toISOString();
+    const w = await windowsAt(run);
+    expect([w.metrics, w.team, w.spatial, w.timeline, w.history]).toEqual([end, end, end, end, end]);
+    expect(w.drills).toHaveLength(1);
+    expect(w.drills[0].to).toBe(end);
+  }, 30_000);
+
+  it("a paused run's windows stay frozen across reads, at its simulated clock", async () => {
+    const run = (await post("/v1/lab/runs", runBody({ rate: 4 }))).json() as LabRun;
+    await until(run.id, (r) => (r.simElapsedS ?? 0) > 2);
+    await post(`/v1/lab/runs/${run.id}/control`, { action: "pause" });
+    const at = (await getRun(run.id)).simElapsedS!;
+    const a = await windowsAt(run);
+    await new Promise((r) => setTimeout(r, 600));
+    const b = await windowsAt(run);
+    expect(b).toEqual(a);
+    const end = new Date(Date.parse(run.simStart) + at * 1000).toISOString();
+    expect([a.metrics, a.team, a.spatial, a.timeline, a.history]).toEqual([end, end, end, end, end]);
+    expect(a.drills[0].to).toBe(end);
+    await post(`/v1/lab/runs/${run.id}/control`, { action: "stop" });
+  }, 30_000);
+
+  it("defines the boundary for every case, with a conservative fallback", () => {
+    const session = { id: "s", name: "x", startedAt: "2026-12-01T10:00:00.000Z", endedAt: "2026-12-01T10:30:00.000Z", synthetic: true } as never;
+    const sim_start = new Date("2026-12-01T09:00:00.000Z");
+    const base = { sim_start, duration_s: 600 };
+    const wall = Date.parse("2026-12-01T10:31:00.000Z");
+    const to = (tl: ReturnType<typeof onDataTimeline>) => tl.session.endedAt ?? new Date(tl.nowMs(wall)).toISOString();
+    // Not a Lab session: unchanged.
+    expect(onDataTimeline(session, null).session).toBe(session);
+    // Completed (full length, as a reproduction), stopped early, interrupted without a recorded elapsed time.
+    expect(to(onDataTimeline(session, { ...base, status: "completed", sim_elapsed_s: 600 }))).toBe("2026-12-01T09:10:00.000Z");
+    expect(to(onDataTimeline(session, { ...base, status: "stopped", sim_elapsed_s: 9.688 }))).toBe("2026-12-01T09:00:09.688Z");
+    expect(to(onDataTimeline(session, { ...base, status: "interrupted", sim_elapsed_s: null }, null, sim_start.getTime() + 42_000))).toBe("2026-12-01T09:00:42.000Z");
+    expect(to(onDataTimeline(session, { ...base, status: "interrupted", sim_elapsed_s: null }))).toBe("2026-12-01T09:00:00.000Z");
+    // Active: the simulated clock now, never past the planned end; without it, the last stored sample.
+    expect(to(onDataTimeline(session, { ...base, status: "paused", sim_elapsed_s: null }, sim_start.getTime() + 5_000))).toBe("2026-12-01T09:00:05.000Z");
+    expect(to(onDataTimeline(session, { ...base, status: "running", sim_elapsed_s: null }, sim_start.getTime() + 900_000))).toBe("2026-12-01T09:10:00.000Z");
+    expect(to(onDataTimeline(session, { ...base, status: "running", sim_elapsed_s: null }, null, sim_start.getTime() + 3_000))).toBe("2026-12-01T09:00:03.000Z");
+    expect(onDataTimeline(session, { ...base, status: "running", sim_elapsed_s: null }).session.endedAt).toBeNull();
+  });
+});
+

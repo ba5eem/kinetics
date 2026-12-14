@@ -104,6 +104,47 @@ describe("sampling and transmission frequencies", () => {
     expect(d.expectedIntervalS).toBe(1);
   });
 
+  describe("a transmission interval that is not a whole number of samples (audit #16)", () => {
+    const at = (t: Transmission) => t.sendAtMs - START;
+    it("1 Hz sent every 1.5 s keeps a 1.5 s schedule on the simulated clock, without drift", () => {
+      const { txs, sent, d } = simulate(profile({ samplingHz: 1, transmitIntervalS: 1.5 }), 11);
+      expect(txs.map(at)).toEqual([500, 2000, 3500, 5000, 6500, 8000, 9500]);
+      expect(txs.map((t) => t.samples.map((x) => x.seq))).toEqual([[0], [1, 2], [3], [4, 5], [6], [7, 8], [9]]);
+      expect(sent.map((x) => x.seq)).toEqual([...Array(10).keys()]); // each once, in order
+      expect(d.unsent).toBe(1); // sample 10 waits for 11 s
+      expect(d.expectedIntervalS).toBe(1.5);
+      // An hour later the n-th transmission is still exactly on its schedule.
+      const long = simulate(profile({ samplingHz: 1, transmitIntervalS: 1.5 }), 3601);
+      long.txs.forEach((t, n) => expect(at(t)).toBe(500 + 1500 * n));
+      expect(long.sent).toHaveLength(3600);
+      expect(new Set(long.sent.map((x) => x.seq)).size).toBe(3600);
+      expect(long.d.unsent).toBe(1);
+    });
+
+    it("control: when the rates align, transmissions are at samples, every 2 s with 2 samples each", () => {
+      const { txs, d } = simulate(profile({ samplingHz: 1, transmitIntervalS: 2 }), 11);
+      expect(txs.map(at)).toEqual([1000, 3000, 5000, 7000, 9000]);
+      expect(txs.every((t) => t.samples.length === 2)).toBe(true);
+      expect(d.expectedIntervalS).toBe(2);
+    });
+
+    it("the runner sends between samples at the scheduled time; the final flush neither loses nor repeats samples", async () => {
+      const [spec] = buildRoster(1, field, null, "none", { profile: profile({ samplingHz: 1, transmitIntervalS: 1.5 }) });
+      const rec = recorder();
+      let clock = START;
+      const sentAt: number[] = [];
+      const fetchImpl = (async (u: URL, init?: RequestInit) => (sentAt.push(clock - START), rec.fetchImpl(u, init))) as typeof fetch;
+      const r = await runPhantomDevice({
+        target: { baseUrl: "http://fake", token: "t", fetchImpl }, sessionId: "ses_x", spec: spec!, field, count: 10, startMs: START,
+        now: () => clock, sleep: async (ms: number) => void (clock += ms),
+      });
+      expect(r).toMatchObject({ samplesTaken: 10, samplesAccepted: 10, duplicates: 0, pending: 0 });
+      expect(sentAt).toEqual([500, 2000, 3500, 5000, 6500, 8000, 9000]); // the last is the flush at the last sample
+      const bodies = rec.bodies.map((b) => (JSON.parse(b) as TelemetryBatch).samples.map((x) => x.seq));
+      expect(bodies).toEqual([[0], [1, 2], [3], [4, 5], [6], [7, 8], [9]]);
+    });
+  });
+
   it("when the recording ends between transmissions, the rest is sent once more (flush)", async () => {
     const [spec] = buildRoster(1, field, null, "none", { profile: profile({ samplingHz: 10, transmitIntervalS: 1 }) });
     const rec = recorder();

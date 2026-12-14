@@ -19,6 +19,19 @@ Decision record: D-036.
 
 The P05-M02/M03 window entries of one session: every device × every window (the whole session and each marked drill), with the P05-M01 metrics, the sprints found, and data quality (coverage, effective rate, gaps, heart-rate coverage). Nothing new is stored.
 
+Computation (P08-R01, audit #21): each device's samples are prepared once (sorted and deduplicated, speed series with its gap rule, heart-rate series, acceleration efforts) and every window reads its values from that by indexed ranges (`prepareAthlete`, `athleteMetricsIn` in `@kinetics/metrics`); the entries are grouped by window once. The values are exactly those of the earlier per-window computation (parity test below). The team report and the athlete history use the same path.
+
+Benchmark: `pnpm --filter @kinetics/metrics bench` (`packages/metrics/src/observations.bench.ts`). Each athlete: 1,200 s at 10 Hz (12,001 samples), constant 3 m/s, 130 bpm; median of five warm runs of the entries plus the rules. Measured 2026-12-14 in the development container (computation time, not request latency; other machines differ):
+
+| Athletes | Drills | Full-series preparations per run, before → after | Median ms, before → after |
+|---|---|---|---|
+| 1 | 0 | 2 → 1 | 26.1 → 18.4 |
+| 1 | 5 | 7 → 1 | 64.6 → 22.9 |
+| 1 | 20 | 22 → 1 | 177.3 → 22.2 |
+| 10 | 0 | 20 → 10 | 184.3 → 116.3 |
+| 10 | 5 | 70 → 10 | 569.7 → 174.7 |
+| 10 | 20 | 220 → 10 | 2100.1 → 207.3 |
+
 ## Rules
 
 All thresholds are assumptions, chosen to match limits already used elsewhere in the product. None is validated for high school football.
@@ -85,6 +98,7 @@ Errors: 400 `invalid_session_id` or invalid thresholds; 404 `session_not_found`.
 
 - Thresholds are inclusive and compared with the floating-point tolerance described in `metrics.md` (P08-R01, audit #17): an exact 5 % or 0.3 m/s drop fires, and exactly 5 Hz or exactly 90 % coverage is eligible.
 - `packages/metrics/src/observations.test.ts`: every threshold boundary, the halves rule, the not-checked reasons, the evidence, and a run from generated 10 Hz samples.
+- `packages/metrics/src/observations-parity.test.ts` (audit #21): entries, observations, evidence and checks equal a reference written by the previous per-window implementation (`__fixtures__/observations-reference.json`) on data with sprints, gaps at and inside window edges, low and unknown accuracy, duplicates, out-of-order samples, heart-rate gaps and recovery, a 1 Hz device and a silent one; one preparation per device whatever the number of windows.
 - `apps/server/test/api.test.ts`: the API response, ordering, checks and errors.
 - `apps/web/src/lib/observation-view.test.ts`: sentences, units, links, no causal wording.
 - `e2e/tests/observations.spec.ts`: a session with one athlete whose sprint peaks fall across a drill, one whose peaks stay level, and one silent device. It checks the page, the evidence, the links to the timeline and drill metrics, and the link from the live view.
