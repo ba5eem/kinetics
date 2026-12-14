@@ -180,18 +180,93 @@ describe("ingestion → persistence → retrieval", () => {
     const e = await app.inject({ method: "POST", url: `/v1/sessions/${id}/end`, headers: auth });
     expect(e.statusCode).toBe(200);
     const later = (seq: number) => sample(seq, 50, 20, { t: new Date(Date.now() + 60_000).toISOString() });
+    // Timestamps inside the session's actual interval (audit #228), not a fixed historical date.
+    const during = (seq: number) => sample(seq, 50, 20, { t: new Date(Date.parse(e.json().endedAt) - 1000 + seq).toISOString() });
     // Only measured after the end: refused, nothing stored.
     const r = await ingest(id, [later(10)]);
     expect(r.statusCode).toBe(409);
     expect(r.json().error).toBe("session_ended");
     // A phone that was offline uploads what it measured before the end (plus one reading after it, refused).
-    const late = await ingest(id, [sample(1), sample(2), sample(3), later(11)]);
+    const late = await ingest(id, [during(1), during(2), during(3), later(11)]);
     expect(late.statusCode).toBe(202);
-    expect(late.json()).toEqual({ accepted: 2, duplicates: 1, sessionEnded: true, afterEnd: 1 });
+    expect(late.json()).toEqual({ accepted: 2, duplicates: 1, sessionEnded: true, afterEnd: 1, beforeStart: 0 });
     const t = (await app.inject({ method: "GET", url: `/v1/sessions/${id}/trajectory?deviceId=dev-1` })).json() as TrajectoryResponse;
     expect(t.devices[0]!.samples.map((s) => s.seq)).toEqual([0, 1, 2, 3]);
     // Resending is still safe after the end.
-    expect((await ingest(id, [sample(2)])).json()).toEqual({ accepted: 0, duplicates: 1, sessionEnded: true, afterEnd: 0 });
+    expect((await ingest(id, [during(2)])).json()).toEqual({ accepted: 0, duplicates: 1, sessionEnded: true, afterEnd: 0, beforeStart: 0 });
+  });
+
+  it("bounds a late upload to the device's authorized interval, with the documented clock skew (audit #228)", async () => {
+    const id = await newSession();
+    const reg = (await pool.query<{ registered_at: Date }>("SELECT registered_at FROM session_device WHERE session_id = $1", [id])).rows[0]!.registered_at.getTime();
+    const end = Date.parse((await app.inject({ method: "POST", url: `/v1/sessions/${id}/end`, headers: auth })).json().endedAt);
+    const SKEW = 5 * 60 * 1000;
+    const at = (seq: number, ms: number) => sample(seq, 50, 20, { t: new Date(ms).toISOString() });
+    // An hour before the session: refused, never stored or credited (all refused: 409 with the counts).
+    const old = await ingest(id, [at(1, reg - 3_600_000)]);
+    expect(old.statusCode).toBe(409);
+    expect(old.json()).toEqual({ error: "session_ended", afterEnd: 0, beforeStart: 1 });
+    // A batch straddling both boundaries: exactly the start (less the skew) and exactly the end are inside.
+    const r = await ingest(id, [at(2, reg - SKEW - 1), at(3, reg - SKEW), at(4, reg), at(5, end), at(6, end + 1)]);
+    expect(r.statusCode).toBe(202);
+    expect(r.json()).toEqual({ accepted: 3, duplicates: 0, sessionEnded: true, afterEnd: 1, beforeStart: 1 });
+    const stored = await pool.query<{ seq: string }>("SELECT seq FROM telemetry_sample WHERE session_id = $1 ORDER BY seq", [id]);
+    expect(stored.rows.map((x) => Number(x.seq))).toEqual([3, 4, 5]);
+    expect((await pool.query("SELECT accepted_count FROM session_device WHERE session_id = $1", [id])).rows[0].accepted_count).toBe("3");
+    // A retry of the same batch is counted once: the eligible readings as duplicates.
+    expect((await ingest(id, [at(2, reg - SKEW - 1), at(3, reg - SKEW), at(4, reg), at(5, end), at(6, end + 1)])).json())
+      .toEqual({ accepted: 0, duplicates: 3, sessionEnded: true, afterEnd: 1, beforeStart: 1 });
+  });
+
+  describe("late-upload classification against a concurrent session end (audit #227)", () => {
+    it("an upload waiting while the end commits gets the end's cutoff and is not published live", async () => {
+      const id = await newSession();
+      const messages: LiveMessage[] = [];
+      const ws = new WebSocket(`${baseWs}/v1/sessions/${id}/live`, { headers: auth });
+      ws.on("message", (d) => messages.push(JSON.parse(String(d)) as LiveMessage));
+      await new Promise((r) => ws.once("message", r));
+      // The end is in progress (row locked, not committed) when the upload looks the session up.
+      const c = await pool.connect();
+      await c.query("BEGIN");
+      const { rows } = await c.query<{ ended_at: Date }>("UPDATE session SET ended_at = now() WHERE id = $1 RETURNING ended_at", [id]);
+      const end = rows[0]!.ended_at.getTime();
+      const pending = ingest(id, [sample(1, 50, 20, { t: new Date(end - 500).toISOString() }), sample(2, 50, 20, { t: new Date(end + 30_000).toISOString() })]);
+      await new Promise((r) => setTimeout(r, 300));
+      await c.query("COMMIT");
+      c.release();
+      const res = await pending;
+      expect(res.statusCode).toBe(202);
+      expect(res.json()).toEqual({ accepted: 1, duplicates: 0, sessionEnded: true, afterEnd: 1, beforeStart: 0 });
+      const stored = await pool.query<{ device_time: Date }>("SELECT device_time FROM telemetry_sample WHERE session_id = $1", [id]);
+      expect(stored.rows.every((x) => x.device_time.getTime() <= end)).toBe(true);
+      await new Promise((r) => setTimeout(r, 150));
+      ws.close();
+      expect(messages.some((m) => m.type === "updates")).toBe(false);
+      expect(messages.some((m) => m.type === "connection" && m.state === "live")).toBe(false);
+    });
+
+    it("an end waiting for an upload in progress takes effect after it: the upload is live, later batches are cut", async () => {
+      const id = await newSession();
+      // Hold the device row: the upload has the session (shared) and waits for the device.
+      const c = await pool.connect();
+      await c.query("BEGIN");
+      await c.query("SELECT 1 FROM session_device WHERE session_id = $1 FOR UPDATE", [id]);
+      const t0 = Date.now();
+      const upload = ingest(id, [sample(1, 50, 20, { t: new Date(t0).toISOString() })]);
+      await new Promise((r) => setTimeout(r, 200));
+      const ending = app.inject({ method: "POST", url: `/v1/sessions/${id}/end`, headers: auth });
+      await new Promise((r) => setTimeout(r, 200));
+      await c.query("COMMIT");
+      c.release();
+      const [u, e] = await Promise.all([upload, ending]);
+      expect(u.json()).toEqual({ accepted: 1, duplicates: 0 });
+      expect(e.statusCode).toBe(200);
+      const end = Date.parse(e.json().endedAt);
+      // The end committed after the upload, so its stored reading precedes the end, and no deadlock occurred.
+      expect(end).toBeGreaterThanOrEqual(t0 - 5 * 60 * 1000);
+      const next = await ingest(id, [sample(2, 50, 20, { t: new Date(end + 1000).toISOString() })]);
+      expect(next.statusCode).toBe(409);
+    });
   });
 
   it("lists sessions and returns 404 for unknown ones", async () => {

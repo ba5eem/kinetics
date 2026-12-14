@@ -92,9 +92,10 @@ export function PhoneTracker({
       status = res.status;
       // P08-M04: a 202 after the end took only what was measured before it; stop recording now.
       if (status === 202) {
-        const body = (await res.json().catch(() => ({}))) as { sessionEnded?: boolean; afterEnd?: number };
+        const body = (await res.json().catch(() => ({}))) as { sessionEnded?: boolean; afterEnd?: number; beforeStart?: number };
         ended = body.sessionEnded === true;
-        refused = ended ? Math.min(items.length, Math.max(0, body.afterEnd ?? 0)) : 0;
+        // Refused: measured after the end, or before this device's interval began (audit #228).
+        refused = ended ? Math.min(items.length, Math.max(0, body.afterEnd ?? 0) + Math.max(0, body.beforeStart ?? 0)) : 0;
       }
     } catch {
       status = null;

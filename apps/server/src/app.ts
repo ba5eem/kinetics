@@ -245,15 +245,15 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     const session = await repo.getSession(pool, batch.sessionId);
     if (!session) return reply.code(404).send({ error: "session_not_found" });
     // Tracking happens only during an authorised session; it ends when the session ends. After the end, a device
-    // may still upload what it measured *before* the end (P08-M04: a phone that was offline when the coach ended
-    // the session), for as long as its credential lasts; anything measured after the end is refused.
-    let samples = batch.samples;
-    let afterEnd = 0;
+    // may still upload what it measured *during* its authorized interval (P08-M04: a phone that was offline when the
+    // coach ended the session), for as long as its credential lasts; anything measured after the end, or before the
+    // device was registered, is refused. The cutoff is applied by insertSamples under the session lock (audit #227,
+    // #228); this early answer only saves work when the batch is entirely after an end already committed.
+    const samples = batch.samples;
     if (session.endedAt) {
       const end = Date.parse(session.endedAt);
-      samples = batch.samples.filter((s) => Date.parse(s.t) <= end);
-      afterEnd = batch.samples.length - samples.length;
-      if (samples.length === 0) return reply.code(409).send({ error: "session_ended" });
+      const afterEnd = samples.filter((s) => Date.parse(s.t) > end).length;
+      if (afterEnd === samples.length) return reply.code(409).send({ error: "session_ended", afterEnd, beforeStart: 0 });
     }
     const device = await repo.getDevice(pool, batch.sessionId, batch.deviceId);
     if (!device) return reply.code(404).send({ error: "device_not_registered" });
@@ -264,8 +264,10 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
 
     const receivedAt = now();
     // Device clocks may drift, but a sample far in the future would pin "newest" forever.
+    // (After the end such a sample is simply refused as measured after it.)
+    const knownEnd = session.endedAt ? Date.parse(session.endedAt) : null;
     const futureSeqs = samples
-      .filter((s) => Date.parse(s.t) - receivedAt.getTime() > MAX_CLOCK_AHEAD_MS)
+      .filter((s) => Date.parse(s.t) - receivedAt.getTime() > MAX_CLOCK_AHEAD_MS && !(knownEnd !== null && Date.parse(s.t) > knownEnd))
       .map((s) => s.seq);
     if (futureSeqs.length > 0) {
       return reply.code(422).send({ error: "sample_time_in_future", seqs: futureSeqs.slice(0, 20) });
@@ -300,7 +302,10 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
         synthetic: s.synthetic,
       };
     });
-    const { inserted, accepted, counters } = await repo.insertSamples(pool, batch.sessionId, batch.deviceId, receivedAt, rows);
+    const { inserted, accepted, counters, endedAt, afterEnd, beforeStart } = await repo.insertSamples(pool, batch.sessionId, batch.deviceId, receivedAt, rows);
+    const considered = rows.length - afterEnd - beforeStart;
+    // Ended, and nothing in the batch was measured inside the device's authorized interval: refused as a whole.
+    if (endedAt && considered === 0) return reply.code(409).send({ error: "session_ended", afterEnd, beforeStart });
 
     // Exactly the rows PostgreSQL stored: a discarded duplicate never reaches the live view (audit #4).
     const stored: StoredSample[] = accepted
@@ -309,11 +314,13 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
         lat: r.lat, lon: r.lon, positionInput: r.positionInput, x: r.x, y: r.y, hAcc: r.hAcc, speed: r.speed,
         heading: r.heading, hr: r.hr, hrSource: r.hr === null ? null : r.source.hr, battery: r.battery, synthetic: r.synthetic,
       }));
-    // A late upload goes to storage (replay, reports); the live view of an ended session is not updated.
-    if (!session.endedAt) hub.publish(batch.sessionId, batch.deviceId, device.expectedIntervalS, stored, counters);
+    // A late upload goes to storage (replay, reports); the live view of an ended session is not updated. The
+    // decision uses the end read under the session lock (audit #227), and the hub ignores publications for a
+    // session it was told has ended, should this one arrive after that.
+    if (!endedAt) hub.publish(batch.sessionId, batch.deviceId, device.expectedIntervalS, stored, counters);
 
-    const res: IngestResponse = session.endedAt
-      ? { accepted: inserted.size, duplicates: rows.length - inserted.size, sessionEnded: true, afterEnd }
+    const res: IngestResponse = endedAt
+      ? { accepted: inserted.size, duplicates: considered - inserted.size, sessionEnded: true, afterEnd, beforeStart }
       : { accepted: inserted.size, duplicates: rows.length - inserted.size };
     return reply.code(202).send(res);
   });

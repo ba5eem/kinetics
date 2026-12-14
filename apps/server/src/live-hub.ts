@@ -20,6 +20,9 @@ export interface LiveHubOptions {
   flushMs?: number;
 }
 
+/** How many ended sessions a hub remembers, to ignore late publications for them (audit #227). */
+const ENDED_REMEMBERED = 10_000;
+
 interface DeviceState {
   expectedIntervalS: number;
   /** Device time (ms) and seq of the newest sample broadcast as "current". */
@@ -70,6 +73,9 @@ export class LiveHub {
     if (age > this.staleFactor * expectedIntervalS * 1000) return "stale";
     return "live";
   }
+
+  /** Sessions this hub was told have ended (insertion order). */
+  private readonly ended = new Set<string>();
 
   private session(id: string): SessionState {
     let s = this.sessions.get(id);
@@ -136,6 +142,9 @@ export class LiveHub {
     samples: StoredSample[],
     counters: DeviceCounters,
   ): void {
+    // A publication that arrives after the session was ended (its batch committed just before the end) must not
+    // bring a device back to "live" (audit #227).
+    if (this.ended.has(sessionId)) return;
     const d = this.ensureDevice(sessionId, deviceId, expectedIntervalS);
     d.lastReceivedAt = this.now();
     const lastReceivedAt = new Date(d.lastReceivedAt).toISOString();
@@ -200,6 +209,10 @@ export class LiveHub {
   }
 
   endSession(sessionId: string, endedAt: string): void {
+    this.ended.add(sessionId);
+    // Bounded memory: the oldest ended sessions are forgotten first (a publication for one of those is still
+    // refused by the caller, which reads the end under the session lock).
+    if (this.ended.size > ENDED_REMEMBERED) this.ended.delete(this.ended.values().next().value!);
     this.flush();
     this.broadcast(sessionId, { type: "session_ended", sessionId, endedAt });
     this.sessions.get(sessionId)?.devices.clear();

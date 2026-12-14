@@ -26,7 +26,8 @@ public enum StopReason: String, Equatable, Codable, Sendable {
 public enum SendOutcome: Equatable, Sendable {
     case accepted(accepted: Int, duplicates: Int)
     /// P08-M04: the session had ended; the server stored what was measured before the end (`accepted` +
-    /// `duplicates`) and refused `afterEnd` samples measured after it. Stop recording; keep uploading.
+    /// `duplicates`) and refused `afterEnd` samples: measured after the end, or (audit #228) before this device's
+    /// authorized interval began (the server's `afterEnd` + `beforeStart`). Stop recording; keep uploading.
     case acceptedSessionEnded(accepted: Int, duplicates: Int, afterEnd: Int)
     /// Network error, 5xx, 429 or a proxy problem: keep the samples and try again later.
     case retry
@@ -48,11 +49,13 @@ public enum SendClassifier {
             guard submitted > 0, let body, let r = try? JSONDecoder().decode(IngestResponse.self, from: body),
                   r.accepted >= 0, r.duplicates >= 0 else { return .unconfirmed }
             if r.sessionEnded == true {
-                guard let afterEnd = r.afterEnd, afterEnd >= 0,
-                      r.accepted + r.duplicates + afterEnd == submitted else { return .unconfirmed }
-                return .acceptedSessionEnded(accepted: r.accepted, duplicates: r.duplicates, afterEnd: afterEnd)
+                let beforeStart = r.beforeStart ?? 0
+                guard let afterEnd = r.afterEnd, afterEnd >= 0, beforeStart >= 0,
+                      r.accepted + r.duplicates + afterEnd + beforeStart == submitted else { return .unconfirmed }
+                return .acceptedSessionEnded(accepted: r.accepted, duplicates: r.duplicates, afterEnd: afterEnd + beforeStart)
             }
-            guard r.afterEnd == nil || r.afterEnd == 0, r.accepted + r.duplicates == submitted else { return .unconfirmed }
+            guard r.afterEnd == nil || r.afterEnd == 0, r.beforeStart == nil || r.beforeStart == 0,
+                  r.accepted + r.duplicates == submitted else { return .unconfirmed }
             return .accepted(accepted: r.accepted, duplicates: r.duplicates)
         case 400, 413, 422: return .stop(.rejectedByServer)
         case 401, 403: return .stop(.credentialRefused)

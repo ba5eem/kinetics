@@ -147,6 +147,12 @@ export interface IngestResponse {
   sessionEnded?: true;
   /** With `sessionEnded`: samples in the batch measured after the end, refused and not stored. */
   afterEnd?: number;
+  /**
+   * With `sessionEnded` (audit #228): samples measured before the device's authorized interval began (its
+   * registration in the session, less 5 minutes for clock skew), refused and not stored. Every sample of the
+   * batch is counted exactly once: `accepted + duplicates + afterEnd + beforeStart` = the batch size.
+   */
+  beforeStart?: number;
 }
 
 export interface LiveDeviceState extends SessionDevice {

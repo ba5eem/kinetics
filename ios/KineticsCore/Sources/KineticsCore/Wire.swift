@@ -123,6 +123,9 @@ public struct IngestResponse: Codable, Equatable, Sendable {
     public var sessionEnded: Bool?
     /// With `sessionEnded`: samples measured after the end, refused and not stored.
     public var afterEnd: Int?
+    /// With `sessionEnded` (audit #228): samples measured before this device's authorized interval began,
+    /// refused and not stored. Absent from older servers (counted as 0).
+    public var beforeStart: Int?
 }
 
 // MARK: - Enrollment (P07-M04, docs/enrollment.md)

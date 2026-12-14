@@ -198,27 +198,63 @@ export interface InsertResult {
   /** Of those, the ones that arrived after a newer sample from this device was already stored. */
   late: Set<number>;
   counters: DeviceCounters;
+  /**
+   * The session's end as it stood when these samples were stored (audit #227), or null while it runs. Read under
+   * a lock that ending the session waits for, so it is the authoritative cutoff for this batch.
+   */
+  endedAt: Date | null;
+  /** After the end: samples measured after it, refused (not stored). */
+  afterEnd: number;
+  /** After the end: samples measured before the device's authorized interval began (audit #228), refused. */
+  beforeStart: number;
 }
+
+/**
+ * How far a device clock may be behind the server's when a late upload's readings are checked against the start
+ * of the device's authorized interval (audit #228): the same 5 minutes the API allows a clock to be ahead.
+ */
+export const LATE_UPLOAD_CLOCK_SKEW_MS = 5 * 60 * 1000;
 
 /**
  * Inserts samples in one transaction; duplicates (same session, device, seq) are ignored.
  * The device row is locked so that late detection and counters are exact even
  * when batches for one device arrive concurrently.
+ *
+ * The session row is share-locked first (audit #227): ending the session waits for this batch, and this batch
+ * waits for an end in progress, so the cutoff applied here is the one that committed. Once the session has ended,
+ * only readings inside the device's authorized interval are stored (audit #228): measured no earlier than when the
+ * device was registered in the session (less LATE_UPLOAD_CLOCK_SKEW_MS for clock skew) and no later than the end.
  */
 export async function insertSamples(
   pool: Pool,
   sessionId: string,
   deviceId: string,
   receivedAt: Date,
-  samples: SampleRow[],
+  all: SampleRow[],
 ): Promise<InsertResult> {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    const { rows: lock } = await client.query<{ max_device_time: Date | null }>(
-      "SELECT max_device_time FROM session_device WHERE session_id = $1 AND device_id = $2 FOR UPDATE",
+    const { rows: ses } = await client.query<{ ended_at: Date | null }>("SELECT ended_at FROM session WHERE id = $1 FOR SHARE", [sessionId]);
+    const { rows: lock } = await client.query<{ max_device_time: Date | null; registered_at: Date }>(
+      "SELECT max_device_time, registered_at FROM session_device WHERE session_id = $1 AND device_id = $2 FOR UPDATE",
       [sessionId, deviceId],
     );
+    const endedAt = ses[0]?.ended_at ?? null;
+    let samples = all;
+    let afterEnd = 0;
+    let beforeStart = 0;
+    if (endedAt && lock[0]) {
+      const end = endedAt.getTime();
+      const start = lock[0].registered_at.getTime() - LATE_UPLOAD_CLOCK_SKEW_MS;
+      samples = all.filter((s) => {
+        const t = s.deviceTime.getTime();
+        if (t > end) afterEnd++;
+        else if (t < start) beforeStart++;
+        else return true;
+        return false;
+      });
+    }
     const before = lock[0]?.max_device_time?.getTime() ?? null;
     // Under the device lock no other batch can store this device's samples, so the sequence numbers
     // already stored are exact. Duplicates (resends, or a repeated sequence within this batch: the first
@@ -280,6 +316,9 @@ export async function insertSamples(
       accepted: fresh.filter((s) => inserted.has(s.seq)),
       late,
       counters: { accepted: Number(c[0]!.accepted_count), duplicates: Number(c[0]!.duplicate_count), late: Number(c[0]!.late_count) },
+      endedAt,
+      afterEnd,
+      beforeStart,
     };
   } catch (e) {
     await client.query("ROLLBACK").catch(() => {});
