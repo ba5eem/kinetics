@@ -1,5 +1,5 @@
 import { FIELD_WIDTH_M, FIELD_LENGTH_M, YARD_M } from "@kinetics/field";
-import type { AttackDir, ExecutionComparison, PlacementFit, PlacementSummary, PlayerComparison, PlayRep, RepAthlete, SnapSuggestion } from "@kinetics/metrics";
+import type { ActionComparison, AttackDir, ExecutionComparison, PlacementFit, PlacementSummary, PlayerComparison, PlayRep, RepAthlete, SnapSuggestion } from "@kinetics/metrics";
 import { HASH_Y_M, playTiming, positionsAt, type PlayDoc, type PlayPoint } from "@kinetics/playbook";
 
 /*
@@ -48,6 +48,27 @@ export function timeDiffText(d: number | null): string {
 export function fromSnapText(s: number): string {
   if (Math.abs(s) < 0.05) return "snap";
   return `${s > 0 ? "+" : "−"}${Math.abs(s).toFixed(1)} s`;
+}
+
+/** When a drawn route or block started, or why no start is given (#79). */
+export function startText(a: Pick<ActionComparison, "kind" | "startedS" | "startEvidence" | "plannedStartS">): string {
+  if (a.kind === "motion") return "—";
+  if (a.startedS !== null) return `${fromSnapText(a.startedS)} (${timeDiffText(a.startedS - a.plannedStartS)})`;
+  if (a.startEvidence === "moving") return "already moving at the drawn start (continuing an earlier movement): no new start to time";
+  return "no start from standing within 1 s of the drawing";
+}
+
+/**
+ * How many athletes started at a suggested snap, and how many of them have a position to match (#78).
+ * Starts come from speed, so a device without positions can start; it cannot be matched to a drawn player.
+ */
+export function snapStartersText(s: Pick<SnapSuggestion, "started" | "of" | "devicesAtSnap">): string {
+  if (s.started === null || s.of === null) return "your snap time";
+  const base = `${s.started} of ${s.of} athletes with data started moving together`;
+  const n = s.devicesAtSnap.length;
+  if (n >= s.of) return base;
+  if (n === 0) return `${base} (timing from speed only: none has a stored position at this moment)`;
+  return `${base} (${n} of the ${s.of} ${n === 1 ? "has" : "have"} a stored position at this moment)`;
 }
 
 /** True when a distance is no larger than its possible error. */

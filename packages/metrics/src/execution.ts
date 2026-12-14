@@ -273,8 +273,13 @@ export function startsOf(track: Track, fromMs: number, toMs: number, params: Exe
 export interface SnapCandidate {
   /** When the group started moving, device ms (the median start of the devices that started). */
   t: number;
-  /** Devices that started within the window, and devices with positions around then. */
+  /** Devices that started within the window. */
   started: number;
+  /**
+   * Devices with data (a speed or a position) within `startWindowS` of `t`, the devices that started
+   * included, so `started ≤ of` always (#78). Speed-only devices count here: this is timing evidence,
+   * not positions; which devices have a position to match is `devicesAt`.
+   */
   of: number;
 }
 
@@ -295,20 +300,29 @@ export function findSnaps(
   const w = params.startWindowS * 1000;
   const starts = tracks.flatMap((tr, d) => startsOf(tr, fromMs, toMs, params).map((t) => ({ t, d })));
   starts.sort((a, b) => a.t - b.t);
-  const active = (t: number) =>
-    tracks.filter((tr) => {
-      const i = lowerBound(tr.pos, t - w);
-      return i < tr.pos.length && tr.pos[i]!.t <= t + w;
-    }).length;
+  const near = <T extends { t: number }>(xs: readonly T[], t: number) => {
+    const i = lowerBound(xs, t - w);
+    return i < xs.length && xs[i]!.t <= t + w;
+  };
+  // Devices with data (a speed or a position) within `startWindowS` of the candidate time, always
+  // including the devices that started: the same population, at the same time, as the starts (#78).
+  const eligible = (t: number, startedDevs: Iterable<number>) => {
+    const set = new Set(startedDevs);
+    tracks.forEach((tr, d) => {
+      if (near(tr.speed, t) || near(tr.pos, t)) set.add(d);
+    });
+    return set.size;
+  };
   // Every window of `startWindowS` that starts at a start: one start per device (its first).
   const windows: SnapCandidate[] = [];
   for (let i = 0; i < starts.length; i++) {
     if (i > 0 && starts[i - 1]!.t === starts[i]!.t) continue;
     const seen = new Map<number, number>();
     for (let j = i; j < starts.length && starts[j]!.t <= starts[i]!.t + w; j++) if (!seen.has(starts[j]!.d)) seen.set(starts[j]!.d, starts[j]!.t);
-    const of = active(starts[i]!.t);
+    const t = Math.round(median([...seen.values()])!);
+    const of = eligible(t, seen.keys());
     if (seen.size >= 2 && (opts.minStarted !== undefined ? seen.size >= opts.minStarted : seen.size >= params.snapMinShare * of)) {
-      windows.push({ t: Math.round(median([...seen.values()])!), started: seen.size, of });
+      windows.push({ t, started: seen.size, of });
     }
   }
   // The window where most started wins; others within `snapMinGapS` of a kept one are dropped
@@ -695,8 +709,16 @@ export interface ActionComparison {
   kind: PlayDoc["actions"][number]["kind"];
   plannedStartS: number;
   plannedEndS: number;
-  /** When the player started moving for this action, s from the snap; null when not seen (or already moving). */
+  /** When the player started moving for this action, s from the snap; null when no start is attributed to it. */
   startedS: number | null;
+  /**
+   * What the start evidence is (#79): "start" (a start from standing within ±`startWindowS` of the
+   * drawn start, not already attributed to an earlier movement of this player); "moving" (no such
+   * start, and the stored speed nearest the drawn start, within `nearestS`, is above `stillMps`: the
+   * player was already moving, continuing an earlier movement, so no start can be seen); "none"
+   * (neither: no start seen, or no speed near the drawn start).
+   */
+  startEvidence: "start" | "moving" | "none";
   /** Distance of the recorded positions in the action's window from the drawn path: median and 90th percentile, m. */
   pathMedianM: number | null;
   pathP90M: number | null;
@@ -762,6 +784,64 @@ export function distanceToPath(p: PlayPoint, path: readonly PlayPoint[]): number
   return best;
 }
 
+/**
+ * Starts of one player's drawn movements (#79). The starts found within ±`startWindowS` of any of the
+ * movements are attributed in time order: each movement, in order of its drawn start, takes the
+ * earliest start in its own window that comes after the start attributed to the previous movement.
+ * One acceleration therefore never counts as the start of two movements; a genuine second start
+ * (which needs the player to stand again for `startWindowS`) can be attributed to a later one.
+ */
+export function attributeStarts(
+  track: Track,
+  actions: readonly { startS: number }[],
+  snapMs: number,
+  params: ExecutionParams = EXECUTION_PARAMS,
+): { startedS: number | null; startEvidence: ActionComparison["startEvidence"] }[] {
+  const w = params.startWindowS * 1000;
+  const out = actions.map(() => ({ startedS: null as number | null, startEvidence: "none" as ActionComparison["startEvidence"] }));
+  if (actions.length === 0) return out;
+  const order = actions.map((_, k) => k).sort((a, b) => actions[a]!.startS - actions[b]!.startS || a - b);
+  const plannedMs = (k: number) => snapMs + actions[k]!.startS * 1000;
+  const all = startsOf(track, plannedMs(order[0]!) - w, plannedMs(order[order.length - 1]!) + w, params);
+  let last = -Infinity;
+  for (const k of order) {
+    const p = plannedMs(k);
+    const st = all.find((t) => t > last && t >= p - w && t <= p + w);
+    if (st !== undefined) {
+      last = st;
+      out[k] = { startedS: (st - snapMs) / 1000, startEvidence: "start" };
+      continue;
+    }
+    const v = speedAt(track, p, params.nearestS);
+    out[k] = { startedS: null, startEvidence: v !== null && v > params.stillMps ? "moving" : "none" };
+  }
+  return out;
+}
+
+/** The stored speed nearest tMs within `withinS`, or null. */
+function speedAt(track: Track, tMs: number, withinS: number): number | null {
+  const i = lowerBound(track.speed, tMs);
+  let best: { t: number; v: number } | null = null;
+  for (const j of [i - 1, i]) {
+    const s = track.speed[j];
+    if (s && Math.abs(s.t - tMs) <= withinS * 1000 && (!best || Math.abs(s.t - tMs) < Math.abs(best.t - tMs))) best = s;
+  }
+  return best ? best.v : null;
+}
+
+/**
+ * Whether the comparison shows a start near the snap (#79): of the compared routes and blocks drawn to
+ * start at the snap (drawn start at most 0.5 s, players in motion left out, as `snapStarters` counts them), how many had a start
+ * attributed within ±`startWindowS` of the snap. Movements drawn later never count: a delayed route
+ * that starts on time says nothing about the snap. `tested` 0 means this rep cannot test it.
+ */
+export function snapStartCheck(c: ExecutionComparison, params: Pick<ExecutionParams, "startWindowS"> = EXECUTION_PARAMS): { tested: number; startedNearSnap: number } {
+  const acts = c.players
+    .filter((p) => p.status === "compared" && !p.actions.some((a) => a.kind === "motion"))
+    .flatMap((p) => p.actions.filter((a) => a.kind !== "motion" && a.samples > 0 && a.plannedStartS <= 0.5));
+  return { tested: acts.length, startedNearSnap: acts.filter((a) => a.startedS !== null && Math.abs(a.startedS) <= params.startWindowS).length };
+}
+
 /** Window of the comparison around a plan: from its first movement − 1 s to its end + max(3 s, 50 %). */
 export function comparisonWindow(timing: PlayTiming): { fromS: number; toS: number } {
   const span = timing.endS - Math.min(0, timing.startS);
@@ -823,6 +903,7 @@ export function compareExecution(
       base.alignment = { ...base.alignment, distanceM: Math.hypot(r0.x - plannedAlign.x, r0.y - plannedAlign.y), alongM: v.along, acrossM: v.across };
     }
     const mine = timing.actions.filter((a) => a.playerId === pl.id);
+    const starts = attributeStarts(tr, mine, rep.snapMs, params);
     base.actions = mine.map((a, k) => {
       const next = mine[k + 1];
       const dur = a.endS - a.startS;
@@ -834,9 +915,8 @@ export function compareExecution(
       const pts = inWin.filter((p) => p.t >= at(startS) && p.t <= at(endS));
       const path = a.path.map((q) => toField(q, rep));
       const ds = pts.map((p) => distanceToPath(p, path));
-      // Started moving: a start within ±1 s of the planned start, when the player was standing.
-      const st = startsOf(tr, at(a.startS - params.startWindowS), at(a.startS + params.startWindowS), params);
-      const startedS = st.length ? (st[0]! - rep.snapMs) / 1000 : null;
+      // Started moving: a start within ±1 s of the planned start, each start attributed once (#79).
+      const { startedS, startEvidence } = starts[k]!;
       // Each drawn point, in order: the closest recorded position strictly after the previous point's
       // (whether or not that point was reached). None left: no evidence (closestM null), not a miss.
       let afterMs = at(startS);
@@ -873,6 +953,7 @@ export function compareExecution(
         plannedStartS: a.startS,
         plannedEndS: a.endS,
         startedS,
+        startEvidence,
         pathMedianM: median(ds),
         pathP90M: quantile([...ds].sort((x, y) => x - y), 0.9),
         samples: pts.length,
@@ -942,7 +1023,11 @@ export interface PlayRepResponse {
 
 export interface SnapSuggestion {
   snapAt: string;
-  /** Devices that started moving together, and devices with data then; null for a time given by the coach. */
+  /**
+   * Devices that started moving together, and devices with data (speed or position) within
+   * `startWindowS` of the snap, the starters included (`started ≤ of`, #78); null for a time given by
+   * the coach. Timing evidence only: `devicesAtSnap` says which of them have a position to match.
+   */
   started: number | null;
   of: number | null;
   /**
