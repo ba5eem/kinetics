@@ -284,10 +284,10 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
         synthetic: s.synthetic,
       };
     });
-    const { inserted, counters } = await repo.insertSamples(pool, batch.sessionId, batch.deviceId, receivedAt, rows);
+    const { inserted, accepted, counters } = await repo.insertSamples(pool, batch.sessionId, batch.deviceId, receivedAt, rows);
 
-    const stored: StoredSample[] = rows
-      .filter((r) => inserted.has(r.seq))
+    // Exactly the rows PostgreSQL stored: a discarded duplicate never reaches the live view (audit #4).
+    const stored: StoredSample[] = accepted
       .map((r) => ({
         seq: r.seq, t: r.deviceTime.toISOString(), receivedAt: receivedAt.toISOString(),
         lat: r.lat, lon: r.lon, positionInput: r.positionInput, x: r.x, y: r.y, hAcc: r.hAcc, speed: r.speed,

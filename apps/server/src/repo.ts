@@ -184,6 +184,11 @@ export interface SampleRow {
 export interface InsertResult {
   /** Sequence numbers newly stored. */
   inserted: Set<number>;
+  /**
+   * The rows actually stored, in batch order: the first of several rows sharing a new sequence number,
+   * never a resend of one already stored (audit #4). Only these may be published live.
+   */
+  accepted: SampleRow[];
   /** Of those, the ones that arrived after a newer sample from this device was already stored. */
   late: Set<number>;
   counters: DeviceCounters;
@@ -209,15 +214,30 @@ export async function insertSamples(
       [sessionId, deviceId],
     );
     const before = lock[0]?.max_device_time?.getTime() ?? null;
-    // Late = older than the newest sample stored before this batch, or older than one earlier in this batch.
+    // Under the device lock no other batch can store this device's samples, so the sequence numbers
+    // already stored are exact. Duplicates (resends, or a repeated sequence within this batch: the first
+    // row wins) are dropped before anything else, so they can neither advance the time watermark nor
+    // change late flags (audit #4).
+    const { rows: existing } = await client.query<{ seq: string }>(
+      "SELECT seq FROM telemetry_sample WHERE session_id = $1 AND device_id = $2 AND seq = ANY($3::bigint[])",
+      [sessionId, deviceId, samples.map((s) => s.seq)],
+    );
+    const taken = new Set(existing.map((r) => Number(r.seq)));
+    const fresh: SampleRow[] = [];
+    for (const s of samples) {
+      if (taken.has(s.seq)) continue;
+      taken.add(s.seq);
+      fresh.push(s);
+    }
+    // Late = older than the newest sample stored before this batch, or older than one accepted earlier in this batch.
     const lateFlags: boolean[] = [];
     let running = before;
-    for (const s of samples) {
+    for (const s of fresh) {
       const t = s.deviceTime.getTime();
       lateFlags.push(running !== null && t < running);
       running = running === null ? t : Math.max(running, t);
     }
-    const col = <K extends keyof SampleRow>(k: K) => samples.map((s) => s[k]);
+    const col = <K extends keyof SampleRow>(k: K) => fresh.map((s) => s[k]);
     const { rows } = await client.query<{ seq: string; late: boolean; device_time: Date }>(
       `INSERT INTO telemetry_sample (session_id, device_id, received_at, seq, device_time, lat, lon, x_m, y_m,
           position_input, h_acc_m, speed_mps, speed_acc_mps, heading_deg, heading_acc_deg, hr_bpm, battery, source,
@@ -232,7 +252,7 @@ export async function insertSamples(
         sessionId, deviceId, receivedAt,
         col("seq"), col("deviceTime"), col("lat"), col("lon"), col("x"), col("y"), col("positionInput"),
         col("hAcc"), col("speed"), col("speedAcc"), col("heading"), col("headingAcc"), col("hr"), col("battery"),
-        samples.map((s) => JSON.stringify(s.source)), col("synthetic"), lateFlags,
+        fresh.map((s) => JSON.stringify(s.source)), col("synthetic"), lateFlags,
       ],
     );
     const inserted = new Set(rows.map((r) => Number(r.seq)));
@@ -251,6 +271,7 @@ export async function insertSamples(
     await client.query("COMMIT");
     return {
       inserted,
+      accepted: fresh.filter((s) => inserted.has(s.seq)),
       late,
       counters: { accepted: Number(c[0]!.accepted_count), duplicates: Number(c[0]!.duplicate_count), late: Number(c[0]!.late_count) },
     };

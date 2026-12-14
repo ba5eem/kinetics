@@ -512,6 +512,41 @@ describe("WebSocket live stream", () => {
     c.ws.close();
   });
 
+  it("publishes only the rows PostgreSQL stored; duplicates move neither the live view nor late counts (audit #4)", async () => {
+    const id = await newSession();
+    const T = (s: number) => new Date(Date.UTC(2026, 0, 11, 15, 0, s)).toISOString();
+    const c = connect(id);
+    await c.waitFor((m) => m.type === "snapshot");
+    // seq 5 twice in one batch, the second with a later time and another position; then seq 6.
+    const r1 = await ingest(id, [sample(5, 10, 10), sample(5, 90, 40, { t: T(50) }), sample(6, 20, 10)]);
+    expect(r1.json()).toEqual({ accepted: 2, duplicates: 1 });
+    await c.waitFor((m) => m.type === "updates" && m.updates.some((u) => u.sample?.seq === 6));
+    // A resend of stored seq 6 with a later time, then a new point after the stored data.
+    const r2 = await ingest(id, [sample(6, 80, 40, { t: T(60) }), sample(7, 21, 10)]);
+    expect(r2.json()).toEqual({ accepted: 1, duplicates: 1 });
+    const live = await c.waitFor((m) => m.type === "updates" && m.updates.some((u) => u.sample?.seq === 7));
+    c.ws.close();
+
+    const { rows } = await pool.query("SELECT seq, device_time, x_m, late FROM telemetry_sample ORDER BY seq");
+    expect(rows.map((r) => [Number(r.seq), (r.device_time as Date).toISOString(), Math.round(r.x_m), r.late])).toEqual([
+      [5, T(5), 10, false], [6, T(6), 20, false], [7, T(7), 21, false],
+    ]);
+    const sd = await pool.query("SELECT max_device_time, late_count::int, duplicate_count::int FROM session_device WHERE session_id = $1", [id]);
+    expect(sd.rows[0]).toMatchObject({ max_device_time: new Date(T(7)), late_count: 0, duplicate_count: 2 });
+
+    // Every live sample matches a stored row; the discarded positions never appeared.
+    const shown = c.messages.flatMap((m) => (m.type === "updates" ? m.updates.flatMap((u) => [u.sample, ...u.recent]) : []))
+      .filter((s): s is NonNullable<typeof s> => s !== null);
+    expect(shown.length).toBeGreaterThan(0);
+    for (const s of shown) {
+      const row = rows.find((r) => Number(r.seq) === s.seq)!;
+      expect([s.t, Math.round(s.x!)]).toEqual([(row.device_time as Date).toISOString(), Math.round(row.x_m)]);
+    }
+    const u = live.type === "updates" ? live.updates[0]! : null;
+    expect(u!.sample).toMatchObject({ seq: 7, t: T(7) });
+    expect(u!.counters).toEqual({ accepted: 3, duplicates: 2, late: 0 });
+  });
+
   it("sends a snapshot, then live samples; late samples are not shown as current", async () => {
     const id = await newSession();
     await ingest(id, [sample(0, 10, 10)]);
