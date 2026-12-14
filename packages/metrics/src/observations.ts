@@ -161,7 +161,15 @@ export function observe(entries: readonly HistoryEntry[], windows: readonly Metr
   const checks = new Checks();
   const cut = (w: MetricsWindow) => !windowComplete(w, opts.completeBefore);
   const whole = windows.find((w) => w.kind === "session");
-  const inWindow = (w: MetricsWindow) => entries.filter((e) => e.window.id === w.id).sort(byMarker);
+  // Entries grouped by window once (audit #21), each group in roster order.
+  const byWindow = new Map<string, HistoryEntry[]>();
+  for (const e of entries) {
+    const g = byWindow.get(e.window.id);
+    if (g) g.push(e);
+    else byWindow.set(e.window.id, [e]);
+  }
+  for (const g of byWindow.values()) g.sort(byMarker);
+  const inWindow = (w: MetricsWindow): readonly HistoryEntry[] => byWindow.get(w.id) ?? [];
   const push = (rule: RuleId, w: MetricsWindow, e: HistoryEntry | null, evidence: Evidence[]) => {
     const r = ruleOf(rule);
     out.push({ id: `${rule}/${w.id}/${e ? e.deviceId : "group"}`, rule, ruleVersion: r.version, kind: r.kind, sessionId: e?.sessionId ?? entries[0]?.sessionId ?? "", window: windowOf(w), subject: e ? subjectOf(e) : null, evidence });
