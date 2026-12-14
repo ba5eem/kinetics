@@ -58,6 +58,8 @@ export const calibrateFieldSchema = z.discriminatedUnion("method", [
         .refine((ps) => new Set(ps.map((p) => p.corner)).size === ps.length, { message: "each corner at most once" }),
       /** True: return the fit without saving it. */
       dryRun: z.boolean().default(false),
+      /** Audit #131: the calibration revision the coach started from (0 = not calibrated); required to save. */
+      expectedRevision: z.number().int().min(0).optional(),
     })
     .strict(),
   z
@@ -68,6 +70,7 @@ export const calibrateFieldSchema = z.discriminatedUnion("method", [
       bearingDeg: z.number().min(0).lt(360),
       source: z.enum(POINT_SOURCES),
       dryRun: z.boolean().default(false),
+      expectedRevision: z.number().int().min(0).optional(),
     })
     .strict(),
 ]);
@@ -112,6 +115,11 @@ export interface VenueField {
   /** Whether sessions can use it: calibrated, and a kind the coaching field draws (American football so far). */
   usableForSessions: boolean;
   calibration: FieldCalibrationRecord | null;
+  /**
+   * Audit #131, #132: 0 while not calibrated, one more with each saved calibration. Saving a calibration and
+   * deleting the field name the revision the coach saw (409 `calibration_changed` otherwise).
+   */
+  calibrationRevision: number;
   sessionCount: number;
 }
 
@@ -123,7 +131,13 @@ export interface Venue {
   fields: VenueField[];
   createdAt: string;
   updatedAt: string;
+  /** Audit #132: changes when its fields or their calibrations change; deleting the venue names it. */
+  revision: string;
 }
+
+/** Audit #132: deleting a venue names the revision reviewed; deleting a field, the calibration revision. */
+export const deleteVenueQuerySchema = z.object({ revision: z.string().regex(/^[0-9a-f]{16}$/) }).strict();
+export const deleteFieldQuerySchema = z.object({ revision: z.coerce.number().int().min(0) }).strict();
 
 /** A calibrated field a session can start on, for pickers. */
 export interface FieldChoice {
