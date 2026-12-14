@@ -823,3 +823,108 @@ test("at 390 px short consecutive movements are separate 44 px targets; ruler la
   expect(ticks.length).toBeLessThan(20);
   await ctx.close();
 });
+
+/** Shapes drawn in a diagram that fall outside its view box (#56): movements, player markers and note keys. */
+async function outsideView(page: Page, testid: string) {
+  return page
+    .getByTestId(testid)
+    .locator("svg")
+    .first()
+    .evaluate((svg: SVGSVGElement) => {
+      const vb = svg.viewBox.baseVal;
+      const out: string[] = [];
+      for (const g of Array.from(svg.querySelectorAll('[data-testid$="play-action"], [data-testid$="play-player"], [data-testid$="play-note"]'))) {
+        for (const el of Array.from(g.querySelectorAll("path, line, circle, polygon"))) {
+          if (el.getAttribute("stroke") === "transparent" || el.getAttribute("fill") === "transparent" || el.classList.contains("focus-ring")) continue;
+          const b = (el as SVGGraphicsElement).getBBox();
+          if (b.x < vb.x - 1e-3 || b.y < vb.y - 1e-3 || b.x + b.width > vb.x + vb.width + 1e-3 || b.y + b.height > vb.y + vb.height + 1e-3)
+            out.push(`${g.getAttribute("data-testid")} ${g.getAttribute("data-action") ?? g.getAttribute("data-label") ?? g.getAttribute("data-note")}`);
+        }
+      }
+      return out;
+    });
+}
+const pdfPages = (pdf: Buffer) => (pdf.toString("latin1").match(/\/Type\s*\/Page(?![a-z])/g) ?? []).length;
+
+test("the play card holds the whole plan, hash marks follow the ball, and paper shows the plan with full notes (#56, #57)", async ({ page }) => {
+  test.setTimeout(90_000);
+  // A Post from 1 yd off the line (ends near 30 yd), a Go, a Corner, a Wheel, a wide split and a far note of 80 characters.
+  let doc = newPlay("Card fit", "gun-2x2");
+  const id = (l: string) => doc.players.find((p) => p.label === l)!.id;
+  doc = { ...doc, players: doc.players.map((p) => (p.label === "Z" ? { ...p, x: -1 * YARD_M } : p.label === "X" ? { ...p, y: -25 * YARD_M } : p)) };
+  for (const [label, route] of [["Z", "post"], ["X", "go"], ["Y", "corner"], ["H", "wheel"]] as const) {
+    const p = doc.players.find((x) => x.id === id(label))!;
+    doc = { ...doc, actions: [...doc.actions, actionFromTemplate(doc, p.id, ROUTES.find((r) => r.id === route)!, { x: p.x, y: p.y })] };
+  }
+  const noteText = "Read the safety and make the call at the line; check to the flat if he rotates.".padEnd(80, ".");
+  expect(noteText).toHaveLength(80);
+  doc = { ...doc, notesOnField: [{ id: "n1", x: 31 * YARD_M, y: 22 * YARD_M, text: noteText }] };
+  const play = await newStoredPlay(page, doc);
+  await page.setViewportSize({ width: 1366, height: 900 });
+  await page.goto(`/playbook/plays/${play.id}?view=card`);
+  await expect(page.getByTestId("assign-row")).toHaveCount(11);
+
+  // #56: every path, end and marker is inside the card, on screen and on paper.
+  expect(await outsideView(page, "play-diagram")).toEqual([]);
+  await page.emulateMedia({ media: "print" });
+  await expect(page.getByTestId("print-diagram")).toBeVisible();
+  expect(await outsideView(page, "print-diagram")).toEqual([]);
+  await page.emulateMedia({ media: "screen" });
+
+  // #56: hash marks come from the ball placement; Flip mirrors them with the play.
+  const guides = page.getByTestId("card-guides");
+  await expect(guides).toHaveAttribute("data-hash-left", "-8.12");
+  await expect(guides).toHaveAttribute("data-hash-right", "8.12");
+  await page.getByRole("radio", { name: "Left hash" }).click();
+  await expect(guides).toHaveAttribute("data-hash-left", "0.00");
+  await expect(guides).toHaveAttribute("data-hash-right", "16.25");
+  const z = page.locator('[data-testid="play-player"][data-label="Z"]');
+  const zx = Number(await z.getAttribute("data-x"));
+  await page.getByTestId("mirror").click();
+  await expect(guides).toHaveAttribute("data-hash-left", "-16.25");
+  await expect(guides).toHaveAttribute("data-hash-right", "0.00");
+  await expect(z).toHaveAttribute("data-x", (-zx).toFixed(2));
+  await page.getByTestId("mirror").click();
+  await page.getByRole("radio", { name: "Middle" }).click();
+
+  // #57: the printed alignment is the plan's, before playback, paused and at the end, without the selection.
+  const printedZ = page.locator('[data-testid="print-play-player"][data-label="Z"]');
+  await page.emulateMedia({ media: "print" });
+  await expect(printedZ).toHaveAttribute("data-y", "0.91");
+  await page.emulateMedia({ media: "screen" });
+  const slider = page.getByTestId("playback-slider");
+  await slider.focus();
+  await page.keyboard.press("End");
+  await expect(z).not.toHaveAttribute("data-y", "0.91");
+  await page.locator('[data-testid="assign-row"][data-label="Z"]').getByTestId("assign-select").focus();
+  await page.emulateMedia({ media: "print" });
+  await expect(printedZ).toHaveAttribute("data-y", "0.91");
+  await expect(page.getByTestId("print-diagram").locator('[stroke-width="0.35"]')).toHaveCount(0);
+  await expect(page.getByTestId("play-diagram")).toBeHidden();
+  // The field note is a numbered key with its full text in the legend.
+  await expect(page.getByTestId("card-note-item")).toContainText(noteText);
+  await expect(page.getByTestId("card-note-item")).toBeVisible();
+  await page.emulateMedia({ media: "screen" });
+
+  // #57: short coaching notes print under the card on one page; the button says so.
+  const notes = page.getByTestId("play-notes");
+  await notes.fill("Snap on two. Z: read the safety.");
+  await expect(page.getByTestId("print")).toHaveAttribute("data-tip", "Print the play card, black on white, on one page");
+  await expect(page.getByTestId("print-notes")).toHaveAttribute("data-next-page", "false");
+  await expect(page.getByTestId("print-continued")).toHaveCount(0);
+  expect(pdfPages(await page.pdf({ format: "Letter" }))).toBe(1);
+
+  // A long note with line breaks (969 characters): the card says the notes continue, and they start page 2.
+  const line = "Coaching point: the read, the leverage and the landmark for this route.";
+  let long = "";
+  while ((long + line + "\n").length <= 969) long += line + "\n";
+  long = long.padEnd(969, ".");
+  await notes.fill(long);
+  await expect(page.getByTestId("print")).toHaveAttribute("data-tip", /continue on the next page/);
+  await expect(page.getByTestId("print-notes")).toHaveAttribute("data-next-page", "true");
+  await page.emulateMedia({ media: "print" });
+  await expect(page.getByTestId("print-continued")).toBeVisible();
+  await expect(page.getByTestId("print-notes")).toContainText("(continued)");
+  await page.emulateMedia({ media: "screen" });
+  expect(pdfPages(await page.pdf({ format: "Letter" }))).toBe(2);
+});

@@ -41,7 +41,7 @@ export function AccountBar() {
   };
   const link = "min-h-11 inline-flex items-center rounded-full px-3 font-semibold no-underline";
   return (
-    <nav aria-label="Account" data-testid="account-bar" className="w-full border-b" style={{ borderColor: "var(--border)", background: "var(--surface)" }}>
+    <nav aria-label="Account" data-testid="account-bar" className="w-full border-b print:hidden" style={{ borderColor: "var(--border)", background: "var(--surface)" }}>
       <div className="max-w-6xl mx-auto px-4 flex flex-wrap items-center gap-x-3 gap-y-1 py-1">
         <Link href="/" className={link} style={{ color: "var(--text)" }} data-tip="Kinetics: open the home page with sessions and every area">Kinetics</Link>
         <span className="text-sm truncate" style={{ color: "var(--text-2)" }} data-testid="account-org">{account.organization.name}</span>
