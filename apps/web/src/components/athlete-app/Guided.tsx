@@ -34,7 +34,7 @@ export function Steps(p: { at: number }) {
   return (
     <ol className="flex gap-1" aria-label={`Step ${p.at + 1} of ${JOIN_STEPS.length}: ${JOIN_STEPS[p.at]}`}>
       {JOIN_STEPS.map((s, i) => (
-        <li key={s} className="flex-1 flex flex-col gap-1" aria-current={i === p.at ? "step" : undefined}>
+        <li key={s} className="flex-1 min-w-0 flex flex-col gap-1 [overflow-wrap:anywhere]" aria-current={i === p.at ? "step" : undefined}>
           <span className="h-1.5 rounded-full" style={{ background: i <= p.at ? "var(--accent)" : "var(--subtle)" }} />
           <span className="text-[11px] font-semibold" style={{ color: i === p.at ? "var(--text)" : "var(--text-2)" }}>
             {i < p.at ? "✓ " : ""}
