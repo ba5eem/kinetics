@@ -18,7 +18,9 @@ import {
   placed,
   recordedAt,
   spotAcrossText,
+  snapStartersText,
   spotLineText,
+  startText,
   statusText,
   timeDiffText,
   trailOf,
@@ -161,5 +163,28 @@ describe("snap finder wording and saving (P08-R01 #69, #70)", () => {
     expect(noMatchText(none)).toMatch(/No athlete has a stored position at this moment/);
     expect(noMatchText({ ...none, devicesAtSnap: ["a"] })).toMatch(/Only 1 device has a position.*Choose who wore it and the direction/);
     expect(noMatchText({ ...none, devicesAtSnap: ["a", "b"] })).toMatch(/2 devices have a position/);
+  });
+});
+
+describe("snap starters and movement starts (#78, #79)", () => {
+  const snap: SnapSuggestion = { snapAt: "2026-01-11T15:00:10.000Z", started: 2, of: 2, suggestion: null, devicesAtSnap: [] };
+
+  it("an all-speed group conveys timing without implying positions", () => {
+    expect(snapStartersText(snap)).toBe("2 of 2 athletes with data started moving together (timing from speed only: none has a stored position at this moment)");
+  });
+
+  it("a mixed group says how many can be matched; a fully positioned group says nothing more", () => {
+    expect(snapStartersText({ ...snap, of: 3, devicesAtSnap: ["b"] })).toBe("2 of 3 athletes with data started moving together (1 of the 3 has a stored position at this moment)");
+    expect(snapStartersText({ ...snap, of: 3, devicesAtSnap: ["b", "c"] })).toMatch(/\(2 of the 3 have a stored position/);
+    expect(snapStartersText({ ...snap, devicesAtSnap: ["a", "b"] })).toBe("2 of 2 athletes with data started moving together");
+    expect(snapStartersText({ ...snap, started: null, of: null })).toBe("your snap time");
+  });
+
+  it("a start, continuous movement and no start are told apart", () => {
+    const a = { kind: "route" as const, plannedStartS: 0.4 };
+    expect(startText({ ...a, startedS: 0.6, startEvidence: "start" })).toBe("+0.6 s (0.2 s later than drawn)");
+    expect(startText({ ...a, startedS: null, startEvidence: "moving" })).toMatch(/already moving at the drawn start/);
+    expect(startText({ ...a, startedS: null, startEvidence: "none" })).toMatch(/no start from standing within 1 s/);
+    expect(startText({ ...a, kind: "motion", startedS: 0, startEvidence: "start" })).toBe("—");
   });
 });

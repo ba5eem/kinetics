@@ -115,7 +115,7 @@ Dependencies default to "previous milestone approved" unless listed otherwise.
   - [x] Foundational metric limitations are understood.
   - [x] Privacy and safety constraints are identified.
   - [x] ROADMAP.md contains the complete project roadmap.
-  *(Checked by the implementing agent; pending owner verification.)*
+  *(Checked by the implementing agent; the owner approved the milestone 2026-12-11.)*
 
 ---
 

@@ -3,6 +3,7 @@ import { YARD_M } from "@kinetics/field";
 import { newPlay, playTiming, positionsAt, routePoints, ROUTES, type PlayDoc, type PlayPoint } from "@kinetics/playbook";
 import type { StoredSample } from "@kinetics/telemetry";
 import {
+  attributeStarts,
   buildTrack,
   compareExecution,
   devicesAt,
@@ -12,6 +13,7 @@ import {
   hungarian,
   localAccuracy,
   sideOfTeam,
+  snapStartCheck,
   startsOf,
   suggestAssignments,
   toField,
@@ -610,5 +612,105 @@ describe("#77 a start needs the whole standing second", () => {
     // Cut the recording to start 0.5 s before the first start: no device has stood a full second.
     const cut = [0, 0.2, 0.4].map((d, i) => buildTrack(`c${i}`, fixes([...at10(2.5, 3 + d, 0), ...at10(3.1 + d, 5, 3)].map(([s, v]) => ({ s, x: i * 5, y: 0, hAcc: 1, v })))));
     expect(findSnaps(cut, T0, T0 + 6000, { minStarted: 3 })).toEqual([]);
+  });
+});
+
+describe("#78 snap starter counts use one population at the candidate time", () => {
+  /** Samples (s from T0, speed m/s) with or without a position. */
+  const dev = (id: string, pts: [number, number][], pos: { x: number; y: number } | null) =>
+    buildTrack(
+      id,
+      pts.map(([s, v], i) => ({ seq: i, t: new Date(T0 + Math.round(s * 1000)).toISOString(), x: pos?.x ?? null, y: pos?.y ?? null, hAcc: pos ? 1 : null, speed: v, hr: null, hrSource: null }) as StoredSample),
+    );
+  /** Standing at −1 and 0 s, moving at 3 m/s at +0.5 s (the audit fixture), shifted by `d` s from T0 + 10 s. */
+  const starter = (d = 0): [number, number][] => [[9 + d, 0], [10 + d, 0], [10.5 + d, 3], [11 + d, 3]];
+
+  it("two speed-only devices: 2 of 2 started, and neither has a position to match", () => {
+    const tracks = [dev("a", starter(), null), dev("b", starter(), null)];
+    const snaps = findSnaps(tracks, T0, T0 + 20_000);
+    expect(snaps).toEqual([{ t: T0 + 10_000, started: 2, of: 2 }]);
+    expect(devicesAt(tracks, snaps[0]!.t)).toEqual([]);
+  });
+
+  it("mixed: speed-only and positioned devices both count; a positioned bystander counts in `of`", () => {
+    const tracks = [dev("a", starter(), null), dev("b", starter(), { x: 5, y: 0 }), dev("c", [[9, 0], [10, 0], [10.5, 0], [11, 0]], { x: 9, y: 0 })];
+    const [s] = findSnaps(tracks, T0, T0 + 20_000);
+    expect(s).toMatchObject({ started: 2, of: 3 });
+    expect(devicesAt(tracks, s!.t)).toEqual(["b", "c"]);
+  });
+
+  it("missing positions around the snap: a device without data then is not counted; starters never exceed `of`", () => {
+    // `c` has data only up to 8.7 s: within 1 s of the earliest start (9.6 s), not of the candidate (10 s).
+    // Before #78 `of` counted positioned devices around the earliest start (b, c): "3 of 2".
+    const tracks = [dev("a", starter(-0.4), null), dev("b", starter(0), { x: 1, y: 0 }), dev("e", starter(0.4), null), dev("c", [[7, 0], [8.7, 0]], { x: 9, y: 0 })];
+    const snaps = findSnaps(tracks, T0, T0 + 20_000, { minStarted: 2 });
+    expect(snaps).toHaveLength(1);
+    expect(snaps[0]).toMatchObject({ t: T0 + 10_000, started: 3, of: 3 });
+    for (const s of snaps) expect(s.started).toBeLessThanOrEqual(s.of);
+  });
+});
+
+describe("#79 one acceleration is one start", () => {
+  /** Speeds at 10 Hz on [fromS, toS], at x = 0. */
+  const run = (fromS: number, toS: number, v: number) => Array.from({ length: Math.round((toS - fromS) * 10) + 1 }, (_, k) => ({ s: fromS + k / 10, x: 0, y: 0, hAcc: 1, v }));
+  const snapMs = T0 + 10_000;
+
+  it("two sequential actions overlapping in time: the single start goes to the first, the second is continuous movement", () => {
+    // Two 2 m actions at 5 m/s: drawn starts 0 and +0.4 s. One stand-to-run at 0 s, then continuous running.
+    const doc = smallPlay([{ label: "X", side: "offense", x: 0, y: 0 }], [
+      { label: "X", points: [{ x: 2, y: 0 }] },
+      { label: "X", points: [{ x: 2, y: 2 }] },
+    ]);
+    for (const a of doc.actions) a.speedMps = 5;
+    expect(playTiming(doc).actions.map((a) => a.startS)).toEqual([0, 0.4]);
+    const tr = buildTrack("d", fixes([...run(7, 10, 0), ...run(10.1, 13, 5)]));
+    const c = compareExecution(doc, [tr], { snapMs, spot: { x: 0, y: 0 }, dir: 1, assignments: [{ playerId: "p0", deviceId: "d" }], spotSource: "coach" });
+    const acts = c.players[0]!.actions;
+    expect(acts.map((a) => [a.startedS, a.startEvidence])).toEqual([
+      [0, "start"],
+      [null, "moving"],
+    ]);
+  });
+
+  it("a genuine second acceleration (after standing again) is attributed to the later action", () => {
+    const tr = buildTrack("d", fixes([...run(7, 10, 0), ...run(10.1, 10.4, 4), ...run(10.5, 11.6, 0), ...run(11.7, 13, 4)]));
+    const r = attributeStarts(tr, [{ startS: 0 }, { startS: 1.2 }], snapMs);
+    expect(r).toEqual([
+      { startedS: 0, startEvidence: "start" },
+      { startedS: 1.6, startEvidence: "start" },
+    ]);
+    // Order is by drawn start, whatever the order given.
+    expect(attributeStarts(tr, [{ startS: 1.2 }, { startS: 0 }], snapMs)).toEqual([r[1], r[0]]);
+  });
+
+  it("no start and no movement is 'none'; no speed near the drawn start is 'none' too", () => {
+    const still = buildTrack("d", fixes(run(7, 13, 0)));
+    expect(attributeStarts(still, [{ startS: 0 }], snapMs)).toEqual([{ startedS: null, startEvidence: "none" }]);
+    const gap = buildTrack("d", fixes([...run(7, 9, 0), ...run(11, 13, 0)]));
+    expect(attributeStarts(gap, [{ startS: 0 }], snapMs)).toEqual([{ startedS: null, startEvidence: "none" }]);
+  });
+
+  it("a delayed route that starts on time cannot hide that nobody started near the snap", () => {
+    // A goes at the snap but never moves; B's route is drawn 2 s after the snap and starts then.
+    const doc = smallPlay(
+      [
+        { label: "A", side: "offense", x: 0, y: 0 },
+        { label: "B", side: "offense", x: 0, y: 5 },
+      ],
+      [
+        { label: "A", points: [{ x: 6, y: 0 }] },
+        { label: "B", points: [{ x: 6, y: 5 }] },
+      ],
+    );
+    doc.actions[1]!.delayS = 2;
+    const a = buildTrack("a", fixes(run(7, 14, 0)));
+    const b = buildTrack("b", fixes([...run(7, 12, 0), ...run(12.1, 14, 6)].map((p) => ({ ...p, y: 5 }))));
+    const rep = { snapMs, spot: { x: 0, y: 0 }, dir: 1 as AttackDir, assignments: [{ playerId: "p0", deviceId: "a" }, { playerId: "p1", deviceId: "b" }], spotSource: "coach" as const };
+    const c = compareExecution(doc, [a, b], rep);
+    expect(c.players[1]!.actions[0]).toMatchObject({ startedS: 2, startEvidence: "start" });
+    expect(snapStartCheck(c)).toEqual({ tested: 1, startedNearSnap: 0 });
+    // When A does go at the snap, the check passes.
+    const a2 = buildTrack("a", fixes([...run(7, 10, 0), ...run(10.1, 14, 6)]));
+    expect(snapStartCheck(compareExecution(doc, [a2, b], rep))).toEqual({ tested: 1, startedNearSnap: 1 });
   });
 });

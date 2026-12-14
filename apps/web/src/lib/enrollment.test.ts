@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { codeShapeOk, formatCode, normalizeCode } from "@kinetics/telemetry";
-import { codeFromHash, describeBrowser, enrollErrorText, timeLeft } from "./enrollment";
+import { codeFromHash, describeBrowser, enrollErrorText, enrollmentLoadError, timeLeft } from "./enrollment";
 
 describe("enrollment words", () => {
   it("explains API refusals in plain language", () => {
@@ -35,5 +35,15 @@ describe("enrollment words", () => {
     expect(codeShapeOk("k7mp-q2xh")).toBe(true);
     expect(codeShapeOk("K7MP-Q2X0")).toBe(false); // 0 is not in the alphabet
     expect(codeShapeOk("ABCDE")).toBe(false);
+  });
+});
+
+describe("Devices and enrollment refused (#168)", () => {
+  it("tells a viewer which roles may open it, without consent or device details", () => {
+    const t = enrollmentLoadError("403 forbidden");
+    expect(t).toMatch(/coaches and administrators/);
+    expect(t).toMatch(/ask an administrator for the coach role/);
+    expect(enrollmentLoadError("404 not found")).toMatch(/does not exist/);
+    expect(enrollmentLoadError("500 oops")).toBe("Cannot load enrollment (500 oops).");
   });
 });

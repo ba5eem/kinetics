@@ -140,6 +140,7 @@ const ERRORS: Record<string, string> = {
   too_many_fields: "This venue has the most fields allowed (20).",
   synthetic_mismatch: "A synthetic (fictional) venue takes only synthetic positions, and a real venue never takes them.",
   calibration_failed: "These corners cannot define the field.",
+  outside_projection_domain: "Kinetics maps fields between 80° S and 80° N only.",
   field_not_calibrated: "This field is not calibrated yet.",
   field_kind_not_supported: "Sessions can use American football fields only, for now.",
   field_not_found: "The field no longer exists.",

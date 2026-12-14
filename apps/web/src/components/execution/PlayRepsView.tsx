@@ -8,7 +8,7 @@ import type { AttackDir, PlacementFit, PlayRepListResponse, SnapSuggestion, Sugg
 import type { CollectionResponse, PlayCollection, StoredPlay } from "@kinetics/playbook";
 import { createRep, suggestReps, type Placement } from "@/app/sessions/play-rep-actions";
 import { getJson } from "@/lib/api";
-import { assignmentsToSave, clockText, matchDistanceText, noMatchText, parsePlaysQuery, placementText, placementToSave, repName, spotAcrossText, spotLineText, unconfirmedDefenders } from "@/lib/execution-view";
+import { assignmentsToSave, clockText, matchDistanceText, noMatchText, parsePlaysQuery, placementText, placementToSave, repName, snapStartersText, spotAcrossText, spotLineText, unconfirmedDefenders } from "@/lib/execution-view";
 import { useTheme } from "../concepts/shared";
 import { TeamHeader, selectStyle } from "../team/parts";
 
@@ -260,7 +260,7 @@ export function PlayRepsView({ sessionId }: { sessionId: string }) {
                   <li key={s.snapAt} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm" data-testid="snap-candidate">
                     <span className="num font-semibold">{clockText(s.snapAt)}</span>
                     <span className="muted">
-                      {s.started !== null ? `${s.started} of ${s.of} athletes started moving together` : "your snap time"}
+                      {snapStartersText(s)}
                       {s.suggestion
                         ? ` · ${s.suggestion.assignments.length} of ${play.document.players.length} drawn players matched to a device, ${matchDistanceText(s.suggestion)}`
                         : ""}
