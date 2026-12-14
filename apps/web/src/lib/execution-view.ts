@@ -1,6 +1,6 @@
 import { FIELD_WIDTH_M, FIELD_LENGTH_M, YARD_M } from "@kinetics/field";
-import type { ActionComparison, AttackDir, ExecutionComparison, PlacementFit, PlacementSummary, PlayerComparison, PlayRep, RepAthlete, SnapSuggestion } from "@kinetics/metrics";
-import { HASH_Y_M, playTiming, positionsAt, type PlayDoc, type PlayPoint } from "@kinetics/playbook";
+import { gapRuleS, type ActionComparison, type AttackDir, type ExecutionComparison, type PlacementFit, type PlacementSummary, type PlayerComparison, type PlayRep, type RepAthlete, type SnapSuggestion } from "@kinetics/metrics";
+import { HASH_Y_M, playTiming, positionsAt, type PlayDoc, type PlayPoint, type PlayTiming } from "@kinetics/playbook";
 
 /*
  * P06-M04: wording and geometry of the planned-versus-executed view (docs/design/execution.md).
@@ -101,16 +101,26 @@ export function spotAcrossText(spot: PlayPoint, dir: AttackDir): string {
 
 export const dirText = (dir: AttackDir) => (dir === 1 ? "attacking the right end zone (→)" : "attacking the left end zone (←)");
 
-export function statusText(p: PlayerComparison, params: { compareMaxAccuracyM: number }): string {
+/**
+ * Why a player is not compared, and what the field shows for them instead (#75). `drawnMovement`: the
+ * drawing gives the player a movement (only then is a recorded path drawn, from just before it).
+ */
+export function statusText(p: PlayerComparison, params: { compareMaxAccuracyM: number }, drawnMovement = true): string {
   switch (p.status) {
     case "untracked":
       return "Not tracked: no device assigned. Nothing is shown for this player.";
     case "no-data":
       return "No stored positions around this rep.";
-    case "accuracy":
+    case "accuracy": {
+      const why =
+        p.medianAccM === null
+          ? "Not compared: the device mostly did not report its accuracy."
+          : `Not compared: typical accuracy ${p.medianAccM.toFixed(1)} m is worse than ${params.compareMaxAccuracyM} m.`;
+      if (!drawnMovement) return `${why} No movement is drawn for this player, so no recorded path is shown; the stored position nearest the time shown is.`;
       return p.medianAccM === null
-        ? "Not compared: the device mostly did not report its accuracy."
-        : `Not compared: typical accuracy ${p.medianAccM.toFixed(1)} m is worse than ${params.compareMaxAccuracyM} m. The path is drawn with its band.`;
+        ? `${why} The recorded path is drawn without a band, because its accuracy is unknown.`
+        : `${why} The recorded path is drawn with its band.`;
+    }
     case "spot":
       return "Not compared: the ball spot was fitted from devices that did not all report their accuracy at the snap, so its possible error is unknown. Place the ball by hand to compare.";
     default:
@@ -144,6 +154,45 @@ export function recordedAt(rec: PlayerComparison["recorded"], t: number, withinS
  * second before their first drawn movement up to `t`. Players with nothing drawn get no trail (their
  * nearest position is still shown), so standing jitter does not hide the routes.
  */
+/** When a player's first drawn movement starts, s from the snap; null when nothing is drawn for them. From the drawing, whether or not the player was compared (#75). */
+export function firstDrawnStartS(timing: PlayTiming, playerId: string): number | null {
+  let first: number | null = null;
+  for (const a of timing.actions) if (a.playerId === playerId && (first === null || a.startS < first)) first = a.startS;
+  return first;
+}
+
+type Rec = PlayerComparison["recorded"][number];
+
+/** Median time between consecutive stored positions, s; null with fewer than two. */
+function medianIntervalS(rec: readonly Rec[]): number | null {
+  const d: number[] = [];
+  for (let i = 1; i < rec.length; i++) if (rec[i]!.t > rec[i - 1]!.t) d.push(rec[i]!.t - rec[i - 1]!.t);
+  if (!d.length) return null;
+  d.sort((a, b) => a - b);
+  const m = Math.floor(d.length / 2);
+  return d.length % 2 ? d[m]! : (d[m - 1]! + d[m]!) / 2;
+}
+
+/**
+ * A trail split where the device was silent (#74): two consecutive stored positions further apart in
+ * time than the gap rule of the metrics (`gapRuleS`: 3 × the device's median interval, at least 2 s)
+ * are not joined, so no line or band crosses time without a fix. `intervalS` is the device's median
+ * interval (from the comparison); without one it is taken from the positions themselves. A run of one
+ * position is an isolated fix, drawn as a dot, never as a line.
+ */
+export function trailRuns(trail: readonly Rec[], intervalS: number | null): Rec[][] {
+  const runs: Rec[][] = [];
+  const interval = intervalS ?? medianIntervalS(trail);
+  const maxGapS = gapRuleS(interval ?? 1);
+  for (const p of trail) {
+    const run = runs[runs.length - 1];
+    const last = run?.[run.length - 1];
+    if (run && last && p.t - last.t <= maxGapS) run.push(p);
+    else runs.push([p]);
+  }
+  return runs;
+}
+
 export function trailOf(rec: PlayerComparison["recorded"], firstStartS: number | null, t: number): PlayerComparison["recorded"] {
   if (firstStartS === null) return [];
   const from = firstStartS - 0.5;
@@ -215,6 +264,39 @@ export const unconfirmedDefenders = (s: SnapSuggestion, players: readonly DrawnP
 export function assignmentsToSave(s: SnapSuggestion, players: readonly DrawnPlayer[], confirmed: boolean) {
   const pending = new Set(confirmed ? [] : unconfirmedDefenders(s, players));
   return (s.suggestion?.assignments ?? []).filter((a) => !pending.has(a.playerId));
+}
+
+/** The alignment the coach is editing on a rep: snap, ball (null: fitted) with its direction, and who wore which device. */
+export interface RepDraft {
+  snapMs: number;
+  spot: { x: number; y: number } | null;
+  dir: AttackDir;
+  assignments: Record<string, string>;
+}
+
+const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * The coach's draft carried onto a newly loaded saved alignment (#80). `from` is what the draft's edits
+ * were made on: the draft that was applied when one was sent, otherwise the saved alignment loaded before.
+ * Each part the coach left as it was in `from` takes the newly saved value; each part changed since stays
+ * as the coach set it (still to apply). Parts: the snap, the ball (spot with its direction), and each
+ * drawn player's device.
+ */
+export function rebaseDraft(current: RepDraft, from: RepDraft, saved: RepDraft): RepDraft {
+  const ballSame = sameJson(current.spot, from.spot) && current.dir === from.dir;
+  const assignments: Record<string, string> = {};
+  const ids = new Set([...Object.keys(current.assignments), ...Object.keys(from.assignments), ...Object.keys(saved.assignments)]);
+  for (const id of [...ids].sort()) {
+    const v = current.assignments[id] === from.assignments[id] ? saved.assignments[id] : current.assignments[id];
+    if (v !== undefined) assignments[id] = v;
+  }
+  return {
+    snapMs: current.snapMs === from.snapMs ? saved.snapMs : current.snapMs,
+    spot: ballSame ? saved.spot : current.spot,
+    dir: ballSame ? saved.dir : current.dir,
+    assignments,
+  };
 }
 
 /**

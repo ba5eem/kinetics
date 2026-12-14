@@ -4,12 +4,15 @@ import {
   gridLimit,
   type GridYards,
   type GroupSpacing,
+  type SpacingStep,
   type SpacingWithheld,
   type SpatialAthleteRow,
   type SpatialMeasure,
   type SpatialParams,
   type SpatialWindow,
 } from "@kinetics/metrics";
+
+import { fmtElapsed } from "./replay";
 
 /*
  * P06-M02: display helpers for the spatial view (docs/spatial.md, docs/design/spatial.md).
@@ -266,4 +269,17 @@ export const windowKeyOf = (q: Pick<SpatialQuery, "window" | "start" | "end">) =
 export function activeRoutes(chosen: readonly string[], athletes: readonly Pick<SpatialAthleteRow, "deviceId" | "quality">[]): string[] {
   const drawable = new Set(athletes.filter((a) => a.quality.positions > 0).map((a) => a.deviceId));
   return chosen.filter((id) => drawable.has(id));
+}
+
+/**
+ * The spacing values at one per-second snapshot, as one sentence (#39): what the charts' readout and the
+ * time control's accessible value say. `i` is the snapshot's index, `n` how many there are; `nearestOf`
+ * words the nearest distance as the charts do (#40). A snapshot
+ * that did not count says so; nothing is filled in from its neighbours.
+ */
+export function spacingMomentText(step: SpacingStep | null, i: number, n: number, stepMs: number, nearestOf: GroupSpacing["nearestOf"]): string {
+  const where = n > 1 && i === 0 ? " (first snapshot)" : n > 1 && i === n - 1 ? " (last snapshot)" : "";
+  const at = `At ${fmtElapsed(i * stepMs)}${where}`;
+  if (!step) return `${at}: no snapshot, too few athletes on the field (values not available).`;
+  return `${at}: ${step.n} athletes on the field · width ${fmtYd(step.widthM)} · depth ${fmtYd(step.depthM)} · ${nearestText(nearestOf).short} ${fmtYd(step.nearestM, 1)} · centre ${yardLineText(step.centroidX)}`;
 }

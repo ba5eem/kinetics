@@ -8,7 +8,9 @@ import { Segmented } from "../concepts/shared";
 import { selectStyle } from "../team/parts";
 import { PlaybackBar, btn, type PlayEditor, type Playback } from "./editor";
 import { NumberField } from "./Inspector";
-import { PlayDiagram, cardView, type Selection } from "./PlayDiagram";
+import { PlayDiagram, type Selection } from "./PlayDiagram";
+import { cardViewFor, printLayout, printTip } from "@/lib/play-card";
+import { pendingWorkText, type FieldWork } from "./FieldEditor";
 
 /*
  * P06-M03 — the playbook's Card view (concept B, chosen by the owner as the second view of the same play). The play is built from a table of assignments:
@@ -25,11 +27,15 @@ const HASHES = [
   { id: "right", label: "Right hash", tip: "Ball on the right hash" },
 ] as const;
 
-export function CardEditor({ ed, pb, sel, setSel }: { ed: PlayEditor; pb: Playback; sel: Selection; setSel: (s: Selection) => void }) {
+export function CardEditor({ ed, pb, sel, setSel, work }: { ed: PlayEditor; pb: Playback; sel: Selection; setSel: (s: Selection) => void; work: FieldWork }) {
   const [offense, setOffense] = useState("");
   const [defense, setDefense] = useState("");
 
   const doc = ed.doc as PlayDoc;
+  // #56: the card holds the whole plan; #57: what the printout holds and where.
+  const view = cardViewFor(doc);
+  const layout = printLayout(doc);
+  const label = `Play card of ${doc.name}: offense at the bottom attacking up. The table lists every player's alignment and assignment.`;
   const sides: PlayPlayer["side"][] = ["offense", "defense"];
   const applyFormation = () => {
     const fresh = newPlay(doc.name, offense || null, defense || null);
@@ -52,8 +58,27 @@ export function CardEditor({ ed, pb, sel, setSel }: { ed: PlayEditor; pb: Playba
   };
 
   return (
-    <div className="flex flex-col" data-testid="playbook-card">
+    // #62: leaving a field ends that edit gesture; the next change is a new undo step.
+    <div className="flex flex-col" data-testid="playbook-card" onBlur={ed.endGroup}>
       <div className="print-hide">
+        {pendingWorkText(doc, work) && (
+          <p className="mx-4 mb-2 px-3 py-2 rounded-lg text-sm flex flex-wrap items-center gap-2" style={{ background: "var(--subtle)" }} role="status" data-testid="pending-work">
+            <span>{pendingWorkText(doc, work)}</span>
+            <button
+              type="button"
+              className="min-h-11 px-3 rounded-full font-semibold"
+              style={btn()}
+              onClick={() => {
+                work.setDraft(null);
+                work.setNoteAt(null);
+              }}
+              data-tip="Discard: drop the path or note started in the Field view"
+              data-testid="pending-discard"
+            >
+              Discard it
+            </button>
+          </p>
+        )}
         <div className="flex flex-wrap items-end gap-2 px-4 pb-3">
           <label className="flex flex-col gap-1 text-sm">
             <span className="label text-xs muted">Offense formation</span>
@@ -80,7 +105,7 @@ export function CardEditor({ ed, pb, sel, setSel }: { ed: PlayEditor; pb: Playba
             Flip
           </button>
           <Segmented label="Ball on" options={HASHES.map((h) => ({ ...h }))} value={doc.hash} onChange={(h) => ed.change((d) => ({ ...d, hash: h }))} />
-          <button type="button" className="min-h-11 px-3 rounded-full text-sm font-semibold" style={btn()} onClick={() => window.print()} data-tip="Print the play card (black on white, one page)" data-testid="print">
+          <button type="button" className="min-h-11 px-3 rounded-full text-sm font-semibold" style={btn()} onClick={() => window.print()} data-tip={printTip(doc)} data-testid="print">
             Print card
           </button>
         </div>
@@ -91,21 +116,37 @@ export function CardEditor({ ed, pb, sel, setSel }: { ed: PlayEditor; pb: Playba
             <h2 className="text-lg font-bold" data-testid="card-name">{doc.name}</h2>
             <span className="text-xs muted">{doc.formation ?? "No formation"} · ball {doc.hash === "middle" ? "in the middle" : `on the ${doc.hash} hash`}</span>
           </div>
-          <PlayDiagram
-            doc={doc}
-            orientation="card"
-            ink="card"
-            view={cardView()}
-            label={`Play card of ${doc.name}: offense at the bottom attacking up. The table lists every player's alignment and assignment.`}
-            positions={pb.positions}
-            selection={sel}
-            onPlayerDown={(id, e) => {
-              e.stopPropagation();
-              setSel({ playerId: id });
-              document.getElementById(`assign-${id}`)?.focus();
-            }}
-            onPlayerKey={undefined}
-          />
+          <div className="print-hide">
+            <PlayDiagram
+              doc={doc}
+              orientation="card"
+              ink="card"
+              view={view}
+              label={label}
+              positions={pb.positions}
+              selection={sel}
+              onPlayerDown={(id, e) => {
+                e.stopPropagation();
+                setSel({ playerId: id });
+                document.getElementById(`assign-${id}`)?.focus();
+              }}
+              onPlayerKey={undefined}
+            />
+          </div>
+          {/* #57: paper shows the play as planned: alignments and paths, whatever the playback time or selection on screen. */}
+          <div className="hidden print:block" aria-hidden="true">
+            <PlayDiagram doc={doc} orientation="card" ink="card" view={view} label={label} positions={null} print testid="print-diagram" />
+          </div>
+          {doc.notesOnField.length > 0 && (
+            <ol className="text-sm flex flex-col gap-0.5" aria-label="Field notes" data-testid="card-note-legend">
+              {doc.notesOnField.map((n, i) => (
+                <li key={n.id} className="flex gap-2" data-testid="card-note-item">
+                  <span className="font-bold tabular-nums" aria-hidden="true">{i + 1}.</span>
+                  <span className="break-words min-w-0">{n.text}</span>
+                </li>
+              ))}
+            </ol>
+          )}
           <p className="text-xs muted">○ offense · △ defense · → route · ⊥ block · ∿ motion. Lines every 5 yd from the line of scrimmage.</p>
           <label className="flex flex-col gap-1 text-xs print-hide">
             <span className="muted">Coaching notes</span>
@@ -119,11 +160,22 @@ export function CardEditor({ ed, pb, sel, setSel }: { ed: PlayEditor; pb: Playba
               data-testid="play-notes"
             />
           </label>
-          {doc.notes && <p className="text-sm whitespace-pre-wrap hidden print:block">{doc.notes}</p>}
+          {layout.notesLines > 0 && layout.notesOnNextPage && (
+            <p className="text-sm font-semibold hidden print:block" data-testid="print-continued">
+              Coaching notes continue on the next page.
+            </p>
+          )}
           <div className="print-hide">
             <PlaybackBar pb={pb} compact />
           </div>
         </section>
+        {layout.notesLines > 0 && (
+          // #57: the full coaching notes; when they may not fit under the card they start a new page, and the card says so.
+          <section className={`hidden print:block w-full text-sm ${layout.notesOnNextPage ? "print-next-page" : ""}`} aria-hidden="true" data-testid="print-notes" data-next-page={layout.notesOnNextPage}>
+            <h2 className="font-bold">{layout.notesOnNextPage ? `${doc.name}: coaching notes (continued)` : "Coaching notes"}</h2>
+            <p className="whitespace-pre-wrap break-words">{doc.notes.trimEnd()}</p>
+          </section>
+        )}
         <div className="flex-1 min-w-0 w-full flex flex-col gap-4 print-hide">
           {sides.map((side) => {
             const players = doc.players.filter((p) => p.side === side);

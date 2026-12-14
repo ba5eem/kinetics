@@ -1,4 +1,6 @@
+import type { Route } from "@playwright/test";
 import { expect, test, token } from "./auth";
+import type { PlayRepResponse } from "@kinetics/metrics";
 import type { StoredPlay } from "@kinetics/playbook";
 import { testPlay } from "../../packages/simulator/src/football/test-play";
 import { API_PORT } from "../playwright.config";
@@ -143,6 +145,114 @@ test("a lab run of a drawn play: find snaps, compare, adjust, delete", async ({ 
   await expect(page.locator('[data-testid="rep-summary"]:visible')).toBeVisible();
   await expect(del).toHaveText("Delete rep");
   expect((await (await request.get(`${API}/v1/sessions/${sessionId}/plays/${repId}`)).json()).rep).toMatchObject({ version: 4, label: "Other editor" });
+
+  // Audit #80: edits made while Apply is in flight stay pending; a later Apply saves them. The save (a
+  // server action POST to this page) and the reload after it are each held 900 ms.
+  const repPath = new URL(page.url()).pathname;
+  const repApi = new RegExp(`/v1/sessions/${sessionId}/plays/${repId}$`);
+  const hold = async (route: Route) => {
+    await new Promise((r) => setTimeout(r, 900));
+    await route.fallback();
+  };
+  await page.route((u) => u.pathname === repPath, (route) => (route.request().method() === "POST" && route.request().headers()["next-action"] ? hold(route) : route.fallback()));
+  await page.route(repApi, (route) => (route.request().method() === "GET" ? hold(route) : route.fallback()));
+  const snapText = page.locator('[data-testid="adj-snap"]:visible');
+  const applyBtn = page.locator('[data-testid="rep-apply"]:visible');
+  const status = page.locator('[data-testid="rep-status"]:visible');
+  await page.locator('[data-testid="adj-snap-0.1"]:visible').click();
+  const sent = await snapText.textContent();
+  await applyBtn.click();
+  await expect(status).toHaveText("Comparing…");
+  await page.locator('[data-testid="adj-snap-0.1"]:visible').click();
+  const later = await snapText.textContent();
+  expect(later).not.toBe(sent);
+  await expect(status).toContainText("not applied yet", { timeout: 10_000 });
+  await expect(snapText).toHaveText(later!);
+  await expect(applyBtn).toBeEnabled();
+  const v5 = (await (await request.get(`${API}/v1/sessions/${sessionId}/plays/${repId}`)).json()).rep;
+  expect(v5.version).toBe(5);
+  await applyBtn.click();
+  await expect(status).toHaveText("Applied. The comparison below uses the new alignment.", { timeout: 10_000 });
+  await expect(snapText).toHaveText(later!);
+  await expect(applyBtn).toBeDisabled();
+  const v6 = (await (await request.get(`${API}/v1/sessions/${sessionId}/plays/${repId}`)).json()).rep;
+  expect(v6.version).toBe(6);
+  expect(Date.parse(v6.snapAt) - Date.parse(v5.snapAt)).toBe(100);
+  await page.unrouteAll({ behavior: "wait" });
+  // A failed save keeps the draft as it is.
+  await page.route((u) => u.pathname === repPath, (route) => (route.request().method() === "POST" && route.request().headers()["next-action"] ? route.abort() : route.fallback()));
+  await page.locator('[data-testid="adj-snap--0.1"]:visible').click();
+  const failed = await snapText.textContent();
+  await applyBtn.click();
+  await expect(status).not.toHaveText("Comparing…");
+  await expect(snapText).toHaveText(failed!);
+  await expect(applyBtn).toBeEnabled();
+  await page.unrouteAll({ behavior: "wait" });
+  // A conflict: another editor saved meanwhile. The coach's snap stays pending on the newer version.
+  const theirs = await request.put(`${API}/v1/sessions/${sessionId}/plays/${repId}`, {
+    headers: auth,
+    data: { label: "Third editor", snapAt: v6.snapAt, spot: v6.spot, dir: v6.dir, assignments: v6.assignments, version: 6 },
+  });
+  expect(theirs.status()).toBe(200);
+  await applyBtn.click();
+  await expect(page.locator('[data-testid="rep-view"]:visible')).toContainText("Third editor");
+  await expect(snapText).toHaveText(failed!);
+  await expect(applyBtn).toBeEnabled();
+  await applyBtn.click();
+  await expect(status).toContainText("Applied");
+  const v8 = (await (await request.get(`${API}/v1/sessions/${sessionId}/plays/${repId}`)).json()).rep;
+  expect(v8.version).toBe(8);
+  expect(Date.parse(v8.snapAt) - Date.parse(v6.snapAt)).toBe(-100);
+
+  // Audits #74, #75: recorded trails break across silences and withheld players still show their path. The
+  // stored comparison is altered in the browser: one route runner's device is silent from 0.1 s to 4.9 s; two
+  // are withheld for accuracy (7 m, and not reported); a defender with nothing drawn is withheld too.
+  const ids: Record<string, string> = {};
+  await page.route(repApi, async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    const res = await route.fetch();
+    const j = (await res.json()) as PlayRepResponse;
+    const byLabel = (l: string) => j.comparison.players.find((p) => p.label === l)!;
+    const gap = byLabel("X");
+    const poor = byLabel("Z");
+    const unknown = byLabel("Y");
+    const still = j.comparison.players.find((p) => p.side === "defense" && p.label !== "M" && p.recorded.length > 0)!;
+    Object.assign(ids, { gap: gap.playerId, poor: poor.playerId, unknown: unknown.playerId, still: still.playerId });
+    const x0 = gap.recorded[0]!;
+    gap.recorded = [0, 0.1, 4.9, 5.0].map((t, i) => ({ t, x: x0.x + [0, 1, 10, 11][i]!, y: x0.y }));
+    gap.intervalS = 0.1;
+    for (const [p, acc] of [[poor, 7], [unknown, null], [still, 7]] as const) Object.assign(p, { status: "accuracy", medianAccM: acc, uncertaintyM: null, actions: [] });
+    await route.fulfill({ response: res, json: j });
+  });
+  await page.reload();
+  const slider = page.locator('[data-testid="rep-slider"]:visible');
+  await slider.focus();
+  await page.keyboard.press("End");
+  const rec = (k: string) => page.locator(`[data-testid="rep-recorded"][data-player="${ids[k]}"]:visible`);
+  // No line or band crosses the 4.8 s silence: two runs, each with its own band.
+  await expect(rec("gap").getByTestId("rep-segment")).toHaveCount(2);
+  await expect(rec("gap").getByTestId("rep-segment").nth(0)).toHaveAttribute("data-to", "0.10");
+  await expect(rec("gap").getByTestId("rep-segment").nth(1)).toHaveAttribute("data-from", "4.90");
+  await expect(rec("gap").getByTestId("rep-band")).toHaveCount(2);
+  // Scrubbing into the silence draws no recorded position (nothing is interpolated).
+  await page.locator('[data-testid="rep-go-+2 s"]:visible').click();
+  await expect(page.locator(`[data-testid="rep-player"][data-player="${ids.gap}"]:visible`)).toHaveAttribute("data-recorded", "no");
+  await expect(rec("gap").getByTestId("rep-segment")).toHaveCount(1);
+  await slider.focus();
+  await page.keyboard.press("End");
+  // Withheld with a known 7 m accuracy: path and band; unknown accuracy: path without a band; nothing drawn: no path.
+  await expect(rec("poor")).toHaveAttribute("data-band", "14.00");
+  await expect(rec("poor").getByTestId("rep-line").first()).toBeAttached();
+  await expect(rec("unknown")).toHaveAttribute("data-band", "none");
+  await expect(rec("unknown").getByTestId("rep-line").first()).toBeAttached();
+  await expect(rec("still")).toHaveCount(0);
+  await expect(page.locator('[data-testid="rep-results"]:visible')).toContainText("typical accuracy 7.0 m is worse than 5 m. The recorded path is drawn with its band.");
+  await expect(page.locator('[data-testid="rep-results"]:visible')).toContainText("The recorded path is drawn without a band, because its accuracy is unknown.");
+  await expect(page.locator('[data-testid="rep-results"]:visible')).toContainText("No movement is drawn for this player, so no recorded path is shown");
+  // Untracked players get no trail.
+  for (const p of (await (await request.get(`${API}/v1/sessions/${sessionId}/plays/${repId}`)).json()).comparison.players.filter((x: { status: string }) => x.status === "untracked"))
+    await expect(page.locator(`[data-testid="rep-recorded"][data-player="${p.playerId}"]:visible`)).toHaveCount(0);
+  await page.unrouteAll({ behavior: "wait" });
 
   // Delete asks first; the telemetry stays.
   await page.locator('[data-testid="rep-delete"]:visible').click();

@@ -1,9 +1,9 @@
 "use client";
 
-import { mpsToMph } from "@kinetics/field";
-import { PLAY_LIMITS, removePlayer, type PlayDoc } from "@kinetics/playbook";
+import { YARD_M, mpsToMph } from "@kinetics/field";
+import { PLAY_LIMITS, removePlayer, type PlayDoc, type PlayPoint } from "@kinetics/playbook";
 import { useEffect, useId, useRef, useState } from "react";
-import { actionText, actionsOf, assignmentOf, deleteAction, deleteNote, depthText, motionOf, routesFor, setAssignment, setMotion, splitText, updateAction, updateNote, updatePlayer } from "@/lib/playbook-edit";
+import { actionText, actionsOf, assignmentOf, clampPoint, deleteAction, deleteNote, depthText, motionOf, routesFor, setAssignment, setMotion, splitText, updateAction, updateNote, updatePlayer } from "@/lib/playbook-edit";
 import { selectStyle } from "../team/parts";
 import { registerPendingInput, type PlayEditor } from "./editor";
 import type { Selection } from "./PlayDiagram";
@@ -92,6 +92,40 @@ export function NumberField(p: { label: string; value: number; step: number; min
   );
 }
 
+/**
+ * Where a note (or point) is, typed (#58): yards past the line of scrimmage (negative: behind it) and yards
+ * from the ball to the offense's left or right. Kept inside the play area.
+ */
+export function PointFields({ value, onChange, what, testid }: { value: PlayPoint; onChange: (p: PlayPoint) => void; what: string; testid: string }) {
+  const along = value.x / YARD_M;
+  const across = value.y / YARD_M;
+  // Over the ball (0 yd) has no side: the side chosen is kept for the distance typed next.
+  const [chosenSide, setChosenSide] = useState<"left" | "right">(across < 0 ? "left" : "right");
+  const side = across < 0 ? "left" : across > 0 ? "right" : chosenSide;
+  const set = (x: number, y: number) => onChange(clampPoint({ x: x * YARD_M, y: y * YARD_M }));
+  return (
+    <span className="flex flex-wrap items-end gap-2">
+      <NumberField label="Past the line" value={along} step={0.5} min={PLAY_LIMITS.minX / YARD_M} max={PLAY_LIMITS.maxX / YARD_M} unit="yd" onChange={(v) => set(v, across)} ariaLabel={`Yards past the line of scrimmage for ${what} (negative: behind it)`} tip="Yards past the line of scrimmage, downfield; a negative number is behind it" testid={`${testid}-along`} />
+      <NumberField label="From the ball" value={Math.abs(across)} step={0.5} min={0} max={Math.floor(PLAY_LIMITS.maxAbsY / YARD_M)} unit="yd" onChange={(v) => set(along, (side === "left" ? -1 : 1) * v)} ariaLabel={`Yards from the ball across the field for ${what}`} tip="Yards from the ball, across the field" testid={`${testid}-across`} />
+      <select
+        className="min-h-11 rounded-full px-2 text-sm"
+        style={selectStyle}
+        value={side}
+        onChange={(e) => {
+          setChosenSide(e.target.value as "left" | "right");
+          set(along, (e.target.value === "left" ? -1 : 1) * Math.abs(across));
+        }}
+        aria-label={`Side of the ball for ${what}`}
+        data-tip="Left or right of the ball (the offense's left and right)"
+        data-testid={`${testid}-side`}
+      >
+        <option value="left">left</option>
+        <option value="right">right</option>
+      </select>
+    </span>
+  );
+}
+
 export function Inspector({ ed, sel, setSel }: { ed: PlayEditor; sel: Selection; setSel: (s: Selection) => void }) {
   const doc = ed.doc as PlayDoc;
   const pl = sel.playerId ? doc.players.find((x) => x.id === sel.playerId) : null;
@@ -109,8 +143,10 @@ export function Inspector({ ed, sel, setSel }: { ed: PlayEditor; sel: Selection;
             value={note.text}
             onChange={(e) => e.target.value.trim() && ed.change((d) => updateNote(d, note.id, { text: e.target.value }), `note-${note.id}`)}
             data-tip="The note's text (up to 80 characters)"
+            data-testid="note-edit-text"
           />
         </label>
+        <PointFields value={note} onChange={(q) => ed.change((d) => updateNote(d, note.id, { x: q.x, y: q.y }))} what="this note" testid="note-edit" />
         <button
           type="button"
           className="min-h-11 px-3 rounded-full text-sm font-semibold self-start"
@@ -120,6 +156,7 @@ export function Inspector({ ed, sel, setSel }: { ed: PlayEditor; sel: Selection;
             setSel({});
           }}
           data-tip="Delete this note (Undo brings it back)"
+          data-testid="note-delete"
         >
           Delete note
         </button>
@@ -217,7 +254,7 @@ export function Inspector({ ed, sel, setSel }: { ed: PlayEditor; sel: Selection;
                 max={PLAY_LIMITS.delayS[1]}
                 unit="s"
                 onChange={(v) => ed.change((d) => updateAction(d, a.id, { delayS: v }))}
-                tip="Seconds to wait before this movement starts"
+                tip={a.kind === "motion" ? "Seconds standing still before this motion. Motions end at the snap, so a longer wait makes the motions before it start earlier" : "Seconds to wait before this movement starts"}
                 testid="action-delay"
               />
               <button

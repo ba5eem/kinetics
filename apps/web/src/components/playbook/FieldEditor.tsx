@@ -2,11 +2,26 @@
 
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { YARD_M } from "@kinetics/field";
-import { PLAY_LIMITS, mirrorPlay, removePlayer, type ActionKind, type PlayDoc, type PlayPoint } from "@kinetics/playbook";
-import { addAction, addNote, addPlayer, deleteAction, deleteNote, drawStart, movePlayer, snapPoint, updateNote } from "@/lib/playbook-edit";
+import { PLAY_LIMITS, mirrorPlay, removePlayer, type PlayDoc, type PlayPoint } from "@kinetics/playbook";
+import {
+  addNote,
+  addPlayer,
+  clampPoint,
+  commitDraft,
+  deleteAction,
+  deleteNote,
+  draftFits,
+  draftKey,
+  movePlayer,
+  pointText,
+  snapPoint,
+  startDraft,
+  updateNote,
+  type PathDraft,
+} from "@/lib/playbook-edit";
 import { Segmented } from "../concepts/shared";
 import { btn, type PlayEditor, type Playback } from "./editor";
-import { Inspector } from "./Inspector";
+import { Inspector, PointFields } from "./Inspector";
 import { PlayDiagram, fieldView, playPointOf, type Selection } from "./PlayDiagram";
 import { PlayLanes } from "./PlayLanes";
 
@@ -18,7 +33,7 @@ import { PlayLanes } from "./PlayLanes";
  * arrow keys, so nothing needs a dragging movement (WCAG 2.2 SC 2.5.7).
  */
 
-type Tool = "move" | "route" | "block" | "motion" | "note" | "erase";
+export type Tool = "move" | "route" | "block" | "motion" | "note" | "erase";
 const TOOLS: { id: Tool; label: string; tip: string }[] = [
   { id: "move", label: "Move", tip: "Move: drag a player, or choose one and tap where they line up" },
   { id: "route", label: "Route", tip: "Route: tap a player, then tap each turn of the route; tap the last point again to finish" },
@@ -29,10 +44,10 @@ const TOOLS: { id: Tool; label: string; tip: string }[] = [
 ];
 const TOOL_HELP: Record<Tool, string> = {
   move: "Drag a player to move them and their routes, or choose a player and tap the spot. Arrow keys move the chosen player ½ yd (with Shift, 5 yd).",
-  route: "Tap a player, then tap each point of the route. Finish by tapping the last point again, pressing Enter or Done. Esc cancels.",
-  block: "Tap a player, then where they block. Finish by tapping the last point again, pressing Enter or Done.",
-  motion: "Tap a player, then where they move before the snap. Motions end at the snap; routes start where the motion ends.",
-  note: "Tap the field where the note should go.",
+  route: "Tap a player (or focus them and press Enter), then tap each point of the route, or move the cursor with the arrow keys and press Enter. Finish on the last point, or with Done. Esc cancels.",
+  block: "Tap a player (or focus them and press Enter), then where they block, or move the cursor with the arrow keys and press Enter. Finish with Done.",
+  motion: "Tap a player (or focus them and press Enter), then where they move before the snap. Motions end at the snap; routes start where the motion ends.",
+  note: "Tap the field where the note should go, or add one by keyboard and type where it goes. A note on the field takes focus: Enter edits it, arrow keys move it, Delete removes it.",
   erase: "Tap what to delete. Undo brings it back.",
 };
 const HASHES = [
@@ -41,25 +56,74 @@ const HASHES = [
   { id: "right", label: "Right hash", tip: "Ball on the right hash" },
 ] as const;
 
-export function FieldEditor({ ed, pb, sel, setSel }: { ed: PlayEditor; pb: Playback; sel: Selection; setSel: (s: Selection) => void }) {
+/**
+ * Work in the Field view that is not in the play yet (#52): the tool, a path being drawn and a note being
+ * written. It belongs to the editor page, so switching to the Card view and back keeps it.
+ */
+export interface FieldWork {
+  tool: Tool;
+  setTool: (t: Tool) => void;
+  draft: PathDraft | null;
+  setDraft: (d: PathDraft | null) => void;
+  noteAt: PlayPoint | null;
+  setNoteAt: (p: PlayPoint | null) => void;
+  noteText: string;
+  setNoteText: (t: string) => void;
+}
+
+export function useFieldWork(): FieldWork {
   const [tool, setTool] = useState<Tool>("move");
-  const [draft, setDraft] = useState<{ playerId: string; kind: ActionKind; points: PlayPoint[] } | null>(null);
+  const [draft, setDraft] = useState<PathDraft | null>(null);
   const [noteAt, setNoteAt] = useState<PlayPoint | null>(null);
   const [noteText, setNoteText] = useState("");
+  return { tool, setTool, draft, setDraft, noteAt, setNoteAt, noteText, setNoteText };
+}
+
+/** A line saying what is in progress in the Field view, for the Card view (#52). */
+export function pendingWorkText(doc: PlayDoc, w: FieldWork): string | null {
+  const parts: string[] = [];
+  if (w.draft && draftFits(doc, w.draft)) {
+    const n = w.draft.points.length - 1;
+    parts.push(`a ${w.draft.kind} for ${doc.players.find((p) => p.id === w.draft!.playerId)?.label} (${n} point${n === 1 ? "" : "s"})`);
+  }
+  if (w.noteAt) parts.push(w.noteText ? `a note (“${w.noteText}”)` : "a note");
+  return parts.length ? `Not in the play yet: ${parts.join(" and ")} you started in the Field view. Go back to Field to finish it, or discard it.` : null;
+}
+
+export function FieldEditor({ ed, pb, sel, setSel, work }: { ed: PlayEditor; pb: Playback; sel: Selection; setSel: (s: Selection) => void; work: FieldWork }) {
+  const { tool, noteAt, noteText, setNoteAt, setNoteText } = work;
+  const [said, setSaid] = useState<string | null>(null);
   const svg = useRef<SVGSVGElement>(null);
   const drag = useRef<{ kind: "player" | "note"; id: string; x0: number; y0: number; moved: boolean; pointer: number } | null>(null);
   const view = fieldView(12, 40);
 
   const doc = ed.doc as PlayDoc;
+  // #52: a path whose player is gone (undo, delete) or whose start moved is not shown and cannot be committed.
+  const draft = work.draft && draftFits(doc, work.draft) ? work.draft : null;
+  const setDraft = (d: PathDraft | null) => {
+    work.setDraft(d);
+    setSaid(null);
+  };
   const at = (e: { clientX: number; clientY: number }) => playPointOf(e, svg.current, "field", doc.hash);
+  const labelOf = (id: string) => doc.players.find((p) => p.id === id)?.label ?? "?";
 
   const finishDraft = () => {
-    if (draft && draft.points.length > 1) {
-      const r = addAction(doc, draft.playerId, draft.kind, draft.points.slice(1));
-      ed.change(() => r.doc);
-      setSel({ playerId: draft.playerId, actionId: r.id });
+    const d = work.draft;
+    if (!d) return;
+    if (d.points.length > 1) {
+      // Checked against the play as it is now: never added to a player who is gone or was replaced (#52).
+      const r = commitDraft(doc, d);
+      if (r) {
+        ed.change(() => r.doc);
+        setSel({ playerId: d.playerId, actionId: r.id });
+        setSaid(`Added: a ${d.kind} for ${labelOf(d.playerId)} with ${d.points.length - 1} point${d.points.length === 2 ? "" : "s"}.`);
+      } else setSaid("The path was not added: its player is no longer in the play, or moved.");
     }
+    work.setDraft(null);
+  };
+  const cancelDraft = () => {
     setDraft(null);
+    setSaid("Path cancelled.");
   };
   const stopAnimation = () => {
     pb.pause();
@@ -68,7 +132,11 @@ export function FieldEditor({ ed, pb, sel, setSel }: { ed: PlayEditor; pb: Playb
   const changeTool = (t: Tool) => {
     setDraft(null);
     setNoteAt(null);
-    setTool(t);
+    work.setTool(t);
+  };
+  const begin = (id: string, kind: PathDraft["kind"]) => {
+    setDraft(startDraft(doc, id, kind));
+    setSel({ playerId: id });
   };
 
   const onPlayerDown = (id: string, e: PointerEvent<SVGGElement>) => {
@@ -82,8 +150,7 @@ export function FieldEditor({ ed, pb, sel, setSel }: { ed: PlayEditor; pb: Playb
       return;
     }
     if (tool === "route" || tool === "block" || tool === "motion") {
-      setDraft({ playerId: id, kind: tool, points: [drawStart(doc, id, tool)] });
-      setSel({ playerId: id });
+      begin(id, tool);
       return;
     }
     setSel({ playerId: id });
@@ -138,6 +205,7 @@ export function FieldEditor({ ed, pb, sel, setSel }: { ed: PlayEditor; pb: Playb
   };
   const onUp = () => {
     drag.current = null;
+    ed.endGroup();
   };
   const onBackground = (e: PointerEvent<Element>) => {
     const p = at(e);
@@ -148,7 +216,7 @@ export function FieldEditor({ ed, pb, sel, setSel }: { ed: PlayEditor; pb: Playb
       const last = draft.points[draft.points.length - 1]!;
       if (draft.points.length > 1 && Math.hypot(q.x - last.x, q.y - last.y) < 1.2) return finishDraft();
       if (draft.points.length > PLAY_LIMITS.pointsPerAction) return finishDraft();
-      setDraft({ ...draft, points: [...draft.points, q] });
+      setDraft({ ...draft, points: [...draft.points, q], cursor: q });
       return;
     }
     if (tool === "note") {
@@ -164,15 +232,17 @@ export function FieldEditor({ ed, pb, sel, setSel }: { ed: PlayEditor; pb: Playb
     setSel({});
   };
   const onPlayerKey = (id: string, e: KeyboardEvent<SVGGElement>) => {
+    // While a path is drawn, keys move its cursor (handled below): the player never moves (#58).
+    if (work.draft) return;
     const step = (e.shiftKey ? 5 : 0.5) * YARD_M;
     const d = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
-      if (tool === "route" || tool === "block" || tool === "motion") {
-        if (draft) finishDraft();
-        else setDraft({ playerId: id, kind: tool, points: [drawStart(doc, id, tool)] });
-      } else if (tool === "erase") ed.change((x) => removePlayer(x, id));
-      setSel({ playerId: id });
+      if (tool === "route" || tool === "block" || tool === "motion") begin(id, tool);
+      else if (tool === "erase") {
+        ed.change((x) => removePlayer(x, id));
+        setSel({});
+      } else setSel({ playerId: id });
       return;
     }
     if (!d) return;
@@ -181,19 +251,72 @@ export function FieldEditor({ ed, pb, sel, setSel }: { ed: PlayEditor; pb: Playb
     ed.change((x) => movePlayer(x, id, { x: p.x + d[0]!, y: p.y + d[1]! }), `key-${id}`);
     setSel({ playerId: id });
   };
+  const onNoteKey = (id: string, e: KeyboardEvent<SVGGElement>) => {
+    if (work.draft) return;
+    const n = doc.notesOnField.find((x) => x.id === id);
+    if (!n) return;
+    const step = (e.shiftKey ? 5 : 0.5) * YARD_M;
+    const d = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
+    if (e.key === "Delete" || e.key === "Backspace" || (tool === "erase" && (e.key === "Enter" || e.key === " "))) {
+      e.preventDefault();
+      ed.change((x) => deleteNote(x, id));
+      setSel({});
+      setSaid("Note deleted (Undo brings it back).");
+      return;
+    }
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      setSel({ noteId: id });
+      return;
+    }
+    if (!d) return;
+    e.preventDefault();
+    ed.change((x) => updateNote(x, id, clampPoint({ x: n.x + d[0]!, y: n.y + d[1]! })), `key-note-${id}`);
+    setSel({ noteId: id });
+  };
+  // Keys while a path is drawn (#58): on the field (a player or the drawing has focus). Esc cancels from anywhere.
+  const onFieldKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (!draft) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      cancelDraft();
+      return;
+    }
+    const target = e.target as HTMLElement;
+    if (!target.closest?.('[data-testid="play-diagram"]')) {
+      // Outside the drawing (after tapping points, focus is still on the page): Enter finishes, as Done does.
+      if (e.key === "Enter" && !target.closest?.("input, textarea, select, button, a, [role]")) {
+        e.preventDefault();
+        finishDraft();
+      }
+      return;
+    }
+    const r = draftKey(draft, e.key, e.shiftKey);
+    if (!r) return;
+    e.preventDefault();
+    if (r.finish) return finishDraft();
+    if ((e.key === "Enter" || e.key === " ") && r.draft === draft) {
+      setSaid("Move the cursor with the arrow keys first, then press Enter to add a point.");
+      return;
+    }
+    work.setDraft(r.draft);
+    setSaid(null);
+  };
+  const keyboardNote = () => {
+    // A note placed by keyboard starts 5 yd past the line at the ball; its place is typed in the form.
+    setNoteAt({ x: 5 * YARD_M, y: 0 });
+    setNoteText("");
+  };
 
-  const fieldLabel = `Play ${doc.name} on the field: ${doc.players.length} players, ${doc.actions.length} movements. Offense attacks left to right. Each player is a button that describes their alignment and plan.`;
+  const fieldLabel = `Play ${doc.name} on the field: ${doc.players.length} players, ${doc.actions.length} movements, ${doc.notesOnField.length} notes. Offense attacks left to right. Each player and note is a button that describes it.`;
+  const n = draft ? draft.points.length - 1 : 0;
   return (
     <div
       className="flex flex-col"
       data-testid="playbook-field"
-      onKeyDown={(e) => {
-        if (draft && e.key === "Enter") {
-          e.preventDefault();
-          finishDraft();
-        }
-        if (draft && e.key === "Escape") setDraft(null);
-      }}
+      // #62: leaving a field, a player or a lane bar ends that edit gesture; the next change is a new undo step.
+      onBlur={ed.endGroup}
+      onKeyDown={onFieldKey}
     >
       <div className="flex flex-wrap items-center gap-2 px-4 pb-2">
         <Segmented label="Tool" options={TOOLS} value={tool} onChange={changeTool} />
@@ -209,21 +332,32 @@ export function FieldEditor({ ed, pb, sel, setSel }: { ed: PlayEditor; pb: Playb
         <Segmented label="Ball on" options={HASHES.map((h) => ({ ...h }))} value={doc.hash} onChange={(h) => ed.change((d) => ({ ...d, hash: h }))} />
       </div>
       {/* Two lines tall at all times, so the field does not move while drawing. */}
-      <div className="px-4 pb-2 text-sm muted min-h-[3.25rem] flex flex-wrap items-center gap-x-2" aria-live="polite" data-testid="tool-help">
+      <div className="px-4 pb-2 text-sm muted min-h-[3.25rem] flex flex-wrap items-center gap-x-2" data-testid="tool-help">
         {draft ? (
           <>
-            <span>
-              Drawing a {draft.kind} for {doc.players.find((p) => p.id === draft.playerId)?.label}: {draft.points.length - 1} point{draft.points.length === 2 ? "" : "s"}.
+            <span aria-live="polite" data-testid="draft-status" data-points={n}>
+              Drawing a {draft.kind} for {labelOf(draft.playerId)}: {n} point{n === 1 ? "" : "s"}. Cursor {pointText(draft.cursor)}.{said ? ` ${said}` : ""}
             </span>
-            <button type="button" className="min-h-11 px-3 rounded-full font-semibold" style={btn(true)} onClick={finishDraft} data-tip="Done: keep this path (Enter)" data-testid="draft-done">
+            <span className="sr-only">Arrow keys move the cursor half a yard (Shift: 5 yd); Enter or Space adds a point, Enter on the last point finishes; Backspace removes the last point; Escape cancels.</span>
+            <button type="button" className="min-h-11 px-3 rounded-full font-semibold" style={btn(true)} onClick={finishDraft} data-tip="Done: keep this path (Enter on the last point)" data-testid="draft-done">
               Done
             </button>{" "}
-            <button type="button" className="min-h-11 px-3 rounded-full" style={btn()} onClick={() => setDraft(null)} data-tip="Cancel this path (Esc)">
+            <button type="button" className="min-h-11 px-3 rounded-full" style={btn()} onClick={cancelDraft} data-tip="Cancel this path (Esc)" data-testid="draft-cancel">
               Cancel
             </button>
           </>
         ) : (
-          <span>{TOOL_HELP[tool]}</span>
+          <>
+            <span>{TOOL_HELP[tool]}</span>
+            {tool === "note" && !noteAt && (
+              <button type="button" className="min-h-11 px-3 rounded-full font-semibold" style={btn()} onClick={keyboardNote} data-tip="New note: type its text and where it goes" data-testid="note-new">
+                New note by typing
+              </button>
+            )}
+            <span aria-live="polite" data-testid="field-said">
+              {said}
+            </span>
+          </>
         )}
       </div>
       <div className="flex flex-col lg:flex-row gap-3 px-4">
@@ -238,12 +372,14 @@ export function FieldEditor({ ed, pb, sel, setSel }: { ed: PlayEditor; pb: Playb
             selection={sel}
             draft={draft?.points ?? null}
             draftKind={draft?.kind}
+            cursor={draft?.cursor ?? null}
             svgRef={svg}
             interactive
             onPlayerDown={onPlayerDown}
             onPlayerKey={onPlayerKey}
             onActionDown={onActionDown}
             onNoteDown={onNoteDown}
+            onNoteKey={onNoteKey}
             onBackgroundDown={onBackground}
             onPointerMove={onMove}
             onPointerUp={onUp}
@@ -266,7 +402,9 @@ export function FieldEditor({ ed, pb, sel, setSel }: { ed: PlayEditor; pb: Playb
                 ed.change(() => r.doc);
                 setNoteAt(null);
                 setSel({ noteId: r.id });
+                setSaid("Note added.");
               }}
+              data-testid="note-form"
             >
               <label className="flex flex-col gap-1 text-xs">
                 <span className="muted">New note</span>
@@ -281,11 +419,12 @@ export function FieldEditor({ ed, pb, sel, setSel }: { ed: PlayEditor; pb: Playb
                   data-testid="note-text"
                 />
               </label>
+              <PointFields value={noteAt} onChange={setNoteAt} what="the new note" testid="new-note" />
               <span className="flex gap-2">
                 <button type="submit" className="min-h-11 px-4 rounded-full font-semibold text-sm" style={btn(true)} data-tip="Add the note on the field" data-testid="note-add">
                   Add note
                 </button>
-                <button type="button" className="min-h-11 px-3 rounded-full text-sm" style={btn()} onClick={() => setNoteAt(null)} data-tip="Cancel the note">
+                <button type="button" className="min-h-11 px-3 rounded-full text-sm" style={btn()} onClick={() => setNoteAt(null)} data-tip="Cancel the note" data-testid="note-cancel">
                   Cancel
                 </button>
               </span>
