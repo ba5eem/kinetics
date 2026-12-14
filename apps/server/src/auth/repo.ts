@@ -331,6 +331,14 @@ export interface ApiToken {
   revokedAt: string | null;
   /** At the time of the request: revoked wins over expired (audit #88). */
   state: TokenState;
+  /**
+   * What the server would allow now (audit #101): the owner's account is disabled (no request works, whatever
+   * `state` says), and the role a request gets, which is `role` capped at the owner's current role.
+   */
+  ownerDisabled: boolean;
+  effectiveRole: Role;
+  /** True when a request with this token would be accepted now: active and the owner enabled. */
+  usable: boolean;
 }
 export type TokenState = "active" | "expired" | "revoked";
 export const TOKEN_STATES: readonly TokenState[] = ["active", "expired", "revoked"];
@@ -346,6 +354,8 @@ interface TokenRow {
   last_used_at: Date | null;
   revoked_at: Date | null;
   state: TokenState;
+  owner_disabled: boolean;
+  owner_role: Role;
 }
 const toToken = (r: TokenRow): ApiToken => ({
   id: r.id,
@@ -358,6 +368,9 @@ const toToken = (r: TokenRow): ApiToken => ({
   lastUsedAt: r.last_used_at?.toISOString() ?? null,
   revokedAt: r.revoked_at?.toISOString() ?? null,
   state: r.state,
+  ownerDisabled: r.owner_disabled,
+  effectiveRole: minRole(r.role, r.owner_role),
+  usable: r.state === "active" && !r.owner_disabled,
 });
 const TOKEN_STATE_SQL = `CASE WHEN t.revoked_at IS NOT NULL THEN 'revoked' WHEN t.expires_at IS NOT NULL AND t.expires_at <= now() THEN 'expired' ELSE 'active' END`;
 
@@ -377,7 +390,7 @@ export async function createApiToken(
 
 export async function listApiTokens(pool: Db, orgId: string, id?: string): Promise<ApiToken[]> {
   const { rows } = await pool.query<TokenRow>(
-    `SELECT t.*, a.username, ${TOKEN_STATE_SQL} AS state FROM api_token t JOIN account a ON a.id = t.account_id
+    `SELECT t.*, a.username, a.disabled AS owner_disabled, a.role AS owner_role, ${TOKEN_STATE_SQL} AS state FROM api_token t JOIN account a ON a.id = t.account_id
      WHERE t.org_id = $1 AND (t.id = $2 OR ($2::text IS NULL AND NOT t.internal)) ORDER BY t.created_at DESC, t.id DESC LIMIT 200`,
     [orgId, id ?? null],
   );
@@ -397,13 +410,13 @@ export async function listApiTokenPage(
   pool: Db,
   orgId: string,
   q: { state: TokenState | "all"; after: string | null; limit: number },
-): Promise<{ tokens: ApiToken[]; next: string | null; counts: Record<TokenState, number> } | { error: "invalid_after" }> {
+): Promise<{ tokens: ApiToken[]; next: string | null; counts: Record<TokenState, number>; serverTime: string } | { error: "invalid_after" }> {
   if (q.after !== null) {
     const c = await pool.query("SELECT 1 FROM api_token WHERE id = $1 AND org_id = $2 AND NOT internal", [q.after, orgId]);
     if (!c.rowCount) return { error: "invalid_after" };
   }
   const { rows } = await pool.query<TokenRow>(
-    `SELECT * FROM (SELECT t.*, a.username, ${TOKEN_STATE_SQL} AS state FROM api_token t JOIN account a ON a.id = t.account_id
+    `SELECT * FROM (SELECT t.*, a.username, a.disabled AS owner_disabled, a.role AS owner_role, ${TOKEN_STATE_SQL} AS state FROM api_token t JOIN account a ON a.id = t.account_id
        WHERE t.org_id = $1 AND NOT t.internal
          AND ($3::text IS NULL OR (t.created_at, t.id) < (SELECT created_at, id FROM api_token WHERE id = $3))) x
      WHERE $2::text = 'all' OR x.state = $2
@@ -418,7 +431,9 @@ export async function listApiTokenPage(
   );
   const counts = { active: 0, expired: 0, revoked: 0 };
   for (const r of c.rows) counts[r.state] = Number(r.n);
-  return { tokens: rows.map(toToken), next: more ? rows[rows.length - 1]!.id : null, counts };
+  // The clock the states were judged by, so the page can tell when a listed token expires (audit #101).
+  const serverTime = (await pool.query<{ now: Date }>("SELECT now() AS now")).rows[0]!.now.toISOString();
+  return { tokens: rows.map(toToken), next: more ? rows[rows.length - 1]!.id : null, counts, serverTime };
 }
 
 /** "revoked" now, "already" revoked earlier (nothing changed), or false when the organization has no such token. */
