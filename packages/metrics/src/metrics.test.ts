@@ -293,7 +293,8 @@ describe("acceleration and deceleration (P05-M01 investigation)", () => {
 describe("heart-rate metrics", () => {
   it("time-weighted mean with irregular readings; artefacts outside 30–240 bpm are dropped", () => {
     const hr = (s: number) => (Math.abs(s - 30) < 0.5 ? 250 : s < 30 ? 120 : 160);
-    const r = run(gen({ hz: 1, durationS: 60, speed: () => 1, hr, jitter: 0.6, seed: 5 }), { expectedIntervalS: 1 });
+    // A measuring strap's readings (not flagged synthetic): the measured control.
+    const r = run(gen({ hz: 1, durationS: 60, speed: () => 1, hr, jitter: 0.6, seed: 5 }).map((x) => ({ ...x, synthetic: false })), { expectedIntervalS: 1 });
     expect(v(r, "hr.mean")!).toBeGreaterThan(138);
     expect(v(r, "hr.mean")!).toBeLessThan(142);
     expect(v(r, "hr.max")).toBe(160);
@@ -338,5 +339,33 @@ describe("heart-rate metrics", () => {
     const r = run(s, { expectedIntervalS: 1, hrMaxBpm: 200 });
     for (const id of ["hr.mean", "hr.max", "load.edwards"]) expect(m(r, id).flags).toContain("simulated_hr");
     expect(r.quality.hrProvenance).toBe("synthetic");
+  });
+
+  it("labels heart rate with the same policy as live and replay: sample flag, synthetic or simulated source (audit #273)", () => {
+    const base = gen({ hz: 1, durationS: 30, speed: () => 1, hr: () => 120 });
+    const at = (src: string, synthetic: boolean) => base.map((x) => ({ ...x, hrSource: src, synthetic }));
+    const prov = (s: typeof base) => run(s, { expectedIntervalS: 1, hrMaxBpm: 200 });
+    // The iOS Simulator's strap, as stored (source string unchanged), in a synthetic session: simulated, flagged.
+    const sim = prov(at("simulated.hrs", true));
+    expect(sim.quality.hrProvenance).toBe("synthetic");
+    for (const id of ["hr.mean", "hr.max", "load.edwards"]) expect(m(sim, id).flags).toContain("simulated_hr");
+    // A simulated source is never measured, even without the sample flag.
+    expect(prov(at("simulated.watch", false)).quality.hrProvenance).toBe("synthetic");
+    // A synthetic sample is never measured, whatever its source says.
+    expect(prov(at("ble.hrs", true)).quality.hrProvenance).toBe("synthetic");
+    // Measured controls: a real strap and the watch stay measured, with no simulated flag.
+    for (const src of ["ble.hrs", "watch.hk"]) {
+      const r = prov(at(src, false));
+      expect(r.quality.hrProvenance).toBe("measured");
+      expect(m(r, "hr.mean").flags).not.toContain("simulated_hr");
+    }
+    // The phantom test signal keeps its own label.
+    expect(prov(at("phantom.test-signal", true)).quality.hrProvenance).toBe("test-signal");
+    // Mixed sources (a simulated strap, then a measured one) are "mixed" and flagged.
+    const mixed = prov(base.map((x, i) => ({ ...x, hrSource: i < 15 ? "simulated.hrs" : "ble.hrs", synthetic: i < 15 })));
+    expect(mixed.quality.hrProvenance).toBe("mixed");
+    expect(m(mixed, "hr.mean").flags).toContain("simulated_hr");
+    // No heart rate at all: no provenance.
+    expect(prov(base.map((x) => ({ ...x, hr: null, hrSource: null }))).quality.hrProvenance).toBeNull();
   });
 });
