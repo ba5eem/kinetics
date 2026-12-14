@@ -36,11 +36,11 @@ export const codeShapeOk = (s: string) => {
  * text needs a new version: the version a person acknowledged is stored with their device's registration.
  */
 export const TRACKING_DISCLOSURE = {
-  version: "2026-12-13",
+  version: "2026-12-14",
   title: "What this device will share",
   items: [
-    "While this session is running, this device sends its location (latitude, longitude, accuracy) and, if it measures them, speed, heading and heart rate to this organization's Kinetics server.",
-    "Tracking happens only during this session. It stops when the coach ends the session, when the coach removes this device, when its permission expires, or when you close the page or stop the app.",
+    "While this session is running, this device sends its location (latitude, longitude, accuracy) and, if it measures them, speed, heading, heart rate and battery level to this organization's Kinetics server.",
+    "Asking to join sends the coach the name or roster entry you choose and a short description of this device (for example \u201CiPhone \u00B7 Kinetics app\u201D) and what it can measure, so the coach can check the request. Location is shared only while recording, only during this session. It stops when the coach ends the session, when the coach removes this device, when its permission expires, or when you close the page or stop the app.",
     "The coaches and staff of this organization can see this data during and after the session. Kinetics shows no advertising, sells no data and sends no data to Cyclebyte.",
     "The organization decides how long the data is kept. Ask your coach or school to see, export or delete it.",
     "Kinetics measures movement for coaching. It is not a medical device and does not diagnose or predict injuries.",

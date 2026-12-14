@@ -208,22 +208,31 @@ public struct CodeLookup: Codable, Equatable, Sendable {
     public var disclosure: TrackingDisclosure
 }
 
-/// `POST /v1/enroll/claim` body (`claimSchema`). The two confirmations are always `true`: the app does not send a
-/// claim until the person has made both, on this device.
+/// `POST /v1/enroll/claim` body (`claimSchema`). The two confirmations are always `true` (a positive-only wire
+/// type): outside this module a request can only be built from a `ReviewedEnrollment`, which exists only after the
+/// person confirmed this exact code, person and disclosure version on this device (#182).
 public struct ClaimRequest: Encodable, Equatable, Sendable {
-    public var code: String
+    public let code: String
     public let identityConfirmed = true
-    public var disclosureVersion: String
+    public let disclosureVersion: String
     public let disclosureAcknowledged = true
-    public var adultSelfTest: Bool
-    public var athleteId: String?
-    public var participant: Participant?
-    public var device: EnrollingDevice
+    public let adultSelfTest: Bool
+    public let athleteId: String?
+    public let participant: Participant?
+    public let device: EnrollingDevice
 
-    public init(code: String, disclosureVersion: String, adultSelfTest: Bool = false, athleteId: String? = nil,
-                participant: Participant? = nil, device: EnrollingDevice) {
+    /// Internal on purpose (#182): the contract tests build exact bodies with it; the app goes through
+    /// `init(reviewed:device:)`.
+    init(code: String, disclosureVersion: String, adultSelfTest: Bool = false, athleteId: String? = nil,
+         participant: Participant? = nil, device: EnrollingDevice) {
         self.code = code; self.disclosureVersion = disclosureVersion; self.adultSelfTest = adultSelfTest
         self.athleteId = athleteId; self.participant = participant; self.device = device
+    }
+
+    /// The request for what the person reviewed and confirmed.
+    public init(reviewed: ReviewedEnrollment, device: EnrollingDevice) {
+        self.init(code: reviewed.code, disclosureVersion: reviewed.disclosureVersion, adultSelfTest: reviewed.adultSelfTest,
+                  athleteId: reviewed.athleteId, participant: reviewed.participant, device: device)
     }
 
     enum CodingKeys: String, CodingKey { case code, identityConfirmed, disclosureVersion, disclosureAcknowledged, adultSelfTest, athleteId, participant, device }
@@ -253,13 +262,41 @@ public struct DeviceCredential: Codable, Equatable, Sendable {
     public var expiresAt: String
 
     public var expiry: Date? { WireTime.parse(expiresAt) }
+
+    /// Whether this pass can still start a recording at `now` (#207). At or after its expiry it cannot (the same
+    /// instant the recording gate uses), and an expiry that is not a valid wire time is never treated as a deadline.
+    public func usability(now: Date) -> PassUsability {
+        guard let expiry else { return .invalidExpiry }
+        return now < expiry ? .usable(until: expiry) : .expired(at: expiry)
+    }
+}
+
+/// Whether a joined pass can start recording (#207).
+public enum PassUsability: Equatable, Sendable {
+    case usable(until: Date)
+    case expired(at: Date)
+    /// The server's expiry cannot be read: the pass is unusable, never "valid forever".
+    case invalidExpiry
+
+    public var isUsable: Bool { if case .usable = self { true } else { false } }
+
+    /// What the person is told when the pass cannot be used, with the way forward.
+    public var problem: String? {
+        switch self {
+        case .usable: nil
+        case .expired: "This phone's permission to join this session ran out, so it cannot start recording. Nothing was recorded with it since then. Ask your coach for a new code to join again."
+        case .invalidExpiry: "The server gave this phone a pass whose end time cannot be read, so it cannot be used to record. Nothing was recorded. Ask your coach for a new code to join again."
+        }
+    }
 }
 
 /// What a claim or a poll returns.
 public enum ClaimOutcome: Equatable, Sendable {
     /// Enrolled: the device may send until `expiresAt` or the session ends.
     case enrolled(DeviceCredential)
-    /// A session-code join waiting for the coach: show `matchCode` and poll with `token`.
+    /// A session-code join waiting for the coach: show `matchCode` and poll with `token`. The initial claim
+    /// always carries the token (`KineticsClient.claim` refuses a reply without one, #181); a poll's pending answer
+    /// omits it, and the caller keeps the token it already holds.
     case pending(token: String?, matchCode: String, expiresAt: String)
     case denied, expired, collected
 }

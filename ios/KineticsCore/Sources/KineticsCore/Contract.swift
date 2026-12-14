@@ -10,7 +10,7 @@ public enum Contract {
     /// The tracking disclosure this build shows (`TRACKING_DISCLOSURE.version`). The server refuses a claim with
     /// another version (`disclosure_changed`), so a changed text on the server stops an old app from enrolling
     /// until the person has read the new text, which the app takes from the lookup response.
-    public static let disclosureVersion = "2026-12-13"
+    public static let disclosureVersion = "2026-12-14"
 }
 
 /// Enrollment codes, as `packages/telemetry/src/enrollment.ts` defines them.

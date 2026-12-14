@@ -25,6 +25,11 @@ public struct APIError: Error, Equatable, Sendable {
     /// The server's error code, e.g. `code_not_found`, `disclosure_changed`, `too_many_attempts`.
     public var code: String
     public init(status: Int?, code: String) { self.status = status; self.code = code }
+
+    /// A 2xx answer this client cannot read, or with a status it does not know.
+    public static let unexpectedResponse = "unexpected_response"
+    /// A pending answer to an initial claim without the polling token, match number or deadline (#181).
+    public static let invalidPendingReply = "invalid_pending_reply"
 }
 
 /// The school's own Kinetics server. Only HTTPS, except loopback addresses for development and tests: the
@@ -57,12 +62,30 @@ public struct KineticsClient: Sendable {
         try await call("v1/enroll/lookup", body: ["code": EnrollmentCode.normalize(code)])
     }
 
+    /// Submits a reviewed enrollment (#182): the only public way to build a `ClaimRequest` is from a
+    /// `ReviewedEnrollment`, so a claim always carries the code, person and disclosure version the person confirmed.
+    ///
+    /// The answer is checked for this operation (#181): a pending answer to an initial claim must carry a non-empty
+    /// polling token, a match number and a valid deadline, or the reply is a contract error
+    /// (`APIError.invalidPendingReply`), never a waiting screen the phone cannot continue from.
     public func claim(_ claim: ClaimRequest) async throws -> ClaimOutcome {
-        try await call("v1/enroll/claim", body: claim)
+        let (status, outcome): (Int, ClaimOutcome) = try await callWithStatus("v1/enroll/claim", body: claim)
+        if case .pending(let token, let match, let expiresAt) = outcome {
+            guard let token, !token.isEmpty, !match.isEmpty, WireTime.parse(expiresAt) != nil else {
+                throw APIError(status: status, code: APIError.invalidPendingReply)
+            }
+        }
+        if case .collected = outcome { throw APIError(status: status, code: APIError.unexpectedResponse) }
+        return outcome
+    }
+
+    /// The reviewed enrollment, submitted from this device's description (#182).
+    public func claim(_ reviewed: ReviewedEnrollment, device: EnrollingDevice) async throws -> ClaimOutcome {
+        try await claim(ClaimRequest(reviewed: reviewed, device: device))
     }
 
     /// Asks whether the coach has decided on a session-code join. The credential is issued on the first poll
-    /// after approval, and only once.
+    /// after approval, and only once. A pending answer may omit the token: keep the one from the claim (#181).
     public func poll(token: String) async throws -> ClaimOutcome {
         try await call("v1/enroll/poll", body: ["token": token])
     }
@@ -109,6 +132,10 @@ public struct KineticsClient: Sendable {
     }
 
     private func call<B: Encodable, R: Decodable>(_ path: String, body: B) async throws -> R {
+        try await callWithStatus(path, body: body).1
+    }
+
+    private func callWithStatus<B: Encodable, R: Decodable>(_ path: String, body: B) async throws -> (Int, R) {
         let (status, data): (Int, Data)
         do {
             (status, data) = try await transport.send(request(path, body: try encoder.encode(body)))
@@ -119,7 +146,7 @@ public struct KineticsClient: Sendable {
             let code = (try? JSONDecoder().decode(APIErrorBody.self, from: data))?.error ?? "http_\(status)"
             throw APIError(status: status, code: code)
         }
-        do { return try JSONDecoder().decode(R.self, from: data) } catch { throw APIError(status: status, code: "unexpected_response") }
+        do { return (status, try JSONDecoder().decode(R.self, from: data)) } catch { throw APIError(status: status, code: APIError.unexpectedResponse) }
     }
 }
 

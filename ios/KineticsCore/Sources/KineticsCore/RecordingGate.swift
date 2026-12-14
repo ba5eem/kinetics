@@ -11,9 +11,19 @@ public enum StopReason: String, Equatable, Codable, Sendable {
     case credentialRefused
     /// The credential's own expiry time passed on this device's clock.
     case credentialExpired
-    /// The server refused the batch as malformed (`400`, `413`, `422`); resending cannot succeed. A bug: stop
-    /// rather than record data that will never be accepted.
+    /// The server refused the batch as malformed or unacceptable (`400`, `413`, or `422` other than a clock
+    /// problem); resending cannot succeed. Native-specific policy (`Fixtures/send-outcomes.json`, #180): the web
+    /// publisher drops such a batch and continues, the app stops, because its batches are built and checked by
+    /// KineticsCore, so every later batch would be refused the same way. What is queued is discarded and counted.
     case rejectedByServer
+    /// The server refused readings timed more than five minutes after its own clock (`422
+    /// sample_time_in_future`, #180): this phone's clock (or the server's) is wrong. Recording stops, because every
+    /// new reading would be refused too; the readings already taken stay on the phone, unconfirmed, and are offered
+    /// again with backoff (they become acceptable as the server's clock catches up), never silently discarded.
+    case clockAhead
+    /// Core Location stopped delivering positions (its update stream ended or failed) and restarting it a few
+    /// times did not help (#209). What was measured before is still uploaded.
+    case locationUnavailable
     /// Location permission was withdrawn or reduced in Settings.
     case permissionWithdrawn
     /// After the app was ended, this phone could not confirm that the recording was still meant to continue (its
@@ -33,12 +43,18 @@ public enum SendOutcome: Equatable, Sendable {
     /// HTTP 202, but the acknowledgment is missing, malformed, or its counts do not cover exactly the samples
     /// sent. Nothing is confirmed: keep the samples (same sequence numbers) and try again later (#172).
     case unconfirmed
+    /// `422 sample_time_in_future`: the batch is refused because of the clock, not its contents. Stop recording
+    /// with `StopReason.clockAhead`, keep the samples and try again later (#180).
+    case clockAhead
     case stop(StopReason)
 }
 
 public enum SendClassifier {
-    /// Mirrors `classifySendFailure` in `apps/web/src/lib/publisher.ts`, so the app and the web publisher react
-    /// to the server alike. `status` nil means no HTTP answer (offline, timeout, TLS failure). `submitted` is the
+    /// Follows the decision table `Tests/KineticsCoreTests/Fixtures/send-outcomes.json`, which the web
+    /// publisher's `classifySendFailure` (`apps/web/src/lib/publisher.ts`) is tested against too (#180). The two
+    /// agree except where the table documents a native-specific policy: a malformed or unacceptable batch stops the
+    /// app (the web drops that batch and continues), and a clock problem stops recording but keeps the readings
+    /// (the web drops the batch). `status` nil means no HTTP answer (offline, timeout, TLS failure). `submitted` is the
     /// number of samples in the batch: a 202 confirms them only when its counts are non-negative and add up to
     /// exactly that number (`accepted + duplicates`, plus `afterEnd` once the session ended), never otherwise.
     public static func classify(status: Int?, body: Data?, submitted: Int) -> SendOutcome {
@@ -54,6 +70,8 @@ public enum SendClassifier {
             }
             guard r.afterEnd == nil || r.afterEnd == 0, r.accepted + r.duplicates == submitted else { return .unconfirmed }
             return .accepted(accepted: r.accepted, duplicates: r.duplicates)
+        case 422 where body.flatMap({ try? JSONDecoder().decode(APIErrorBody.self, from: $0) })?.error == "sample_time_in_future":
+            return .clockAhead
         case 400, 413, 422: return .stop(.rejectedByServer)
         case 401, 403: return .stop(.credentialRefused)
         case 404, 409: return .stop(.sessionEnded)
@@ -86,6 +104,8 @@ public struct RecordingGate: Equatable, Sendable {
         case beforeStart
         /// Measured more than the allowed age before it was delivered.
         case stale
+        /// Measured later than it was delivered, beyond the clock tolerance (#210).
+        case future
     }
 
     public private(set) var state: State = .ready
@@ -124,9 +144,12 @@ public struct RecordingGate: Equatable, Sendable {
     /// May a measurement taken at `measuredAt` and delivered at `now` be kept? The gate must be open at `now`, and
     /// the measurement must lie inside the authorized interval: at or after Start (the exact Start instant is
     /// inside), before the credential's expiry, and at most `maxAge` seconds older than `now`. Core Location can
-    /// deliver a cached position first; that is refused here and never queued (#169).
-    public mutating func admit(measuredAt: Date, now: Date, maxAge: TimeInterval) -> Admission {
+    /// deliver a cached position first; that is refused here and never queued (#169). A measurement more than
+    /// `maxAhead` seconds after `now` is refused as `future` (#210): it would otherwise become the ordering
+    /// watermark and make every following real fix look out of order.
+    public mutating func admit(measuredAt: Date, now: Date, maxAge: TimeInterval, maxAhead: TimeInterval = 1) -> Admission {
         guard mayRecord(now: now), case .recording(let since) = state else { return .notRecording }
+        if measuredAt.timeIntervalSince(now) > maxAhead { return .future }
         if measuredAt < since { return .beforeStart }
         if measuredAt >= credentialExpiry { return .notRecording }
         if now.timeIntervalSince(measuredAt) > maxAge { return .stale }
@@ -138,6 +161,7 @@ public struct RecordingGate: Equatable, Sendable {
     public mutating func apply(_ outcome: SendOutcome) -> SendOutcome {
         if case .stop(let reason) = outcome { stop(reason) }
         if case .acceptedSessionEnded = outcome { stop(.sessionEnded) }
+        if case .clockAhead = outcome { stop(.clockAhead) }
         return outcome
     }
 
