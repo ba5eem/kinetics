@@ -187,6 +187,8 @@ export function FieldEditor({ ed, pb, sel, setSel }: { ed: PlayEditor; pb: Playb
     <div
       className="flex flex-col"
       data-testid="playbook-field"
+      // #62: leaving a field, a player or a lane bar ends that edit gesture; the next change is a new undo step.
+      onBlur={ed.endGroup}
       onKeyDown={(e) => {
         if (draft && e.key === "Enter") {
           e.preventDefault();

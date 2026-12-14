@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { playTiming, positionsAt, type PlayDoc, type PlayTiming, type StoredPlay } from "@kinetics/playbook";
 import { getJson } from "@/lib/api";
 import { fmtPlayTime } from "@/lib/playbook-edit";
+import { endGroup, record, redo as redoStep, replacePresent, startHistory, undo as undoStep, type History } from "@/lib/play-history";
 import { createPlay, savePlay } from "@/app/playbook/actions";
 import { useCanEdit } from "@/components/account/CoachOnly";
 import { useAccount } from "@/components/account/AccountProvider";
@@ -95,6 +96,8 @@ export interface PlayEditor {
   message: { tone: "ok" | "error"; text: string; restored?: boolean } | null;
   conflict: StoredPlay | null;
   change: (fn: (d: PlayDoc) => PlayDoc, merge?: string) => void;
+  /** End the current edit gesture (a field lost focus, a drag ended): the next change is a new undo step (#62). */
+  endGroup: () => void;
   undo: () => void;
   redo: () => void;
   canUndo: boolean;
@@ -106,32 +109,34 @@ export interface PlayEditor {
   discard: (reload?: boolean) => void;
 }
 
-const MAX_UNDO = 100;
-
 export function usePlayEditor(playId: string): PlayEditor {
   const [stored, setStored] = useState<StoredPlay | null>(null);
-  const [doc, setDoc] = useState<PlayDoc | null>(null);
-  const [past, setPast] = useState<PlayDoc[]>([]);
-  const [future, setFuture] = useState<PlayDoc[]>([]);
+  const [hist, setHist] = useState<History<PlayDoc> | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<PlayEditor["message"]>(null);
   const [conflict, setConflict] = useState<StoredPlay | null>(null);
+  const doc = hist?.present ?? null;
 
-  // The document and the stored play are also kept in refs, so a change or a save works from the latest ones.
-  const docRef = useRef<PlayDoc | null>(null);
+  // The history (with the document) and the stored play are also kept in refs, so a change or a save works
+  // from the latest ones, before React renders.
+  const histRef = useRef<History<PlayDoc> | null>(null);
   const storedRef = useRef<StoredPlay | null>(null);
-  const mergeRef = useRef<string | null>(null);
   const savingRef = useRef(false);
-  const show = (s: StoredPlay, d: PlayDoc) => {
-    storedRef.current = s;
-    docRef.current = d;
-    setStored(s);
-    setDoc(d);
-    setPast([]);
-    setFuture([]);
-    mergeRef.current = null;
-  };
+  const commit = useCallback((h: History<PlayDoc>) => {
+    histRef.current = h;
+    setHist(h);
+  }, []);
+  const docNow = useCallback(() => histRef.current?.present ?? null, []);
+  /** Show a play: a new document with no undo history (and no open edit gesture: #62). */
+  const show = useCallback(
+    (s: StoredPlay, d: PlayDoc) => {
+      storedRef.current = s;
+      setStored(s);
+      commit(startHistory(d));
+    },
+    [commit],
+  );
 
   useEffect(() => {
     const ac = new AbortController();
@@ -140,7 +145,7 @@ export function usePlayEditor(playId: string): PlayEditor {
         // #50: a page left with unsaved changes is kept hidden and shown again on Back; its draft, selection
         // and undo history stay as they were (a save still checks the version it was based on).
         const base = storedRef.current;
-        if (base?.id === s.id && docRef.current && !same(docRef.current, base.document)) return;
+        if (base?.id === s.id && docNow() && !same(docNow(), base.document)) return;
         // A draft kept for this tab (the page itself was not kept): restore it on the version it was based on,
         // so a save over a newer version is refused as a conflict, never silently overwriting it.
         const draft = readDraft(playId);
@@ -154,7 +159,7 @@ export function usePlayEditor(playId: string): PlayEditor {
       (e) => !ac.signal.aborted && setLoadError(`The play could not be loaded (${String(e)}).`),
     );
     return () => ac.abort();
-  }, [playId]);
+  }, [playId, show, docNow]);
 
   const dirty = !!doc && !!stored && !same(doc, stored.document);
 
@@ -173,37 +178,28 @@ export function usePlayEditor(playId: string): PlayEditor {
   }, [dirty]);
 
   useEffect(() => {
-    docRef.current = doc;
-  }, [doc]);
-  useEffect(() => {
     storedRef.current = stored;
   }, [stored]);
-  /** Apply a change. Changes with the same `merge` key in a row (one drag) are one undo step. */
+  /** Apply a change. Changes with the same `merge` key in a row (one drag, one typing) are one undo step. */
   const change = useCallback((fn: (d: PlayDoc) => PlayDoc, merge?: string) => {
-    const cur = docRef.current;
-    if (!cur) return;
-    const next = fn(cur);
-    if (next === cur) return;
-    if (!merge || merge !== mergeRef.current) setPast((p) => [...p.slice(-MAX_UNDO + 1), cur]);
-    mergeRef.current = merge ?? null;
-    setFuture([]);
-    docRef.current = next;
-    setDoc(next);
+    const h = histRef.current;
+    if (!h) return;
+    const next = fn(h.present);
+    if (next === h.present) return;
+    commit(record(h, next, merge));
     setMessage(null);
-  }, []);
+  }, [commit]);
+  const endEdit = useCallback(() => {
+    const h = histRef.current;
+    if (h && h.group !== null) commit(endGroup(h));
+  }, [commit]);
   const undo = () => {
-    if (!past.length || !doc) return;
-    mergeRef.current = null;
-    setFuture((f) => [doc, ...f]);
-    setDoc(past[past.length - 1]!);
-    setPast((p) => p.slice(0, -1));
+    const h = histRef.current;
+    if (h) commit(undoStep(h));
   };
   const redo = () => {
-    if (!future.length || !doc) return;
-    mergeRef.current = null;
-    setPast((p) => [...p, doc]);
-    setDoc(future[0]!);
-    setFuture((f) => f.slice(1));
+    const h = histRef.current;
+    if (h) commit(redoStep(h));
   };
 
   const save = async () => {
@@ -215,13 +211,14 @@ export function usePlayEditor(playId: string): PlayEditor {
       return;
     }
     // The document as it is now (a commit just above changes the ref at once, before React renders).
-    const submitted = docRef.current;
+    const h0 = histRef.current;
+    const submitted = h0?.present ?? null;
     const base = storedRef.current;
-    if (!submitted || !base) return;
+    if (!h0 || !submitted || !base) return;
     savingRef.current = true;
     setSaving(true);
-    // Edits from here on are a new undo step, apart from what is being saved (#48).
-    mergeRef.current = null;
+    // Edits from here on are a new undo step, apart from what is being saved (#48, #62).
+    commit(endGroup(h0));
     let r: Awaited<ReturnType<typeof savePlay>>;
     try {
       r = await savePlay(base.id, submitted, base.version);
@@ -236,10 +233,11 @@ export function usePlayEditor(playId: string): PlayEditor {
       setStored(r.data);
       setConflict(null);
       // #48: edits made while the save was in flight are newer than the response: keep them (and their undo
-      // history), unsaved. Only a document still as submitted takes the saved (normalized) form.
-      if (same(docRef.current, submitted)) {
-        docRef.current = r.data.document;
-        setDoc(r.data.document);
+      // history), unsaved. Only a document still as submitted takes the saved (normalized) form; the steps
+      // before it stay, so undo after the next edit returns to exactly what was saved (#62).
+      const h = histRef.current!;
+      if (same(h.present, submitted)) {
+        commit(replacePresent(h, r.data.document));
         setMessage({ tone: "ok", text: `Saved (version ${r.data.version}).` });
       } else {
         setMessage({ tone: "ok", text: `Saved version ${r.data.version}. Changes you made while it was saving are not saved yet.` });
@@ -274,12 +272,12 @@ export function usePlayEditor(playId: string): PlayEditor {
     setMessage(null);
     if (reload)
       getJson<StoredPlay>(`/v1/playbook/plays/${encodeURIComponent(playId)}`).then(
-        (s) => same(docRef.current, storedRef.current?.document ?? null) && show(s, s.document),
+        (s) => same(docNow(), storedRef.current?.document ?? null) && show(s, s.document),
         () => setMessage({ tone: "error", text: "The saved play could not be loaded again; showing the version your changes were based on." }),
       );
   };
 
-  return { stored, doc, loadError, dirty, saving, message, conflict, change, undo, redo, canUndo: past.length > 0, canRedo: future.length > 0, save, loadSaved, saveCopy, discard };
+  return { stored, doc, loadError, dirty, saving, message, conflict, change, endGroup: endEdit, undo, redo, canUndo: (hist?.past.length ?? 0) > 0, canRedo: (hist?.future.length ?? 0) > 0, save, loadSaved, saveCopy, discard };
 }
 
 /** Keyboard shortcuts of the editor: Ctrl/⌘+S save, Ctrl/⌘+Z undo, Shift+Ctrl/⌘+Z or Ctrl+Y redo. */

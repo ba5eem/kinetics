@@ -52,7 +52,8 @@ export function CardEditor({ ed, pb, sel, setSel }: { ed: PlayEditor; pb: Playba
   };
 
   return (
-    <div className="flex flex-col" data-testid="playbook-card">
+    // #62: leaving a field ends that edit gesture; the next change is a new undo step.
+    <div className="flex flex-col" data-testid="playbook-card" onBlur={ed.endGroup}>
       <div className="print-hide">
         <div className="flex flex-wrap items-end gap-2 px-4 pb-3">
           <label className="flex flex-col gap-1 text-sm">

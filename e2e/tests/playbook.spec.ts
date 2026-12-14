@@ -425,3 +425,67 @@ test("leaving a play with unsaved changes asks first; history returns to the dra
   await expect(vis("save-state")).toContainText("Saved");
   expect((await stored(page, play.id)).document.notes).toBe("");
 });
+
+test("undo after a save returns to the saved version; gestures and a loaded conflict start new undo steps (#62)", async ({ page, browser }) => {
+  const play = await newStoredPlay(page, newPlay("Undo play", "gun-2x2"));
+  await page.goto(`/playbook/plays/${play.id}?view=card`);
+  const notes = page.getByTestId("play-notes");
+  const state = page.getByTestId("save-state");
+  const row = (l: string) => page.locator(`[data-testid="assign-row"][data-label="${l}"]`);
+
+  // Notes: the first edit after a save is its own undo step; undo shows the saved version as Saved; redo restores it.
+  await notes.fill("before");
+  await save(page);
+  await notes.fill("before after");
+  await expect(state).toContainText("Unsaved");
+  await page.getByTestId("undo").click();
+  await expect(notes).toHaveValue("before");
+  await expect(state).toContainText("Saved");
+  await page.getByTestId("redo").click();
+  await expect(notes).toHaveValue("before after");
+  await expect(state).toContainText("Unsaved");
+  await save(page);
+
+  // A label: same rule across a save.
+  const label = row("X").getByLabel("Label of X");
+  await label.fill("XA");
+  await save(page);
+  await page.getByLabel("Label of XA").fill("XB");
+  await page.getByTestId("undo").click();
+  await expect(page.getByLabel("Label of XA")).toBeVisible();
+  await expect(state).toContainText("Saved");
+
+  // A lane adjustment: same rule across a save.
+  await row("XA").getByTestId("assign-select").selectOption("go");
+  await save(page);
+  await page.getByRole("radio", { name: "Field" }).click();
+  const bar = page.getByTestId("lane-bar").first();
+  await bar.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(bar).toHaveAttribute("data-start", "0.10");
+  await save(page);
+  await bar.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(bar).toHaveAttribute("data-start", "0.20");
+  await page.getByTestId("undo").click();
+  await expect(bar).toHaveAttribute("data-start", "0.10");
+  await expect(state).toContainText("Saved");
+
+  // A conflict: after loading the other editor's version, the first edit is undoable back to it.
+  const other = await browser.newPage();
+  await other.goto(`http://localhost:${new URL(page.url()).port}/playbook/plays/${play.id}?view=card`);
+  await other.getByTestId("play-notes").fill("theirs");
+  await other.getByTestId("save").click();
+  await expect(other.getByTestId("save-state")).toContainText("Saved");
+  await other.close();
+  await page.getByRole("radio", { name: "Card" }).click();
+  await notes.fill("mine");
+  await page.getByTestId("save").click();
+  await expect(page.getByTestId("editor-message")).toContainText("changed elsewhere");
+  await page.getByRole("button", { name: "Load the saved version" }).click();
+  await expect(notes).toHaveValue("theirs");
+  await notes.fill("theirs, edited");
+  await page.getByTestId("undo").click();
+  await expect(notes).toHaveValue("theirs");
+  await expect(state).toContainText("Saved");
+});
