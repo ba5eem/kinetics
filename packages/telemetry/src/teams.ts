@@ -118,7 +118,7 @@ export const createNoteSchema = z.object({ athleteId: id.nullable().default(null
 
 export const createSubstitutionSchema = z
   .object({
-    /** Moment on the session's data timeline (UTC). Omitted: the server's receive time. */
+    /** Moment on the session's data timeline (UTC), within the game (audit #113). Omitted: the server's receive time, only while the game runs. */
     t: z.iso.datetime({ offset: true }).optional(),
     inAthleteId: id.nullable().default(null),
     outAthleteId: id.nullable().default(null),

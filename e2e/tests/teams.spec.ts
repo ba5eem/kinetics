@@ -456,3 +456,33 @@ test("a game whose season was deleted shows its record without roster forms (aud
   await expect(page.getByTestId("sub-unavailable")).toBeVisible();
   await expect(page.locator("#sub-in")).toHaveCount(0);
 });
+
+test("substitution times stay within the game, in the browser's time zone (audit #113)", async ({ page }) => {
+  const { stamp, post, season } = await fixture(page, "subtime");
+  const athlete = await post(`/v1/seasons/${season.id}/roster`, { schoolRef: `ST${stamp}`, displayName: "Synthetic Timer", jersey: "21", positions: [] });
+  const game = await post("/v1/sessions", { name: `E2E subtime ${stamp}`, synthetic: true, field, kind: "game", seasonId: season.id, opponent: null });
+  // The current local time, and one three hours earlier (before the game), as the time input expects them.
+  const [nowHms, earlyHms] = await page.evaluate(() => {
+    const f = (d: Date) => [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, "0")).join(":");
+    return [f(new Date()), f(new Date(Date.now() - 3 * 3_600_000))];
+  });
+  expect((await page.request.post(`/v1/sessions/${game.id}/end`, { headers: bearer() })).status()).toBe(200);
+  await page.goto(`/sessions/${game.id}/sheet`);
+  await page.locator("#sub-in").selectOption(athlete.athleteId);
+  // After the end, a blank time is refused (the input is required) and an earlier time is outside the game.
+  await expect(page.locator("#sub-time")).toHaveAttribute("required", "");
+  await page.locator("#sub-time").fill(earlyHms);
+  await page.getByRole("button", { name: "Record substitution" }).click();
+  await expect(page.getByText(/is not within the game/)).toBeVisible();
+  await expect(page.getByTestId("sub-item")).toHaveCount(0);
+  // A time within the game is stored and survives a reload.
+  await page.locator("#sub-time").fill(nowHms);
+  await page.getByRole("button", { name: "Record substitution" }).click();
+  await expect(page.getByTestId("sub-item")).toHaveCount(1);
+  await page.reload();
+  await expect(page.getByTestId("sub-item")).toHaveCount(1);
+  const subs = ((await (await page.request.get(`/v1/sessions/${game.id}/sheet`, { headers: bearer() })).json()) as { session: { startedAt: string; endedAt: string }; substitutions: { t: string }[] });
+  const t = Date.parse(subs.substitutions[0]!.t);
+  expect(t).toBeGreaterThanOrEqual(Date.parse(subs.session.startedAt) - 300_000);
+  expect(t).toBeLessThanOrEqual(Date.parse(subs.session.endedAt) + 300_000);
+});

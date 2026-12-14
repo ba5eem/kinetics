@@ -7,19 +7,10 @@ import { addNote, addParticipant, addSubstitution, deleteNote, deleteSubstitutio
 import { CoachOnly, useCanEdit } from "@/components/account/CoachOnly";
 import { getJson } from "@/lib/api";
 import { fmtTime } from "@/lib/format";
-import { ATTENDANCE, KIND_LABEL, attendanceSummary, rosterLabels } from "@/lib/teams";
+import { ATTENDANCE, KIND_LABEL, attendanceSummary, rosterLabels, substitutionInstant, substitutionTimeText } from "@/lib/teams";
 import { Card, ErrorText, Field, fieldStyle, inputCls, primaryCls, secondaryCls } from "../lab/ui";
 import { SyntheticChip } from "../SyntheticChip";
 import { TeamsHeader } from "./shared";
-
-/** "19:30:05" on the session's start date (browser time zone) → ISO UTC; null if blank or not a time. */
-function timeOnSessionDay(startedAt: string, hms: string): string | null {
-  const m = /^(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(hms.trim());
-  if (!m) return null;
-  const d = new Date(startedAt);
-  d.setHours(Number(m[1]), Number(m[2]), Number(m[3] ?? 0), 0);
-  return d.toISOString();
-}
 
 /** A copy of `m` without `key`. */
 function without<T>(m: Record<string, T>, key: string): Record<string, T> {
@@ -271,7 +262,7 @@ export function SessionSheetView({ sessionId }: { sessionId: string }) {
           <ul className="flex flex-col divide-y">
             {sheet.substitutions.map((s) => (
               <li key={s.id} data-testid="sub-item" className="flex flex-wrap items-center gap-3 py-2">
-                <span className="num">{fmtTime(s.t)}</span>
+                <span className="num">{substitutionTimeText(s.t, session.startedAt)}</span>
                 <span><span aria-hidden="true">▲</span> On: {nameOf(s.inAthleteId)}</span>
                 <span><span aria-hidden="true">▼</span> Off: {nameOf(s.outAthleteId)}</span>
                 <span className="text-xs" style={{ color: "var(--text-2)" }}>by {s.author}</span>
@@ -292,8 +283,13 @@ export function SessionSheetView({ sessionId }: { sessionId: string }) {
               aria-label="Record a substitution"
               onSubmit={(e) => {
                 e.preventDefault();
-                const t = sub.time.trim() ? timeOnSessionDay(session.startedAt, sub.time) : undefined;
-                if (t === null) return setError("Time: use hours and minutes, e.g. 19:30.");
+                // Audit #113: a typed time is placed within the game (the next day for a game past midnight);
+                // after the game a time is required, since "now" is not in it.
+                if (!sub.time.trim() && session.endedAt) return setError("This game has ended: give the time of the substitution, within the game.");
+                const placed = sub.time.trim() ? substitutionInstant(session.startedAt, session.endedAt, Date.now(), sub.time) : undefined;
+                if (placed === null) return setError("Time: use hours and minutes, e.g. 19:30.");
+                if (placed && !placed.ok) return setError(placed.error);
+                const t = placed?.t;
                 // #115: the fields are locked while it is sent; the form clears only if it still holds what was sent.
                 const sent = { ...sub };
                 act(async () => {
@@ -315,8 +311,8 @@ export function SessionSheetView({ sessionId }: { sessionId: string }) {
                   {active.map((e) => <option key={e.athleteId} value={e.athleteId}>{label(e)}</option>)}
                 </select>
               </Field>
-              <Field label="Time (optional)" htmlFor="sub-time" className="w-36" hint="blank = now">
-                <input id="sub-time" type="time" step={1} readOnly={pending} className={inputCls} style={fieldStyle} value={sub.time} onChange={(e) => setSub({ ...sub, time: e.target.value })} />
+              <Field label={session.endedAt ? "Time" : "Time (optional)"} htmlFor="sub-time" className="w-36" hint={session.endedAt ? "within the game" : "blank = now"}>
+                <input id="sub-time" type="time" step={1} required={!!session.endedAt} readOnly={pending} className={inputCls} style={fieldStyle} value={sub.time} onChange={(e) => setSub({ ...sub, time: e.target.value })} />
               </Field>
               <button type="submit" disabled={pending || (!sub.inId && !sub.outId) || sub.inId === sub.outId} className={primaryCls + " mb-5"} style={{ background: "var(--accent)", color: "var(--on-accent)" }} data-tip="Record substitution: store who came on and who went off, at the time given (or now)">
                 Record substitution

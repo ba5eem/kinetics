@@ -796,9 +796,21 @@ export function registerTeamsRoutes(app: FastifyInstance, ctx: Ctx) {
     if (!s) return reply.code(404).send({ error: "session_not_found" });
     if (s.kind !== "game") return reply.code(422).send({ error: "substitutions_need_a_game" });
     for (const a of [body.inAthleteId, body.outAthleteId]) if (a !== null && !(await inSession(s, a))) return reply.code(404).send({ error: "not_on_roster" });
+    // Audit #113: a substitution lies on the game's timeline, between its start and its end (or now while it runs),
+    // with the same 5-minute clock tolerance as telemetry. After the end a time must be given: "now" is not in the game.
     const received = now();
+    const window = { startedAt: s.started_at.toISOString(), endedAt: s.ended_at?.toISOString() ?? null, toleranceS: MAX_CLOCK_AHEAD_MS / 1000 };
+    if (body.t === undefined && s.ended_at) {
+      return reply.code(422).send({ error: "time_required", message: "This game has ended: give the time of the substitution, within the game.", ...window });
+    }
     const t = body.t === undefined ? received : new Date(body.t);
-    if (t.getTime() - received.getTime() > MAX_CLOCK_AHEAD_MS) return reply.code(422).send({ error: "time_in_future" });
+    if (t.getTime() < s.started_at.getTime() - MAX_CLOCK_AHEAD_MS) {
+      return reply.code(422).send({ error: "time_before_start", message: "That time is before the game started.", ...window });
+    }
+    if (s.ended_at && t.getTime() > s.ended_at.getTime() + MAX_CLOCK_AHEAD_MS) {
+      return reply.code(422).send({ error: "time_after_end", message: "That time is after the game ended.", ...window });
+    }
+    if (t.getTime() - received.getTime() > MAX_CLOCK_AHEAD_MS) return reply.code(422).send({ error: "time_in_future", message: "That time is in the future.", ...window });
     const r = await tx(pool, async (c) => {
       await capacityLock(c, "substitution", id);
       const n = await c.query<{ n: string }>("SELECT count(*) AS n FROM substitution WHERE session_id = $1", [id]);

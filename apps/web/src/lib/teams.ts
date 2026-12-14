@@ -25,6 +25,9 @@ const ERRORS: Record<string, string> = {
   substitutions_need_a_game: "Substitutions are recorded for games only.",
   session_has_no_season: "This session does not belong to a season, so it has no roster.",
   time_in_future: "That time is in the future.",
+  time_before_start: "That time is before the game started. Give a time within the game.",
+  time_after_end: "That time is after the game ended. Give a time within the game.",
+  time_required: "This game has ended: give the time of the substitution, within the game.",
   season_not_found: "The season no longer exists.",
   team_not_found: "The team no longer exists.",
   field_not_found: "The field no longer exists.",
@@ -132,3 +135,39 @@ export function todayIso(d = new Date()): string {
 
 /** A season's dates, e.g. "2026-08-10 – 2026-11-20" or "from 2026-08-10". */
 export const seasonDates = (s: { startsOn: string; endsOn: string | null }) => (s.endsOn ? `${s.startsOn} – ${s.endsOn}` : `from ${s.startsOn}`);
+
+/** The clock tolerance the server allows around a game's start and end, ms (audit #113). */
+export const SUB_TOLERANCE_MS = 5 * 60_000;
+
+/**
+ * A clock time typed for a substitution ("19:30" or "00:15:30", browser time zone) as the instant within the game
+ * (audit #113): on the start's calendar day, or the next day for a game that crossed midnight. The game is
+ * [start, end] (or [start, now] while it runs), with the server's 5-minute tolerance. Null for text that is not a time.
+ */
+export function substitutionInstant(
+  startedAt: string,
+  endedAt: string | null,
+  nowMs: number,
+  hms: string,
+): { ok: true; t: string } | { ok: false; error: string } | null {
+  const m = /^(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(hms.trim());
+  if (!m) return null;
+  const start = Date.parse(startedAt);
+  const lo = start - SUB_TOLERANCE_MS;
+  const hi = (endedAt ? Date.parse(endedAt) : nowMs) + SUB_TOLERANCE_MS;
+  for (const day of [0, 1]) {
+    const d = new Date(start);
+    d.setDate(d.getDate() + day);
+    d.setHours(Number(m[1]), Number(m[2]), Number(m[3] ?? 0), 0);
+    if (d.getTime() >= lo && d.getTime() <= hi) return { ok: true, t: d.toISOString() };
+  }
+  const span = (iso: string | number) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return { ok: false, error: `${hms.trim()} is not within the game (${span(start)} – ${endedAt ? span(endedAt) : "now"}). Give a time within the game.` };
+}
+
+/** A substitution's time on the sheet: with its date when that is not the game's start date (a game past midnight). */
+export function substitutionTimeText(t: string, startedAt: string): string {
+  const d = new Date(t);
+  const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  return d.toDateString() === new Date(startedAt).toDateString() ? time : `${d.toLocaleDateString([], { month: "short", day: "numeric" })} ${time}`;
+}

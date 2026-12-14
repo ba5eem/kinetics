@@ -216,9 +216,11 @@ describe("practices and games", () => {
     expect((await call("POST", `/v1/sessions/${game}/substitutions`, org.coach, {})).statusCode).toBe(400);
     expect((await call("POST", `/v1/sessions/${game}/substitutions`, org.coach, { inAthleteId: a!.athleteId, outAthleteId: a!.athleteId })).statusCode).toBe(400);
     expect((await call("POST", `/v1/sessions/${game}/substitutions`, org.coach, { inAthleteId: a!.athleteId, t: new Date(Date.now() + 3_600_000).toISOString() })).json().error).toBe("time_in_future");
-    const s = await call("POST", `/v1/sessions/${game}/substitutions`, org.coach, { inAthleteId: a!.athleteId, outAthleteId: b!.athleteId, t: "2026-09-04T19:30:00Z" });
+    // Within the game (it started moments ago; audit #113 refuses times outside it, see teams-records.test.ts).
+    const inGame = new Date(Math.floor(Date.now() / 1000) * 1000).toISOString();
+    const s = await call("POST", `/v1/sessions/${game}/substitutions`, org.coach, { inAthleteId: a!.athleteId, outAthleteId: b!.athleteId, t: inGame });
     expect(s.statusCode).toBe(201);
-    expect(s.json()).toMatchObject({ t: "2026-09-04T19:30:00.000Z", inAthleteId: a!.athleteId, outAthleteId: b!.athleteId });
+    expect(s.json()).toMatchObject({ t: inGame, inAthleteId: a!.athleteId, outAthleteId: b!.athleteId });
     expect((await call("GET", `/v1/sessions/${game}/sheet`, org.viewer)).json().substitutions).toHaveLength(1);
     expect((await call("DELETE", `/v1/sessions/${game}/substitutions/${s.json().id}`, org.coach)).statusCode).toBe(204);
   });

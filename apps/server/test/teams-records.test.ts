@@ -10,12 +10,11 @@ const url = process.env.TEST_DATABASE_URL ?? "postgres://kinetics:kinetics@local
 let pool: pg.Pool;
 let app: FastifyInstance;
 let org: TestOrg;
-const clock = { t: Date.UTC(2026, 11, 5, 18) };
 
 beforeAll(async () => {
   pool = new pg.Pool({ connectionString: url });
   await resetDb(pool);
-  app = await buildApp({ pool, config: { WEB_ORIGIN: "http://localhost:3000", LOG_LEVEL: "silent" }, auth: TEST_AUTH, now: () => new Date(clock.t) });
+  app = await buildApp({ pool, config: { WEB_ORIGIN: "http://localhost:3000", LOG_LEVEL: "silent" }, auth: TEST_AUTH });
   org = await makeOrg(pool, "Records");
 });
 afterAll(async () => {
@@ -101,5 +100,38 @@ describe("practices and games need a season (audit #118)", () => {
     expect(sheet.substitutions).toHaveLength(1);
     // Nothing roster-dependent can be added to it.
     expect((await call("POST", `/v1/sessions/${game}/substitutions`, org.coach, { inAthleteId: a })).json().error).toBe("not_on_roster");
+  });
+});
+
+describe("substitutions stay on the game's timeline (audit #113)", () => {
+  it("refuses times before the start, after the end, or in the future; after the end a time must be given; in-game corrections survive reload", async () => {
+    const s = await season();
+    const a = (await call("POST", `/v1/seasons/${s}/roster`, org.coach, { schoolRef: "T-1", displayName: "Synthetic Timeline" })).json().athleteId as string;
+    const game = (await call("POST", "/v1/sessions", org.coach, { name: "Timeline", synthetic: true, field: SYNTHETIC_DEMO_FIELD, kind: "game", seasonId: s })).json().id as string;
+    // The game started two hours ago (it crosses midnight UTC in some time zones: times are absolute UTC instants).
+    const start = Date.now() - 2 * 3_600_000;
+    await pool.query("UPDATE session SET started_at = $2 WHERE id = $1", [game, new Date(start)]);
+    const sub = (t?: string) => call("POST", `/v1/sessions/${game}/substitutions`, org.coach, { inAthleteId: a, ...(t ? { t } : {}) });
+    const iso = (ms: number) => new Date(ms).toISOString();
+    const before = await sub("2022-12-05T19:00:00Z");
+    expect(before.statusCode).toBe(422);
+    expect(before.json()).toMatchObject({ error: "time_before_start", startedAt: iso(start), endedAt: null, toleranceS: 300 });
+    expect((await sub(iso(start - 301_000))).json().error).toBe("time_before_start");
+    expect((await sub(iso(start - 299_000))).statusCode).toBe(201); // within the clock tolerance
+    expect((await sub(iso(Date.now() + 3_600_000))).json().error).toBe("time_in_future");
+    expect((await sub()).statusCode).toBe(201); // running game: blank = now
+    // The game ends now.
+    const end = Date.now();
+    await pool.query("UPDATE session SET ended_at = $2 WHERE id = $1", [game, new Date(end)]);
+    const blank = await sub();
+    expect(blank.statusCode).toBe(422);
+    expect(blank.json()).toMatchObject({ error: "time_required", endedAt: iso(end) });
+    expect((await sub(iso(end + 301_000))).json().error).toBe("time_after_end");
+    expect((await sub(iso(end + 600_000))).json().error).toBe("time_after_end");
+    const correction = iso(start + 30 * 60_000);
+    expect((await sub(correction)).statusCode).toBe(201);
+    const stored = (await call("GET", `/v1/sessions/${game}/sheet`, org.viewer)).json().substitutions.map((x: { t: string }) => x.t);
+    expect(stored).toContain(correction);
+    expect(stored.every((t: string) => Date.parse(t) >= start - 300_000 && Date.parse(t) <= end + 300_000)).toBe(true);
   });
 });

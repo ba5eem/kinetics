@@ -101,3 +101,39 @@ describe("telling athletes apart (audit #114)", () => {
     expect(new Set(labels.values()).size).toBe(120);
   });
 });
+
+describe("substitution times on the game's timeline (audit #113)", () => {
+  // Local (browser) times: the tests build them with the local Date constructor, so they hold in any time zone.
+  const local = (d: number, h: number, m: number) => new Date(2026, 11, d, h, m).getTime();
+  const iso = (ms: number) => new Date(ms).toISOString();
+  it("places a time on the start day, or the next day for a game that crossed midnight", async () => {
+    const { substitutionInstant } = await import("./teams");
+    const start = iso(local(5, 23, 0));
+    const end = iso(local(6, 1, 30));
+    expect(substitutionInstant(start, end, Date.now(), "23:40")).toEqual({ ok: true, t: iso(local(5, 23, 40)) });
+    expect(substitutionInstant(start, end, Date.now(), "00:15")).toEqual({ ok: true, t: iso(local(6, 0, 15)) });
+    expect(substitutionInstant(start, end, Date.now(), "01:34:59")).toEqual({ ok: true, t: iso(local(6, 1, 34) + 59_000) }); // within the tolerance
+    const out = substitutionInstant(start, end, Date.now(), "12:00");
+    expect(out).toMatchObject({ ok: false });
+    expect(out && !out.ok && out.error).toMatch(/not within the game/);
+    expect(substitutionInstant(start, end, Date.now(), "7pm")).toBeNull();
+  });
+  it("a running game ends at now", async () => {
+    const { substitutionInstant } = await import("./teams");
+    const start = iso(local(5, 18, 0));
+    expect(substitutionInstant(start, null, local(5, 19, 0), "18:30")).toEqual({ ok: true, t: iso(local(5, 18, 30)) });
+    expect(substitutionInstant(start, null, local(5, 19, 0), "20:00")).toMatchObject({ ok: false });
+  });
+  it("shows the date only for a time past the start day", async () => {
+    const { substitutionTimeText } = await import("./teams");
+    const start = iso(local(5, 23, 0));
+    expect(substitutionTimeText(iso(local(5, 23, 40)), start)).not.toMatch(/Dec|12/);
+    expect(substitutionTimeText(iso(local(6, 0, 15)), start)).toMatch(/6/);
+  });
+  it("explains the server's timeline refusals", async () => {
+    const { teamErrorText } = await import("./teams");
+    expect(teamErrorText(422, { error: "time_before_start" })).toMatch(/before the game started/);
+    expect(teamErrorText(422, { error: "time_after_end" })).toMatch(/after the game ended/);
+    expect(teamErrorText(422, { error: "time_required" })).toMatch(/give the time/);
+  });
+});

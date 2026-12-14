@@ -66,7 +66,7 @@ Every route declares its access and, where it names a record, the record's owner
 | `PUT /v1/sessions/:id/attendance/:athleteId` | coach | `{ status }`, or `null` to clear. Also after the session ends. 404 `not_on_roster` if the athlete is not a participant of the session (also for notes and substitutions). |
 | `POST /v1/sessions/:id/participants/:athleteId` | coach | Adds someone on the season's roster to the session's record (201; 200 if already there; 404 `not_on_roster`). |
 | `POST /v1/sessions/:id/notes`, `DELETE …/notes/:noteId` | coach | |
-| `POST /v1/sessions/:id/substitutions`, `DELETE …/substitutions/:subId` | coach | Games only; time defaults to now, never more than 5 min ahead. |
+| `POST /v1/sessions/:id/substitutions`, `DELETE …/substitutions/:subId` | coach | Games only. The time must lie within the game: not before its start, not after its end (or now while it runs), with a 5-minute clock tolerance (422 `time_before_start`, `time_after_end`, `time_in_future`, each with `startedAt`, `endedAt`, `toleranceS` and a `message`). A blank time means now while the game runs; after the end a time is required (422 `time_required`). Audit #113. |
 
 Record limits (`TEAM_LIMITS`): 50 teams per organization, 40 seasons per team, 120 roster entries per season, 500 notes and 1,000 substitutions per session (409 `too_many_teams`, `too_many_seasons`, `roster_full`, `too_many_notes`, `too_many_substitutions`). Each limit is checked and the record written in one transaction holding an advisory lock on the owning organization, team, season or session (key 7310440, audit #120), so concurrent writers cannot pass it together; single additions and the synthetic fill share the roster bound, and writers on different parents do not wait for each other.
 
@@ -80,4 +80,4 @@ Audit actions added: `team.create`, `team.update`, `team.delete`, `season.create
 - No schedule: practices and games are created when they start, not planned ahead.
 - No rules checks (numbering, substitution, eligibility, practice limits).
 - Removing an athlete from a roster does not change sessions already recorded: their devices stay bound to them in those sessions.
-- Substitution times entered by hand use the browser's time zone on the session's start date.
+- Substitution times entered by hand are clock times in the browser's time zone, placed on the game's start date or, for a game that crossed midnight, the next day, whichever lies within the game (audit #113). The sheet shows the date for times past the start date. Games longer than a day are not supported by this entry.
