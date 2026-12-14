@@ -215,6 +215,8 @@ export function usePlayEditor(playId: string): PlayEditor {
     const submitted = h0?.present ?? null;
     const base = storedRef.current;
     if (!h0 || !submitted || !base) return;
+    // Audit #63: after committing pending inputs, skip saving if nothing actually changed.
+    if (same(submitted, base.document)) return;
     savingRef.current = true;
     setSaving(true);
     // Edits from here on are a new undo step, apart from what is being saved (#48, #62).

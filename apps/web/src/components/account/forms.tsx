@@ -27,4 +27,9 @@ export function FormError({ text }: { text: string | null }) {
   return <p role="alert" className="text-sm" style={{ color: "var(--down)" }}>⚠ {text}</p>;
 }
 
-export const PASSWORD_HINT = "At least 15 characters. No other rules: a few unrelated words make a strong password. A password manager is welcome.";
+export const PASSWORD_HINT =
+  "15–128 characters. No special-character rules — a few unrelated words make a strong password. Common passwords and values derived from your username or organization are rejected. A password manager is welcome.";
+
+export const USERNAME_HINT =
+  "3–40 characters, starting with a letter or digit; letters, digits, dot, dash or underscore. No email address is needed.";
+
