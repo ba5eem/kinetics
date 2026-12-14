@@ -283,7 +283,7 @@ describe("audit regressions (P08-R01)", () => {
     // 1 m between −3.5 and −1.6 s before the snap; 8 m from the snap to +0.7 s.
     const { sessionId, play, doc } = await custom(solo(), [{ id: "dev-QB", team: null, fixes: [...still(30, 20, SNAP_S - 3.5, SNAP_S - 1.6, 1), ...still(30, 20, SNAP_S, SNAP_S + 0.7, 8)] }]);
     const assignments = [{ playerId: doc.players[0]!.id, deviceId: "dev-QB" }];
-    const rep: PlayRep = (await post(`/v1/sessions/${sessionId}/plays`, { playId: play.id, snapAt, spot: { x: 30, y: 20 }, dir: 1, assignments })).json();
+    const rep: PlayRep = (await post(`/v1/sessions/${sessionId}/plays`, { playId: play.id, playVersion: play.version, snapAt, spot: { x: 30, y: 20 }, dir: 1, assignments })).json();
     const c: PlayRepResponse = (await get(`/v1/sessions/${sessionId}/plays/${rep.id}`)).json();
     expect(c.comparison.players[0]).toMatchObject({ status: "accuracy", medianAccM: 8, uncertaintyM: null });
   });
@@ -291,7 +291,7 @@ describe("audit regressions (P08-R01)", () => {
   it("#66: good positions in the rep stay comparable however poor the padding (5 m inclusive)", async () => {
     const { sessionId, play, doc } = await custom(solo(), [{ id: "dev-QB", team: null, fixes: [...still(30, 20, SNAP_S - 3.5, SNAP_S - 1.6, 9), ...still(30, 20, SNAP_S, SNAP_S + 0.7, 5)] }]);
     const assignments = [{ playerId: doc.players[0]!.id, deviceId: "dev-QB" }];
-    const rep: PlayRep = (await post(`/v1/sessions/${sessionId}/plays`, { playId: play.id, snapAt, spot: { x: 30, y: 20 }, dir: 1, assignments })).json();
+    const rep: PlayRep = (await post(`/v1/sessions/${sessionId}/plays`, { playId: play.id, playVersion: play.version, snapAt, spot: { x: 30, y: 20 }, dir: 1, assignments })).json();
     const c: PlayRepResponse = (await get(`/v1/sessions/${sessionId}/plays/${rep.id}`)).json();
     expect(c.comparison.players[0]).toMatchObject({ status: "compared", medianAccM: 5, uncertaintyM: 5 });
   });
@@ -302,7 +302,7 @@ describe("audit regressions (P08-R01)", () => {
     d.actions.push({ id: "a1", playerId: "o1", kind: "route", points: [{ x: 10, y: 0 }], speedMps: 6, delayS: 0 });
     const fixes: Fix[] = [{ s: SNAP_S, x: 30, y: 20, hAcc: null }, ...[0.1, 0.2, 0.3].map((t) => ({ s: SNAP_S + t, x: 30 + 6 * t, y: 20, hAcc: 1, v: 6 }))];
     const { sessionId, play } = await custom(d, [{ id: "dev-X", team: null, fixes }]);
-    const rep: PlayRep = (await post(`/v1/sessions/${sessionId}/plays`, { playId: play.id, snapAt, spot: null, dir: null, assignments: [{ playerId: "o1", deviceId: "dev-X" }] })).json();
+    const rep: PlayRep = (await post(`/v1/sessions/${sessionId}/plays`, { playId: play.id, playVersion: play.version, snapAt, spot: null, dir: null, assignments: [{ playerId: "o1", deviceId: "dev-X" }] })).json();
     expect(rep.spotSource).toBe("fitted");
     const c: PlayRepResponse = (await get(`/v1/sessions/${sessionId}/plays/${rep.id}`)).json();
     expect(c.fit!.uncertaintyM).toBeNull();
@@ -316,7 +316,7 @@ describe("audit regressions (P08-R01)", () => {
     d.actions.push({ id: "a1", playerId: "o1", kind: "route", points: [{ x: 10, y: 0 }, { x: 3, y: 0 }], speedMps: 6, delayS: 0 });
     const fixes: Fix[] = [...still(30, 20, SNAP_S - 3, SNAP_S, 1), { s: SNAP_S + 0.6, x: 33, y: 20, hAcc: 1, v: 5 }, { s: SNAP_S + 1.5, x: 35, y: 20, hAcc: 1, v: 2 }];
     const { sessionId, play } = await custom(d, [{ id: "dev-X", team: null, fixes }]);
-    const rep: PlayRep = (await post(`/v1/sessions/${sessionId}/plays`, { playId: play.id, snapAt, spot: { x: 30, y: 20 }, dir: 1, assignments: [{ playerId: "o1", deviceId: "dev-X" }] })).json();
+    const rep: PlayRep = (await post(`/v1/sessions/${sessionId}/plays`, { playId: play.id, playVersion: play.version, snapAt, spot: { x: 30, y: 20 }, dir: 1, assignments: [{ playerId: "o1", deviceId: "dev-X" }] })).json();
     const c: PlayRepResponse = (await get(`/v1/sessions/${sessionId}/plays/${rep.id}`)).json();
     const [turn, end] = c.comparison.players[0]!.actions[0]!.points;
     expect(turn).toMatchObject({ reached: false });
@@ -342,10 +342,10 @@ describe("audit regressions (P08-R01)", () => {
       expect(sug.meanDistanceM).toBeCloseTo(0, 6);
       expect(sug.meanDistanceUncertaintyM).not.toBeNull();
       // Persisting an offense device on the defender is refused; the defender stays not tracked.
-      const bad = await post(`/v1/sessions/${sessionId}/plays`, { playId: play.id, snapAt, spot: { x: 30, y: 24 }, dir: 1, assignments: [...sug.assignments, { playerId: "d1", deviceId: "dev-2" }] });
+      const bad = await post(`/v1/sessions/${sessionId}/plays`, { playId: play.id, playVersion: play.version, snapAt, spot: { x: 30, y: 24 }, dir: 1, assignments: [...sug.assignments, { playerId: "d1", deviceId: "dev-2" }] });
       expect(bad.statusCode).toBe(400);
       expect(bad.json().problems.join()).toMatch(/registered to Offense/);
-      const rep: PlayRep = (await post(`/v1/sessions/${sessionId}/plays`, { playId: play.id, snapAt, spot: sug.spot, dir: sug.dir, assignments: sug.assignments })).json();
+      const rep: PlayRep = (await post(`/v1/sessions/${sessionId}/plays`, { playId: play.id, playVersion: play.version, snapAt, spot: sug.spot, dir: sug.dir, assignments: sug.assignments })).json();
       const c: PlayRepResponse = (await get(`/v1/sessions/${sessionId}/plays/${rep.id}`)).json();
       expect(c.comparison.players.find((p) => p.label === "D")!.status).toBe("untracked");
     }
