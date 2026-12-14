@@ -156,8 +156,14 @@ export function observe(entries: readonly HistoryEntry[], windows: readonly Metr
       const cov: Evidence = { key: "coverage", label: "Share of the session with movement data", value: q.coverage, unit: "fraction" };
       const len: Evidence = { key: "duration", label: "Session length", value: e.durationS, unit: "s" };
 
+      // Heart-rate summaries as the metrics give them (#20): an observation never contradicts them or promises
+      // a flag they do not carry.
+      const hrSummaries = ["hr.mean", "hr.max"].map((id) => e.metrics.find((m) => m.id === id)).filter((m) => m !== undefined && m.value !== null);
+      const hrAvailable: Evidence = { key: "hrSummaries", label: "Heart-rate mean or maximum available", value: q.hrCoverage === null ? null : hrSummaries.length > 0 ? 1 : 0, unit: "boolean" };
+
       checks.checked("data.none", q.coverage === 0);
-      if (q.coverage === 0) push("data.none", whole, e, [cov, len]);
+      if (q.coverage === 0)
+        push("data.none", whole, e, [cov, len, { key: "movementSamples", label: "Samples with a position or speed", value: q.movementSamples, unit: "count" }, hrAvailable]);
 
       if (q.coverage === 0) checks.skip("data.partial", "no_movement_data");
       else {
@@ -187,7 +193,13 @@ export function observe(entries: readonly HistoryEntry[], windows: readonly Metr
       else {
         const fired = below(q.hrCoverage, OBS.hrCoverage);
         checks.checked("hr.partial", fired);
-        if (fired) push("hr.partial", whole, e, [{ key: "hrCoverage", label: "Share of the session with heart rate", value: q.hrCoverage, unit: "fraction" }, len]);
+        if (fired)
+          push("hr.partial", whole, e, [
+            { key: "hrCoverage", label: "Share of the session with heart rate", value: q.hrCoverage, unit: "fraction" },
+            len,
+            hrAvailable,
+            { key: "hrFlaggedPartial", label: "Heart-rate summaries flagged PARTIAL", value: hrSummaries.some((m) => m!.flags.includes("partial_coverage")) ? 1 : 0, unit: "boolean" },
+          ]);
       }
     }
   }

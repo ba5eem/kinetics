@@ -71,6 +71,7 @@ function entry(o: {
     truncated: false,
     quality: {
       coverage: o.coverage ?? 1,
+      movementSamples: 6000,
       effectiveHz: 10,
       medianAccuracyM: 1,
       gaps: 0,

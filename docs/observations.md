@@ -25,9 +25,9 @@ All thresholds are assumptions, chosen to match limits already used elsewhere in
 
 ### `data.none` v1 — No movement data
 - **Looks at:** each athlete, whole session.
-- **Fires when:** movement coverage is 0: the device is registered but no usable position or speed arrived.
-- **Evidence:** coverage, session length.
-- **Does not mean:** that the athlete did not take part. The device may have been off, out of range or not worn.
+- **Fires when:** movement coverage is 0: the device is registered but no stretch of movement (position or speed) could be measured.
+- **Evidence:** coverage, session length, samples with a position or speed (0 = nothing arrived; more = only isolated samples, no usable interval), and whether a heart-rate mean or maximum is available (devices with heart rate).
+- **Does not mean:** that the athlete did not take part. The device may have been off, out of range or not worn. It is about movement only: heart-rate values can still be available, and the sentence says so (#20).
 
 ### `data.partial` v1 — Partial movement data
 - **Looks at:** each athlete with some data, whole session.
@@ -44,8 +44,8 @@ All thresholds are assumptions, chosen to match limits already used elsewhere in
 ### `hr.partial` v1 — Partial heart rate
 - **Looks at:** each athlete whose device reports heart rate, whole session.
 - **Fires when:** heart-rate coverage is below 90 % (P05-M01 `hrMinCoverage`).
-- **Evidence:** heart-rate coverage, session length.
-- **Does not mean:** anything about the athlete's heart. It is about the readings; heart-rate summaries are flagged PARTIAL.
+- **Evidence:** heart-rate coverage, session length, whether a heart-rate mean or maximum is available, and whether they carry the `partial_coverage` flag.
+- **Does not mean:** anything about the athlete's heart. It is about the readings. When summaries exist they describe only the part with readings and are flagged PARTIAL; with too few readings there are no summaries (unknown, not zero), and the sentence says that instead (#20).
 
 ### `sprint.peak_decline` v1 — Peak sprint speed fell across repetitions
 - **Looks at:** each athlete in each marked drill. A drill is the coach's statement that its efforts belong together; sprints in one drill are treated as comparable repetitions.

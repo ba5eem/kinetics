@@ -127,6 +127,11 @@ export interface AthleteInput {
 export interface Quality {
   /** Share of the window covered by continuous movement data (fraction). */
   coverage: number;
+  /**
+   * Samples in the window that carry a position or a speed, as received (before the accuracy and gap rules).
+   * With coverage 0 it tells "nothing arrived" (0) from "samples arrived but no usable stretch" (#20).
+   */
+  movementSamples: number;
   /** Usable movement samples per second of covered time, Hz (null without data). */
   effectiveHz: number | null;
   medianAccuracyM: number | null;
@@ -207,6 +212,7 @@ export function athleteMetrics(input: AthleteInput): AthleteMetrics {
   const hrCovered = hrIv.reduce((s, x) => s + x.ms, 0) / 1000;
   const quality: Quality = {
     coverage,
+    movementSamples: prep.points.filter((p) => p.t >= from && p.t < to && (p.x !== null || p.speed !== null)).length,
     effectiveHz: covered > 0 ? inWindow.length / covered : null,
     medianAccuracyM: median(accs),
     gaps,
