@@ -254,7 +254,7 @@ export function Inspector({ ed, sel, setSel }: { ed: PlayEditor; sel: Selection;
                 max={PLAY_LIMITS.delayS[1]}
                 unit="s"
                 onChange={(v) => ed.change((d) => updateAction(d, a.id, { delayS: v }))}
-                tip="Seconds to wait before this movement starts"
+                tip={a.kind === "motion" ? "Seconds standing still before this motion. Motions end at the snap, so a longer wait makes the motions before it start earlier" : "Seconds to wait before this movement starts"}
                 testid="action-delay"
               />
               <button

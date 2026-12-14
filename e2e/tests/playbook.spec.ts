@@ -1,5 +1,5 @@
 import { YARD_M } from "@kinetics/field";
-import { newPlay, type StoredPlay } from "@kinetics/playbook";
+import { ROUTES, actionFromTemplate, newPlay, type StoredPlay } from "@kinetics/playbook";
 import { type Page } from "@playwright/test";
 import { expect, test, token } from "./auth";
 import { API_PORT } from "../playwright.config";
@@ -643,4 +643,183 @@ test("keyboard alone: a two-turn route, a cancelled draft, and a field note adde
   await page.reload();
   await expect(page.getByTestId("play-action")).toHaveCount(1);
   await expect(page.getByTestId("play-note")).toHaveAttribute("aria-label", /blitz from the boundary side/);
+});
+
+/** A play with hand-made actions (play frame metres): each moves from where the player's previous one ended. */
+function planned(acts: { label: string; id: string; kind: "route" | "block" | "motion"; dx: number; dy: number; speedMps: number; delayS?: number }[]) {
+  const doc = newPlay("Timing play", "gun-2x2");
+  for (const a of acts) {
+    const p = doc.players.find((x) => x.label === a.label)!;
+    const mine = doc.actions.filter((x) => x.playerId === p.id);
+    const from = mine.length ? mine[mine.length - 1]!.points.at(-1)! : { x: p.x, y: p.y };
+    doc.actions.push({ id: a.id, playerId: p.id, kind: a.kind, points: [{ x: from.x + a.dx, y: from.y + a.dy }], speedMps: a.speedMps, delayS: a.delayS ?? 0 });
+  }
+  return doc;
+}
+const barOf = (page: Page, i: number) => page.getByTestId("lane-bar").nth(i);
+const startOf = async (page: Page, i: number) => Number(await barOf(page, i).getAttribute("data-start"));
+
+test("lane bars move only where the timing allows: one motion, two motions, a route after the snap (#53)", async ({ page }) => {
+  // H: two motions (6 m, then 3 m, at 3 m/s: −3 to −1 s and −1 to 0 s); Z: a route after the snap.
+  const play = await newStoredPlay(
+    page,
+    planned([
+      { label: "H", id: "m1", kind: "motion", dx: 0, dy: 6, speedMps: 3 },
+      { label: "H", id: "m2", kind: "motion", dx: 3, dy: 0, speedMps: 3 },
+      { label: "Z", id: "r1", kind: "route", dx: 12, dy: 0, speedMps: 6 },
+    ]),
+  );
+  await page.setViewportSize({ width: 1366, height: 900 });
+  await page.goto(`/playbook/plays/${play.id}`);
+  await expect(page.getByTestId("lane-bar")).toHaveCount(3);
+  const said = page.getByTestId("lanes-said");
+  // Bars in lane order: H m1, H m2, Z r1.
+  await expect(barOf(page, 1)).toHaveAttribute("data-fixed", "1");
+  await expect(barOf(page, 1)).toHaveAttribute("data-end", "0.00");
+  await expect(barOf(page, 0)).not.toHaveAttribute("data-fixed", "1");
+
+  // The last motion is fixed: keys and drag change nothing, and it says why.
+  await barOf(page, 1).focus();
+  await page.keyboard.press("ArrowLeft");
+  await expect(said).toContainText("ends at the snap");
+  await expect(barOf(page, 1)).toHaveAttribute("data-start", "-1.00");
+  await expect(page.getByTestId("save-state")).toContainText("Saved");
+  await expect(barOf(page, 1)).toHaveAttribute("aria-label", /Fixed: the last motion ends at the snap/);
+
+  // The first motion moves earlier by exactly 0.1 s per press (the wait before the next motion grows); the last still ends at the snap.
+  const m1 = await startOf(page, 0);
+  await barOf(page, 0).focus();
+  await page.keyboard.press("ArrowLeft");
+  await expect.poll(() => startOf(page, 0)).toBeCloseTo(m1 - 0.1, 2);
+  await expect(barOf(page, 1)).toHaveAttribute("data-end", "0.00");
+  await expect(barOf(page, 1)).toHaveAttribute("data-start", "-1.00");
+  await expect(page.getByTestId("lane-wait")).toHaveCount(1);
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(() => startOf(page, 0)).toBeCloseTo(m1, 2);
+  await page.keyboard.press("ArrowRight");
+  await expect(said).toContainText("cannot start later");
+
+  // The route after the snap: keys and a drag move it by its own wait.
+  await barOf(page, 2).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(barOf(page, 2)).toHaveAttribute("data-start", "0.10");
+  const pxPerS = Number(await page.getByTestId("lanes").getAttribute("data-px-per-s"));
+  const b = (await barOf(page, 2).boundingBox())!;
+  await page.mouse.move(b.x + 10, b.y + b.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + 10 + pxPerS * 0.25, b.y + b.height / 2, { steps: 4 });
+  await page.mouse.move(b.x + 10 + pxPerS * 0.5, b.y + b.height / 2, { steps: 4 });
+  await page.mouse.up();
+  await expect(barOf(page, 2)).toHaveAttribute("data-start", "0.60");
+  // A drag on the fixed motion changes nothing.
+  const f = (await barOf(page, 1).boundingBox())!;
+  await page.mouse.move(f.x + f.width / 2, f.y + f.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(f.x + f.width / 2 - 60, f.y + f.height / 2, { steps: 4 });
+  await page.mouse.up();
+  await expect(barOf(page, 1)).toHaveAttribute("data-start", "-1.00");
+  // The animation agrees with the bars: at the first motion's start, H has not moved yet.
+  await page.getByTestId("moment-First motion").click();
+  await expect(page.getByTestId("playback-time")).toContainText("first motion");
+});
+
+test("moments, slider, time and positions share one clock inside the play (#54)", async ({ page }) => {
+  // H: a 6 m motion at 3 m/s (−2 s to the snap), then a 2.91 m route at 6 m/s (ends at +0.485 s).
+  const play = await newStoredPlay(
+    page,
+    planned([
+      { label: "H", id: "m1", kind: "motion", dx: 0, dy: 6, speedMps: 3 },
+      { label: "H", id: "r1", kind: "route", dx: 2.91, dy: 0, speedMps: 6 },
+    ]),
+  );
+  await page.setViewportSize({ width: 1366, height: 900 });
+  await page.goto(`/playbook/plays/${play.id}`);
+  const time = page.getByTestId("playback-time");
+  const slider = page.getByTestId("playback-slider");
+  const h = page.locator('[data-testid="play-player"][data-label="H"]');
+  // Only moments inside the play.
+  await expect(page.getByTestId("moment-+1 s")).toHaveCount(0);
+  await expect(page.getByTestId("moment-End")).toBeVisible();
+  await page.getByTestId("moment-End").click();
+  await expect(time).toHaveText("end, +0.49 s");
+  await expect(slider).toHaveAttribute("data-t", "0.485");
+  await expect(slider).toHaveAttribute("max", "0.485");
+  await expect(slider).toHaveAttribute("aria-valuetext", "end, +0.49 s from the snap");
+  const endX = await h.getAttribute("data-x");
+  // Keys: Home is the first motion, arrows step 0.1 s and reach the snap exactly, End the end.
+  await slider.focus();
+  await page.keyboard.press("Home");
+  await expect(time).toHaveText("first motion, −2.0 s");
+  for (let i = 0; i < 20; i++) await page.keyboard.press("ArrowRight");
+  await expect(time).toHaveText("snap");
+  await page.keyboard.press("End");
+  await expect(time).toHaveText("end, +0.49 s");
+  await expect(h).toHaveAttribute("data-x", endX!);
+
+  // Removing the route at the end: the time is the new end (the snap); nothing stale.
+  await h.focus();
+  await page.keyboard.press("Enter");
+  await page.getByTestId("inspector-action").nth(1).getByTestId("action-delete").click();
+  await expect(time).toHaveText("snap (end)");
+  await expect(page.getByTestId("moment-End")).toHaveCount(0);
+  await expect(page.getByTestId("moment-Snap")).toHaveText("Snap (end)");
+  // A blank play: no time, no moments, the slider off.
+  await page.getByTestId("inspector-action").first().getByTestId("action-delete").click();
+  await expect(time).toHaveText("alignment");
+  await expect(slider).toBeDisabled();
+  await expect(page.locator('[data-testid^="moment-"]')).toHaveCount(0);
+  // Undo brings the motion back; the time stays valid.
+  await page.getByTestId("undo").click();
+  await page.getByTestId("moment-Snap").click();
+  await expect(time).toHaveText("snap (end)");
+  // A change during playback keeps the clock inside the play.
+  await page.getByTestId("undo").click();
+  await page.getByTestId("play-button").click();
+  await page.getByTestId("redo").click();
+  await expect(page.getByTestId("play-button")).toHaveText("▶ Play", { timeout: 10_000 });
+  await expect(time).toHaveText("snap (end)");
+});
+
+test("at 390 px short consecutive movements are separate 44 px targets; ruler labels stay legible (#55)", async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const page = await ctx.newPage();
+  // Z: a 0.15 s movement (0.9 m at 6 m/s), then a 1 s one.
+  const play = await newStoredPlay(
+    page,
+    planned([
+      { label: "Z", id: "r1", kind: "route", dx: 0.9, dy: 0, speedMps: 6 },
+      { label: "Z", id: "r2", kind: "route", dx: 6, dy: 0, speedMps: 6 },
+    ]),
+  );
+  await page.goto(`/playbook/plays/${play.id}`);
+  await expect(page.getByTestId("lane-bar")).toHaveCount(2);
+  const boxes = await Promise.all([0, 1].map(async (i) => (await barOf(page, i).boundingBox())!));
+  for (const b of boxes) expect(b.width).toBeGreaterThanOrEqual(43.5);
+  expect(boxes[1]!.x - boxes[0]!.x).toBeGreaterThanOrEqual(boxes[0]!.width - 0.5);
+  // Each one is hit where it is drawn, and a tap chooses it.
+  for (const i of [0, 1]) {
+    await barOf(page, i).scrollIntoViewIfNeeded();
+    const b = (await barOf(page, i).boundingBox())!;
+    const hit = await page.evaluate(([x, y]) => (document.elementFromPoint(x!, y!) as HTMLElement | null)?.closest('[data-testid="lane-bar"]')?.getAttribute("data-start"), [b.x + b.width / 2, b.y + b.height / 2]);
+    expect(hit).toBe(await barOf(page, i).getAttribute("data-start"));
+    await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2);
+    await expect(barOf(page, i)).toHaveAttribute("data-chosen", "1");
+  }
+  // Keys still move each one independently.
+  await barOf(page, 1).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(barOf(page, 1)).toHaveAttribute("data-start", "0.25");
+  await expect(barOf(page, 0)).toHaveAttribute("data-start", "0.00");
+
+  // A slow Go route (1.2 mph): ruler labels do not overlap, and there are fewer than one per second.
+  const slow = newPlay("Slow go", "gun-2x2");
+  const z = slow.players.find((p) => p.label === "Z")!;
+  slow.actions.push({ ...actionFromTemplate(slow, z.id, ROUTES.find((r) => r.id === "go")!, z), speedMps: (1.2 * 1609.344) / 3600 });
+  const p2 = await newStoredPlay(page, slow);
+  await page.goto(`/playbook/plays/${p2.id}`);
+  await expect(page.getByTestId("lane-bar")).toHaveCount(1);
+  const ticks = await page.getByTestId("lane-tick").evaluateAll((els) => els.map((e) => e.getBoundingClientRect()).map((r) => ({ l: r.left, r: r.right })));
+  for (let i = 1; i < ticks.length; i++) expect(ticks[i]!.l).toBeGreaterThan(ticks[i - 1]!.r + 4);
+  expect(ticks.length).toBeLessThan(20);
+  await ctx.close();
 });

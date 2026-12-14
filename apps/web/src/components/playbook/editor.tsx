@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { playTiming, positionsAt, type PlayDoc, type PlayTiming, type StoredPlay } from "@kinetics/playbook";
 import { getJson } from "@/lib/api";
-import { fmtPlayTime } from "@/lib/playbook-edit";
+import { clampTime, momentText, stepTime } from "@/lib/play-lanes";
 import { endGroup, record, redo as redoStep, replacePresent, startHistory, undo as undoStep, type History } from "@/lib/play-history";
 import { createPlay, savePlay } from "@/app/playbook/actions";
 import { useCanEdit } from "@/components/account/CoachOnly";
@@ -323,15 +323,21 @@ export interface Playback {
 
 export function usePlayback(doc: PlayDoc | null): Playback {
   const timing = useMemo(() => (doc ? playTiming(doc) : { actions: [], startS: 0, endS: 0 }), [doc]);
-  const [t, setTState] = useState<number | null>(null);
+  const [rawT, setTState] = useState<number | null>(null);
   const [playing, setPlaying] = useState(false);
   const [rate, setRate] = useState(1);
   const raf = useRef<number | null>(null);
   const last = useRef<number | null>(null);
   const tRef = useRef<number | null>(null);
+  // #54: one clock. The time is always inside the play as it is now: an edit that shortens the play (or an
+  // undo) brings it to the new end; a play where nothing moves shows the alignment.
+  const t = clampTime(rawT, timing);
+  const span = timing.endS - timing.startS;
+  if (playing && span <= 0) setPlaying(false);
   const setT = (v: number | null) => {
-    tRef.current = v;
-    setTState(v);
+    const c = clampTime(v, timing);
+    tRef.current = c;
+    setTState(c);
   };
 
   useEffect(() => {
@@ -339,7 +345,7 @@ export function usePlayback(doc: PlayDoc | null): Playback {
     const step = (now: number) => {
       const prev = last.current ?? now;
       last.current = now;
-      const cur = tRef.current ?? timing.startS;
+      const cur = clampTime(tRef.current, timing) ?? timing.startS;
       const next = cur + ((now - prev) / 1000) * rate;
       if (next >= timing.endS) {
         tRef.current = timing.endS;
@@ -359,7 +365,8 @@ export function usePlayback(doc: PlayDoc | null): Playback {
   }, [playing, rate, timing]);
 
   const play = () => {
-    if (tRef.current === null || tRef.current >= timing.endS) setT(timing.startS);
+    if (span <= 0) return;
+    if (t === null || t >= timing.endS) setT(timing.startS);
     setPlaying(true);
   };
   const pause = () => setPlaying(false);
@@ -377,6 +384,7 @@ export function PlaybackBar({ pb, compact }: { pb: Playback; compact?: boolean }
   const { timing } = pb;
   const span = timing.endS - timing.startS;
   const none = span <= 0;
+  const shown = momentText(pb.t, timing);
   return (
     <div className="flex flex-wrap items-center gap-2" data-testid="playback">
       <button
@@ -406,24 +414,33 @@ export function PlaybackBar({ pb, compact }: { pb: Playback; compact?: boolean }
       </button>
       <label className="flex items-center gap-2 text-sm flex-1 min-w-[180px]">
         <span className="sr-only">Moment of the play</span>
+        {/* #54: the slider spans exactly the play (first motion to end); keys step on a 0.1 s grid that includes the snap. */}
         <input
           type="range"
-          min={timing.startS}
-          max={Math.max(timing.endS, timing.startS + 0.1)}
-          step={0.1}
-          value={pb.t ?? timing.startS}
+          min={none ? 0 : timing.startS}
+          max={none ? 1 : timing.endS}
+          step="any"
+          value={pb.t ?? (none ? 0 : timing.startS)}
           onChange={(e) => {
             pb.pause();
             pb.setT(Number(e.target.value));
           }}
+          onKeyDown={(e) => {
+            const next = stepTime(pb.t, e.key, timing);
+            if (next === pb.t && !["Home", "End", "PageUp", "PageDown", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) return;
+            e.preventDefault();
+            pb.pause();
+            pb.setT(next);
+          }}
           className="flex-1 min-h-11"
           disabled={none}
-          aria-valuetext={pb.t === null ? "alignment" : `${fmtPlayTime(pb.t)} from the snap`}
+          aria-valuetext={pb.t === null ? "alignment" : `${shown}${shown.startsWith("snap") ? "" : " from the snap"}`}
           data-testid="playback-slider"
-          data-tip="Moment: drag to see where everyone is at that moment (0 is the snap)"
+          data-t={pb.t === null ? "" : String(pb.t)}
+          data-tip="Moment: drag, or use the arrow keys (0.1 s; Page Up and Down 1 s; Home and End the first and last moment), to see where everyone is at that moment (0 is the snap)"
         />
-        <span className="num text-sm w-20 text-right" aria-live="off" data-testid="playback-time">
-          {pb.t === null ? "alignment" : Math.abs(pb.t) < 0.05 ? "snap" : fmtPlayTime(pb.t)}
+        <span className="num text-sm min-w-20 text-right" aria-live="off" data-testid="playback-time">
+          {shown}
         </span>
       </label>
       {!compact && <Segmented label="Animation speed" options={RATES} value={String(pb.rate)} onChange={(v) => pb.setRate(Number(v))} />}
