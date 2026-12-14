@@ -82,7 +82,99 @@ describe("movement metrics", () => {
   });
 
   it("maximum speed needs 1 s of continuous data", () => {
-    expect(maxSustained([{ t0: 0, t1: 500, dt: 0.5, v: 5, segment: 0 }], 1)).toBeNull();
+    expect(maxSustained([{ t0: 0, t1: 500, dt: 0.5, v: 5, v0: 5, v1: 5, segment: 0 }], 1)).toBeNull();
+  });
+
+  describe("speed.max over every one-second window (#10)", () => {
+    type SP = { t: number; v: number; segment?: number };
+    const pts = (xs: SP[]) => xs.map((p) => ({ t: p.t, v: p.v, source: "device" as const, segment: p.segment ?? 0 }));
+    /** Independent answer: distance at every millisecond (exact for speeds linear between integer-ms samples), best 1000 ms difference. */
+    function brute(xs: SP[]): number | null {
+      let best: number | null = null;
+      const segs = new Map<number, SP[]>();
+      for (const p of xs) segs.set(p.segment ?? 0, [...(segs.get(p.segment ?? 0) ?? []), p]);
+      for (const run of segs.values()) {
+        const t0 = run[0]!.t;
+        const tn = run[run.length - 1]!.t;
+        const vAt = (t: number) => {
+          for (let i = 1; i < run.length; i++) if (t <= run[i]!.t) return run[i - 1]!.v + ((run[i]!.v - run[i - 1]!.v) * (t - run[i - 1]!.t)) / (run[i]!.t - run[i - 1]!.t);
+          return run[run.length - 1]!.v;
+        };
+        const D = [0];
+        for (let t = t0 + 1; t <= tn; t++) D.push(D[D.length - 1]! + (vAt(t - 1) + vAt(t)) / 2 / 1000);
+        for (let s = 0; s + 1000 < D.length; s++) best = Math.max(best ?? -Infinity, D[s + 1000]! - D[s]!);
+      }
+      return best;
+    }
+    const fast = (xs: SP[]) => maxSustained(intervals(pts(xs), -Infinity, Infinity), 1);
+
+    it("finds the optimum in the last second, which no interval boundary starts", () => {
+      // 2 m/s held 0.8 s, then up to 8 m/s 0.6 s later. Starting at a sample gives 2.6 m/s; the last second averages 3.8 m/s.
+      const xs = [{ t: 0, v: 2 }, { t: 800, v: 2 }, { t: 1400, v: 8 }];
+      expect(fast(xs)).toBeCloseTo(0.4 * 2 + 0.6 * 5, 9);
+      expect(fast(xs)).toBeCloseTo(brute(xs)!, 6);
+    });
+
+    it("a ramp: the best second is the last one", () => {
+      const xs = [0, 130, 470, 700, 1210, 1600, 2350].map((t) => ({ t, v: 1 + t / 500 }));
+      expect(fast(xs)).toBeCloseTo(1 + 1850 / 500, 6); // mean of 1 + t/500 over [1350, 2350] ms
+      expect(fast(xs)).toBeCloseTo(brute(xs)!, 6);
+    });
+
+    it("an interior maximum between breakpoints, on non-uniform intervals", () => {
+      const xs = [
+        { t: 0, v: 2 },
+        { t: 350, v: 3 },
+        { t: 1100, v: 9 },
+        { t: 1250, v: 8.5 },
+        { t: 2050, v: 2.5 },
+        { t: 2900, v: 1 },
+      ];
+      const f = fast(xs)!;
+      expect(f).toBeCloseTo(brute(xs)!, 5);
+      // Strictly better than the best window starting or ending at a sample.
+      const atKnots = Math.max(...xs.flatMap((p) => [p.t, p.t - 1000]).filter((s) => s >= 0 && s + 1000 <= 2900).map((s) => {
+        const iv = intervals(pts(xs), s, s + 1000);
+        return iv.reduce((a, x) => a + x.v * x.dt, 0);
+      }));
+      expect(f).toBeGreaterThan(atKnots + 1e-3);
+    });
+
+    it("matches the brute force on random irregular series", () => {
+      let seed = 11;
+      const r = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+      for (let k = 0; k < 20; k++) {
+        const xs: SP[] = [];
+        let t = 0;
+        for (let i = 0; i < 12; i++) {
+          xs.push({ t, v: 10 * r() });
+          t += 50 + Math.floor(400 * r());
+        }
+        expect(fast(xs)).toBeCloseTo(brute(xs)!, 5);
+      }
+    });
+
+    it("a gap cannot create a qualifying window and a short segment stays unknown", () => {
+      // Two 0.6 s runs at 9 m/s split by a gap (different segments): no continuous second.
+      const xs = [
+        { t: 0, v: 9, segment: 0 },
+        { t: 600, v: 9, segment: 0 },
+        { t: 3000, v: 9, segment: 1 },
+        { t: 3600, v: 9, segment: 1 },
+      ];
+      expect(fast(xs)).toBeNull();
+      // A 1 s run at 2 m/s next to a 0.9 s run at 9 m/s: only the slow run qualifies.
+      const ys = [
+        { t: 0, v: 2, segment: 0 },
+        { t: 1000, v: 2, segment: 0 },
+        { t: 4000, v: 9, segment: 1 },
+        { t: 4900, v: 9, segment: 1 },
+      ];
+      expect(fast(ys)).toBeCloseTo(2, 9);
+      // Through the metric: speed.max is null with window_too_short, and versioned v1.
+      const r = run(gen({ hz: 10, durationS: 0.8, speed: () => 5 }));
+      expect(m(r, "speed.max")).toMatchObject({ value: null, reason: "window_too_short", version: "v1" });
+    });
   });
 
   it("sprints: threshold, minimum duration, merging short dips, distance and peak", () => {
@@ -101,8 +193,8 @@ describe("movement metrics", () => {
 
   it("sprints are not merged across a data gap", () => {
     const iv = [
-      { t0: 0, t1: 1500, dt: 1.5, v: 8, segment: 0 },
-      { t0: 1800, t1: 3300, dt: 1.5, v: 8, segment: 1 },
+      { t0: 0, t1: 1500, dt: 1.5, v: 8, v0: 8, v1: 8, segment: 0 },
+      { t0: 1800, t1: 3300, dt: 1.5, v: 8, v0: 8, v1: 8, segment: 1 },
     ];
     expect(findSprints(iv, DEFAULT_PARAMS)).toHaveLength(2);
   });

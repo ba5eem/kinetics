@@ -8,6 +8,12 @@ import { intervals, median, prepare, speedSeries, type Interval, type Point, typ
 
 export const METRICS_VERSION = "p05-m01";
 
+/** Metrics whose definition changed since p05-m01 (docs/metrics.md); every other value is v0. */
+export const METRIC_VERSIONS: Readonly<Record<string, string>> = {
+  // v1 (P08-R01, #10): the best mean over any start time under linear interpolation, not only starts at samples.
+  "speed.max": "v1",
+};
+
 /** Why a metric has no value. Unknown is never reported as 0. */
 export type NullReason =
   | "no_movement_data" // no usable position or speed in the window
@@ -209,7 +215,7 @@ export function athleteMetrics(input: AthleteInput): AthleteMetrics {
   const noMove = iv.length === 0;
   const mv = (id: string, value: number | null, unit: string, reason: NullReason | null = null, flags = moveFlags): MetricValue => ({
     id,
-    version: "v0",
+    version: METRIC_VERSIONS[id] ?? "v0",
     value: noMove ? null : value,
     unit,
     reason: noMove ? "no_movement_data" : value === null ? reason : null,
@@ -285,23 +291,83 @@ export function zoneOf(hr: number, hrMax: number): number {
   return z;
 }
 
-/** Highest mean speed held over `spanS` of continuous data (no gap), m/s; null if no stretch is that long. */
+/**
+ * Highest mean speed held over `spanS` of continuous data (no gap), m/s; null if no stretch is that long.
+ *
+ * Speed is taken as linear between consecutive samples (the convention the intervals use), so the
+ * distance D(t) covered up to t is piecewise quadratic and the mean over [s, s + span] is
+ * (D(s + span) − D(s)) / span. Every start s of a contiguous run is considered, not only sample
+ * times: between consecutive breakpoints (a sample time at s or at s + span) the mean is a quadratic
+ * in s, so its maximum is at a breakpoint or where v(s + span) = v(s). One sweep per run.
+ */
 export function maxSustained(iv: readonly Interval[], spanS: number): number | null {
   let best: number | null = null;
-  for (let i = 0; i < iv.length; i++) {
-    let dur = 0;
-    let dist = 0;
-    for (let j = i; j < iv.length; j++) {
+  let i = 0;
+  while (i < iv.length) {
+    // One contiguous run: knots T (ms) with the speed V at each knot.
+    const T: number[] = [iv[i]!.t0];
+    const V: number[] = [iv[i]!.v0];
+    let j = i;
+    for (; j < iv.length; j++) {
       const x = iv[j]!;
       if (j > i && (x.segment !== iv[j - 1]!.segment || x.t0 !== iv[j - 1]!.t1)) break;
-      const take = Math.min(x.dt, spanS - dur);
-      dur += take;
-      dist += x.v * take;
-      if (dur >= spanS - 1e-9) {
-        best = Math.max(best ?? 0, dist / spanS);
-        break;
-      }
+      T.push(x.t1);
+      V.push(x.v1);
     }
+    const r = runMaxMean(T, V, spanS * 1000);
+    if (r !== null) best = Math.max(best ?? -Infinity, r);
+    i = j;
+  }
+  return best;
+}
+
+/** Best mean of a piecewise-linear speed (knots T in ms, speeds V in m/s) over any window of `span` ms inside [T0, Tn]. */
+function runMaxMean(T: readonly number[], V: readonly number[], span: number): number | null {
+  const n = T.length - 1;
+  if (n < 1 || T[n]! - T[0]! < span - 1e-6) return null;
+  // Cumulative distance at each knot, m.
+  const C = [0];
+  for (let k = 1; k <= n; k++) C.push(C[k - 1]! + ((V[k - 1]! + V[k]!) / 2) * ((T[k]! - T[k - 1]!) / 1000));
+  const sMax = Math.max(T[0]!, T[n]! - span);
+  // Knot index k with T[k] ≤ t < T[k+1] (clamped), found by a forward-only pointer per caller.
+  const locate = (t: number, k: number) => {
+    while (k < n - 1 && T[k + 1]! <= t) k++;
+    return k;
+  };
+  const speedAt = (t: number, k: number) => V[k]! + ((V[k + 1]! - V[k]!) * (t - T[k]!)) / (T[k + 1]! - T[k]!);
+  const distAt = (t: number, k: number) => C[k]! + ((V[k]! + speedAt(t, k)) / 2) * ((t - T[k]!) / 1000);
+  // Breakpoints of the start s: knots, and knots minus the span, within [T0, sMax].
+  const events: number[] = [];
+  for (const t of T) {
+    if (t >= T[0]! && t <= sMax) events.push(t);
+    if (t - span >= T[0]! && t - span <= sMax) events.push(t - span);
+  }
+  events.push(T[0]!, sMax);
+  events.sort((a, b) => a - b);
+  let best = -Infinity;
+  // Start s and end s + span each sit on one linear piece (ka, kb); both pointers only move forward.
+  let ka = 0;
+  let kb = 0;
+  const meanOn = (s: number, a: number, b: number) => {
+    const e = Math.min(s + span, T[n]!);
+    return { m: (distAt(e, b) - distAt(s, a)) / (span / 1000), g: speedAt(e, b) - speedAt(s, a) };
+  };
+  let prev: { s: number; g: number; ka: number; kb: number } | null = null;
+  for (const s of events) {
+    if (prev && s === prev.s) continue;
+    // Interior maximum on (prev.s, s): both ends stay on the pieces they had at prev.s, so
+    // v(s + span) − v(s) is linear there; a sign change from + to − marks the maximum.
+    const kaNext = locate(s, ka);
+    const kbNext = locate(Math.min(s + span, T[n]!), kb);
+    const here = meanOn(s, kaNext, kbNext);
+    if (prev && prev.g > 0) {
+      const gEnd = speedAt(Math.min(s + span, T[n]!), prev.kb) - speedAt(s, prev.ka);
+      if (gEnd < 0) best = Math.max(best, meanOn(prev.s + (prev.g / (prev.g - gEnd)) * (s - prev.s), prev.ka, prev.kb).m);
+    }
+    ka = kaNext;
+    kb = kbNext;
+    best = Math.max(best, here.m);
+    prev = { s, g: here.g, ka, kb };
   }
   return best;
 }

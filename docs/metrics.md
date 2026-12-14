@@ -1,6 +1,6 @@
 # Metrics Reference
 
-Status: **foundational metrics implemented in P05-M01** (metric definitions version `p05-m01`, every value `v0`). Code: `packages/metrics` (`series.ts`, `metrics.ts`, `session.ts`); API: `GET /v1/sessions/:id/metrics` (`docs/telemetry-schema.md`); screen: `/sessions/:id/metrics`. Source IDs (Sn) refer to `docs/architecture.md` §8. Research checked 2026-12-11; how each source was read (full text or abstract) is recorded there.
+Status: **foundational metrics implemented in P05-M01** (metric definitions version `p05-m01`; every value `v0` except `speed.max` `v1`, see below). Code: `packages/metrics` (`series.ts`, `metrics.ts`, `session.ts`); API: `GET /v1/sessions/:id/metrics` (`docs/telemetry-schema.md`); screen: `/sessions/:id/metrics`. Source IDs (Sn) refer to `docs/architecture.md` §8. Research checked 2026-12-11; how each source was read (full text or abstract) is recorded there.
 
 ## Rules for every metric
 Each metric documents: definition · formula · required sensors · sampling requirements · units · known limitations · automated tests · version.
@@ -69,10 +69,11 @@ All movement metrics need position or speed (any GNSS device) and are null with 
 - **Limitations:** depends on `vMove` (assumption).
 - **Tests:** constant movement; outage excluded from both.
 
-### Maximum speed — `speed.max` v0
-- **Formula:** the highest mean speed over any `maxSpeedSpanS` (1 s) of continuous data in one segment. Null with `window_too_short` if no 1 s stretch exists. **Units:** m/s.
-- **Limitations:** at low rates or with position-derived speed, peaks are under-estimated; GNSS speed is less accurate during hard accelerations [S32].
-- **Tests:** a one-sample spike is ignored; a held plateau is found; needs 1 s of data.
+### Maximum speed — `speed.max` v1
+- **Formula:** the highest mean speed over any `maxSpeedSpanS` (1 s) of continuous data in one segment: `max over s of (D(s + 1 s) − D(s)) / 1 s`, where `D` is distance covered and **speed is linear between consecutive samples** (the same convention as the intervals: each interval's mean is the trapezoid of its end speeds). Every start time `s` is considered, not only sample times: between breakpoints (a sample at `s` or at `s + 1 s`) the mean is a quadratic in `s`, so the maximum is at a breakpoint or where `v(s + 1 s) = v(s)`, found exactly in one sweep per run of contiguous intervals. A window never spans a gap or a segment boundary. Null with `window_too_short` if no 1 s stretch exists. **Units:** m/s.
+- **Version history:** v0 (P05-M01) only tried windows starting at an interval boundary and applied a whole interval's mean to a partial interval, so it could miss or under-state the best second (e.g. 2 m/s for 0.8 s then rising to 8 m/s over 0.6 s: v0 2.6 m/s, correct 3.8 m/s). v1 (P08-R01, audit #10) evaluates every start time. Records and comparisons between v0 and v1 values are not produced: values are recomputed on request from stored telemetry.
+- **Limitations:** at low rates or with position-derived speed, peaks are under-estimated; GNSS speed is less accurate during hard accelerations [S32]; linear interpolation between samples is a convention, not a measurement of what happened between them.
+- **Tests:** a one-sample spike is ignored; a held plateau is found; needs 1 s of data; against an independent millisecond integral: last-second optimum, a ramp, an interior maximum between breakpoints, 20 random irregular series; a gap never joins two short runs and a short run stays unknown.
 
 ### Average speed — `speed.avg.moving`, `speed.avg.overall` v0
 - **Formula:** distance / moving time (null with `no_movement` if the athlete never moved — never 0); distance / covered time. **Units:** m/s.

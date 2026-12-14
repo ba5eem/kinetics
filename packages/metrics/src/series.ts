@@ -159,6 +159,9 @@ export interface Interval {
   dt: number;
   /** Mean speed over the interval (trapezoid), m/s. */
   v: number;
+  /** Speed at t0 and at t1 (linear between the two samples), m/s. */
+  v0: number;
+  v1: number;
   segment: number;
 }
 
@@ -174,7 +177,9 @@ export function intervals(sp: readonly SpeedPoint[], from: number, to: number): 
     if (t1 <= t0) continue;
     // Linear speed between the two samples; the mean over the clipped part.
     const at = (t: number) => a.v + ((b.v - a.v) * (t - a.t)) / (b.t - a.t);
-    out.push({ t0, t1, dt: (t1 - t0) / 1000, v: (at(t0) + at(t1)) / 2, segment: a.segment });
+    const v0 = at(t0);
+    const v1 = at(t1);
+    out.push({ t0, t1, dt: (t1 - t0) / 1000, v: (v0 + v1) / 2, v0, v1, segment: a.segment });
   }
   return out;
 }
