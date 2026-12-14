@@ -214,3 +214,202 @@ test("a finished game's record keeps who took part when the roster changes; a la
   await expect(page.getByTestId("attendance-row").filter({ hasText: "Synthetic Newcomer" })).toContainText("added after the session");
   await expect(page.getByTestId("attendance-summary")).toContainText("Not recorded 2");
 });
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** A synthetic team, season and roster made through the API with the coach token. */
+async function fixture(page: import("@playwright/test").Page, label: string) {
+  const stamp = Date.now().toString(36);
+  const post = async (path: string, data: unknown) => {
+    const r = await page.request.post(path, { headers: bearer(), data });
+    expect(r.status(), path).toBe(201);
+    return r.json();
+  };
+  const team = await post("/v1/teams", { name: `E2E ${label} ${stamp}`, level: null, synthetic: true });
+  const season = await post(`/v1/teams/${team.id}/seasons`, { name: "Fall", startsOn: "2026-08-10", endsOn: null });
+  return { stamp, post, team, season };
+}
+
+test("athletes with the same name and number are told apart in attendance, notes and substitutions (#114)", async ({ page }) => {
+  test.setTimeout(120_000);
+  const { stamp, post, season } = await fixture(page, "twins");
+  const twinA = await post(`/v1/seasons/${season.id}/roster`, { schoolRef: `TWA${stamp}1`, displayName: "Synthetic Twin", jersey: "8", positions: ["WR"] });
+  const twinB = await post(`/v1/seasons/${season.id}/roster`, { schoolRef: `TWB${stamp}2`, displayName: "Synthetic Twin", jersey: "8", positions: ["WR"] });
+  // A large synthetic fill: past 100 athletes the numbers repeat.
+  await post(`/v1/seasons/${season.id}/roster/synthetic`, { count: 60 });
+  await post(`/v1/seasons/${season.id}/roster/synthetic`, { count: 58 });
+  const game = await post("/v1/sessions", { name: `E2E twins ${stamp}`, synthetic: true, field, kind: "game", seasonId: season.id, opponent: null });
+
+  await page.goto(`/sessions/${game.id}/sheet`);
+  await expect(page.getByTestId("attendance-row")).toHaveCount(120);
+  // Every choice in every selector has its own visible text (its accessible name).
+  for (const id of ["sub-in", "sub-out", "note-athlete"]) {
+    const texts = await page.locator(`#${id} option`).allTextContents();
+    expect(texts.length).toBeGreaterThanOrEqual(121);
+    expect(new Set(texts).size, id).toBe(texts.length);
+    expect(texts).not.toContain("#8 Synthetic Twin");
+  }
+  const legends = await page.locator('[data-testid="attendance-row"] legend').allTextContents();
+  expect(new Set(legends).size).toBe(120);
+  const labelOf = async (athleteId: string) => (await page.locator(`#note-athlete option[value="${athleteId}"]`).textContent())!;
+  const a = await labelOf(twinA.athleteId);
+  const b = await labelOf(twinB.athleteId);
+  expect(a).toMatch(/^#8 Synthetic Twin \(WR, ID …/);
+  expect(a).not.toBe(b);
+  expect(a).not.toContain(`TWA${stamp}1`); // only a short tail of the school ID
+
+  // Choosing each twin stores that twin's opaque id, and the record stays distinguishable after a reload.
+  await page.locator("#sub-in").selectOption({ label: b });
+  await page.locator("#sub-out").selectOption({ label: a });
+  await page.getByRole("button", { name: "Record substitution" }).click();
+  await expect(page.getByTestId("sub-item")).toHaveCount(1);
+  await page.locator("#note-athlete").selectOption({ label: b });
+  await page.getByLabel("Note", { exact: true }).fill("Synthetic note about twin B.");
+  await page.getByRole("button", { name: "Add note" }).click();
+  await expect(page.getByTestId("note-item")).toHaveCount(1);
+  await page.getByRole("group", { name: `Attendance for ${a}` }).getByText("Present", { exact: true }).click();
+  await expect(page.locator(`[data-testid="attendance-row"][data-athlete="${twinA.athleteId}"]`)).toHaveAttribute("data-saved", "present");
+  await page.reload();
+  await expect(page.getByTestId("sub-item")).toContainText(`On: ${b}`);
+  await expect(page.getByTestId("sub-item")).toContainText(`Off: ${a}`);
+  await expect(page.getByTestId("note-item")).toContainText(b);
+  const sheet = (await (await page.request.get(`/v1/sessions/${game.id}/sheet`)).json()) as { notes: { athleteId: string }[]; substitutions: { inAthleteId: string; outAthleteId: string }[]; attendance: Record<string, string> };
+  expect(sheet.notes[0]!.athleteId).toBe(twinB.athleteId);
+  expect(sheet.substitutions[0]).toMatchObject({ inAthleteId: twinB.athleteId, outAthleteId: twinA.athleteId });
+  expect(sheet.attendance[twinA.athleteId]).toBe("present");
+  expect(sheet.attendance[twinB.athleteId]).toBeUndefined();
+});
+
+test("edits made while a note, substitution or roster change is saving are never lost or mixed up (#115)", async ({ page }) => {
+  test.setTimeout(120_000);
+  const { stamp, post, season } = await fixture(page, "saving");
+  const one = await post(`/v1/seasons/${season.id}/roster`, { schoolRef: `SV1${stamp}`, displayName: "Synthetic One", jersey: "10" });
+  await post(`/v1/seasons/${season.id}/roster`, { schoolRef: `SV2${stamp}`, displayName: "Synthetic Two", jersey: "11" });
+  const game = await post("/v1/sessions", { name: `E2E saving ${stamp}`, synthetic: true, field, kind: "game", seasonId: season.id, opponent: null });
+  /** Server actions are POSTs to the page itself: hold each one for a while. */
+  const slow = async (path: string) => {
+    const match = (u: URL) => u.pathname === path;
+    await page.route(match, async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      await wait(1500);
+      await route.continue();
+    });
+    return match;
+  };
+
+  // Notes: the text box is locked while the first note is saved, then empty and editable; a second note follows.
+  const sheetMatch = await slow(`/sessions/${game.id}/sheet`);
+  await page.goto(`/sessions/${game.id}/sheet`);
+  const body = page.getByLabel("Note", { exact: true });
+  await body.fill("First note");
+  await page.getByRole("button", { name: "Add note" }).click();
+  await expect(body).toHaveAttribute("readonly", "");
+  await body.press("End");
+  await page.keyboard.type(" typed while saving");
+  await expect(body).toHaveValue("First note");
+  await expect(page.getByTestId("note-item")).toHaveCount(1);
+  await expect(page.getByRole("status").filter({ hasText: "Note about the whole session added." })).toBeVisible();
+  await expect(body).not.toHaveAttribute("readonly", "");
+  await expect(body).toHaveValue("");
+  await body.fill("Second note");
+  await wait(500);
+  await expect(body).toHaveValue("Second note");
+  await page.getByRole("button", { name: "Add note" }).click();
+  await expect(page.getByTestId("note-item")).toHaveCount(2);
+  await expect(page.getByTestId("note-item").filter({ hasText: "Second note" })).toHaveCount(1);
+
+  // Substitutions: locked while saving, cleared after; the status names who was recorded.
+  await page.locator("#sub-in").selectOption({ label: "#10 Synthetic One" });
+  await page.getByRole("button", { name: "Record substitution" }).click();
+  await expect(page.locator("#sub-in")).toBeDisabled();
+  await expect(page.getByRole("status").filter({ hasText: "on #10 Synthetic One" })).toBeVisible();
+  await expect(page.locator("#sub-in")).toBeEnabled();
+  await expect(page.locator("#sub-in")).toHaveValue("");
+  await page.unroute(sheetMatch);
+
+  // Roster: an edit is locked while it saves and its answer closes only that editor; another row waits for it.
+  await slow(`/seasons/${season.id}`);
+  await page.goto(`/seasons/${season.id}`);
+  const rowOne = page.getByTestId("roster-row").filter({ hasText: `SV1${stamp}` });
+  await rowOne.getByRole("button", { name: "Edit" }).click();
+  await page.getByLabel("Jersey number").fill("19");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByLabel("Jersey number")).toHaveAttribute("readonly", "");
+  await page.getByLabel("Jersey number").press("End");
+  await page.keyboard.type("1");
+  await expect(page.getByLabel("Jersey number")).toHaveValue("19");
+  const rowTwo = page.getByTestId("roster-row").filter({ hasText: `SV2${stamp}` });
+  await expect(rowTwo.getByRole("button", { name: "Edit" })).toBeDisabled();
+  await expect(page.getByRole("status").filter({ hasText: "Saved #19 Synthetic One." })).toBeVisible();
+  await expect(page.getByLabel("Jersey number")).toHaveCount(0);
+  await rowTwo.getByRole("button", { name: "Edit" }).click();
+  await expect(page.getByLabel("Jersey number")).toHaveValue("11");
+  await wait(1000);
+  await expect(page.getByLabel("Jersey number")).toHaveValue("11"); // nothing late closed or changed it
+  await page.getByRole("button", { name: "Cancel" }).click();
+  const stored = (await (await page.request.get(`/v1/seasons/${season.id}`)).json()) as { roster: { athleteId: string; jersey: string | null }[] };
+  expect(stored.roster.find((e) => e.athleteId === one.athleteId)!.jersey).toBe("19");
+
+  // Adding an athlete: locked while saving, cleared after, the status names them.
+  await page.getByLabel("School ID").fill(`SV3${stamp}`);
+  await page.getByLabel("Name", { exact: true }).fill("Synthetic Three");
+  await page.getByRole("button", { name: "Add athlete" }).click();
+  await expect(page.getByLabel("Name", { exact: true })).toHaveAttribute("readonly", "");
+  await expect(page.getByRole("status").filter({ hasText: "Added Synthetic Three to the roster." })).toBeVisible();
+  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("");
+  await expect(page.getByTestId("roster-row")).toHaveCount(3);
+});
+
+test("keyboard attendance keeps focus in the athlete's group through saves, clears, delays and errors (#122)", async ({ page }) => {
+  test.setTimeout(90_000);
+  const { post, season, stamp } = await fixture(page, "keyboard");
+  const fill = await post(`/v1/seasons/${season.id}/roster/synthetic`, { count: 3 });
+  const ids = (fill.roster as { athleteId: string }[]).map((r) => r.athleteId);
+  const practice = await post("/v1/sessions", { name: `E2E keyboard ${stamp}`, synthetic: true, field, kind: "practice", seasonId: season.id, opponent: null });
+  await page.goto(`/sessions/${practice.id}/sheet`);
+  await expect(page.getByTestId("attendance-row")).toHaveCount(3);
+  const row = (id: string) => page.locator(`[data-testid="attendance-row"][data-athlete="${id}"]`);
+  const radio = (id: string, name: string) => row(id).getByRole("radio", { name, exact: true });
+  const first = ids[0]!;
+
+  await radio(first, "Not recorded").focus();
+  await page.keyboard.press("ArrowRight"); // wraps to the first option
+  await expect(row(first)).toHaveAttribute("data-saved", "present");
+  await expect(radio(first, "Present")).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect(row(first)).toHaveAttribute("data-saved", "late");
+  await expect(radio(first, "Late")).toBeFocused();
+
+  // Delayed saves: two quick choices; focus stays on the latest, which is the one stored.
+  const sheetPage = (u: URL) => u.pathname === `/sessions/${practice.id}/sheet`;
+  await page.route(sheetPage, async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    await wait(1000);
+    await route.continue();
+  });
+  await page.keyboard.press("ArrowRight");
+  await expect(radio(first, "Excused")).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect(radio(first, "Absent")).toBeFocused();
+  await expect(row(first).getByTestId("attendance-sending")).toBeVisible();
+  await expect(row(first)).toHaveAttribute("data-saved", "absent", { timeout: 10_000 });
+  await expect(row(first).getByTestId("attendance-sending")).toHaveCount(0);
+  await expect(radio(first, "Absent")).toBeFocused();
+  // A clear.
+  await page.keyboard.press("ArrowRight");
+  await expect(row(first)).toHaveAttribute("data-saved", "none", { timeout: 10_000 });
+  await expect(radio(first, "Not recorded")).toBeFocused();
+  await page.unroute(sheetPage);
+  const stored = (await (await page.request.get(`/v1/sessions/${practice.id}/sheet`)).json()) as { attendance: Record<string, string> };
+  expect(stored.attendance[first]).toBeUndefined();
+
+  // Tab moves to the next athlete's group.
+  await page.keyboard.press("Tab");
+  await expect(page.locator(":focus")).toHaveAttribute("name", `att-${ids[1]}`);
+
+  // A failed save: focus stays, the problem is announced on the row.
+  await page.route(sheetPage, (route) => (route.request().method() === "POST" ? route.abort("internetdisconnected") : route.fallback()));
+  await page.keyboard.press("ArrowRight");
+  await expect(row(ids[1]!).getByTestId("attendance-row-error")).toBeVisible();
+  await expect(page.locator(":focus")).toHaveAttribute("name", `att-${ids[1]}`);
+  await page.unroute(sheetPage);
+});

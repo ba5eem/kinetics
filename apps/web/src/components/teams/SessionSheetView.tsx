@@ -1,13 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState, useTransition } from "react";
+import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import type { AttendanceStatus, SessionSheet } from "@kinetics/telemetry";
 import { addNote, addParticipant, addSubstitution, deleteNote, deleteSubstitution, recordAttendance } from "@/app/teams/actions";
 import { CoachOnly, useCanEdit } from "@/components/account/CoachOnly";
 import { getJson } from "@/lib/api";
 import { fmtTime } from "@/lib/format";
-import { ATTENDANCE, KIND_LABEL, athleteName, attendanceSummary } from "@/lib/teams";
+import { ATTENDANCE, KIND_LABEL, attendanceSummary, rosterLabels } from "@/lib/teams";
 import { Card, ErrorText, Field, fieldStyle, inputCls, primaryCls, secondaryCls } from "../lab/ui";
 import { SyntheticChip } from "../SyntheticChip";
 import { TeamsHeader } from "./shared";
@@ -41,6 +41,20 @@ export function SessionSheetView({ sessionId }: { sessionId: string }) {
   // and a refused or uncertain one is reported on its row (or above the table when the athlete is gone).
   const [attSending, setAttSending] = useState<Record<string, AttendanceStatus | null>>({});
   const [attProblem, setAttProblem] = useState<Record<string, { name: string; text: string }>>({});
+  // #122: attendance is not part of the shared pending state, so the radios are never disabled under the keyboard
+  // (a disabled focused radio drops focus to the page). One request per athlete at a time: a newer choice made while
+  // one is being saved waits and is sent next, so the last choice is the one stored.
+  const attBusy = useRef(new Set<string>());
+  const attQueued = useRef(new Map<string, AttendanceStatus | null>());
+  // #122: when a refused athlete's row disappears and focus fell to the page, focus moves to the message about it.
+  const focusGone = useRef<string | null>(null);
+  useEffect(() => {
+    const id = focusGone.current;
+    if (!id) return;
+    focusGone.current = null;
+    const el = document.getElementById(`att-gone-${id}`);
+    if (el && (!document.activeElement || document.activeElement === document.body)) el.focus();
+  });
 
   const load = useCallback(
     (signal?: AbortSignal) =>
@@ -57,9 +71,12 @@ export function SessionSheetView({ sessionId }: { sessionId: string }) {
 
   if (!sheet) return <main className="p-6">{error ? <ErrorText>{error}</ErrorText> : <p>Loading session record…</p>}</main>;
   const { session, team, season, roster } = sheet;
+  // #114: labels that tell athletes with the same name and number apart, everywhere on this page.
+  const labels = rosterLabels([...roster, ...sheet.notInSession]);
+  const label = (e: (typeof roster)[number]) => labels.get(e.athleteId) ?? e.displayName;
   const nameOf = (id: string | null) => {
     const e = id ? roster.find((r) => r.athleteId === id) : undefined;
-    return e ? athleteName(e) : id ? "Removed athlete" : "—";
+    return e ? label(e) : id ? "Removed athlete" : "—";
   };
   const act = (fn: () => Promise<{ ok: true } | { ok: false; error: string }>, done?: string) =>
     run(async () => {
@@ -73,40 +90,56 @@ export function SessionSheetView({ sessionId }: { sessionId: string }) {
   const setAttendance = (athleteId: string, s: AttendanceStatus | null, name: string) => {
     setAttSending((m) => ({ ...m, [athleteId]: s }));
     setAttProblem((m) => without(m, athleteId));
-    run(async () => {
-      let problem: string | null = null;
-      try {
-        const r = await recordAttendance(session.id, athleteId, s);
-        if (r.ok) {
-          // Acknowledged: shown as saved even if the refresh below fails.
-          setSheet((cur) => {
-            if (!cur) return cur;
-            const attendance = { ...cur.attendance };
-            if (r.data.status) attendance[athleteId] = r.data.status;
-            else delete attendance[athleteId];
-            return { ...cur, attendance };
-          });
-        } else problem = `Not saved: ${r.error}`;
-      } catch {
-        problem = "No answer, so it is not known whether this was saved. The record below is what the server has now.";
-      }
-      // Reload the authoritative record either way: it keeps changes other coaches made, and drops a refused one.
-      try {
-        setSheet(await getJson<SessionSheet>(`/v1/sessions/${encodeURIComponent(sessionId)}/sheet`));
-      } catch (e) {
-        const why = `The record could not be refreshed (${(e as Error).message}); attendance shows what the server last confirmed.`;
-        problem = problem ? `${problem.replace(/ The record below is what the server has now\.$/, "")} ${why}` : why;
-      }
-      setAttSending((m) => without(m, athleteId));
-      if (problem) setAttProblem((m) => ({ ...m, [athleteId]: { name, text: problem } }));
-    });
+    if (attBusy.current.has(athleteId)) {
+      attQueued.current.set(athleteId, s);
+      return;
+    }
+    void sendAttendance(athleteId, s, name);
+  };
+  const sendAttendance = async (athleteId: string, s: AttendanceStatus | null, name: string): Promise<void> => {
+    attBusy.current.add(athleteId);
+    let problem: string | null = null;
+    try {
+      const r = await recordAttendance(session.id, athleteId, s);
+      if (r.ok) {
+        // Acknowledged: shown as saved even if the refresh below fails.
+        setSheet((cur) => {
+          if (!cur) return cur;
+          const attendance = { ...cur.attendance };
+          if (r.data.status) attendance[athleteId] = r.data.status;
+          else delete attendance[athleteId];
+          return { ...cur, attendance };
+        });
+      } else problem = `Not saved: ${r.error}`;
+    } catch {
+      problem = "No answer, so it is not known whether this was saved. The record below is what the server has now.";
+    }
+    // Reload the authoritative record either way: it keeps changes other coaches made, and drops a refused one.
+    try {
+      setSheet(await getJson<SessionSheet>(`/v1/sessions/${encodeURIComponent(sessionId)}/sheet`));
+    } catch (e) {
+      const why = `The record could not be refreshed (${(e as Error).message}); attendance shows what the server last confirmed.`;
+      problem = problem ? `${problem.replace(/ The record below is what the server has now\.$/, "")} ${why}` : why;
+    }
+    attBusy.current.delete(athleteId);
+    // A newer choice made meanwhile supersedes this one: send it now.
+    if (attQueued.current.has(athleteId)) {
+      const next = attQueued.current.get(athleteId)!;
+      attQueued.current.delete(athleteId);
+      return sendAttendance(athleteId, next, name);
+    }
+    setAttSending((m) => without(m, athleteId));
+    if (problem) {
+      focusGone.current = athleteId;
+      setAttProblem((m) => ({ ...m, [athleteId]: { name, text: problem } }));
+    }
   };
   const counts = attendanceSummary(sheet);
   const goneProblems = Object.entries(attProblem).filter(([id]) => !roster.some((r) => r.athleteId === id));
   const active = roster.filter((e) => e.status === "active");
 
   return (
-    <main className="flex-1 w-full max-w-5xl mx-auto p-6 flex flex-col gap-5">
+    <main className="flex-1 w-full max-w-5xl mx-auto p-6 flex flex-col gap-5 min-w-0 [overflow-wrap:anywhere]">
       <TeamsHeader
         trail={team && season ? [{ href: `/teams/${team.id}`, label: team.name, tip: `${team.name}: this team's seasons` }, { href: `/seasons/${season.id}`, label: season.name, tip: `${season.name}: roster, practices and games` }] : []}
         title={`${KIND_LABEL[session.kind]} record: ${session.name}`}
@@ -125,7 +158,7 @@ export function SessionSheetView({ sessionId }: { sessionId: string }) {
           <>
             {goneProblems.map(([id, p]) => (
               <ErrorText key={id}>
-                <span data-testid="attendance-gone-error">{p.name}: {p.text} This athlete is no longer on the roster.</span>
+                <span id={`att-gone-${id}`} tabIndex={-1} data-testid="attendance-gone-error">{p.name}: {p.text} This athlete is no longer on the roster.</span>
               </ErrorText>
             ))}
             <p className="text-sm num" data-testid="attendance-summary">
@@ -152,7 +185,7 @@ export function SessionSheetView({ sessionId }: { sessionId: string }) {
                     return (
                       <tr key={e.athleteId} data-testid="attendance-row" data-athlete={e.athleteId} data-saved={current ?? "none"}>
                         <td className="p-1">
-                          {athleteName(e)}
+                          {label(e)}
                           {e.onRoster === false ? (
                             <span className="text-xs" style={{ color: "var(--text-2)" }}> (no longer on the roster)</span>
                           ) : e.status === "inactive" && <span className="text-xs" style={{ color: "var(--text-2)" }}> (inactive)</span>}
@@ -162,18 +195,20 @@ export function SessionSheetView({ sessionId }: { sessionId: string }) {
                         <td className="p-1">
                           {canEdit ? (
                             <fieldset className="flex flex-wrap gap-1">
-                              <legend className="sr-only">Attendance for {athleteName(e)}</legend>
+                              <legend className="sr-only">Attendance for {label(e)}</legend>
                               {[...ATTENDANCE, { status: null, label: "Not recorded", code: "–" } as const].map((a) => {
                                 const on = current === a.status;
                                 const asked = sending !== undefined && sending === a.status && !on;
+                                // #122: the choice being saved is the checked radio, so arrow keys continue from it; the saved one keeps its fill.
+                                const checked = sending !== undefined ? sending === a.status : on;
                                 return (
                                   <label
                                     key={a.label}
                                     className="min-h-11 min-w-11 inline-flex items-center gap-1 rounded-full border px-3 cursor-pointer"
                                     style={{ borderColor: on || asked ? "var(--accent)" : "var(--border)", borderStyle: asked ? "dashed" : "solid", background: on ? "var(--accent)" : "transparent", color: on ? "var(--on-accent)" : "var(--text)", fontWeight: on ? 700 : 400 }}
-                                    data-tip={`${a.label}: ${a.status ? `record ${e.displayName} as ${a.label.toLowerCase()}` : `clear ${e.displayName}'s attendance record`}`}
+                                    data-tip={`${a.label}: ${a.status ? `record ${label(e)} as ${a.label.toLowerCase()}` : `clear ${label(e)}'s attendance record`}`}
                                   >
-                                    <input type="radio" className="sr-only" name={`att-${e.athleteId}`} checked={on} onChange={() => setAttendance(e.athleteId, a.status, athleteName(e))} disabled={pending} />
+                                    <input type="radio" className="sr-only" name={`att-${e.athleteId}`} value={a.status ?? "none"} checked={checked} onChange={() => setAttendance(e.athleteId, a.status, label(e))} data-testid="attendance-radio" />
                                     <span aria-hidden="true" className="num">{a.code}</span>
                                     <span className="text-xs">{a.label}</span>
                                   </label>
@@ -211,7 +246,7 @@ export function SessionSheetView({ sessionId }: { sessionId: string }) {
                 <ul className="flex flex-col divide-y">
                   {sheet.notInSession.map((e) => (
                     <li key={e.athleteId} className="flex flex-wrap items-center gap-3 py-1" data-testid="not-in-session-row">
-                      <span className="flex-1">{athleteName(e)}</span>
+                      <span className="flex-1 min-w-0">{labels.get(e.athleteId) ?? e.displayName}</span>
                       <CoachOnly>
                         <button type="button" className={secondaryCls} style={{ borderColor: "var(--border)" }} disabled={pending} onClick={() => act(() => addParticipant(session.id, e.athleteId), `${e.displayName} added to this session's record.`)} data-tip={`Add to this session's record: count ${e.displayName} as part of this session so attendance can be recorded`}>
                           Add to this session&apos;s record
@@ -251,27 +286,29 @@ export function SessionSheetView({ sessionId }: { sessionId: string }) {
                 e.preventDefault();
                 const t = sub.time.trim() ? timeOnSessionDay(session.startedAt, sub.time) : undefined;
                 if (t === null) return setError("Time: use hours and minutes, e.g. 19:30.");
+                // #115: the fields are locked while it is sent; the form clears only if it still holds what was sent.
+                const sent = { ...sub };
                 act(async () => {
-                  const r = await addSubstitution(session.id, { inAthleteId: sub.inId || null, outAthleteId: sub.outId || null, ...(t ? { t } : {}) });
-                  if (r.ok) setSub({ inId: "", outId: "", time: "" });
+                  const r = await addSubstitution(session.id, { inAthleteId: sent.inId || null, outAthleteId: sent.outId || null, ...(t ? { t } : {}) });
+                  if (r.ok) setSub((cur) => (cur.inId === sent.inId && cur.outId === sent.outId && cur.time === sent.time ? { inId: "", outId: "", time: "" } : cur));
                   return r;
-                }, "Substitution recorded.");
+                }, `Substitution recorded: on ${nameOf(sent.inId || null)}, off ${nameOf(sent.outId || null)}.`);
               }}
             >
-              <Field label="On" htmlFor="sub-in" className="w-56">
-                <select id="sub-in" className={inputCls} style={fieldStyle} value={sub.inId} onChange={(e) => setSub({ ...sub, inId: e.target.value })} data-tip="On: the athlete who came onto the field">
+              <Field label="On" htmlFor="sub-in" className="w-56 max-w-full">
+                <select id="sub-in" disabled={pending} className={inputCls} style={fieldStyle} value={sub.inId} onChange={(e) => setSub({ ...sub, inId: e.target.value })} data-tip="On: the athlete who came onto the field">
                   <option value="">—</option>
-                  {active.map((e) => <option key={e.athleteId} value={e.athleteId}>{athleteName(e)}</option>)}
+                  {active.map((e) => <option key={e.athleteId} value={e.athleteId}>{label(e)}</option>)}
                 </select>
               </Field>
-              <Field label="Off" htmlFor="sub-out" className="w-56">
-                <select id="sub-out" className={inputCls} style={fieldStyle} value={sub.outId} onChange={(e) => setSub({ ...sub, outId: e.target.value })} data-tip="Off: the athlete who left the field">
+              <Field label="Off" htmlFor="sub-out" className="w-56 max-w-full">
+                <select id="sub-out" disabled={pending} className={inputCls} style={fieldStyle} value={sub.outId} onChange={(e) => setSub({ ...sub, outId: e.target.value })} data-tip="Off: the athlete who left the field">
                   <option value="">—</option>
-                  {active.map((e) => <option key={e.athleteId} value={e.athleteId}>{athleteName(e)}</option>)}
+                  {active.map((e) => <option key={e.athleteId} value={e.athleteId}>{label(e)}</option>)}
                 </select>
               </Field>
               <Field label="Time (optional)" htmlFor="sub-time" className="w-36" hint="blank = now">
-                <input id="sub-time" type="time" step={1} className={inputCls} style={fieldStyle} value={sub.time} onChange={(e) => setSub({ ...sub, time: e.target.value })} />
+                <input id="sub-time" type="time" step={1} readOnly={pending} className={inputCls} style={fieldStyle} value={sub.time} onChange={(e) => setSub({ ...sub, time: e.target.value })} />
               </Field>
               <button type="submit" disabled={pending || (!sub.inId && !sub.outId) || sub.inId === sub.outId} className={primaryCls + " mb-5"} style={{ background: "var(--accent)", color: "var(--on-accent)" }} data-tip="Record substitution: store who came on and who went off, at the time given (or now)">
                 Record substitution
@@ -289,8 +326,8 @@ export function SessionSheetView({ sessionId }: { sessionId: string }) {
         <ul className="flex flex-col divide-y">
           {sheet.notes.map((n) => (
             <li key={n.id} data-testid="note-item" className="flex flex-wrap items-start gap-3 py-2">
-              <span className="font-semibold w-48">{n.athleteId ? nameOf(n.athleteId) : "Whole session"}</span>
-              <span className="flex-1 min-w-[200px] whitespace-pre-wrap">{n.body}</span>
+              <span className="font-semibold w-48 max-w-full">{n.athleteId ? nameOf(n.athleteId) : "Whole session"}</span>
+              <span className="flex-1 basis-52 min-w-0 whitespace-pre-wrap">{n.body}</span>
               <span className="text-xs" style={{ color: "var(--text-2)" }}>{n.author} · {fmtTime(n.createdAt)}</span>
               <CoachOnly>
                 <button type="button" className={secondaryCls} style={{ borderColor: "var(--border)" }} disabled={pending} onClick={() => act(() => deleteNote(session.id, n.id), "Note deleted.")} data-tip="Delete: remove this note">Delete</button>
@@ -304,21 +341,23 @@ export function SessionSheetView({ sessionId }: { sessionId: string }) {
             aria-label="Add a note"
             onSubmit={(e) => {
               e.preventDefault();
+              // #115: the note is locked while it is sent; the text box clears only if it still holds what was sent.
+              const sent = { ...note };
               act(async () => {
-                const r = await addNote(session.id, note.athleteId || null, note.body.trim());
-                if (r.ok) setNote({ athleteId: note.athleteId, body: "" });
+                const r = await addNote(session.id, sent.athleteId || null, sent.body.trim());
+                if (r.ok) setNote((cur) => (cur.body === sent.body ? { athleteId: cur.athleteId, body: "" } : cur));
                 return r;
-              }, "Note added.");
+              }, `Note about ${sent.athleteId ? nameOf(sent.athleteId) : "the whole session"} added.`);
             }}
           >
-            <Field label="About" htmlFor="note-athlete" className="w-56">
-              <select id="note-athlete" className={inputCls} style={fieldStyle} value={note.athleteId} onChange={(e) => setNote({ ...note, athleteId: e.target.value })} data-tip="About: the whole session, or one athlete on the roster">
+            <Field label="About" htmlFor="note-athlete" className="w-56 max-w-full">
+              <select id="note-athlete" disabled={pending} className={inputCls} style={fieldStyle} value={note.athleteId} onChange={(e) => setNote({ ...note, athleteId: e.target.value })} data-tip="About: the whole session, or one athlete on the roster">
                 <option value="">Whole session</option>
-                {roster.map((e) => <option key={e.athleteId} value={e.athleteId}>{athleteName(e)}</option>)}
+                {roster.map((e) => <option key={e.athleteId} value={e.athleteId}>{label(e)}</option>)}
               </select>
             </Field>
-            <Field label="Note" htmlFor="note-body" className="flex-1 min-w-[240px]" hint={`${note.body.length}/500`}>
-              <textarea id="note-body" required maxLength={500} rows={2} className="min-h-11 rounded-xl border px-3 py-2 w-full" style={fieldStyle} value={note.body} onChange={(e) => setNote({ ...note, body: e.target.value })} />
+            <Field label="Note" htmlFor="note-body" className="flex-1 basis-60 min-w-0" hint={`${note.body.length}/500`}>
+              <textarea id="note-body" required maxLength={500} rows={2} readOnly={pending} aria-busy={pending} className="min-h-11 rounded-xl border px-3 py-2 w-full" style={fieldStyle} value={note.body} onChange={(e) => setNote({ ...note, body: e.target.value })} />
             </Field>
             <button type="submit" disabled={pending || !note.body.trim()} className={primaryCls + " mb-5"} style={{ background: "var(--accent)", color: "var(--on-accent)" }} data-tip="Add note: store this coaching note with the session">
               Add note

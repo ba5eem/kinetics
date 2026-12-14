@@ -47,7 +47,7 @@ export function TeamView({ id }: { id: string }) {
   const { team, seasons } = detail;
 
   return (
-    <main className="flex-1 w-full max-w-4xl mx-auto p-6 flex flex-col gap-5">
+    <main className="flex-1 w-full max-w-4xl mx-auto p-6 flex flex-col gap-5 min-w-0 [overflow-wrap:anywhere]">
       <TeamsHeader trail={[]} title={team.name} chips={<>{team.level && <span style={{ color: "var(--text-2)" }}>{team.level}</span>}{team.synthetic && <SyntheticChip />}</>} />
       <TeamsNotice />
       <Card title="Seasons" id="team-seasons">
@@ -76,7 +76,7 @@ export function TeamView({ id }: { id: string }) {
               });
             }}
           >
-            <Field label="Season name" htmlFor="season-name" className="flex-1 min-w-[180px]">
+            <Field label="Season name" htmlFor="season-name" className="flex-1 basis-44 min-w-0">
               <input id="season-name" required maxLength={40} className={inputCls} style={fieldStyle} value={season.name} placeholder="e.g. Fall 2026" onChange={(e) => setSeason({ ...season, name: e.target.value })} />
             </Field>
             <Field label="Starts" htmlFor="season-start" className="w-44">
@@ -108,7 +108,7 @@ export function TeamView({ id }: { id: string }) {
               });
             }}
           >
-            <Field label="Team name" htmlFor="team-rename" className="flex-1 min-w-[200px]">
+            <Field label="Team name" htmlFor="team-rename" className="flex-1 basis-48 min-w-0">
               <input id="team-rename" required maxLength={80} className={inputCls} style={fieldStyle} value={name} onChange={(e) => setName(e.target.value)} />
             </Field>
             <Field label="Level (optional)" htmlFor="team-relevel" className="w-48">
