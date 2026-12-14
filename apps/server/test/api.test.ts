@@ -891,7 +891,8 @@ describe("team analytics (P05-M03)", () => {
     expect(r.statusCode).toBe(200);
     const body = r.json();
     expect(body).toMatchObject({ version: "p05-m03", team: "Varsity", activity: "drill:gassers", sessionsOmitted: 0 });
-    expect(body.teams).toEqual([{ team: "JV", sessions: 2, athletes: 1 }, { team: "Varsity", sessions: 2, athletes: 2 }]);
+    // Free-form labels (devices not bound to a roster) have no team id (audit #110).
+    expect(body.teams).toEqual([{ team: "JV", teamId: null, sessions: 2, athletes: 1 }, { team: "Varsity", teamId: null, sessions: 2, athletes: 2 }]);
     expect(body.activities).toEqual([{ id: "session", label: "Whole sessions", sessions: 2 }, { id: "drill:gassers", label: "Drill: Gassers", sessions: 2 }]);
     expect(body.sessions.map((s: { id: string; found: boolean }) => [s.id, s.found])).toEqual([[newer, true], [older, true]]);
     // Only Varsity athletes, one drill window each per session.
