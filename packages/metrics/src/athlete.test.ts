@@ -16,6 +16,7 @@ import {
   type HistoryEntry,
 } from "./athlete";
 import { DEFAULT_PARAMS } from "./metrics";
+import { summarizeGroup } from "./team";
 import type { MetricsWindow } from "./session";
 import { gen, T0 } from "./test-helpers";
 
@@ -273,5 +274,68 @@ describe("session timeline", () => {
     const tl = timelineOf(samples, T0, T0 + 12_001, 5, 1200);
     expect(tl.bucketS).toBeCloseTo(0.5, 5);
     expect(tl.speed.filter((p) => p.v !== null).length).toBeGreaterThan(15);
+  });
+});
+
+describe("speed source per window (P08-R01 #11)", () => {
+  /** One speed-capable 10 Hz device for 60 s: device speed in 0–30 s; in 30–60 s it sends positions only. */
+  function mixedSession(id: string, day: number, positionsOnlyFrom = 30) {
+    const samples = shift(gen({ hz: 10, durationS: 60, speed: () => 4 }), day).map((s) =>
+      Date.parse(s.t) - T0 - day * 86_400_000 >= positionsOnlyFrom * 1000 ? { ...s, speed: null } : s,
+    );
+    const ses = session(id, day);
+    const at = (s: number) => new Date(T0 + day * 86_400_000 + s * 1000).toISOString();
+    const windows: MetricsWindow[] = [
+      { id: "session", kind: "session", label: null, from: ses.startedAt, to: at(60.001), open: false },
+      { id: "a", kind: "drill", label: "Tempo", from: at(0), to: at(30), open: false },
+      { id: "b", kind: "drill", label: "Tempo", from: at(30), to: at(60), open: false },
+    ];
+    return historyEntries({ session: ses, device: device(), samples, windows, params: DEFAULT_PARAMS, hrMaxBpm: null, truncated: false });
+  }
+
+  it("a window on positions alone is not grouped with a window of device speed from the same device", () => {
+    const es = mixedSession("s1", 0);
+    const [whole, a, b] = ["session", "a", "b"].map((w) => only(es, w)) as [HistoryEntry, HistoryEntry, HistoryEntry];
+    expect(a.quality.speedSource).toBe("device");
+    expect(b.quality.speedSource).toBe("position");
+    expect(whole.quality.speedSource).toBe("mixed");
+    expect(a.sensor).toMatchObject({ key: "syn|field|10|spd", deviceSpeed: true, speedSource: "device" });
+    expect(b.sensor).toMatchObject({ key: "syn|field|10|pos", deviceSpeed: false, speedSource: "position", label: expect.stringContaining("speed from positions") });
+    expect(whole.sensor).toMatchObject({ key: "syn|field|10|mix", deviceSpeed: false, speedSource: "mixed", label: expect.stringContaining("mixed") });
+    // Same drill, same length, same device: blocked because the speeds were obtained differently.
+    const c = compareMetric(a, b, "speed.max");
+    expect(c.verdict).toBe("not_comparable");
+    expect(c.reasons).toContain("sensor");
+    expect(groupOf(a, "distance")).not.toBe(groupOf(b, "distance"));
+    // Heart-rate metrics do not depend on the movement source.
+    expect(groupOf(a, "hr.mean")).toBe(groupOf(b, "hr.mean"));
+  });
+
+  it("equivalent measured windows stay comparable; mixed windows are isolated and flagged", () => {
+    const one = mixedSession("s1", 0);
+    const two = mixedSession("s2", 1);
+    const allDevice = mixedSession("s3", 2, 1e9);
+    // Device-speed drill vs device-speed drill: comparable.
+    expect(compareMetric(only(one, "a"), only(two, "a"), "speed.max")).toEqual({ verdict: "comparable", reasons: [] });
+    // Position-only drill vs position-only drill: comparable.
+    expect(compareMetric(only(one, "b"), only(two, "b"), "distance").verdict).toBe("comparable");
+    // Mixed whole session vs device-only whole session: blocked; mixed vs mixed: caution, flagged.
+    expect(compareMetric(only(one), only(allDevice), "distance").reasons).toContain("sensor");
+    const mm = compareMetric(only(one), only(two), "distance");
+    expect(mm.verdict).toBe("caution");
+    expect(mm.reasons).toContain("mixed_speed_source");
+  });
+
+  it("records, trends and team splits never pool different speed sources", () => {
+    const es = [...mixedSession("s1", 0), ...mixedSession("s3", 2, 1e9)];
+    const recs = personalRecords(es).filter((r) => r.id === "speed.max");
+    expect(recs.map((r) => r.group).sort()).toEqual(["syn|field|10|mix", "syn|field|10|spd"]);
+    for (const r of recs) expect(r.n).toBe(1);
+    expect(trend(es, "distance", "syn|field|10|spd", "drill:tempo").map((p) => p.key)).toEqual(["s1/a", "s3/a", "s3/b"]); // s3 measured device speed throughout
+    expect(trend(es, "distance", "syn|field|10|pos", "drill:tempo").map((p) => p.key)).toEqual(["s1/b"]);
+    // A team summary of drill b in two sessions: one split per source, never one pooled value.
+    const g = summarizeGroup({ id: "all", label: "Everyone" }, [only(es.slice(0, 3), "b"), es.find((e) => e.key === "s3/b")!], "distance");
+    expect(g.splits.map((s) => s.comparison).sort()).toEqual(["syn|field|10|pos", "syn|field|10|spd"]);
+    expect(g.splits.every((s) => s.n === 1)).toBe(true);
   });
 });

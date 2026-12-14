@@ -11,9 +11,14 @@ import type { MetricsWindow } from "./session";
 
 export const ANALYSIS_VERSION = "p05-m02";
 
-/** How movement was measured. Values from different classes are never compared, combined or ranked together. */
+/**
+ * How movement was measured in one window. Values from different classes are never compared, combined
+ * or ranked together. The speed part is the source the metrics actually used in the window
+ * (`quality.speedSource`), not what the device advertises: a speed-capable device that sent positions
+ * only for a while gives position-derived speeds there (P08-R01, audit #11).
+ */
 export interface SensorClass {
-  /** Grouping key: data kind, position input, declared rate band, device speed. */
+  /** Grouping key: data kind, position input, observed rate band, speed source used. */
   key: string;
   label: string;
   /** Synthetic (simulated) or measured. Never mixed. */
@@ -21,8 +26,10 @@ export interface SensorClass {
   position: "geographic" | "field" | null;
   /** Observed sampling rate band, Hz (20, 10, 5, 1, or 0 for below 1 Hz or no data). */
   rateBand: number;
-  /** The device declares its own speed measurement. */
+  /** Every speed in the window was measured by the device (false: some or all came from positions). */
   deviceSpeed: boolean;
+  /** Speed source used in the window: device, positions, or both mixed (absent: no movement data, the device's capability). */
+  speedSource?: "device" | "position" | "mixed";
 }
 
 const RATE_BANDS: [min: number, band: number][] = [
@@ -58,22 +65,31 @@ export function observedOf(samples: readonly StoredSample[]): { position: "geogr
   return { position: geo + field === 0 ? null : geo >= field ? "geographic" : "field", medianIntervalS: median(dts) };
 }
 
+/**
+ * The sensor class of a window. `speedSource` is the window's `quality.speedSource`: the speed part of
+ * the key follows it ("spd" device, "pos" positions, "mix" both). Without movement data (null) it
+ * falls back to the device's declared capability, so the window is listed with its device.
+ */
 export function sensorClassOf(
   device: { capabilities: DeviceCapabilities; synthetic: boolean },
   observed: { position: "geographic" | "field" | null; medianIntervalS: number | null },
+  speedSource: "device" | "position" | "mixed" | null = null,
 ): SensorClass {
   const { position } = observed;
   const rateBand = rateBandOf(observed.medianIntervalS);
-  const deviceSpeed = device.capabilities.speed;
+  const source = speedSource ?? (device.capabilities.speed ? "device" : "position");
   const pos = position === "geographic" ? "GNSS" : position === "field" ? "Field coordinates" : "No position";
   const rate = observed.medianIntervalS === null ? "no data" : rateBand === 0 ? "below 1 Hz" : `about ${rateBand} Hz`;
+  const speedKey = source === "device" ? "spd" : source === "position" ? "pos" : "mix";
+  const speedText = source === "device" ? "device speed" : source === "position" ? "speed from positions" : "device and position speed mixed";
   return {
-    key: [device.synthetic ? "syn" : "real", position ?? "none", rateBand, deviceSpeed ? "spd" : "pos"].join("|"),
-    label: `${device.synthetic ? "Synthetic · " : ""}${pos} · ${rate} · ${deviceSpeed ? "device speed" : "speed from positions"}`,
+    key: [device.synthetic ? "syn" : "real", position ?? "none", rateBand, speedKey].join("|"),
+    label: `${device.synthetic ? "Synthetic · " : ""}${pos} · ${rate} · ${speedText}`,
     synthetic: device.synthetic,
     position,
     rateBand,
-    deviceSpeed,
+    deviceSpeed: source === "device",
+    ...(speedSource !== null ? { speedSource } : {}),
   };
 }
 
@@ -136,7 +152,7 @@ export function historyEntries(o: {
   hrMaxBpm: number | null;
   truncated: boolean;
 }): HistoryEntry[] {
-  const sensor = sensorClassOf(o.device, observedOf(o.samples));
+  const observed = observedOf(o.samples);
   return o.windows.map((w) => {
     const from = Date.parse(w.from);
     const to = Date.parse(w.to);
@@ -163,7 +179,8 @@ export function historyEntries(o: {
       marker: o.device.marker,
       team: o.device.team,
       playingPosition: o.device.playingPosition,
-      sensor,
+      // Per window: the speed source the metrics used there (#11).
+      sensor: sensorClassOf(o.device, observed, m.quality.speedSource),
       hrMaxBpm: o.hrMaxBpm,
       durationS: Math.max(0, (to - from) / 1000),
       truncated: o.truncated,
@@ -199,7 +216,8 @@ export type CompareReason =
   | "different_activity"
   | "duration"
   | "coverage"
-  | "low_rate";
+  | "low_rate"
+  | "mixed_speed_source";
 
 export type Verdict = "comparable" | "caution" | "not_comparable";
 
@@ -217,9 +235,10 @@ const valueOf = (e: HistoryEntry, id: string): MetricValue | undefined => e.metr
 
 /**
  * Whether metric `id` can be compared between two windows. Blocking reasons: different data kind
- * (synthetic vs measured), movement sensor class, heart-rate source, maximum heart rate (load), or a
- * value is unknown. Caution: whole sessions (contents may differ), different drills, window lengths
- * that differ by more than 20 % (totals only), coverage below 90 %, or fewer than 5 samples a second.
+ * (synthetic vs measured), movement sensor class (including the speed source used in each window),
+ * heart-rate source, maximum heart rate (load), or a value is unknown. Caution: whole sessions (contents
+ * may differ), different drills, window lengths that differ by more than 20 % (totals only), coverage
+ * below 90 %, fewer than 5 samples a second, or a window that mixed device and position speed.
  */
 export function compareMetric(a: HistoryEntry, b: HistoryEntry, id: string): { verdict: Verdict; reasons: CompareReason[] } {
   const reasons: CompareReason[] = [];
@@ -242,6 +261,9 @@ export function compareMetric(a: HistoryEntry, b: HistoryEntry, id: string): { v
   const cov = HR_IDS.has(id) ? [a.quality.hrCoverage ?? 0, b.quality.hrCoverage ?? 0] : [a.quality.coverage, b.quality.coverage];
   if (below(Math.min(...cov), COMPARE_MIN_COVERAGE)) reasons.push("coverage");
   if (!HR_IDS.has(id) && [va, vb].some((v) => v?.flags.includes("low_rate"))) reasons.push("low_rate");
+  // Different speed sources are already a different sensor class (blocking). Two windows that both mixed
+  // device and position speed share a class but not necessarily the same mix: compare with care.
+  if (!HR_IDS.has(id) && (a.sensor.speedSource === "mixed" || b.sensor.speedSource === "mixed")) reasons.push("mixed_speed_source");
   const verdict: Verdict = reasons.some((r) => BLOCKING.has(r)) ? "not_comparable" : reasons.length ? "caution" : "comparable";
   return { verdict, reasons };
 }

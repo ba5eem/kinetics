@@ -33,9 +33,11 @@ How movement was measured. It is the grouping key for every movement metric:
 | Data kind | synthetic / measured | Simulated and measured values are never combined or compared. |
 | Position input | GNSS (geographic) / field coordinates / none | Different error models. |
 | Sampling rate band | 20, 10, 5, 1 Hz, or below 1 Hz | Short efforts (sprints, peak speed) depend on the rate. |
-| Device speed | yes / no | Device (Doppler) speed and position-derived speed differ. |
+| Speed source | device / positions / mixed | Device (Doppler) speed and position-derived speed differ. |
 
 Example label: "Synthetic · GNSS · about 10 Hz · device speed".
+
+**The speed source is the one the metrics actually used in each window** (`quality.speedSource`), not what the device advertises (P08-R01, audit #11). A speed-capable device that sent positions without speed for a while gives position-derived speed in that window, so the window is in the "speed from positions" class; a window that used both is in its own "device and position speed mixed" class. Windows without movement data fall back to the device's declared capability, so they are still listed with it. Because classes are per window, a drill can be in a different class from its whole session; the device-class menu lists such drill-only classes too. Records, trends, comparisons, own-history-by-position and team splits all use this per-window class, so conflicting sources are never pooled.
 
 The rate is **observed**: the median interval between this device's samples in this session. It is not the registered `expectedIntervalS`, because that is the *transmission* interval. A watch that samples at 1 Hz and sends a batch every 5 s registers 5 s.
 
@@ -65,6 +67,7 @@ The page shows the verdict as a glyph (✓, !, ✕) and in words, never by colou
 | `duration` | care | Totals only (distance, counts, load): window lengths differ by more than 20 %. |
 | `coverage` | care | Coverage below 90 % on either side. |
 | `low_rate` | care | Movement metric flagged `low_rate` (fewer than 5 samples a second). |
+| `mixed_speed_source` | care | Movement metric where a window mixed device and position speed (both sides are then in the "mixed" class, but not necessarily in the same proportions). |
 
 Drills are matched by label, ignoring case and spacing. The 20 % and 90 % limits are **assumptions** chosen for this milestone, not published values.
 
