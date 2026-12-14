@@ -581,7 +581,8 @@ describe("approved joins awaiting collection (audit #152)", () => {
     const q = await join(await sessionCode(other), b);
     await decideReq(other, q.requestId, "approve");
     await call("POST", `/v1/sessions/${other}/end`, org.coach);
-    expect(await poll(q.token)).toEqual({ status: "expired" });
+    // Audit #156: the device is told the join ended with the session.
+    expect(await poll(q.token)).toEqual({ status: "expired", reason: "session_ended" });
     expect(await deviceFor(other, b)).toBeUndefined();
   });
 });

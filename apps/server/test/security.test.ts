@@ -438,6 +438,7 @@ const MATRIX: [string, Case][] = [
   ["GET /v1/sessions/:id/plays/:rep", { d: "record" }],
   ["GET /v1/sessions/:id/sheet", { d: "record" }],
   ["GET /v1/sessions/:id/enrollment", { d: "record" }],
+  ["GET /v1/sessions/:id/enrollment/history", { d: "record", req: () => ({ query: "list=codes" }) }],
   ["GET /v1/athletes/:id/history", { d: "record" }],
   ["GET /v1/athletes/:id/sessions/:sessionId/timeline", { d: "record" }],
   ["GET /v1/playbook/collections/:id", { d: "record" }],
@@ -664,7 +665,8 @@ describe("organization isolation and roles, route by route", () => {
       const res = await send(method, url, c.admin, req);
       expect([400, 401, 403, 404], `${key}: ${res.statusCode} ${res.body.slice(0, 200)}`).not.toContain(res.statusCode);
       if (method === "GET") {
-        const head = await app.inject({ method: "HEAD", url, headers: c.admin });
+        // The same request as the GET, query included.
+        const head = await app.inject({ method: "HEAD", url: req.query ? `${url}?${req.query}` : url, headers: c.admin });
         expect(head.statusCode, `HEAD ${route}`).toBe(res.statusCode);
       }
     }

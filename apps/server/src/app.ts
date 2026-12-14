@@ -225,6 +225,10 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     if (!session) return reply.code(404).send({ error: "session_not_found" });
     if (session.endedAt) return reply.code(409).send({ error: "session_ended" });
     if (!(await repo.getDevice(pool, id, deviceId))) return reply.code(404).send({ error: "device_not_registered" });
+    // Audit #154: a device replaced by a newer one for the same athlete never gets a permission again.
+    if ((await pool.query("SELECT 1 FROM session_device WHERE session_id = $1 AND device_id = $2 AND replaced_at IS NOT NULL", [id, deviceId])).rowCount) {
+      return reply.code(409).send({ error: "device_replaced" });
+    }
     // A device enrolled on the strength of consent gets a permission only while that consent lasts (audit #151):
     // renewing it is a deliberate step, and never outlives the consent's last covered day.
     const out = await tx(pool, async (c) => {
