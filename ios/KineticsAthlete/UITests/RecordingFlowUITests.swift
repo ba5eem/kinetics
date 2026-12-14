@@ -348,8 +348,11 @@ final class RecordingFlowUITests: XCTestCase {
     /// Taps a strap row and confirms it in the question that follows (#248).
     private func chooseStrap(_ app: XCUIApplication, _ row: XCUIElement) {
         row.tap()
-        let use = app.buttons["Use this strap"]
-        XCTAssertTrue(use.waitForExistence(timeout: 5), "no confirmation before connecting the strap")
+        // By identifier, first match: the system confirmation dialog exposes its action more than once to
+        // XCUITest (CI: "Multiple matching elements found" for the label query); tap the one that is hittable.
+        let uses = app.buttons.matching(identifier: "strap-confirm")
+        XCTAssertTrue(uses.firstMatch.waitForExistence(timeout: 5), "no confirmation before connecting the strap")
+        let use = uses.allElementsBoundByIndex.first(where: { $0.isHittable }) ?? uses.firstMatch
         use.tap()
     }
 
