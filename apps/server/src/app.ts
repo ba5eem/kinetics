@@ -49,6 +49,8 @@ export interface AppDeps {
   lab?: LabManager;
   /** Enrollment settings (P07-M04); defaults in DEFAULT_ENROLLMENT. */
   enrollment?: Partial<EnrollmentConfig>;
+  /** Spatial work budget in athlete-steps (default MAX_ATHLETE_STEPS); tests inject a small one (audit #43). */
+  maxSpatialAthleteSteps?: number;
   /** Export paging (audit #7): tests use small pages and a hook between them. */
   exportOptions?: ExportOptions;
   /** Tests only (audit #3): awaited between the live route's snapshot reads and sending the snapshot. */
@@ -515,7 +517,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   registerTeamRoutes(app, { pool, now, sim });
   registerObservationRoutes(app, { pool, now, maxRows: deps.maxMetricsRows, sim });
   registerReplayRoutes(app, { pool });
-  registerSpatialRoutes(app, { pool, now, sim });
+  registerSpatialRoutes(app, { pool, now, sim, maxAthleteSteps: deps.maxSpatialAthleteSteps });
   registerPlaybookRoutes(app, { pool, parse });
   registerExecutionRoutes(app, { pool, now, parse, sim, maxRows: deps.maxMetricsRows });
   registerTeamsRoutes(app, { pool, now, parse });

@@ -590,6 +590,80 @@ describe("spatial analytics (P06-M02)", () => {
   });
 });
 
+describe("spatial work budget (P08-R01 #43)", () => {
+  let small: FastifyInstance;
+  beforeAll(async () => {
+    small = await buildApp({ pool, config: { WEB_ORIGIN: "http://localhost:3000", LOG_LEVEL: "silent" }, auth: TEST_AUTH, maxSpatialAthleteSteps: 150 });
+    actAs(small, auth);
+  });
+  afterAll(async () => {
+    await small?.close();
+  });
+  const get = (a: FastifyInstance, id: string, q = "") => a.inject({ method: "GET", url: `/v1/sessions/${id}/spatial${q}`, headers: auth });
+  const range = (fromS: number, toS: number) =>
+    `?from=${new Date(Date.UTC(2026, 0, 11, 15, 0, fromS)).toISOString()}&to=${new Date(Date.UTC(2026, 0, 11, 15, 0, toS)).toISOString()}`;
+  const walk = (n: number) => Array.from({ length: n + 1 }, (_, s) => sample(s, 10 + (s % 50), 20));
+
+  it("costs nothing for athletes without data, and refuses every window over the budget before building tracks", async () => {
+    const id = await newSession();
+    expect((await register(id, "dev-2")).statusCode).toBe(201);
+    expect((await register(id, "dev-3")).statusCode).toBe(201);
+    expect((await ingest(id, walk(220))).statusCode).toBe(202);
+
+    // 100 s with one athlete with positions: 101 athlete-steps fit in 150; the same answer as without the budget.
+    const ok = await get(small, id, range(0, 100));
+    expect(ok.statusCode).toBe(200);
+    const body = ok.json() as SpatialResponse;
+    expect(body.steps).toBe(101);
+    expect(body.athletes).toHaveLength(3);
+    const byId = new Map(body.athletes.map((a) => [a.deviceId, a]));
+    expect(byId.get("dev-1")!.track).toHaveLength(202);
+    // Athletes without data get no dense array of nulls.
+    expect(byId.get("dev-2")!.track).toEqual([]);
+    expect(byId.get("dev-3")!.track).toEqual([]);
+    const ref = (await get(app, id, range(0, 100))).json() as SpatialResponse;
+    expect(ref.athletes.map((a) => [a.deviceId, a.distanceM, a.onFieldS, a.track.length])).toEqual(
+      body.athletes.map((a) => [a.deviceId, a.distanceM, a.onFieldS, a.track.length]),
+    );
+
+    // A range of 200 s is over the budget even for one athlete.
+    const long = await get(small, id, range(0, 200));
+    expect(long.statusCode).toBe(422);
+    expect(long.json()).toMatchObject({ error: "window_too_large", steps: 201, athletes: 1, maxAthleteSteps: 150, maxSpanS: 150 });
+    expect(long.json().message).toMatch(/shorter range/);
+
+    // A drill window is checked the same way.
+    const drill = (await app.inject({
+      method: "POST", url: `/v1/sessions/${id}/events`, headers: auth,
+      payload: { kind: "drill_start", label: "Long", t: "2026-01-11T15:00:00Z" },
+    })).json();
+    await app.inject({ method: "POST", url: `/v1/sessions/${id}/events`, headers: auth, payload: { kind: "drill_end", label: "Long", t: "2026-01-11T15:03:20Z" } });
+    const d = await get(small, id, `?window=${drill.id}`);
+    expect(d.statusCode).toBe(422);
+    expect(d.json()).toMatchObject({ error: "window_too_large", window: { kind: "drill" } });
+
+    // So is the whole session (an hour long here).
+    await pool.query("UPDATE session SET started_at = started_at - interval '1 hour' WHERE id = $1", [id]);
+    const whole = await get(small, id);
+    expect(whole.statusCode).toBe(422);
+    expect(whole.json()).toMatchObject({ error: "window_too_large", window: { kind: "session" } });
+    expect(whole.json().steps).toBeGreaterThan(3600);
+  });
+
+  it("counts every athlete with positions in the window", async () => {
+    const id = await newSession();
+    expect((await register(id, "dev-2")).statusCode).toBe(201);
+    expect((await ingest(id, walk(100))).statusCode).toBe(202);
+    expect((await get(small, id, range(0, 100))).statusCode).toBe(200);
+    expect((await ingest(id, walk(100), undefined, "dev-2")).statusCode).toBe(202);
+    const r = await get(small, id, range(0, 100));
+    expect(r.statusCode).toBe(422);
+    expect(r.json()).toMatchObject({ error: "window_too_large", steps: 101, athletes: 2, maxSpanS: 75 });
+    // Half the range fits for both.
+    expect((await get(small, id, range(0, 70))).statusCode).toBe(200);
+  });
+});
+
 describe("WebSocket live stream", () => {
   function connect(id: string) {
     const ws = new WebSocket(`${baseWs}/v1/sessions/${id}/live`, { headers: auth });

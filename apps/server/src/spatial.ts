@@ -30,8 +30,15 @@ export const MIN_RANGE_S = 1;
 export const MAX_RANGE_S = 6 * 3600;
 /** Most routes in one response. */
 export const MAX_ROUTES = 4;
+/**
+ * Work budget of one request (audit #43), in athlete-steps: spacing snapshots (one per athlete with positions in
+ * the window, per step) that may be built and sent. Every window is checked against it before any track is
+ * allocated: the whole session, a drill, or a range. Assumption: 6 h of 1 s steps for 60 athletes; measured
+ * needs may change it.
+ */
+export const MAX_ATHLETE_STEPS = 6 * 3600 * 60;
 
-export function registerSpatialRoutes(app: FastifyInstance, deps: { pool: Pool; now: () => Date; sim?: SimClocks | null }) {
+export function registerSpatialRoutes(app: FastifyInstance, deps: { pool: Pool; now: () => Date; sim?: SimClocks | null; maxAthleteSteps?: number }) {
   const { pool, now } = deps;
 
   //   window: "session" (default) or a drill_start event id
@@ -75,8 +82,23 @@ export function registerSpatialRoutes(app: FastifyInstance, deps: { pool: Pool; 
     }
     const from = Date.parse(window.from);
     const to = Date.parse(window.to);
+    // Audit #43: the window's snapshots must fit the work budget before anything is read or allocated. Nothing is
+    // cut short: a window over it is refused as a whole, with what would fit.
+    const budget = deps.maxAthleteSteps ?? MAX_ATHLETE_STEPS;
+    const steps = stepsIn(from, to, params.stepS);
+    const tooLarge = (athletes: number) =>
+      reply.code(422).send({
+        error: "window_too_large", window, steps, athletes, maxAthleteSteps: budget,
+        // The longest stretch that fits with this many athletes.
+        maxSpanS: Math.floor(budget / Math.max(1, athletes)) * params.stepS,
+        message: `This ${window!.kind === "range" ? "range" : window!.kind === "drill" ? "drill" : "session"} is too long to analyse at once${athletes > 1 ? ` for ${athletes} athletes` : ""}. Open the replay, choose a shorter range (at most ${fmtSpan(Math.floor(budget / Math.max(1, athletes)) * params.stepS)}), and open Spatial from there.`,
+      });
+    if (steps > budget) return tooLarge(1);
     // A little either side, so speeds from positions at the edges have neighbours.
     const { byDevice, truncated } = await repo.samplesBetween(pool, id, new Date(from - 5_000), new Date(to + 5_000));
+    // Only athletes with a position in the window get snapshots; the others cost nothing.
+    const withPositions = devices.filter((d) => (byDevice.get(d.deviceId) ?? []).some((x) => x.x !== null && Date.parse(x.t) >= from && Date.parse(x.t) <= to)).length;
+    if (steps * withPositions > budget) return tooLarge(withPositions);
     const res: SpatialResponse = {
       version: SPATIAL_VERSION,
       metricsVersion: METRICS_VERSION,
@@ -103,4 +125,11 @@ export function registerSpatialRoutes(app: FastifyInstance, deps: { pool: Pool; 
     };
     return sendJson(req, reply, res);
   });
+}
+
+/** A duration for the coach: "6 h", "45 min", "90 s". */
+function fmtSpan(s: number): string {
+  if (s >= 3600 && s % 3600 === 0) return `${s / 3600} h`;
+  if (s >= 120) return `${Math.floor(s / 60)} min`;
+  return `${s} s`;
 }

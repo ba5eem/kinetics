@@ -153,6 +153,12 @@ describe("athleteSpatial", () => {
     expect(a.track).toHaveLength(2 * stepsIn(T0 + 10_000, T0 + 25_000, 1));
   });
 
+  it("no position in the window: an empty track, not a dense array of nulls (audit #43)", () => {
+    expect(run([], 0, 6 * 3600, 1).track).toEqual([]);
+    // Positions only before the window: still nothing to snapshot.
+    expect(run(still(30, 10, 5), 100, 3600, 1).track).toEqual([]);
+  });
+
   it("snapshots are stored positions within half a step, never interpolated", () => {
     // 1 Hz positions at x = 10, 20, 30 …, then a hole from 5 s to 9 s.
     const s = at([0, 1, 2, 3, 4, 9, 10].map((t) => ({ s: t + 0.2, x: 10 + 10 * t, y: 5 })));
