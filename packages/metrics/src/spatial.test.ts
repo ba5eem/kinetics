@@ -157,7 +157,8 @@ describe("athleteSpatial", () => {
     const a = run(s, 0, 10, 1);
     expect(a.track.slice(0, 10)).toEqual([10, 5, 20, 5, 30, 5, 40, 5, 50, 5]);
     expect(a.track.slice(10, 18)).toEqual([null, null, null, null, null, null, null, null]); // 5–8 s
-    expect(a.track.slice(18, 22)).toEqual([100, 5, 110, 5]);
+    // 9.2 s is in the window; 10.2 s is after its end (10 s), so the 10 s step has no snapshot (#35).
+    expect(a.track.slice(18, 22)).toEqual([100, 5, null, null]);
   });
 });
 
@@ -242,5 +243,209 @@ describe("groups", () => {
     expect(s.minAthletes).toBe(3);
     expect(s.steps.slice(0, 5).every((x) => x !== null && x.n === 4)).toBe(true);
     expect(s.steps.slice(5).every((x) => x === null)).toBe(true);
+  });
+});
+
+describe("audit regressions (P08-R01)", () => {
+  /** Distance from a point to a polyline given as [x, y, x, y, …]. */
+  const toLine = (px: number, py: number, line: number[]) => {
+    if (line.length === 2) return Math.hypot(px - line[0]!, py - line[1]!);
+    let best = Infinity;
+    for (let i = 2; i < line.length; i += 2) {
+      const [ax, ay, bx, by] = [line[i - 2]!, line[i - 1]!, line[i]!, line[i + 1]!];
+      const L = (bx - ax) ** 2 + (by - ay) ** 2;
+      const f = L === 0 ? 0 : Math.max(0, Math.min(1, ((px - ax) * (bx - ax) + (py - ay) * (by - ay)) / L));
+      best = Math.min(best, Math.hypot(px - (ax + f * (bx - ax)), py - (ay + f * (by - ay))));
+    }
+    return best;
+  };
+
+  describe("#32 routes keep turns back along a straight line", () => {
+    it("pure three-point out-and-back keeps the turn", () => {
+      expect(simplify([10, 16, 12], [8, 8, 8], 0.25)).toEqual([10, 8, 16, 8, 12, 8]);
+    });
+
+    const fixtures: Record<string, { s: number; x: number; y: number }[]> = {
+      outAndBack: [10, 16, 12].map((x, i) => ({ s: i, x, y: 8 })),
+      overshoot: [10, 13, 16, 19, 22, 20.5, 19.5].map((x, i) => ({ s: i * 0.5, x, y: 8 })),
+      coincidentEnds: [10, 14, 18, 14, 10].map((x, i) => ({ s: i * 0.5, x, y: 8 })),
+      straight: Array.from({ length: 30 }, (_, i) => ({ s: i * 0.1, x: 10 + i * 0.5 + (i % 3 === 0 ? 0.004 : -0.003), y: 8.123 })),
+    };
+    for (const [name, pts] of Object.entries(fixtures)) {
+      it(`every stored position is within 0.25 m of the route as sent (${name})`, () => {
+        const a = athleteSpatial({ samples: at(pts.map((p) => ({ ...p, speed: null }))), from: T0, to: T0 + 60_000, expectedIntervalS: 1, params: SPATIAL_PARAMS });
+        const sent = JSON.parse(JSON.stringify(a.route)) as number[][];
+        expect(sent).toHaveLength(1);
+        for (const p of pts) expect(toLine(p.x, p.y, sent[0]!)).toBeLessThanOrEqual(0.25);
+        if (name === "outAndBack") expect(sent[0]).toEqual([10, 8, 16, 8, 12, 8]);
+        if (name === "straight") expect(sent[0]!.length).toBe(4);
+      });
+    }
+
+    it("no line connects across a gap", () => {
+      const pts = [...[10, 16, 12].map((x, i) => ({ s: i, x, y: 8 })), ...[40, 41].map((x, i) => ({ s: 20 + i, x, y: 8 }))];
+      const a = athleteSpatial({ samples: at(pts), from: T0, to: T0 + 60_000, expectedIntervalS: 1, params: SPATIAL_PARAMS });
+      expect(a.route).toEqual([
+        [10, 8, 16, 8, 12, 8],
+        [40, 8, 41, 8],
+      ]);
+    });
+  });
+
+  describe("#33 speed from positions never crosses a missing-position stretch", () => {
+    // Two stationary pairs, no device speed: x = 10 at 0 and 0.1 s, x = 50 at 5 and 5.1 s.
+    const pairs = [
+      { s: 0, x: 10 },
+      { s: 0.1, x: 10 },
+      { s: 5, x: 50 },
+      { s: 5.1, x: 50 },
+    ];
+    const sample = (i: number, s: number, x: number | null, speed: number | null): StoredSample => ({
+      ...at([{ s, x: x ?? 0, y: 20, speed }])[0]!,
+      seq: i,
+      x,
+      y: x === null ? null : 20,
+      hAcc: x === null ? null : 1,
+    });
+    const positionsOnly = pairs.map((p, i) => sample(i, p.s, p.x, null));
+    const withSpeedOnly = [...positionsOnly, ...[1, 2, 3, 4].map((s, i) => sample(10 + i, s, null, 2))];
+
+    for (const [name, samples] of [
+      ["without speed-only samples", positionsOnly],
+      ["with speed-only samples in the gap", withSpeedOnly],
+    ] as const) {
+      it(`two stationary runs have zero distance ${name}`, () => {
+        const a = athleteSpatial({ samples, from: T0, to: T0 + 10_000, expectedIntervalS: 0.1, params: SPATIAL_PARAMS });
+        expect(a.route).toHaveLength(2);
+        expect(a.onFieldS).toBeCloseTo(0.2, 9);
+        expect(a.distanceM).toBe(0);
+        expect(a.hsrM).toBe(0);
+        expect(cellsOf(a).every((c) => c.m === 0 && c.hsr === 0)).toBe(true);
+        expect(groupRegions([a], "distance").total).toBe(0);
+        expect(groupGrid([a], 5, "hsr").total).toBe(0);
+      });
+    }
+
+    it("a gap exactly at the gap rule is an interval; just above it is not", () => {
+      // Gap rule at 10 Hz: 2 s. Positions 10 m apart, 2.000 s and 2.001 s after the last.
+      const mk = (gapMs: number) => [
+        sample(0, 0, 10, null),
+        sample(1, 0.1, 10, null),
+        sample(2, 0.1 + gapMs / 1000, 20, null),
+        sample(3, 0.2 + gapMs / 1000, 20, null),
+      ];
+      const atRule = athleteSpatial({ samples: mk(2000), from: T0, to: T0 + 10_000, expectedIntervalS: 0.1, params: SPATIAL_PARAMS });
+      const above = athleteSpatial({ samples: mk(2001), from: T0, to: T0 + 10_000, expectedIntervalS: 0.1, params: SPATIAL_PARAMS });
+      expect(atRule.route).toHaveLength(1);
+      expect(atRule.onFieldS).toBeCloseTo(2.2, 9);
+      expect(atRule.distanceM!).toBeGreaterThan(0);
+      expect(above.route).toHaveLength(2);
+      expect(above.onFieldS).toBeCloseTo(0.2, 9);
+      expect(above.distanceM).toBe(0);
+    });
+
+    it("measured device speed is kept on moving runs", () => {
+      // 3 m/s device speed while positions move 3 m/s; speed-only samples in between change nothing.
+      const pts = Array.from({ length: 51 }, (_, i) => sample(i, i * 0.1, 10 + 0.3 * i, 3));
+      const extra = [0.05, 1.05, 2.05].map((s, i) => sample(100 + i, s, null, 3));
+      const a = athleteSpatial({ samples: [...pts, ...extra], from: T0, to: T0 + 5_000, expectedIntervalS: 0.1, params: SPATIAL_PARAMS });
+      expect(a.distanceM!).toBeCloseTo(15, 6);
+      expect(cellsOf(a).reduce((s, c) => s + c.m, 0)).toBeCloseTo(15, 6);
+    });
+  });
+
+  describe("#34 group totals agree with athlete totals before display rounding", () => {
+    // 15 s at 20 Hz along x from 0 at 6.096 m/s (2 yd/s) at y = 5: 301 samples including both ends.
+    const track = (y: number) =>
+      at(Array.from({ length: 301 }, (_, i) => ({ s: i / 20, x: (6.096 * i) / 20, y, speed: 6.096, hAcc: 1 })));
+    const sum = (xs: number[]) => xs.reduce((s, v) => s + v, 0);
+
+    for (const yards of [5, 10, 20] as const) {
+      it(`time, distance and high-speed distance agree across athlete, region and ${yards}-yard grid totals`, () => {
+        const a = run(track(5), 0, 15.0001, 0.05);
+        expect(a.onFieldS).toBe(15);
+        expect(a.distanceM!).toBeCloseTo(91.44, 6);
+        const g = (m: "time" | "distance" | "hsr") => groupGrid([a], yards, m).total;
+        const r = (m: "time" | "distance" | "hsr") => groupRegions([a], m).total;
+        expect(g("time")).toBeCloseTo(15, 9);
+        expect(r("time")).toBeCloseTo(15, 9);
+        expect(g("distance")).toBeCloseTo(a.distanceM!, 2);
+        expect(r("distance")).toBeCloseTo(a.distanceM!, 2);
+        expect(g("hsr")).toBeCloseTo(a.hsrM!, 2);
+        expect(r("hsr")).toBeCloseTo(a.hsrM!, 2);
+      });
+    }
+
+    it("with several athletes the group equals the sum of athlete totals", () => {
+      const as = [5, 20, 40].map((y) => run(track(y), 0, 15.0001, 0.05));
+      for (const yards of [5, 10, 20] as const) {
+        expect(groupGrid(as, yards, "time").total).toBeCloseTo(sum(as.map((a) => a.onFieldS)), 9);
+        expect(groupGrid(as, yards, "distance").total).toBeCloseTo(sum(as.map((a) => a.distanceM!)), 2);
+        expect(groupGrid(as, yards, "hsr").total).toBeCloseTo(sum(as.map((a) => a.hsrM!)), 2);
+      }
+      expect(groupRegions(as, "time").total).toBeCloseTo(45, 9);
+    });
+
+    it("a positive visit shorter than 50 ms still counts for coverage", () => {
+      // 10 ms in one square, then a gap, then time elsewhere.
+      const a = run(at([{ s: 0, x: 1, y: 1 }, { s: 0.01, x: 1, y: 1 }, { s: 10, x: 60, y: 30 }, { s: 11, x: 60, y: 30 }]), 0, 20, 0.1);
+      expect(cellsOf(a).find((c) => c.i === baseCellOf(1, 1))!.s).toBe(0.01);
+      expect(visitedArea(a.cells, 5).squares).toBe(2);
+      expect(groupGrid([a], 5, "time").visited).toBe(2);
+    });
+  });
+
+  describe("#35 spacing snapshots use only positions inside the window", () => {
+    // Drill 0–2 s. Three athletes 6 m apart at 0.5 and 1.5 s (1 m accuracy); outside the window,
+    // at −0.1 and 2.1 s, they are 3 m apart with 9 m accuracy.
+    const athlete = (id: string, k: number, outside = true) => {
+      const pts = [
+        { s: 0.5, x: 20 + 6 * k, y: 20, hAcc: 1 },
+        { s: 1.5, x: 20 + 6 * k, y: 20, hAcc: 1 },
+        ...(outside
+          ? [
+              { s: -0.1, x: 20 + 3 * k, y: 20, hAcc: 9 },
+              { s: 2.1, x: 20 + 3 * k, y: 20, hAcc: 9 },
+            ]
+          : []),
+      ];
+      return { deviceId: id, ...run(at(pts.sort((a, b) => a.s - b.s)), 0, 2, 1) };
+    };
+
+    it("positions strictly outside the window cannot change the spacing result", () => {
+      const withOut = groupSpacing([athlete("a", 0), athlete("b", 1), athlete("c", 2)], SPATIAL_PARAMS);
+      const without = groupSpacing([athlete("a", 0, false), athlete("b", 1, false), athlete("c", 2, false)], SPATIAL_PARAMS);
+      expect(withOut).toEqual(without);
+      expect(withOut.summary!.nearestM.median).toBe(6);
+      expect(withOut.uncertaintyM).toBe(2); // the admitted samples' accuracy (1 m each)
+      expect(withOut.steps.map((s) => s?.nearestM ?? null)).toEqual([6, 6, 6]);
+      expect(withOut.worstHAccM).toBe(1);
+    });
+
+    it("the spacing accuracy rule rests on the fixes the snapshots used", () => {
+      // In-window fixes at 1 m, except the ones nearest each step, which report 7 m: spacing is withheld.
+      const mk = (id: string, k: number) => {
+        const pts = Array.from({ length: 21 }, (_, i) => ({ s: i / 10, x: 20 + 6 * k, y: 20, hAcc: i % 10 === 0 ? 7 : 1 }));
+        return { deviceId: id, ...run(at(pts), 0, 2, 0.1) };
+      };
+      const g = [mk("a", 0), mk("b", 1), mk("c", 2)];
+      expect(g[0]!.quality.medianHAccM).toBe(1);
+      expect(g[0]!.trackHAcc).toEqual({ medianM: 7, unknown: 0, n: 3 });
+      expect(groupSpacing(g, SPATIAL_PARAMS)).toMatchObject({ withheld: "accuracy_too_low", worstHAccM: 7, uncertaintyM: 14 });
+    });
+
+    it("pre-start, after-end, exact-start, exact-end and an edge with nothing within half a step", () => {
+      const a = run(at([{ s: -0.2, x: 30, y: 10 }, { s: 0, x: 31, y: 10 }, { s: 1.6, x: 32, y: 10 }, { s: 2, x: 33, y: 10 }, { s: 3.3, x: 34, y: 10 }]), 0, 3, 1);
+      // Steps at 0, 1, 2, 3 s: the fix exactly at the start is used (not the pre-start one); 1 s has nothing
+      // within 0.5 s; 2 s uses the fix at 2 s; 3 s has nothing in the window (3.3 s is after the end).
+      expect(a.track).toEqual([31, 10, null, null, 33, 10, null, null]);
+      // The last step is at the window end: a fix stamped exactly then is used for it, and its accuracy is reported.
+      const b = run(at([{ s: 0.4, x: 30, y: 10, hAcc: 1 }, { s: 1, x: 31, y: 10, hAcc: 3 }]), 0, 1, 1);
+      expect(b.track).toEqual([30, 10, 31, 10]);
+      expect(b.trackHAcc).toEqual({ medianM: 2, unknown: 0, n: 2 });
+      // A pre-start fix never stands in for the first step.
+      const c = run(at([{ s: -0.1, x: 30, y: 10 }, { s: 0.7, x: 31, y: 10 }]), 0, 2, 1);
+      expect(c.track.slice(0, 2)).toEqual([null, null]);
+    });
   });
 });

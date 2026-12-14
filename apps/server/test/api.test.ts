@@ -458,6 +458,24 @@ describe("spatial analytics (P06-M02)", () => {
     expect(JSON.parse(gunzipSync(gz.rawPayload).toString("utf8")).athletes[0].distanceM).toBe(a.distanceM);
   });
 
+  it("keeps an out-and-back turn in the route and never snapshots positions outside the window (P08-R01 #32, #35)", async () => {
+    const id = await newSession();
+    // x = 10, 16, 12 m at y = 8 m, one per second: the athlete turns 4 m beyond where they end.
+    await ingest(id, [sample(0, 10, 8), sample(1, 16, 8), sample(2, 12, 8)]);
+    const full = (await get(id, "?from=2026-01-11T15:00:00Z&to=2026-01-11T15:00:03Z&routes=dev-1")).json() as SpatialResponse;
+    const route = full.athletes[0]!.route;
+    expect(route).toHaveLength(1);
+    const xs = route[0]!.filter((_, i) => i % 2 === 0);
+    expect(xs).toHaveLength(3);
+    expect(xs[1]).toBeCloseTo(16, 1);
+    // Range 0.4–1.4 s: the 0.4 s step has no in-window fix within half a second (the fix at 0 s is before the start).
+    const part = (await get(id, "?from=2026-01-11T15:00:00.400Z&to=2026-01-11T15:00:01.400Z")).json() as SpatialResponse;
+    const tr = part.athletes[0]!.track;
+    expect(tr.slice(0, 2)).toEqual([null, null]);
+    expect(tr[2]).toBeCloseTo(16, 1);
+    expect(part.athletes[0]!.trackHAcc).toEqual({ medianM: 3, unknown: 0, n: 1 });
+  });
+
   it("validates its parameters", async () => {
     const id = await newSession();
     expect((await get(id)).statusCode).toBe(200);

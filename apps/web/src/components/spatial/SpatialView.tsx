@@ -501,7 +501,7 @@ function SpacingCard({ data, spacing }: { data: SpatialResponse; spacing: GroupS
           <p className="text-xs muted">
             One snapshot per second: each athlete’s stored position nearest that second (within half a second; nothing is interpolated). A snapshot
             counts when at least {spacing.minAthletes} of the {spacing.groupSize} athletes are on the field; {spacing.stepsUsed} of {spacing.steps.length} counted.
-            Distances between two athletes can be off by up to about {fmtYd(spacing.uncertaintyM, 1)} ({fmtAcc(spacing.uncertaintyM)}), the sum of the two worst typical accuracies.
+            Distances between two athletes can be off by up to about {fmtYd(spacing.uncertaintyM, 1)} ({fmtAcc(spacing.uncertaintyM)}), the sum of the two worst typical accuracies of the positions these snapshots use.
           </p>
           <SpacingCharts data={data} spacing={spacing} />
           <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Spacing summary">

@@ -100,7 +100,8 @@ function usable(p: Point, o: SeriesOptions): "ok" | "low" | "unknown" | "none" {
 /**
  * One speed per usable sample. The device's own speed is preferred (GNSS chipsets measure it from
  * the Doppler shift, which is more precise than differencing positions [S3]); otherwise speed is the
- * central difference of positions over at least ±derivedHalfSpanS within the same segment.
+ * central difference of positions over at least ±derivedHalfSpanS within the same run of positions
+ * (consecutive positions no further apart than maxGapS, whatever speed-only samples lie between).
  */
 export function speedSeries(points: readonly Point[], o: SeriesOptions): SpeedSeries {
   let lowAccuracy = 0;
@@ -120,15 +121,19 @@ export function speedSeries(points: readonly Point[], o: SeriesOptions): SpeedSe
     seg.push(s);
   }
   const half = o.derivedHalfSpanS * 1000;
-  // Positions of each segment, for the central difference.
-  const bySeg = new Map<number, Point[]>();
+  // Runs of positions with no gap longer than maxGapS between consecutive positions, for the
+  // central difference. Runs are cut on positions alone: speed-only samples between two positions
+  // never join them, so a missing-position stretch is never differenced across (audit #33).
+  const runOf = new Map<Point, Point[]>();
   const indexIn = new Map<Point, number>();
-  for (let i = 0; i < kept.length; i++) {
-    if (kept[i]!.x === null) continue;
-    const list = bySeg.get(seg[i]!) ?? [];
-    indexIn.set(kept[i]!, list.length);
-    list.push(kept[i]!);
-    bySeg.set(seg[i]!, list);
+  let run: Point[] = [];
+  for (const p of kept) {
+    if (p.x === null) continue;
+    const last = run[run.length - 1];
+    if (last && p.t - last.t > o.maxGapS * 1000) run = [];
+    indexIn.set(p, run.length);
+    run.push(p);
+    runOf.set(p, run);
   }
   const out: SpeedPoint[] = [];
   for (let i = 0; i < kept.length; i++) {
@@ -137,7 +142,7 @@ export function speedSeries(points: readonly Point[], o: SeriesOptions): SpeedSe
       out.push({ t: p.t, v: p.speed, source: "device", segment: seg[i]! });
       continue;
     }
-    const P = bySeg.get(seg[i]!);
+    const P = runOf.get(p);
     if (!P || P.length < 2) continue; // a lone position: no speed
     const at = indexIn.get(p)!;
     let j = at;
