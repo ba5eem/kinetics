@@ -81,5 +81,8 @@ describe("field screen helpers (P07-M03)", () => {
   it("explains refusals", () => {
     expect(fieldErrorText(422, { error: "synthetic_mismatch" })).toMatch(/fictional/);
     expect(fieldErrorText(422, { error: "calibration_failed", message: "at least two reference points are needed" })).toMatch(/two reference points/);
+    expect(fieldErrorText(422, { error: "outside_projection_domain", message: "corner B would be at latitude 80.00050°" })).toBe(
+      "Kinetics maps fields between 80° S and 80° N only. (corner B would be at latitude 80.00050°)",
+    );
   });
 });

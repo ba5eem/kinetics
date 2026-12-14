@@ -242,3 +242,48 @@ export const axisBearing = (bearingDeg: number): number => (((bearingDeg % 180) 
 export function cornerPositions(g: Pick<FieldGeometry, "lengthM" | "widthM">, cal: FieldCalibration): Record<Corner, GeoPoint> {
   return Object.fromEntries(CORNERS.map((c) => [c, fieldToGeo(cornerXY(c, g), cal)])) as Record<Corner, GeoPoint>;
 }
+
+/**
+ * The latitude band in which the local projection of {@link geoToField} is used, degrees (#133). The projection
+ * divides by cos(latitude) and assumes the meridians are parallel across the field, so it degrades toward the
+ * poles and fails at them. Measured against GeographicLib's WGS84 geodesics (2026-12-14, `calibration.test.ts`):
+ * at 80° a football field's corners are within 1 cm, the largest custom area (300 m × 300 m) within 10 cm; at 89°
+ * those errors are 7 cm and 0.9 m. 80° includes Longyearbyen, Svalbard (about 78.2° N) and leaves out the polar caps,
+ * where a field crossing a pole cannot be a flat rectangle in this projection.
+ */
+export const MAX_FIELD_LAT_DEG = 80;
+
+/** Largest difference allowed between a corner and its round trip through WGS84 (field → geo → field), metres. */
+export const ROUND_TRIP_TOLERANCE_M = 0.001;
+
+/**
+ * Why a calibration cannot be used for a field of this size, or null when it can (#133): the origin, the bearing and
+ * every corner must be finite, the origin and every corner within {@link MAX_FIELD_LAT_DEG} of the equator, and each
+ * corner must come back to its field position within {@link ROUND_TRIP_TOLERANCE_M}. Nothing is clamped: a position
+ * outside the band is refused, never moved into it.
+ */
+export function calibrationProblem(cal: FieldCalibration, g: Pick<FieldGeometry, "lengthM" | "widthM">): string | null {
+  const band = `${MAX_FIELD_LAT_DEG}° S to ${MAX_FIELD_LAT_DEG}° N`;
+  if (![cal.originLat, cal.originLon, cal.bearingDeg].every(Number.isFinite)) return "the fitted position is not a valid position; check the coordinates";
+  if (Math.abs(cal.originLat) > MAX_FIELD_LAT_DEG) {
+    return `corner A would be at latitude ${cal.originLat.toFixed(5)}°, outside the latitudes Kinetics can map a field at (${band}); check the coordinates (a missing minus sign, latitude and longitude swapped, a typo)`;
+  }
+  const corners = cornerPositions(g, cal);
+  for (const c of CORNERS) {
+    const p = corners[c];
+    if (!Number.isFinite(p.lat) || !Number.isFinite(p.lon) || Math.abs(p.lat) > MAX_FIELD_LAT_DEG) {
+      return `corner ${c} would be at latitude ${Number.isFinite(p.lat) ? `${p.lat.toFixed(5)}°` : "(undefined)"}, outside the latitudes Kinetics can map a field at (${band})`;
+    }
+    const back = geoToField(p, cal);
+    const want = cornerXY(c, g);
+    if (!(Math.hypot(back.x - want.x, back.y - want.y) <= ROUND_TRIP_TOLERANCE_M)) return `corner ${c} does not map back onto the field; check the coordinates`;
+  }
+  return null;
+}
+
+/** Why measured positions are outside the band the projection is used in, or null (#133). */
+export function referencePointsProblem(points: readonly GeoPoint[]): string | null {
+  const far = points.find((p) => !(Math.abs(p.lat) <= MAX_FIELD_LAT_DEG));
+  if (!far) return null;
+  return `a measured position is at latitude ${far.lat}°, outside the latitudes Kinetics can map a field at (${MAX_FIELD_LAT_DEG}° S to ${MAX_FIELD_LAT_DEG}° N); check the coordinates (a missing minus sign, latitude and longitude swapped, a typo)`;
+}

@@ -12,11 +12,15 @@ import {
   fitQuality,
   MIN_SPREAD_RATIO,
   bearingDefined,
+  calibrationProblem,
   isDrawable,
+  MAX_FIELD_LAT_DEG,
+  referencePointsProblem,
+  ROUND_TRIP_TOLERANCE_M,
   sizeProblem,
   type ReferencePoint,
 } from "./calibration";
-import { FIELD_LENGTH_M, FIELD_WIDTH_M, fieldToGeo, type FieldCalibration } from "./core";
+import { FIELD_LENGTH_M, FIELD_WIDTH_M, fieldToGeo, geoToField, type FieldCalibration } from "./core";
 
 const WGS84 = geodesic.Geodesic.WGS84;
 
@@ -209,5 +213,100 @@ describe("orientation", () => {
     expect(axisBearing(255)).toBe(75);
     expect(axisBearing(75)).toBe(75);
     expect(axisBearing(180)).toBe(0);
+  });
+});
+
+describe("#133 the projection's domain: preview and save refuse the same calibrations", () => {
+  const FOOTBALL = DEFAULT_SIZE.american_football;
+  const BIG = { lengthM: 300, widthM: 300 };
+
+  it("the audit fixture: points near the south pole are refused before fitting, and the fitted origin itself is out of range", () => {
+    const pts = [{ lat: -89.99999, lon: 0 }, { lat: -89.9999, lon: 0 }];
+    expect(referencePointsProblem(pts)).toMatch(/latitude -89.99999°.*80° S to 80° N/);
+    // What the unchecked fit gives: an origin beyond the pole, which calibrationProblem refuses independently.
+    const fit = fitCalibration(pts.map((p, i) => ({ ...p, ...cornerXY(i ? "B" : "A", FOOTBALL) })));
+    expect(Math.abs(fit.calibration.originLat) > 90 || calibrationProblem(fit.calibration, FOOTBALL) !== null).toBe(true);
+    expect(calibrationProblem(fit.calibration, FOOTBALL)).not.toBeNull();
+  });
+
+  it("both poles are refused, as an origin and as a measured position", () => {
+    for (const lat of [90, -90]) {
+      expect(calibrationProblem({ originLat: lat, originLon: 0, bearingDeg: 0 }, FOOTBALL)).toMatch(/outside the latitudes/);
+      expect(referencePointsProblem([{ lat, lon: 10 }])).not.toBeNull();
+    }
+    expect(calibrationProblem({ originLat: Number.NaN, originLon: 0, bearingDeg: 0 }, FOOTBALL)).toMatch(/not a valid position/);
+  });
+
+  it("nearby valid latitudes: inside the band is accepted; a rectangle reaching past it is refused, whichever corner does", () => {
+    for (const lat of [MAX_FIELD_LAT_DEG, -MAX_FIELD_LAT_DEG, 79.9995, -79.9995]) {
+      // Running toward the equator: every corner stays inside the band.
+      const bearingDeg = lat > 0 ? 180 : 0;
+      expect(calibrationProblem({ originLat: lat, originLon: 20, bearingDeg }, FOOTBALL), `${lat}`).toBeNull();
+      // Running toward the pole: corner B leaves the band although the origin is inside it.
+      expect(calibrationProblem({ originLat: lat, originLon: 20, bearingDeg: (bearingDeg + 180) % 360 }, FOOTBALL), `${lat}`).toMatch(/corner B/);
+    }
+    expect(calibrationProblem({ originLat: 80.0001, originLon: 20, bearingDeg: 180 }, FOOTBALL)).toMatch(/corner A/);
+    expect(referencePointsProblem([{ lat: 79.9, lon: 1 }, { lat: -80, lon: 2 }])).toBeNull();
+    expect(referencePointsProblem([{ lat: 79.9, lon: 1 }, { lat: 80.0001, lon: 2 }])).not.toBeNull();
+  });
+
+  it("a field crossing a pole is refused", () => {
+    // Corners measured on both sides of the north pole: refused as measured, and the fit is refused too.
+    const pts: ReferencePoint[] = [{ lat: 89.9995, lon: 0, ...cornerXY("A", FOOTBALL) }, { lat: 89.9995, lon: 180, ...cornerXY("B", FOOTBALL) }];
+    expect(referencePointsProblem(pts)).not.toBeNull();
+    let fitted: FieldCalibration | null = null;
+    try {
+      fitted = fitCalibration(pts).calibration;
+    } catch (e) {
+      expect(e).toBeInstanceOf(CalibrationError);
+    }
+    if (fitted) expect(calibrationProblem(fitted, FOOTBALL)).not.toBeNull();
+    expect(calibrationProblem({ originLat: 89.9999, originLon: 0, bearingDeg: 0 }, FOOTBALL)).not.toBeNull();
+  });
+
+  it("a field across the antimeridian is accepted, with valid corners that round-trip", () => {
+    for (const cal of [{ originLat: -16.8, originLon: 179.9995, bearingDeg: 90 }, { originLat: 65, originLon: -179.9995, bearingDeg: 270 }]) {
+      expect(calibrationProblem(cal, FOOTBALL)).toBeNull();
+      const lons = Object.values(cornerPositions(FOOTBALL, cal)).map((p) => p.lon);
+      expect(lons.some((l) => l > 179) && lons.some((l) => l < -179)).toBe(true);
+      for (const l of lons) expect(l >= -180 && l < 180).toBe(true);
+    }
+  });
+
+  it("accepted rectangles have valid WGS84 corners that round-trip within the tolerance", () => {
+    for (const lat of [-80, -61.2, -33.9, 0, 21.3, 39.1, 71.29, 78.2, 79.9]) {
+      for (const bearingDeg of [0, 75, 181, 333]) {
+        for (const g of [FOOTBALL, BIG]) {
+          const cal = { originLat: lat, originLon: -179.95, bearingDeg };
+          if (calibrationProblem(cal, g) !== null) {
+            // Only rectangles reaching past the band are refused.
+            expect(Object.values(cornerPositions(g, cal)).some((p) => Math.abs(p.lat) > MAX_FIELD_LAT_DEG)).toBe(true);
+            continue;
+          }
+          for (const c of CORNERS) {
+            const p = cornerPositions(g, cal)[c];
+            expect(Math.abs(p.lat) <= MAX_FIELD_LAT_DEG && p.lon >= -180 && p.lon < 180).toBe(true);
+            const back = geoToField(p, cal);
+            expect(Math.hypot(back.x - cornerXY(c, g).x, back.y - cornerXY(c, g).y)).toBeLessThanOrEqual(ROUND_TRIP_TOLERANCE_M);
+          }
+        }
+      }
+    }
+  });
+
+  it("the documented accuracy at the edge of the band holds against GeographicLib (football 1 cm, 300 m area 10 cm)", () => {
+    for (const lat of [80, -80]) {
+      for (const bearingDeg of [0, 45, 90, 135, 180, 225, 270, 315]) {
+        const cal = { originLat: lat, originLon: 179.99, bearingDeg };
+        for (const [g, tol] of [[FOOTBALL, 0.01], [BIG, 0.1]] as const) {
+          for (const c of CORNERS) {
+            const { x, y } = cornerXY(c, g);
+            const ref = reference(cal, x, y);
+            const f = geoToField(ref, cal);
+            expect(Math.hypot(f.x - x, f.y - y), `${lat} ${bearingDeg} ${c}`).toBeLessThan(tol);
+          }
+        }
+      }
+    }
   });
 });
