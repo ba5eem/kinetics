@@ -21,6 +21,40 @@ public struct SampleSource: Codable, Equatable, Sendable {
     public var position: String?
     public var hr: String?
     public init(position: String?, hr: String?) { self.position = position; self.hr = hr }
+
+    /// The server's limit for each label (`z.string().max(64)`). zod 4.6 counts Unicode code points (Swift's
+    /// `unicodeScalars`), not Swift `Character`s and not UTF-16 units (#184; checked 2026-12-14 in
+    /// `zod/v4/core/checks.js`, and pinned by the shared fixture `Fixtures/sources.json`).
+    public static let maxLabelLength = 64
+
+    /// A provenance label as the server accepts it, or nil when nothing usable remains (#184). The same rule as
+    /// the shared fixture `Fixtures/sources.json`: surrounding white space removed, canonically composed (NFC, so a
+    /// decomposed "é" counts as one code point, as the precomposed one does), then cut at a character boundary so it
+    /// is at most `maxLabelLength` code points. A character is never split, and an empty label is never sent.
+    public static func label(_ raw: String) -> String? {
+        let composed = raw.trimmingCharacters(in: .whitespacesAndNewlines).precomposedStringWithCanonicalMapping
+        var out = ""
+        var units = 0
+        for character in composed {
+            let n = character.unicodeScalars.count
+            guard units + n <= maxLabelLength else { break }
+            out.append(character)
+            units += n
+        }
+        return out.isEmpty ? nil : out
+    }
+
+    /// Why this provenance cannot be sent (a label longer than the server accepts, or an empty one), or nil.
+    public var wireProblem: String? {
+        for (key, value) in [("position", position), ("hr", hr)] {
+            guard let value else { continue }
+            if value.isEmpty { return "source.\(key) is empty" }
+            if value.unicodeScalars.count > Self.maxLabelLength {
+                return "source.\(key) is longer than \(Self.maxLabelLength) code points"
+            }
+        }
+        return nil
+    }
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(position, forKey: .position) // explicit null
@@ -79,6 +113,7 @@ public struct Sample: Codable, Equatable, Sendable {
         if (lat == nil) != (lon == nil) { return "lat and lon must both be present or both be null" }
         if (x == nil) != (y == nil) { return "x and y must both be present or both be null" }
         if lat != nil && x != nil { return "send geographic (lat/lon) or local (x/y) coordinates, not both" }
+        if let problem = source.wireProblem { return problem }
         return nil
     }
 
