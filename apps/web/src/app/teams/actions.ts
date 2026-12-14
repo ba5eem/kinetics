@@ -20,10 +20,15 @@ import { teamErrorText } from "@/lib/teams";
  * caller's own sign-in cookie; the API checks role and organization and validates every payload.
  */
 
-export type TeamResult<T> = { ok: true; data: T } | { ok: false; error: string };
+/**
+ * A refusal carries the API's error code and, for a conflict (audit #109–#112), what is stored now, so the screen
+ * can keep the coach's draft and show what changed.
+ */
+export type TeamResult<T> = { ok: true; data: T } | { ok: false; error: string; code?: string; current?: unknown };
 
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const NUM_RE = /^[0-9]{1,18}$/;
+const REV_RE = /^[0-9a-f]{16}$/;
 const bad = <T,>(): TeamResult<T> => ({ ok: false, error: "Invalid id." });
 
 async function send<T>(method: "POST" | "PUT" | "DELETE", path: string, body?: unknown): Promise<TeamResult<T>> {
@@ -31,7 +36,10 @@ async function send<T>(method: "POST" | "PUT" | "DELETE", path: string, body?: u
   if (!(res instanceof Response)) return { ok: false, error: res.error };
   const text = await res.text();
   const json = text ? (JSON.parse(text) as unknown) : null;
-  if (!res.ok) return { ok: false, error: teamErrorText(res.status, json) };
+  if (!res.ok) {
+    const j = json as { error?: string; current?: unknown } | null;
+    return { ok: false, error: teamErrorText(res.status, json), ...(j?.error ? { code: j.error } : {}), ...(j?.current !== undefined ? { current: j.current } : {}) };
+  }
   return { ok: true, data: json as T };
 }
 
@@ -44,9 +52,10 @@ export async function updateTeam(id: string, name: string, level: string | null)
   return send("PUT", `/v1/teams/${id}`, { name, level: level?.trim() ? level.trim() : null });
 }
 
-export async function deleteTeam(id: string): Promise<TeamResult<null>> {
-  if (!ID_RE.test(id)) return bad();
-  return send("DELETE", `/v1/teams/${id}`);
+/** Deletes the team as reviewed: `revision` is the one shown (audit #112); a changed team answers `team_changed`. */
+export async function deleteTeam(id: string, revision: string): Promise<TeamResult<null>> {
+  if (!ID_RE.test(id) || !REV_RE.test(revision)) return bad();
+  return send("DELETE", `/v1/teams/${id}?revision=${revision}`);
 }
 
 export async function createSeason(teamId: string, s: { name: string; startsOn: string; endsOn: string | null }): Promise<TeamResult<Season>> {
@@ -54,9 +63,10 @@ export async function createSeason(teamId: string, s: { name: string; startsOn: 
   return send("POST", `/v1/teams/${teamId}/seasons`, s);
 }
 
-export async function deleteSeason(id: string): Promise<TeamResult<null>> {
-  if (!ID_RE.test(id)) return bad();
-  return send("DELETE", `/v1/seasons/${id}`);
+/** Deletes the season as reviewed: `revision` is the one shown (audit #112); a changed season answers `season_changed`. */
+export async function deleteSeason(id: string, revision: string): Promise<TeamResult<null>> {
+  if (!ID_RE.test(id) || !REV_RE.test(revision)) return bad();
+  return send("DELETE", `/v1/seasons/${id}?revision=${revision}`);
 }
 
 export async function addToRoster(seasonId: string, e: AddRosterInput): Promise<TeamResult<RosterEntry>> {
@@ -74,9 +84,10 @@ export async function updateRoster(seasonId: string, athleteId: string, e: Updat
   return send("PUT", `/v1/seasons/${seasonId}/roster/${athleteId}`, e);
 }
 
-export async function removeFromRoster(seasonId: string, athleteId: string): Promise<TeamResult<null>> {
-  if (!ID_RE.test(seasonId) || !ID_RE.test(athleteId)) return bad();
-  return send("DELETE", `/v1/seasons/${seasonId}/roster/${athleteId}`);
+/** Removes the roster entry as shown: `version` is the entry's version (audit #109); a changed entry answers `roster_changed`. */
+export async function removeFromRoster(seasonId: string, athleteId: string, version: number): Promise<TeamResult<null>> {
+  if (!ID_RE.test(seasonId) || !ID_RE.test(athleteId) || !Number.isSafeInteger(version) || version < 1) return bad();
+  return send("DELETE", `/v1/seasons/${seasonId}/roster/${athleteId}?version=${version}`);
 }
 
 /** Starts a practice or game of the season: a synthetic session (on a venue field, or the built-in demo field) until real student data is authorized. */

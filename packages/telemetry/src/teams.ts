@@ -101,7 +101,6 @@ export const updateRosterSchema = z
   .strict();
 export type UpdateRosterInput = z.input<typeof updateRosterSchema>;
 
-/** Adds synthetic athletes wearing phantom devices phantom-01… (the simulator's device ids). */
 /** Audit #109: removing a roster entry names the version the coach saw. */
 export const removeRosterQuerySchema = z.object({ version: z.coerce.number().int().min(1) }).strict();
 /**
@@ -110,6 +109,7 @@ export const removeRosterQuerySchema = z.object({ version: z.coerce.number().int
  */
 export const deleteRevisionQuerySchema = z.object({ revision: z.string().regex(/^[0-9a-f]{16}$/) }).strict();
 
+/** Adds synthetic athletes wearing phantom devices phantom-01… (the simulator's device ids). */
 export const syntheticFillSchema = z.object({ count: z.number().int().min(1).max(TEAM_LIMITS.syntheticFill) }).strict();
 
 export const attendanceSchema = z.object({ status: z.enum(ATTENDANCE_STATUSES).nullable() }).strict();

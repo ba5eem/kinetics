@@ -4,11 +4,12 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import {
   CODE_TTL_MINUTES,
+  type ConsentRecord,
   type CreatedEnrollment,
   type EnrollmentRosterAthlete,
   type SessionEnrollmentView,
 } from "@kinetics/telemetry";
-import { createEnrollment, decideRequest, recordConsent, removeDevice, revokeEnrollment, withdrawConsent } from "@/app/sessions/enroll-actions";
+import { cancelRequest, createEnrollment, decideRequest, recordConsent, removeDevice, revokeEnrollment, withdrawConsent } from "@/app/sessions/enroll-actions";
 import { CoachOnly, useCanEdit } from "@/components/account/CoachOnly";
 import { getJson } from "@/lib/api";
 import { CREDENTIAL_LABEL, ENROLLMENT_STATUS_LABEL, METHOD_LABEL, timeLeft } from "@/lib/enrollment";
@@ -44,6 +45,8 @@ function ConsentForm({ athlete, onDone, onState }: {
   const [initial] = useState(() => ({ givenBy: "parent_guardian", method: athlete.synthetic ? "synthetic" : "paper_form", givenOn: today(), expiresOn: "", note: "" }));
   const [f, setF] = useState(initial);
   const [pending, run] = useTransition();
+  // Audit #150: records this period overlaps; the coach replaces them deliberately or changes the dates.
+  const [overlaps, setOverlaps] = useState<ConsentRecord[] | null>(null);
   const idp = `consent-${athlete.athleteId}`;
   const dirty = JSON.stringify(f) !== JSON.stringify(initial);
   useEffect(() => onState({ dirty, saving: pending }), [dirty, pending, onState]);
@@ -59,12 +62,15 @@ function ConsentForm({ athlete, onDone, onState }: {
       onSubmit={(e) => {
         e.preventDefault();
         const id = athlete.athleteId;
+        const supersede = (e.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "supersede";
         run(async () => {
           try {
             const r = await recordConsent(id, {
               givenBy: f.givenBy as "athlete" | "parent_guardian", method: f.method as "synthetic", givenOn: f.givenOn,
-              expiresOn: f.expiresOn || null, note: f.note.trim() || null,
+              expiresOn: f.expiresOn || null, note: f.note.trim() || null, supersede,
             });
+            if (!r.ok && r.code === "consent_overlaps" && Array.isArray(r.current)) return setOverlaps(r.current as ConsentRecord[]);
+            setOverlaps(null);
             onDone(id, r.ok ? `Consent recorded for ${who}.` : null, r.ok ? undefined : `Consent for ${who} was not saved: ${r.error}`);
           } catch {
             onDone(id, null, `No answer while saving consent for ${who}, so it is not known whether it was saved. The table shows what is on record now.`);
@@ -83,10 +89,10 @@ function ConsentForm({ athlete, onDone, onState }: {
         </select>
       </Field>
       <Field label="Given on" htmlFor={`${idp}-on`} className="w-40">
-        <input id={`${idp}-on`} type="date" required className={inputCls} style={fieldStyle} value={f.givenOn} onChange={(e) => setF({ ...f, givenOn: e.target.value })} />
+        <input id={`${idp}-on`} type="date" required className={inputCls} style={fieldStyle} value={f.givenOn} onChange={(e) => { setOverlaps(null); setF({ ...f, givenOn: e.target.value }); }} />
       </Field>
-      <Field label="Last day (optional)" htmlFor={`${idp}-until`} className="w-40" hint="blank = until withdrawn">
-        <input id={`${idp}-until`} type="date" className={inputCls} style={fieldStyle} value={f.expiresOn} onChange={(e) => setF({ ...f, expiresOn: e.target.value })} />
+      <Field label="Last day (optional)" htmlFor={`${idp}-until`} className="w-40" hint="UTC date; blank = until withdrawn">
+        <input id={`${idp}-until`} type="date" className={inputCls} style={fieldStyle} value={f.expiresOn} onChange={(e) => { setOverlaps(null); setF({ ...f, expiresOn: e.target.value }); }} />
       </Field>
       <Field label="Note (optional)" htmlFor={`${idp}-note`} className="w-56">
         <input id={`${idp}-note`} maxLength={300} className={inputCls} style={fieldStyle} value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} placeholder="e.g. form filed with the athletic office" />
@@ -96,6 +102,20 @@ function ConsentForm({ athlete, onDone, onState }: {
         <button type="submit" disabled={pending} className={primaryCls} style={{ background: "var(--accent)", color: "var(--on-accent)" }} data-tip={`Save consent: record that consent was given for ${who}, by whom and how`}>{pending ? "Saving…" : "Save consent"}</button>
         <button type="button" disabled={pending} className={secondaryCls} style={{ borderColor: "var(--border)" }} onClick={() => onDone(athlete.athleteId, null)} data-tip="Cancel: close this form without saving">Cancel</button>
       </div>
+      {overlaps && (
+        <div role="alert" className="w-full flex flex-col gap-1 text-sm" data-testid="consent-overlaps">
+          <p>This period overlaps consent already on record for {who}:</p>
+          <ul className="list-disc pl-5">
+            {overlaps.map((o) => (
+              <li key={o.id} className="num">from {o.givenOn}{o.expiresOn ? ` to ${o.expiresOn}` : " until withdrawn"} · recorded {o.recordedAt.slice(0, 10)}{o.current ? " · current" : ""}</li>
+            ))}
+          </ul>
+          <p style={{ color: "var(--text-2)" }}>Change the dates so they do not overlap (a renewal starts the day after the current record ends), or replace these records with this one.</p>
+          <button type="submit" value="supersede" disabled={pending} className={secondaryCls + " self-start"} style={{ borderColor: "var(--down)", color: "var(--down)" }} data-tip="Replace: record this consent and mark the overlapping records as replaced by it; their history stays">
+            Replace {overlaps.length === 1 ? "that record" : `those ${overlaps.length} records`}
+          </button>
+        </div>
+      )}
     </form>
   );
 }
@@ -176,6 +196,8 @@ export function EnrollmentView({ sessionId }: { sessionId: string }) {
     return a ? `${a.displayName}${jersey(a.jersey)}` : fallback ?? "—";
   };
   const pendingRequests = view.requests.filter((r) => r.status === "pending" && Date.parse(r.expiresAt) > now);
+  // Audit #152: approved joins whose device has not collected its credential yet.
+  const awaiting = view.requests.filter((r) => r.status === "approved" && r.collectBy !== null && Date.parse(r.collectBy) > now);
   const shownEnrollment = shown ? view.enrollments.find((e) => e.id === shown.created.enrollment.id) ?? shown.created.enrollment : null;
   const shownOpen = shownEnrollment?.status === "open" && Date.parse(shownEnrollment.expiresAt) > now;
   const open = !view.ended;
@@ -197,11 +219,11 @@ export function EnrollmentView({ sessionId }: { sessionId: string }) {
 
       <p className="text-sm max-w-3xl" style={{ color: "var(--text-2)" }}>
         A device joins with a code shown here. On the device, the person sees who the code is for and what will be shared,
-        and confirms both before anything is sent. Each device may send only to this session, for at most {view.credentialHours} h,
-        and never after the session ends; removing a device or withdrawing consent stops it at once. Codes are shown once and are
-        not stored.
+        and confirms both before anything is sent. Each device may send only to this session, for at most {view.credentialHours} h
+        and never beyond the last day of the athlete’s consent (24:00 UTC); after the session ends it may only upload what it measured
+        before the end. Removing a device or withdrawing consent stops it at once. Codes are shown once and are not stored.
       </p>
-      {view.ended && <p className="text-sm font-semibold" role="status">This session has ended: no device can join it or send to it.</p>}
+      {view.ended && <p className="text-sm font-semibold" role="status">This session has ended: no device can join it. Devices marked “upload only” may still send what they measured before the end until their permission expires or you remove them.</p>}
       {error && <ErrorText>{error}</ErrorText>}
       {status && <p role="status" className="text-sm">{status}</p>}
 
@@ -255,6 +277,27 @@ export function EnrollmentView({ sessionId }: { sessionId: string }) {
                 <CoachOnly>
                   <button type="button" className={primaryCls} style={{ background: "var(--accent)", color: "var(--on-accent)" }} disabled={pending || !open} onClick={() => act(() => decideRequest(sessionId, r.id, true), `${r.label} joined.`)} data-tip={`Approve: let ${r.label}'s device join and send to this session (check the number ${r.matchCode} first)`}>Approve</button>
                   <button type="button" className={secondaryCls} style={{ borderColor: "var(--down)", color: "var(--down)" }} disabled={pending} onClick={() => act(() => decideRequest(sessionId, r.id, false), "Join refused.")} data-tip="Refuse: the device does not join and is told so">Refuse</button>
+                </CoachOnly>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+
+      {awaiting.length > 0 && (
+        <Card title={`Approved, waiting for the device (${awaiting.length})`} id="enroll-awaiting">
+          <p className="text-sm" style={{ color: "var(--text-2)" }}>
+            These joins are approved; the device collects its permission when it next checks in. If it does not in time, the
+            approval lapses and the athlete can join again.
+          </p>
+          <ul className="flex flex-col divide-y" style={{ borderColor: "var(--border)" }}>
+            {awaiting.map((r) => (
+              <li key={r.id} className="flex flex-wrap items-center gap-4 py-2" data-testid="enroll-awaiting">
+                <span className="font-semibold">{r.label}{r.athleteId ? "" : ` (${r.marker})`}</span>
+                <span className="text-sm num" style={{ color: "var(--text-2)" }}>{r.clientLabel} · {timeLeft(r.collectBy!, now)} left to collect</span>
+                <span className="flex-1" />
+                <CoachOnly>
+                  <button type="button" className={secondaryCls} style={{ borderColor: "var(--down)", color: "var(--down)" }} disabled={pending} onClick={() => act(() => cancelRequest(sessionId, r.id), "Approval cancelled.")} data-tip={`Cancel approval: ${r.label}'s device gets no permission and the place is released`}>Cancel approval</button>
                 </CoachOnly>
               </li>
             ))}
@@ -324,10 +367,13 @@ export function EnrollmentView({ sessionId }: { sessionId: string }) {
                         {canEdit && !a.consent && consentFor !== a.athleteId && (
                           <button type="button" className={secondaryCls} style={{ borderColor: "var(--border)" }} onClick={() => openConsent(a.athleteId)} data-tip={`Record consent: record that consent was given for ${a.displayName} to be tracked during sessions`}>Record consent</button>
                         )}
+                        {canEdit && a.consent?.expiresOn && consentFor !== a.athleteId && (
+                          <button type="button" className={secondaryCls} style={{ borderColor: "var(--border)" }} onClick={() => openConsent(a.athleteId)} data-tip={`Record renewal: record consent for ${a.displayName} that starts after ${a.consent.expiresOn}`}>Record renewal</button>
+                        )}
                         {canEdit && a.consent && (
                           <ConfirmButton
                             label="Withdraw consent" confirmLabel="Withdraw and stop devices" disabled={pending}
-                            tip={`Withdraw consent: record that consent for ${a.displayName} was withdrawn; their devices stop sending at once`}
+                            tip={`Withdraw consent: record that ${a.displayName}'s consent was withdrawn (every record of theirs, renewals included); their devices stop sending at once, in this and other sessions`}
                             onConfirm={() => act(() => withdrawConsent(a.consent!.id), `Consent withdrawn for ${a.displayName}. Their devices were stopped.`)}
                           />
                         )}
@@ -428,7 +474,7 @@ export function EnrollmentView({ sessionId }: { sessionId: string }) {
                         {d.credentialExpiresAt && <div className="text-xs num" style={{ color: "var(--text-2)" }}>until {fmtTime(d.credentialExpiresAt)}</div>}
                       </td>
                       <td className="p-1 text-right">
-                        {canEdit && d.credential === "active" && (
+                        {canEdit && (d.credential === "active" || d.credential === "upload_only") && (
                           <ConfirmButton
                             label="Remove" confirmLabel="Stop this device" disabled={pending}
                             tip={`Remove: stop ${d.label}'s device sending now; what it already sent stays`}

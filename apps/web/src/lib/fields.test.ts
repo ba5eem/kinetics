@@ -78,6 +78,9 @@ describe("field screen helpers (P07-M03)", () => {
 
   it("explains refusals", () => {
     expect(fieldErrorText(422, { error: "synthetic_mismatch" })).toMatch(/fictional/);
+    // P08-R01 conflicts (audit #131, #132).
+    expect(fieldErrorText(409, { error: "calibration_changed" })).toMatch(/calibrated by someone else/);
+    expect(fieldErrorText(409, { error: "venue_changed" })).toMatch(/venue changed/);
     expect(fieldErrorText(422, { error: "calibration_failed", message: "at least two reference points are needed" })).toMatch(/two reference points/);
   });
 });

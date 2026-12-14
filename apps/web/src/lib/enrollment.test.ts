@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { codeShapeOk, formatCode, normalizeCode } from "@kinetics/telemetry";
-import { codeFromHash, describeBrowser, enrollErrorText, timeLeft } from "./enrollment";
+import { codeFromHash, CREDENTIAL_LABEL, describeBrowser, enrollErrorText, timeLeft } from "./enrollment";
 
 describe("enrollment words", () => {
   it("explains API refusals in plain language", () => {
@@ -9,6 +9,10 @@ describe("enrollment words", () => {
     expect(enrollErrorText(400, { error: "invalid_request", issues: [{ path: "givenOn", message: "Invalid date" }] })).toBe("Check givenOn: Invalid date.");
     expect(enrollErrorText(502, null)).toMatch(/problem/);
     expect(enrollErrorText(409, { error: "something_new" })).toContain("something_new");
+    // P08-R01 (audit #150, #152, #268).
+    expect(enrollErrorText(409, { error: "consent_overlaps" })).toMatch(/overlaps consent already on record/);
+    expect(enrollErrorText(409, { error: "request_cancelled" })).toMatch(/cancelled/);
+    expect(CREDENTIAL_LABEL.upload_only.label).toMatch(/Upload only/);
   });
 
   it("counts down", () => {

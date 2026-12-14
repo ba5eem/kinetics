@@ -28,6 +28,8 @@ const ERRORS: Record<string, string> = {
   enrollment_not_found: "This code no longer exists.",
   consent_not_found: "This consent record no longer exists.",
   device_not_registered: "That device is not in this session.",
+  request_cancelled: "This join was cancelled.",
+  consent_overlaps: "This period overlaps consent already on record for this athlete. Review it below: replace it, or change the dates.",
 };
 
 export function enrollErrorText(status: number, body: unknown): string {
@@ -49,6 +51,8 @@ export const CREDENTIAL_LABEL: Record<CredentialState, { code: string; label: st
   expired: { code: "◌", label: "Permission expired" },
   revoked: { code: "✕", label: "Removed" },
   none: { code: "–", label: "No permission yet" },
+  // Audit #268: after the end, a device may still upload what it measured before the end, until this expires or it is removed.
+  upload_only: { code: "↑", label: "Upload only (what it measured before the end)" },
 };
 
 export const METHOD_LABEL: Record<DeviceRegistration["method"], string> = {
