@@ -57,7 +57,7 @@ test("venues, fields, calibration from corners and by hand, and a session on a v
   await page.getByRole("button", { name: "Add field" }).click();
   await expect(page).toHaveURL(/\/fields\/fld_/);
   await expect(page.getByTestId("field-facts")).toContainText("105 × 68 m");
-  await expect(page.getByTestId("field-facts")).toContainText("calibrate it before sessions can use it");
+  await expect(page.getByTestId("field-facts")).toContainText("not calibrated yet; sessions cannot use it yet");
   const geo = Object.fromEntries(CORNERS.map((c) => [c, fieldToGeo(cornerXY(c, PITCH), PITCH_CAL)]));
   for (const c of CORNERS) await paste(page.getByLabel(`Corner ${c} latitude`), `${geo[c]!.lat.toFixed(7)}, ${geo[c]!.lon.toFixed(7)}`);
   await expect(page.getByLabel("Corner B longitude")).toHaveValue(geo.B!.lon.toFixed(7));
@@ -67,7 +67,7 @@ test("venues, fields, calibration from corners and by hand, and a session on a v
   await paste(page.getByLabel("Corner D latitude"), `${geo.B!.lat.toFixed(7)}, ${geo.B!.lon.toFixed(7)}`);
   await page.getByRole("button", { name: "Check fit" }).click();
   await expect(page.getByTestId("calibration-preview")).toContainText("Check the corners");
-  await expect(page.getByTestId("field-facts")).toContainText("calibrate it before");
+  await expect(page.getByTestId("field-facts")).toContainText("not calibrated yet; sessions cannot use it yet");
 
   // Put them right, check, save.
   await paste(page.getByLabel("Corner B latitude"), `${geo.B!.lat.toFixed(7)}, ${geo.B!.lon.toFixed(7)}`);

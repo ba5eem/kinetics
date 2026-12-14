@@ -8,7 +8,7 @@ import { calibrateField, deleteField, renameField } from "@/app/venues/actions";
 import { CoachOnly, useCanEdit } from "@/components/account/CoachOnly";
 import { getJson } from "@/lib/api";
 import { fmtTime } from "@/lib/format";
-import { KIND_TEXT, MAX_FIX_SPREAD_M, SOURCE_TEXT, averageFixes, axisText, bearingText, metresText, parseCoordinatePair, parseDegrees, qualityText, scaleText, sizeText, type Fix } from "@/lib/fields";
+import { KIND_TEXT, MAX_FIX_SPREAD_M, SOURCE_TEXT, averageFixes, axisText, bearingText, formatAccuracyInput, metresText, parseAccuracyInput, parseCoordinatePair, parseDegrees, qualityText, scaleText, sizeText, type Fix } from "@/lib/fields";
 import { Card, ErrorText, Field, fieldStyle, inputCls, primaryCls, secondaryCls } from "../lab/ui";
 import { SyntheticChip } from "../SyntheticChip";
 import { ConfirmButton } from "../teams/ConfirmButton";
@@ -228,9 +228,9 @@ export function FieldView({ id }: { id: string }) {
       if ("problem" in lat) return degreeProblem(`Corner ${c}`, lat.problem);
       const lon = parseDegrees(r.lon, "lon");
       if ("problem" in lon) return degreeProblem(`Corner ${c}`, lon.problem);
-      const acc = r.accuracy.trim() ? Number(r.accuracy) : null;
-      if (acc !== null && !(acc > 0 && acc <= 1000)) return `Corner ${c}: reported accuracy is metres above 0, or blank.`;
-      points.push({ corner: c, lat: lat.value, lon: lon.value, source: r.source, accuracyM: acc });
+      const acc = parseAccuracyInput(r.accuracy);
+      if ("problem" in acc) return `Corner ${c}: ${acc.problem}.`;
+      points.push({ corner: c, lat: lat.value, lon: lon.value, source: r.source, accuracyM: acc.value });
     }
     if (points.length < 2) return "Give at least two corners (all four is best: they check each other).";
     return { method: "corners", points, dryRun, expectedRevision: field.calibrationRevision };
@@ -304,7 +304,7 @@ export function FieldView({ id }: { id: string }) {
       if (!f) return setError(`Corner ${c}: ${problem}`);
       // Only this corner changes, on the rows as they are now: edits made meanwhile to other corners are kept.
       touch();
-      setRows((cur) => (cur ? { ...cur, [c]: { lat: f.lat.toFixed(7), lon: f.lon.toFixed(7), source: "walked", accuracy: f.accuracyM === null ? "" : f.accuracyM.toFixed(1) } } : cur));
+      setRows((cur) => (cur ? { ...cur, [c]: { lat: f.lat.toFixed(7), lon: f.lon.toFixed(7), source: "walked", accuracy: formatAccuracyInput(f.accuracyM) } } : cur));
     });
   };
 
@@ -320,11 +320,15 @@ export function FieldView({ id }: { id: string }) {
         {KIND_TEXT[field.kind]} · {sizeText(field.kind, field.lengthM, field.widthM)} ·{" "}
         {field.usableForSessions
           ? `sessions can start on it (${field.sessionCount} so far)`
-          : field.calibration?.quality === "no_bearing"
-            ? "its saved corners cannot fix the bearing; calibrate it again before sessions can use it"
-            : field.calibration
-            ? "calibrated; sessions cannot use it yet (the coaching field draws American football only)"
-            : "calibrate it before sessions can use it"}
+          : field.kind !== "american_football"
+            ? field.calibration?.quality === "no_bearing"
+              ? "its saved corners cannot fix the bearing; sessions cannot use it yet (the coaching field draws American football only)"
+              : field.calibration
+                ? "calibrated; sessions cannot use it yet (the coaching field draws American football only)"
+                : "not calibrated yet; sessions cannot use it yet (the coaching field draws American football only)"
+            : field.calibration?.quality === "no_bearing"
+              ? "its saved corners cannot fix the bearing; calibrate it again before sessions can use it"
+              : "calibrate it before sessions can use it"}
       </p>
 
       <Card title="Where this field lies" id="field-calibration">
@@ -388,20 +392,21 @@ export function FieldView({ id }: { id: string }) {
                           value={rows[c].lat}
                           readOnly={pending}
                           placeholder="39.10432"
+                          data-tip={`Corner ${c} latitude: decimal degrees (−90 to 90); paste a “lat, lon” pair to fill both`}
                           onPaste={(e) => pastePair(e, (lat, lon) => setRow(c, { lat, lon }))}
                           onChange={(e) => setRow(c, { lat: e.target.value })}
                         />
                       </td>
                       <td className="pr-2 py-1">
-                        <input aria-label={`Corner ${c} longitude`} inputMode="decimal" className={`${cell} min-w-[8.5rem]`} style={fieldStyle} value={rows[c].lon} readOnly={pending} placeholder="-95.60127" onPaste={(e) => pastePair(e, (lat, lon) => setRow(c, { lat, lon }))} onChange={(e) => setRow(c, { lon: e.target.value })} />
+                        <input aria-label={`Corner ${c} longitude`} inputMode="decimal" className={`${cell} min-w-[8.5rem]`} style={fieldStyle} value={rows[c].lon} readOnly={pending} placeholder="-95.60127" data-tip={`Corner ${c} longitude: decimal degrees (−180 to 180); paste a “lat, lon” pair to fill both`} onPaste={(e) => pastePair(e, (lat, lon) => setRow(c, { lat, lon }))} onChange={(e) => setRow(c, { lon: e.target.value })} />
                       </td>
                       <td className="pr-2 py-1">
-                        <select aria-label={`Corner ${c} source`} className={`${cell} min-w-[9rem]`} style={fieldStyle} value={rows[c].source} disabled={pending} onChange={(e) => setRow(c, { source: e.target.value as PointSource })}>
+                        <select aria-label={`Corner ${c} source`} className={`${cell} min-w-[9rem]`} style={fieldStyle} value={rows[c].source} disabled={pending} data-tip={`Corner ${c} source: how this corner position was obtained`} onChange={(e) => setRow(c, { source: e.target.value as PointSource })}>
                           {sources.map((s) => <option key={s} value={s}>{SOURCE_TEXT[s]}</option>)}
                         </select>
                       </td>
                       <td className="pr-2 py-1 w-24">
-                        <input aria-label={`Corner ${c} reported accuracy in metres`} inputMode="decimal" className={cell} style={fieldStyle} value={rows[c].accuracy} readOnly={pending} placeholder="—" onChange={(e) => setRow(c, { accuracy: e.target.value })} />
+                        <input aria-label={`Corner ${c} reported accuracy in metres`} inputMode="decimal" className={cell} style={fieldStyle} value={rows[c].accuracy} readOnly={pending} placeholder="—" data-tip={`Corner ${c} accuracy: optional reported horizontal accuracy in metres (above 0, up to 1,000 m, or blank if unknown)`} onChange={(e) => setRow(c, { accuracy: e.target.value })} />
                       </td>
                       <td className="py-1">
                         <button
@@ -429,16 +434,16 @@ export function FieldView({ id }: { id: string }) {
           ) : (
             <div className="flex flex-wrap items-end gap-3">
               <Field label="Corner A latitude" htmlFor="manual-lat" className="w-44">
-                <input id="manual-lat" inputMode="decimal" className={inputCls} style={fieldStyle} value={manual.lat} readOnly={pending} onPaste={(e) => pastePair(e, (lat, lon) => setManualPart({ lat, lon }))} onChange={(e) => setManualPart({ lat: e.target.value })} />
+                <input id="manual-lat" inputMode="decimal" className={inputCls} style={fieldStyle} value={manual.lat} readOnly={pending} data-tip="Corner A latitude: decimal degrees (−90 to 90); paste a “lat, lon” pair to fill both" onPaste={(e) => pastePair(e, (lat, lon) => setManualPart({ lat, lon }))} onChange={(e) => setManualPart({ lat: e.target.value })} />
               </Field>
               <Field label="Corner A longitude" htmlFor="manual-lon" className="w-44">
-                <input id="manual-lon" inputMode="decimal" className={inputCls} style={fieldStyle} value={manual.lon} readOnly={pending} onPaste={(e) => pastePair(e, (lat, lon) => setManualPart({ lat, lon }))} onChange={(e) => setManualPart({ lon: e.target.value })} />
+                <input id="manual-lon" inputMode="decimal" className={inputCls} style={fieldStyle} value={manual.lon} readOnly={pending} data-tip="Corner A longitude: decimal degrees (−180 to 180); paste a “lat, lon” pair to fill both" onPaste={(e) => pastePair(e, (lat, lon) => setManualPart({ lat, lon }))} onChange={(e) => setManualPart({ lon: e.target.value })} />
               </Field>
               <Field label="Bearing of the length (° true)" htmlFor="manual-bearing" className="w-48" hint="From A toward B, clockwise from north">
-                <input id="manual-bearing" inputMode="decimal" className={inputCls} style={fieldStyle} value={manual.bearing} readOnly={pending} onChange={(e) => setManualPart({ bearing: e.target.value })} />
+                <input id="manual-bearing" inputMode="decimal" className={inputCls} style={fieldStyle} value={manual.bearing} readOnly={pending} data-tip="Bearing: compass direction from corner A to corner B in degrees clockwise from true north (0 to less than 360)" onChange={(e) => setManualPart({ bearing: e.target.value })} />
               </Field>
               <Field label="Source" htmlFor="manual-source" className="w-56">
-                <select id="manual-source" className={inputCls} style={fieldStyle} value={manual.source} disabled={pending} onChange={(e) => setManualPart({ source: e.target.value as PointSource })}>
+                <select id="manual-source" className={inputCls} style={fieldStyle} value={manual.source} disabled={pending} data-tip="Source: how the origin and bearing were obtained" onChange={(e) => setManualPart({ source: e.target.value as PointSource })}>
                   {sources.map((s) => <option key={s} value={s}>{SOURCE_TEXT[s]}</option>)}
                 </select>
               </Field>
@@ -488,7 +493,7 @@ export function FieldView({ id }: { id: string }) {
               });
             }}>
               <Field label="Field name" htmlFor="field-rename" className="w-56">
-                <input id="field-rename" required maxLength={60} className={inputCls} style={fieldStyle} value={newName} onChange={(e) => setNewName(e.target.value)} />
+                <input id="field-rename" required maxLength={60} className={inputCls} style={fieldStyle} value={newName} onChange={(e) => setNewName(e.target.value)} data-tip="Field name: unique name for this field within the venue (up to 60 characters)" />
               </Field>
               <button type="submit" className={primaryCls} style={{ background: "var(--accent)", color: "var(--on-accent)" }} data-tip="Save: keep the new name">Save</button>
               <button type="button" className={secondaryCls} style={{ borderColor: "var(--border)", color: "var(--text)" }} onClick={() => setNewName(null)} data-tip="Cancel: keep the old name">Cancel</button>

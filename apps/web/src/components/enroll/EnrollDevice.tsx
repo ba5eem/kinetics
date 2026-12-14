@@ -313,6 +313,7 @@ export function EnrollDevice() {
               maxLength={20}
               placeholder="ABCD-EFGH"
               required
+              data-tip="Code from your coach: type the 8-character code shown on your coach's screen; dashes and letter case do not matter"
             />
           </label>
           <button type="submit" disabled={busy} className={primary} style={{ background: "var(--accent)", color: "var(--on-accent)" }} data-tip="Continue: check the code and show who it is for and what will be shared; nothing is shared yet">
@@ -371,7 +372,7 @@ export function EnrollDevice() {
                       return (
                         <>
                           {l.choices.map((c) => (
-                            <label key={c.athleteId} className="flex items-center gap-2 min-h-11 rounded-xl border px-3" style={{ borderColor: choice === c.athleteId ? "var(--accent)" : "var(--border)" }} data-testid="enroll-choice">
+                            <label key={c.athleteId} className="flex items-center gap-2 min-h-11 rounded-xl border px-3" style={{ borderColor: choice === c.athleteId ? "var(--accent)" : "var(--border)" }} data-testid="enroll-choice" data-tip="Choose your name: select your entry on the roster; your coach checks the confirmation number before approving">
                               <input type="radio" name="enroll-choice" className="size-5" checked={choice === c.athleteId} onChange={() => setChoice(c.athleteId)} />
                               {labels.get(c.athleteId)!.text}
                             </label>
@@ -392,11 +393,11 @@ export function EnrollDevice() {
                 <div className="flex gap-2">
                   <label className="flex flex-col gap-1 text-sm font-semibold flex-1">
                     Your name on the field
-                    <input className={input} style={inputStyle} maxLength={60} value={participant.label} onChange={(e) => setParticipant({ ...participant, label: e.target.value })} />
+                    <input className={input} style={inputStyle} maxLength={60} value={participant.label} onChange={(e) => setParticipant({ ...participant, label: e.target.value })} data-tip="Your name on the field: how your device is labelled during this session (up to 60 characters)" />
                   </label>
                   <label className="flex flex-col gap-1 text-sm font-semibold w-24">
                     Marker
-                    <input className={input} style={inputStyle} maxLength={3} value={participant.marker} onChange={(e) => setParticipant({ ...participant, marker: e.target.value })} />
+                    <input className={input} style={inputStyle} maxLength={3} value={participant.marker} onChange={(e) => setParticipant({ ...participant, marker: e.target.value })} data-tip="Marker: 1–3 characters drawn on your dot on the field" />
                   </label>
                 </div>
               )}

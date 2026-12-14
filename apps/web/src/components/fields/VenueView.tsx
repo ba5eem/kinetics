@@ -85,7 +85,7 @@ export function VenueView({ id }: { id: string }) {
                   <td className="py-1 pr-3">{KIND_TEXT[f.kind]} · {sizeText(f.kind, f.lengthM, f.widthM)}</td>
                   <td className="py-1 pr-3"><CalibrationBadge field={f} /></td>
                   <td className="py-1 pr-3">{f.calibration && f.calibration.quality !== "no_bearing" ? axisText(f.calibration.bearingDeg) : "—"}</td>
-                  <td className="py-1 pr-3 num">{f.usableForSessions ? `Usable · ${f.sessionCount}` : f.calibration?.quality === "no_bearing" ? "Calibrate again" : f.calibration ? "Not drawn yet" : "Calibrate first"}</td>
+                  <td className="py-1 pr-3 num">{f.usableForSessions ? `Usable · ${f.sessionCount}` : f.kind !== "american_football" ? "Not drawn yet" : f.calibration?.quality === "no_bearing" ? "Calibrate again" : f.calibration ? "Not drawn yet" : "Calibrate first"}</td>
                 </tr>
               ))}
             </tbody>
@@ -111,7 +111,7 @@ export function VenueView({ id }: { id: string }) {
             }}
           >
             <Field label="New field name" htmlFor="field-name" className="flex-1 min-w-[180px]">
-              <input id="field-name" required maxLength={60} className={inputCls} style={fieldStyle} value={add.name} onChange={(e) => setAdd({ ...add, name: e.target.value })} placeholder="e.g. Main field" />
+              <input id="field-name" required maxLength={60} className={inputCls} style={fieldStyle} value={add.name} onChange={(e) => setAdd({ ...add, name: e.target.value })} placeholder="e.g. Main field" data-tip="Field name: unique name for this field within the venue (up to 60 characters)" />
             </Field>
             <fieldset className="flex flex-wrap gap-1">
               <legend className="text-sm font-semibold mb-1">Kind</legend>
@@ -125,10 +125,10 @@ export function VenueView({ id }: { id: string }) {
             {add.kind !== "american_football" && (
               <>
                 <Field label="Length (m)" htmlFor="field-length" className="w-32" hint={`${rules.length[0]}–${rules.length[1]}`}>
-                  <input id="field-length" type="number" step="any" inputMode="decimal" className={inputCls} style={fieldStyle} value={add.length} onChange={(e) => setAdd({ ...add, length: e.target.value })} placeholder={String(def.lengthM)} />
+                  <input id="field-length" type="number" step="any" inputMode="decimal" className={inputCls} style={fieldStyle} value={add.length} onChange={(e) => setAdd({ ...add, length: e.target.value })} placeholder={String(def.lengthM)} data-tip={`Length: distance from corner A to corner B in metres (${rules.length[0]}–${rules.length[1]} m; leave blank for ${def.lengthM} m)`} />
                 </Field>
                 <Field label="Width (m)" htmlFor="field-width" className="w-32" hint={`${rules.width[0]}–${rules.width[1]}`}>
-                  <input id="field-width" type="number" step="any" inputMode="decimal" className={inputCls} style={fieldStyle} value={add.width} onChange={(e) => setAdd({ ...add, width: e.target.value })} placeholder={String(def.widthM)} />
+                  <input id="field-width" type="number" step="any" inputMode="decimal" className={inputCls} style={fieldStyle} value={add.width} onChange={(e) => setAdd({ ...add, width: e.target.value })} placeholder={String(def.widthM)} data-tip={`Width: distance from corner A to corner D in metres (${rules.width[0]}–${rules.width[1]} m; leave blank for ${def.widthM} m)`} />
                 </Field>
               </>
             )}
@@ -184,10 +184,10 @@ export function VenueView({ id }: { id: string }) {
               }}
             >
               <Field label="Venue name" htmlFor="venue-edit-name" className="flex-1 min-w-[200px]">
-                <input id="venue-edit-name" required maxLength={80} className={inputCls} style={fieldStyle} value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} />
+                <input id="venue-edit-name" required maxLength={80} className={inputCls} style={fieldStyle} value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} data-tip="Venue name: unique name for this ground or complex in your organization (up to 80 characters)" />
               </Field>
               <Field label="Notes" htmlFor="venue-edit-notes" className="flex-1 min-w-[200px]">
-                <input id="venue-edit-notes" maxLength={300} className={inputCls} style={fieldStyle} value={edit.notes} onChange={(e) => setEdit({ ...edit, notes: e.target.value })} />
+                <input id="venue-edit-notes" maxLength={300} className={inputCls} style={fieldStyle} value={edit.notes} onChange={(e) => setEdit({ ...edit, notes: e.target.value })} data-tip="Notes: optional details such as access or landmarks (up to 300 characters)" />
               </Field>
               <button type="submit" disabled={pending || !edit.name.trim()} className={primaryCls} style={{ background: "var(--accent)", color: "var(--on-accent)" }} data-tip="Save: keep the new name and notes">Save</button>
               <button type="button" className={secondaryCls} style={{ borderColor: "var(--border)", color: "var(--text)" }} onClick={() => setEdit(null)} data-tip="Cancel: leave the venue as it was">Cancel</button>

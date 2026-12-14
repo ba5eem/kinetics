@@ -3,9 +3,12 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool, PoolClient } from "pg";
 import type { z } from "zod";
 import {
+  CORNERS,
   CalibrationError,
   DEFAULT_SIZE,
+  SYNTHETIC_DEMO_FIELD,
   cornerXY,
+  fieldToGeo,
   fitCalibration,
   NO_BEARING_MESSAGE,
   bearingDefined,
@@ -227,6 +230,68 @@ export function registerFieldRoutes(app: FastifyInstance, ctx: Ctx) {
       throw e;
     }
     return reply.code(201).send(await getVenue(pool, id));
+  });
+
+  // Audit #147: creates a complete synthetic demo venue + calibrated Main field in one transaction, allocating the
+  // first free name against organization capacity (works past 20 collisions, safe under concurrent clicks, atomic on failure).
+  app.post("/v1/venues/demo", coach, async (req, reply) => {
+    const org = orgOf(req);
+    const size = DEFAULT_SIZE.american_football;
+    const rawPoints = CORNERS.map((corner) => ({
+      corner,
+      ...fieldToGeo(cornerXY(corner, size), SYNTHETIC_DEMO_FIELD),
+      source: "synthetic" as const,
+      accuracyM: null as number | null,
+    }));
+    const fit = fitCalibration(rawPoints.map((p) => ({ ...cornerXY(p.corner, size), lat: p.lat, lon: p.lon })));
+    const quality = fitQuality(fit);
+
+    const venueId = await tx(pool, async (c) => {
+      await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`demo_venue:${org}`]);
+      const existing = await c.query<{ name: string }>("SELECT name FROM venue WHERE org_id = $1", [org]);
+      if (existing.rows.length >= FIELD_LIMITS.venues) return null;
+      const used = new Set(existing.rows.map((r) => r.name.toLowerCase()));
+      let name = "Demo venue (synthetic)";
+      for (let n = 1; ; n++) {
+        const candidate = n === 1 ? "Demo venue (synthetic)" : `Demo venue ${n} (synthetic)`;
+        if (!used.has(candidate.toLowerCase())) {
+          name = candidate;
+          break;
+        }
+      }
+      const vid = newId("ven");
+      const fid = newId("fld");
+      const nowIso = new Date().toISOString();
+      await c.query(
+        "INSERT INTO venue (id, org_id, name, notes, synthetic) VALUES ($1, $2, $3, $4, true)",
+        [vid, org, name, "Fictional location for demonstrations"],
+      );
+      await log(c, req, "venue.create", "venue", vid, { synthetic: true });
+      await c.query(
+        `INSERT INTO field (
+           id, venue_id, name, kind, length_m, width_m,
+           calibration_method, origin_lat, origin_lon, bearing_deg,
+           rms_m, max_residual_m, fit_scale, manual_source, calibrated_at, calibration_revision
+         ) VALUES ($1, $2, 'Main field', 'american_football', $3, $4, 'corners', $5, $6, $7, $8, $9, $10, NULL, $11, 1)`,
+        [
+          fid, vid, size.lengthM, size.widthM,
+          fit.calibration.originLat, fit.calibration.originLon, fit.calibration.bearingDeg,
+          fit.rmsM, fit.maxResidualM, fit.scale, nowIso,
+        ],
+      );
+      for (let i = 0; i < rawPoints.length; i++) {
+        const p = rawPoints[i]!;
+        await c.query(
+          "INSERT INTO field_reference_point (field_id, corner, lat, lon, source, accuracy_m, residual_m) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+          [fid, p.corner, p.lat, p.lon, p.source, p.accuracyM, fit.residualsM[i]!],
+        );
+      }
+      await log(c, req, "field.create", "field", fid, { venue: vid, kind: "american_football" });
+      await log(c, req, "field.calibrate", "field", fid, { method: "corners", points: rawPoints.length, quality });
+      return vid;
+    });
+    if (!venueId) return reply.code(409).send({ error: "too_many_venues" });
+    return reply.code(201).send(await getVenue(pool, venueId));
   });
 
   app.get("/v1/venues/:id", venue("viewer"), async (req, reply) => {
