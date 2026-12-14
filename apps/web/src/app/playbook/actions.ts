@@ -62,7 +62,24 @@ export async function movePlay(id: string, collectionId: string): Promise<Playbo
   return call("POST", `/v1/playbook/plays/${id}/move`, { collectionId });
 }
 
-export async function deletePlay(id: string): Promise<PlaybookResult<null>> {
-  if (!ID_RE.test(id)) return badId();
-  return call("DELETE", `/v1/playbook/plays/${id}`);
+/**
+ * Deletes the play as the coach saw it when confirming: in that collection, at that version. If it was
+ * moved or changed since, the API keeps it and this says what changed (audit #51).
+ */
+export async function deletePlay(id: string, collectionId: string, version: number): Promise<PlaybookResult<null>> {
+  if (!ID_RE.test(id) || !ID_RE.test(collectionId) || !Number.isInteger(version) || version < 1) return badId();
+  const res = await callApi("DELETE", `/v1/playbook/plays/${id}?${new URLSearchParams({ collectionId, version: String(version) })}`);
+  if (!(res instanceof Response)) return { ok: false, error: res.error };
+  if (res.ok) return { ok: true, data: null };
+  const text = await res.text();
+  const json = text ? (JSON.parse(text) as unknown) : null;
+  const j = (json ?? {}) as { error?: string; changed?: string[]; current?: StoredPlay };
+  if (res.status === 409 && j.error === "play_changed" && j.current) {
+    const what = [
+      ...(j.changed?.includes("collection") ? ["moved to another collection"] : []),
+      ...(j.changed?.includes("version") ? [`changed (now version ${j.current.version})`] : []),
+    ];
+    return { ok: false, error: `Not deleted: “${j.current.document.name}” was ${what.join(" and ") || "changed"} since you confirmed. The list now shows the current plays; delete again if you still want to.`, conflict: j.current };
+  }
+  return { ok: false, error: apiErrorText(res.status, json) };
 }

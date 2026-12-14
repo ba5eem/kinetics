@@ -138,6 +138,13 @@ export interface RosterEntry {
   deviceId: string | null;
   status: "active" | "inactive";
   synthetic: boolean;
+  /**
+   * Only in a session sheet, where entries are the session's participants (audit #106): false when the athlete
+   * is no longer on the season's roster (the jersey and positions are as they were in the session).
+   */
+  onRoster?: boolean;
+  /** Only in a session sheet: added to the finished session's record by a coach after it ended. */
+  late?: boolean;
 }
 
 export interface SeasonSession {
@@ -187,7 +194,13 @@ export interface SessionSheet {
   session: { id: string; name: string; kind: SessionKind; opponent: string | null; startedAt: string; endedAt: string | null; synthetic: boolean };
   team: { id: string; name: string } | null;
   season: { id: string; name: string } | null;
+  /**
+   * The session's participants (audit #106): the season's roster while the session ran, kept when the roster
+   * changes later. Attendance, notes and substitutions are about these athletes.
+   */
   roster: RosterEntry[];
+  /** A finished session only: athletes on the roster now who were not participants (joined later). Not counted anywhere. */
+  notInSession: RosterEntry[];
   /** athleteId → status; athletes missing here have no record (not assumed present or absent). */
   attendance: Record<string, AttendanceStatus>;
   /** athleteId → device ids registered in this session for that athlete. */

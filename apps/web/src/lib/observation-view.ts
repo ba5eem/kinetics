@@ -91,6 +91,7 @@ export const NOT_CHECKED_TEXT: Record<NotChecked, string> = {
   low_rate: `below ${OBS.lowRateHz} Hz (peaks poorly resolved)`,
   few_sprints: `fewer than ${OBS.sprintMinReps} sprints in the drill`,
   no_hr_sensor: "no heart-rate sensor",
+  truncated: "too much data: the window's later samples were not read (a computation limit, not missing readings)",
 };
 
 /** "12 athletes: no movement data (2) · below 5 Hz (10)". */

@@ -80,7 +80,11 @@ export async function sessionEntries(
   p: { id: string },
   q: { vHsr?: string; vSprint?: string },
   t: number,
-): Promise<{ status: number; error: string } | { session: SessionSummary; windows: MetricsWindow[]; params: MetricParams; entries: HistoryEntry[]; truncated: boolean; t: number }> {
+  maxRows = MAX_TEAM_ROWS,
+): Promise<
+  | { status: number; error: string }
+  | { session: SessionSummary; windows: MetricsWindow[]; params: MetricParams; entries: HistoryEntry[]; truncated: boolean; completeBefore: Date | null; t: number }
+> {
   const id = p.id;
   if (!ID_RE.test(id)) return { status: 400, error: "invalid_session_id" };
   const params = thresholds(q);
@@ -92,11 +96,11 @@ export async function sessionEntries(
   const windows = windowsOf(session, events, t);
   const from = new Date(Date.parse(windows[0]!.from) - 5_000);
   const to = new Date(Date.parse(windows[0]!.to) + 5_000);
-  const { byDevice, truncated } = await repo.samplesBetween(pool, id, from, to, MAX_TEAM_ROWS);
+  const { byDevice, truncated, completeBefore } = await repo.samplesBetween(pool, id, from, to, maxRows);
   const entries = devices.flatMap((device) =>
     historyEntries({ session, device, samples: byDevice.get(device.deviceId) ?? [], windows, params, hrMaxBpm: null, truncated }),
   );
-  return { session, windows, params, entries, truncated, t };
+  return { session, windows, params, entries, truncated, completeBefore, t };
 }
 
 export function registerTeamRoutes(app: FastifyInstance, deps: { pool: Pool; now: () => Date }) {

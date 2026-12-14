@@ -23,14 +23,20 @@ export interface ObservationsResponse {
   /** Athletes registered in the session (one device each). */
   athletes: number;
   truncated: boolean;
+  /**
+   * When truncated: every sample before this device time was read. Windows ending at or after it are
+   * incomplete and no rule looked at them (checks list them as "truncated"; audit #18). Null otherwise.
+   */
+  completeBefore: string | null;
 }
 
-export function registerObservationRoutes(app: FastifyInstance, deps: { pool: Pool; now: () => Date }) {
+export function registerObservationRoutes(app: FastifyInstance, deps: { pool: Pool; now: () => Date; maxRows?: number }) {
   const { pool, now } = deps;
   app.get("/v1/sessions/:id/observations", ownedSession("viewer"), async (req, reply) => {
-    const r = await sessionEntries(pool, req.params as { id: string }, req.query as { vHsr?: string; vSprint?: string }, now().getTime());
+    const r = await sessionEntries(pool, req.params as { id: string }, req.query as { vHsr?: string; vSprint?: string }, now().getTime(), deps.maxRows);
     if ("error" in r) return reply.code(r.status).send({ error: r.error });
-    const { observations, checks } = observe(r.entries, r.windows);
+    const completeBefore = r.completeBefore?.toISOString() ?? null;
+    const { observations, checks } = observe(r.entries, r.windows, { completeBefore });
     const res: ObservationsResponse = {
       version: OBSERVATIONS_VERSION,
       metricsVersion: METRICS_VERSION,
@@ -43,6 +49,7 @@ export function registerObservationRoutes(app: FastifyInstance, deps: { pool: Po
       checks,
       athletes: new Set(r.entries.map((e) => e.deviceId)).size,
       truncated: r.truncated,
+      completeBefore,
     };
     return res;
   });

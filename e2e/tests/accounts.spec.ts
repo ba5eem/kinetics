@@ -104,6 +104,7 @@ test("an API token is shown once, works for tools, and stops working when revoke
   expect(audit).not.toContain(secret);
 });
 
+<<<<<<< HEAD
 test("sign-out is reported only once confirmed: errors, no connection and a lost answer (#89)", async ({ browser }) => {
   const page = await signIn(browser, ADMIN.username, ADMIN.password);
   await expect(page.getByTestId("account-bar")).toContainText("E2E Administrator");
@@ -148,4 +149,35 @@ test("sign-out is reported only once confirmed: errors, no connection and a lost
   await expect(lost.getByTestId("signed-out")).toBeVisible();
   await expect(lost.getByTestId("sign-out-unconfirmed")).toHaveCount(0);
   await lost.context().close();
+=======
+test("past 200 tokens, the oldest active one can still be found and revoked (audit #88)", async ({ page }) => {
+  test.setTimeout(180_000);
+  const stamp = Date.now();
+  const create = async (name: string) => (await (await page.request.post("/v1/admin/tokens", { data: { name, role: "viewer", expiresInDays: 1 } })).json()).token.id as string;
+  // The target first, then 200 newer ones: it sits after the first 200 entries, newest first.
+  const target = await create(`e2e oldest ${stamp}`);
+  const newer: string[] = [];
+  for (let i = 0; i < 200; i++) newer.push(await create(`e2e inventory ${stamp} ${i}`));
+
+  await page.goto("/admin#tokens");
+  const rows = page.getByTestId("token-row");
+  const row = page.locator(`[data-testid="token-row"][data-token="${target}"]`);
+  await expect(rows).toHaveCount(100);
+  await expect(row).toHaveCount(0);
+  await page.getByTestId("tokens-more").click();
+  await expect(rows).toHaveCount(200); // the 200 boundary: the target is the 201st or later
+  await expect(row).toHaveCount(0);
+  while ((await row.count()) === 0) {
+    const shown = await rows.count();
+    await page.getByTestId("tokens-more").click();
+    await expect.poll(() => rows.count()).toBeGreaterThan(shown);
+  }
+  await row.getByTestId("token-revoke").click();
+  await row.getByTestId("token-revoke").click();
+  await expect(row).toHaveAttribute("data-state", "revoked");
+  // No row is repeated after paging and revoking.
+  const ids = await rows.evaluateAll((els) => els.map((e) => e.getAttribute("data-token")));
+  expect(new Set(ids).size).toBe(ids.length);
+  for (const id of newer) await page.request.delete(`/v1/admin/tokens/${id}`);
+>>>>>>> worktree-agent-a9d7a028abaa88fa8
 });

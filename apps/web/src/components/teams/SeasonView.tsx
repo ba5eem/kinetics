@@ -279,7 +279,7 @@ export function SeasonView({ id }: { id: string }) {
           <ConfirmButton
             label="Delete season"
             confirmLabel="Press again to delete"
-            tip="Delete season: delete this season's roster and attendance; its sessions and recordings stay"
+            tip="Delete season: delete this season's roster and the attendance recorded in its sessions; the sessions, their recordings, notes and substitutions stay"
             disabled={pending}
             onConfirm={() => run(async () => {
               const r = await deleteSeason(season.id);
