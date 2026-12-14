@@ -111,11 +111,40 @@ describe("playbook API (P06-M03)", () => {
     expect(o.json().plays.map((p: StoredPlay) => p.document.name)).toEqual(["C", "A", "B"]);
     const m = await post(`/v1/playbook/plays/${ids[0]}/move`, { collectionId: c2.id });
     expect(m.json()).toMatchObject({ collectionId: c2.id, position: 0 });
-    expect((await app.inject({ method: "DELETE", url: `/v1/playbook/plays/${ids[1]}`, headers: auth })).statusCode).toBe(204);
+    expect((await app.inject({ method: "DELETE", url: `/v1/playbook/plays/${ids[1]}?collectionId=${c.id}&version=1`, headers: auth })).statusCode).toBe(204);
     expect((await app.inject({ method: "GET", url: `/v1/playbook/plays/${ids[1]}` })).statusCode).toBe(404);
     expect((await app.inject({ method: "DELETE", url: `/v1/playbook/collections/${c.id}`, headers: auth })).statusCode).toBe(204);
     expect((await app.inject({ method: "GET", url: `/v1/playbook/plays/${ids[2]}` })).statusCode).toBe(404);
     expect((await app.inject({ method: "GET", url: `/v1/playbook/plays/${ids[0]}` })).statusCode).toBe(200);
+  });
+
+  it("deletes only the play state that was confirmed: a moved or edited play is kept (audit #51)", async () => {
+    const a = await collection("A");
+    const b = await collection("B");
+    const p = (await post(`/v1/playbook/collections/${a.id}/plays`, { document: play("Spot") })).json() as StoredPlay;
+    const del = (q: string) => app.inject({ method: "DELETE", url: `/v1/playbook/plays/${p.id}${q}`, headers: auth });
+    const deletes = async () => Number((await pool.query("SELECT count(*) FROM audit_event WHERE action = 'playbook.play_delete' AND target_id = $1", [p.id])).rows[0].count);
+    // The expected state is required.
+    expect((await del("")).statusCode).toBe(400);
+    expect((await del(`?collectionId=${a.id}`)).statusCode).toBe(400);
+    // Confirmed in A at version 1; meanwhile moved to B.
+    expect((await post(`/v1/playbook/plays/${p.id}/move`, { collectionId: b.id })).statusCode).toBe(200);
+    const moved = await del(`?collectionId=${a.id}&version=1`);
+    expect(moved.statusCode).toBe(409);
+    expect(moved.json()).toMatchObject({ error: "play_changed", changed: ["collection"], current: { id: p.id, collectionId: b.id, version: 1 } });
+    // Confirmed at version 1 in B; meanwhile edited to version 2.
+    expect((await put(`/v1/playbook/plays/${p.id}`, { document: play("Spot v2"), version: 1 })).statusCode).toBe(200);
+    const edited = await del(`?collectionId=${b.id}&version=1`);
+    expect(edited.statusCode).toBe(409);
+    expect(edited.json()).toMatchObject({ error: "play_changed", changed: ["version"], current: { version: 2, document: { name: "Spot v2" } } });
+    // Both refused: the play is intact and nothing was recorded as deleted.
+    expect((await app.inject({ method: "GET", url: `/v1/playbook/plays/${p.id}` })).json()).toMatchObject({ collectionId: b.id, version: 2 });
+    expect(await deletes()).toBe(0);
+    // The current, confirmed state deletes, once.
+    expect((await del(`?collectionId=${b.id}&version=2`)).statusCode).toBe(204);
+    expect((await app.inject({ method: "GET", url: `/v1/playbook/plays/${p.id}` })).statusCode).toBe(404);
+    expect((await del(`?collectionId=${b.id}&version=2`)).statusCode).toBe(404);
+    expect(await deletes()).toBe(1);
   });
 
   it("renames a collection and validates ids and names", async () => {
