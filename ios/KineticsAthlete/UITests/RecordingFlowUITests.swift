@@ -74,7 +74,7 @@ final class RecordingFlowUITests: XCTestCase {
         // Stop using it and choose again inside the same sheet (#247): the search starts by itself and says so
         // only while it runs; the strap is found again and chosen again.
         tap(app.buttons["strap-forget"])
-        let searchingLabel = app.descendants(matching: .any)["strap-searching"]
+        let searchingLabel = app.descendants(matching: .any).matching(identifier: "strap-searching").firstMatch
         XCTAssertTrue(searchingLabel.waitForExistence(timeout: 5), "no search state after forgetting the strap")
         XCTAssertTrue(searchingLabel.label.hasPrefix("Searching"), "search label: \(searchingLabel.label)")
         XCTAssertTrue(simStrap.waitForExistence(timeout: 15), "the strap was not found again in the same sheet")

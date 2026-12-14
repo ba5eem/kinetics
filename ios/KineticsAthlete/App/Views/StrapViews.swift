@@ -59,6 +59,7 @@ struct StrapView: View {
                         Group {
                             Label(StrapText.searchLabel(strap.strap),
                                   systemImage: strap.strap.searchState == .scanning ? "dot.radiowaves.left.and.right" : "exclamationmark.triangle")
+                                .accessibilityElement(children: .combine)
                                 .accessibilityIdentifier("strap-searching")
                             if strap.strap.radio == .unauthorized {
                                 Button("Open Settings") { model.openSettings() }.frame(minHeight: 44)
