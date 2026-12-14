@@ -3,7 +3,7 @@
 import { END_ZONE_M, FIELD_LENGTH_M, FIELD_WIDTH_M, YARD_M } from "@kinetics/field";
 import { HASH_Y_M, PLAY_LIMITS, actionStart, type PlayAction, type PlayDoc, type PlayPlayer, type PlayPoint } from "@kinetics/playbook";
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode, type Ref } from "react";
-import { playerSummary } from "@/lib/playbook-edit";
+import { playerSummary, pointText } from "@/lib/playbook-edit";
 import { ConceptField, PAD } from "../concepts/shared";
 
 /*
@@ -124,6 +124,8 @@ export interface PlayDiagramProps {
   /** A path being drawn: its points in the play frame, starting at the player. */
   draft?: PlayPoint[] | null;
   draftKind?: PlayAction["kind"];
+  /** Where the keyboard would add the next point of the path being drawn (#58). */
+  cursor?: PlayPoint | null;
   svgRef?: Ref<SVGSVGElement>;
   /** Players can be focused and chosen (buttons inside the drawing). */
   interactive?: boolean;
@@ -131,6 +133,8 @@ export interface PlayDiagramProps {
   onPlayerKey?: (id: string, e: KeyboardEvent<SVGGElement>) => void;
   onActionDown?: (id: string, e: PointerEvent<SVGGElement>) => void;
   onNoteDown?: (id: string, e: PointerEvent<SVGGElement>) => void;
+  /** Notes take focus and keys (#58): Enter edits, arrows move, Delete removes. */
+  onNoteKey?: (id: string, e: KeyboardEvent<SVGGElement>) => void;
   onBackgroundDown?: (e: PointerEvent<Element>) => void;
   onPointerMove?: (e: PointerEvent<Element>) => void;
   onPointerUp?: (e: PointerEvent<Element>) => void;
@@ -212,11 +216,25 @@ export function PlayDiagram({ svgRef, ...p }: PlayDiagramProps) {
       <line x1={losA.x} y1={losA.y} x2={losB.x} y2={losB.y} stroke={c.los} strokeWidth={0.22} strokeDasharray="1.2 0.8" data-testid="los" />
       <g>{actions}</g>
       {draft && (
-        <g data-testid="play-draft" style={{ pointerEvents: "none" }}>
+        <g data-testid="play-draft" data-points={draft.length - 1} style={{ pointerEvents: "none" }}>
           <path d={p.draftKind === "motion" ? wavyD(draft) : pathD(draft)} stroke={c.sel} strokeWidth={W * 1.6} fill="none" strokeDasharray="0.9 0.5" />
           {draft.slice(1).map((q, i) => (
             <circle key={i} cx={q.x} cy={q.y} r={0.45} fill={c.sel} />
           ))}
+          {p.cursor &&
+            (() => {
+              // The keyboard cursor: a ring with a cross, and a thin line from the last point to it.
+              const q = pr.to(p.cursor);
+              const last = draft[draft.length - 1]!;
+              return (
+                <g data-testid="draft-cursor" data-x={p.cursor.x.toFixed(2)} data-y={p.cursor.y.toFixed(2)}>
+                  <line x1={last.x} y1={last.y} x2={q.x} y2={q.y} stroke={c.sel} strokeWidth={0.12} strokeDasharray="0.4 0.4" />
+                  <circle cx={q.x} cy={q.y} r={0.9} fill="none" stroke={c.sel} strokeWidth={0.18} />
+                  <line x1={q.x - 1.3} x2={q.x + 1.3} y1={q.y} y2={q.y} stroke={c.sel} strokeWidth={0.12} />
+                  <line x1={q.x} x2={q.x} y1={q.y - 1.3} y2={q.y + 1.3} stroke={c.sel} strokeWidth={0.12} />
+                </g>
+              );
+            })()}
         </g>
       )}
       {p.doc.notesOnField.map((n) => {
@@ -227,9 +245,29 @@ export function PlayDiagram({ svgRef, ...p }: PlayDiagramProps) {
           <g
             key={n.id}
             data-testid="play-note"
+            data-note={n.id}
+            data-x={n.x.toFixed(2)}
+            data-y={n.y.toFixed(2)}
+            role={p.onNoteKey ? "button" : undefined}
+            tabIndex={p.onNoteKey ? 0 : undefined}
+            aria-pressed={p.onNoteKey ? on : undefined}
+            aria-label={p.onNoteKey ? `Note: ${n.text}. ${pointText(n)}. Enter to edit, arrow keys move it, Delete removes it.` : undefined}
+            className={p.onNoteKey ? "play-player" : undefined}
+            onKeyDown={p.onNoteKey ? (e) => p.onNoteKey!(n.id, e) : undefined}
             onPointerDown={p.onNoteDown ? (e) => p.onNoteDown!(n.id, e) : undefined}
             style={p.onNoteDown ? { cursor: "pointer" } : undefined}
           >
+            {p.onNoteKey &&
+              (() => {
+                // A note is a 44 px target too (CLAUDE.md): an invisible area at least that large around it.
+                const minM = pxPerM > 0 ? (2 * TARGET_HALF_PX + 1) / pxPerM : 0;
+                const hw = Math.max(w + 0.8, minM);
+                const hh = Math.max(2.5, minM);
+                const cx = q.x - 0.3 + w / 2;
+                const cy = q.y - 0.4;
+                return <rect x={cx - hw / 2} y={cy - hh / 2} width={hw} height={hh} fill="transparent" />;
+              })()}
+            {p.onNoteKey && <rect className="focus-ring" x={q.x - 0.7} y={q.y - 1.65} width={w + 0.8} height={2.5} rx={0.5} fill="none" strokeWidth={0.3} />}
             <rect x={q.x - 0.3} y={q.y - 1.25} width={w} height={1.7} rx={0.3} fill={c.offFill} stroke={on ? c.sel : c.ink} strokeWidth={on ? 0.25 : 0.12} />
             <text x={q.x + 0.3} y={q.y} fontSize={1} fill={c.offText} fontFamily="var(--font-sans)">
               {n.text.length > 22 ? `${n.text.slice(0, 21)}…` : n.text}

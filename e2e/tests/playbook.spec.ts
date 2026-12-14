@@ -489,3 +489,158 @@ test("undo after a save returns to the saved version; gestures and a loaded conf
   await expect(notes).toHaveValue("theirs");
   await expect(state).toContainText("Saved");
 });
+
+test("work in progress survives view switches; undoing its player cancels it safely (#52)", async ({ page }) => {
+  // Offense only, so defenders can be added.
+  const play = await newStoredPlay(page, newPlay("WIP play", "gun-2x2"));
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.setViewportSize({ width: 1366, height: 900 });
+  await page.goto(`/playbook/plays/${play.id}`);
+  await expect(page.getByTestId("play-player")).toHaveCount(11);
+
+  // A partial route: Field → Card (said, not lost) → Field, then finished.
+  await page.getByRole("radio", { name: "Route" }).click();
+  const z = await centre(page, '[data-testid="play-player"][data-label="Z"]');
+  await page.mouse.click(z.x, z.y);
+  await page.mouse.click(z.x + 40, z.y);
+  await expect(page.getByTestId("draft-status")).toContainText("1 point");
+  await page.getByRole("radio", { name: "Card" }).click();
+  await expect(page.getByTestId("pending-work")).toContainText("a route for Z (1 point)");
+  await page.getByRole("radio", { name: "Field" }).click();
+  await expect(page.getByTestId("draft-status")).toContainText("1 point");
+  await expect(page.getByTestId("play-draft")).toHaveAttribute("data-points", "1");
+  await page.mouse.click(z.x + 40, z.y - 90);
+  await page.getByTestId("draft-done").click();
+  await expect(page.getByTestId("play-action")).toHaveCount(1);
+
+  // A note being typed: kept across the switch, or discarded from the Card view.
+  await page.getByRole("radio", { name: "Note" }).click();
+  await page.mouse.click(z.x + 250, z.y - 40);
+  await page.getByTestId("note-text").fill("Read the safety");
+  await page.getByRole("radio", { name: "Card" }).click();
+  await expect(page.getByTestId("pending-work")).toContainText("Read the safety");
+  await page.getByRole("radio", { name: "Field" }).click();
+  await expect(page.getByTestId("note-text")).toHaveValue("Read the safety");
+  await page.getByRole("radio", { name: "Card" }).click();
+  await page.getByTestId("pending-discard").click();
+  await expect(page.getByTestId("pending-work")).toHaveCount(0);
+  await page.getByRole("radio", { name: "Field" }).click();
+  await expect(page.getByTestId("note-form")).toHaveCount(0);
+
+  // A motion for a new defender; undoing the defender cancels the path. Done never reaches a missing player.
+  await page.getByTestId("add-defense").click();
+  await page.getByRole("radio", { name: "Motion" }).click();
+  const d = page.locator('[data-testid="play-player"][data-label="D"]');
+  const dc = await centre(page, '[data-testid="play-player"][data-label="D"]');
+  await page.mouse.click(dc.x, dc.y);
+  await page.mouse.click(dc.x + 40, dc.y + 20);
+  await expect(page.getByTestId("draft-status")).toContainText("Drawing a motion for D: 1 point");
+  await page.getByTestId("undo").click();
+  await expect(d).toHaveCount(0);
+  await expect(page.getByTestId("draft-status")).toHaveCount(0);
+  await expect(page.getByTestId("draft-done")).toHaveCount(0);
+  // The same id comes back with a new defender: no path is attached to it.
+  await page.getByTestId("add-defense").click();
+  await expect(d).toHaveCount(1);
+  await expect(page.getByTestId("play-draft")).toHaveCount(0);
+  await expect(page.getByTestId("play-action")).toHaveCount(1);
+  expect(errors).toEqual([]);
+});
+
+test("keyboard alone: a two-turn route, a cancelled draft, and a field note added, edited, moved and removed (#58)", async ({ page }) => {
+  const play = await newStoredPlay(page);
+  await page.setViewportSize({ width: 1366, height: 900 });
+  await page.goto(`/playbook/plays/${play.id}`);
+  await expect(page.getByTestId("play-player")).toHaveCount(22);
+  const player = (l: string) => page.locator(`[data-testid="play-player"][data-label="${l}"]`);
+  const status = page.getByTestId("draft-status");
+
+  // Route tool by keyboard (arrow keys choose in the tool group).
+  await page.getByRole("radio", { name: "Move" }).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByRole("radio", { name: "Route" })).toHaveAttribute("aria-checked", "true");
+  const zx = await player("Z").getAttribute("data-x");
+  const zy = await player("Z").getAttribute("data-y");
+  await player("Z").focus();
+  await page.keyboard.press("Enter");
+  await expect(status).toContainText("Drawing a route for Z: 0 points");
+  await page.keyboard.press("Shift+ArrowRight");
+  await page.keyboard.press("Shift+ArrowRight");
+  // Z lines up 1 yd off the line: 10 yd downfield of Z is 9 yd past the line.
+  await expect(status).toContainText("Cursor 9 yd past the line");
+  // The alignment does not move while the cursor does.
+  await expect(player("Z")).toHaveAttribute("data-x", zx!);
+  await page.keyboard.press("Enter");
+  await expect(status).toContainText("1 point");
+  await page.keyboard.press("Shift+ArrowUp");
+  await page.keyboard.press("Enter");
+  await expect(status).toContainText("2 points");
+  await expect(page.getByTestId("draft-cursor")).toBeAttached();
+  await page.keyboard.press("Enter"); // Enter on the last point finishes
+  await expect(page.getByTestId("play-action")).toHaveCount(1);
+  await expect(page.getByTestId("field-said")).toContainText("Added: a route for Z with 2 points");
+  await expect(player("Z")).toHaveAttribute("data-x", zx!);
+  await expect(player("Z")).toHaveAttribute("data-y", zy!);
+
+  // A draft cancelled with Escape adds nothing.
+  await player("Y").focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Enter");
+  await expect(status).toContainText("1 point");
+  await page.keyboard.press("Escape");
+  await expect(status).toHaveCount(0);
+  await expect(page.getByTestId("play-action")).toHaveCount(1);
+
+  // A note by keyboard: text and place typed, then edited, moved and removed.
+  await page.getByRole("radio", { name: "Route" }).focus();
+  await page.keyboard.press("ArrowRight"); // Block
+  await page.keyboard.press("ArrowRight"); // Motion
+  await page.keyboard.press("ArrowRight"); // Note
+  await expect(page.getByRole("radio", { name: "Note" })).toHaveAttribute("aria-checked", "true");
+  await page.getByTestId("note-new").focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("note-text")).toBeFocused();
+  await page.keyboard.type("Hot read on the blitz");
+  await page.getByTestId("new-note-along").fill("8");
+  await page.getByTestId("new-note-side").selectOption("left");
+  await page.getByTestId("new-note-across").fill("3");
+  await page.keyboard.press("Tab");
+  await page.getByTestId("note-add").focus();
+  await page.keyboard.press("Enter");
+  const note = page.getByTestId("play-note");
+  await expect(note).toHaveCount(1);
+  expect(Number(await note.getAttribute("data-x"))).toBeCloseTo(8 * YARD_M, 1);
+  expect(Number(await note.getAttribute("data-y"))).toBeCloseTo(-3 * YARD_M, 1);
+  await expect(note).toHaveAttribute("aria-label", /^Note: Hot read on the blitz\. 8 yd past the line, 3 yd left\./);
+  // Edit: Enter on the note opens it; its full text is in the field.
+  await note.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("note-edit-text")).toHaveValue("Hot read on the blitz");
+  await page.getByTestId("note-edit-text").fill("Hot read: blitz from the boundary side");
+  await expect(note).toHaveAttribute("aria-label", /Hot read: blitz from the boundary side/);
+  // Move: arrow keys on the note.
+  await note.focus();
+  await page.keyboard.press("Shift+ArrowRight");
+  await expect.poll(async () => Number(await note.getAttribute("data-x"))).toBeCloseTo(13 * YARD_M, 1);
+  // Remove, and Undo brings it back.
+  await note.focus();
+  await page.keyboard.press("Delete");
+  await expect(note).toHaveCount(0);
+  await page.getByTestId("undo").focus();
+  await page.keyboard.press("Enter");
+  await expect(note).toHaveCount(1);
+
+  await page.getByTestId("save").focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("save-state")).toContainText("Saved");
+  const s = await stored(page, play.id);
+  expect(s.document.actions).toHaveLength(1);
+  expect(s.document.actions[0]!.points).toHaveLength(2);
+  expect(s.document.notesOnField[0]).toMatchObject({ text: "Hot read: blitz from the boundary side" });
+  expect(s.document.notesOnField[0]!.x).toBeCloseTo(13 * YARD_M, 1);
+  await page.reload();
+  await expect(page.getByTestId("play-action")).toHaveCount(1);
+  await expect(page.getByTestId("play-note")).toHaveAttribute("aria-label", /blitz from the boundary side/);
+});

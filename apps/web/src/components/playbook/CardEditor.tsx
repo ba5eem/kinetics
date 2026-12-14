@@ -9,6 +9,7 @@ import { selectStyle } from "../team/parts";
 import { PlaybackBar, btn, type PlayEditor, type Playback } from "./editor";
 import { NumberField } from "./Inspector";
 import { PlayDiagram, cardView, type Selection } from "./PlayDiagram";
+import { pendingWorkText, type FieldWork } from "./FieldEditor";
 
 /*
  * P06-M03 — the playbook's Card view (concept B, chosen by the owner as the second view of the same play). The play is built from a table of assignments:
@@ -25,7 +26,7 @@ const HASHES = [
   { id: "right", label: "Right hash", tip: "Ball on the right hash" },
 ] as const;
 
-export function CardEditor({ ed, pb, sel, setSel }: { ed: PlayEditor; pb: Playback; sel: Selection; setSel: (s: Selection) => void }) {
+export function CardEditor({ ed, pb, sel, setSel, work }: { ed: PlayEditor; pb: Playback; sel: Selection; setSel: (s: Selection) => void; work: FieldWork }) {
   const [offense, setOffense] = useState("");
   const [defense, setDefense] = useState("");
 
@@ -55,6 +56,24 @@ export function CardEditor({ ed, pb, sel, setSel }: { ed: PlayEditor; pb: Playba
     // #62: leaving a field ends that edit gesture; the next change is a new undo step.
     <div className="flex flex-col" data-testid="playbook-card" onBlur={ed.endGroup}>
       <div className="print-hide">
+        {pendingWorkText(doc, work) && (
+          <p className="mx-4 mb-2 px-3 py-2 rounded-lg text-sm flex flex-wrap items-center gap-2" style={{ background: "var(--subtle)" }} role="status" data-testid="pending-work">
+            <span>{pendingWorkText(doc, work)}</span>
+            <button
+              type="button"
+              className="min-h-11 px-3 rounded-full font-semibold"
+              style={btn()}
+              onClick={() => {
+                work.setDraft(null);
+                work.setNoteAt(null);
+              }}
+              data-tip="Discard: drop the path or note started in the Field view"
+              data-testid="pending-discard"
+            >
+              Discard it
+            </button>
+          </p>
+        )}
         <div className="flex flex-wrap items-end gap-2 px-4 pb-3">
           <label className="flex flex-col gap-1 text-sm">
             <span className="label text-xs muted">Offense formation</span>
