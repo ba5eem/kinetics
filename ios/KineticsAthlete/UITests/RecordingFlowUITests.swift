@@ -1,83 +1,64 @@
 import XCTest
 
-/// The whole athlete flow in the iOS Simulator against a real Kinetics API (CI job "ios-app"): type the code,
-/// confirm, agree, allow location, start, record simulated movement into a SYNTHETIC session, keep recording
-/// with the app in the background, continue by itself after the app is ended and opened again (P08-M04), then
-/// stop when the coach ends the session.
+/// The athlete app in the iOS Simulator against a real Kinetics API (CI job "ios-app"). Two required walks:
 ///
-/// Needs `KINETICS_API`, `KINETICS_CODE`, `KINETICS_TOKEN` and `KINETICS_SESSION` (from
-/// `scripts/ui-test-fixture.sh`, passed to xcodebuild as `TEST_RUNNER_KINETICS_…`), and the Simulator playing a
-/// route (`xcrun simctl location … start`). Without them the test is skipped, never passed.
+/// 1. `testJoinRecordInTheBackgroundAndStopWhenTheSessionEnds`: type the code, confirm, agree, allow location,
+///    start, record simulated movement into a SYNTHETIC session, keep recording with the app in the background,
+///    then two interruptions (P08-M04, #234): the app is ended and reopened *offline*, so readings are known to be
+///    waiting on the phone; ended again and reopened online, and exactly those readings must reach the server
+///    unchanged before new ones count. Then the coach ends the session.
+/// 2. `testStopSharingWhileWaitingForGPSAndAfterAnInterruptedUpload` (#217, #234): with large text, the person's
+///    own Stop control by its accessibility label while waiting for GPS (cancelled once), then confirmed while
+///    offline with readings waiting; the app is ended during that upload and reopened: it drains the saved
+///    readings without measuring again and erases them.
+///
+/// Fixture (`scripts/ui-test-fixture.sh`, passed to xcodebuild as `TEST_RUNNER_KINETICS_…`): `KINETICS_API`,
+/// `KINETICS_TOKEN`, `KINETICS_CODE`, `KINETICS_SESSION`, `KINETICS_CODE_STOP`, `KINETICS_SESSION_STOP`, and the
+/// Simulator playing a route (`xcrun simctl location … start`). A missing value **fails** the walk (never a skip):
+/// CI also checks that both walks ran and passed (`scripts/ci-simulator.sh`, #217, #237).
+///
+/// Simulator-only test switches read by the app (never compiled into a device build): `KINETICS_SIM_OFFLINE=1`
+/// (no network for that launch), `KINETICS_SIM_FIX_DELAY` (positions ignored for that many seconds after Start),
+/// `KINETICS_SIM_STRAP_DROP_AFTER` (the simulated strap goes out of range once).
+///
+/// Each phase is marked (`KINETICS-PHASE …` in the log and an activity in the result bundle), so a failure names
+/// the phase it happened in (#237). The app is never brought back with `activate()` from the background: that
+/// foreground transition timed out in several CI runs ("Failed to launch … Timed out attempting to launch app");
+/// the background walk is checked from the server, then the app is ended from the background (#237).
 @MainActor
 final class RecordingFlowUITests: XCTestCase {
     let env = ProcessInfo.processInfo.environment
     var api: String { env["KINETICS_API"] ?? "" }
     var token: String { env["KINETICS_TOKEN"] ?? "" }
-    var sessionId: String { env["KINETICS_SESSION"] ?? "" }
+
+    struct FixtureMissing: Error, CustomStringConvertible {
+        let name: String
+        var description: String { "\(name) is not set: this walk is required and is never skipped (scripts/ui-test-fixture.sh)" }
+    }
 
     override func setUp() {
         continueAfterFailure = false
     }
 
     func testJoinRecordInTheBackgroundAndStopWhenTheSessionEnds() throws {
-        guard let code = env["KINETICS_CODE"], !api.isEmpty, !token.isEmpty, !sessionId.isEmpty else {
-            throw XCTSkip("KINETICS_API, KINETICS_CODE, KINETICS_TOKEN and KINETICS_SESSION are not set")
-        }
+        let code = try required("KINETICS_CODE")
+        let sessionId = try required("KINETICS_SESSION")
+        _ = try required("KINETICS_API"); _ = try required("KINETICS_TOKEN")
         let app = XCUIApplication()
         // The simulated strap goes out of range once, 25 s after connecting, to exercise reconnection (P08-M05).
         app.launchEnvironment["KINETICS_SIM_STRAP_DROP_AFTER"] = "25"
+        phase("launch")
         app.launch()
 
-        // Code
-        tap(app.buttons["type-code"])
-        let server = app.textFields["server"]
-        server.tap()
-        server.typeText(api)
-        let codeField = app.textFields["code"]
-        codeField.tap()
-        codeField.typeText(code)
-        shot(app, "01-code")
-        tap(app.buttons["next"])
-
-        // Is this you?
-        let isMe = app.switches["is-me"]
-        XCTAssertTrue(isMe.waitForExistence(timeout: 20), "the lookup did not reach the identity screen")
-        XCTAssertTrue(app.staticTexts["Sim Tester"].exists)
-        switchOn(isMe)
-        shot(app, "02-identity")
-        tap(app.buttons["identity-continue"])
-
-        // What this phone will share
-        let agree = app.switches["agree"]
-        XCTAssertTrue(agree.waitForExistence(timeout: 5))
-        switchOn(agree)
-        shot(app, "03-disclosure")
-        // P08-R01 (#205): Back to "Is this you?" clears the agreement, so it is never carried over to whoever is
-        // chosen next; joining needs it to be given again.
-        tap(app.buttons["disclosure-back"])
-        XCTAssertTrue(isMe.waitForExistence(timeout: 5))
-        tap(app.buttons["identity-continue"])
-        XCTAssertTrue(agree.waitForExistence(timeout: 5))
-        XCTAssertEqual(agree.value as? String, "0", "the agreement survived going Back")
-        XCTAssertFalse(app.buttons["disclosure-continue"].isEnabled, "joining was possible without agreeing again")
-        switchOn(agree)
-        XCTAssertTrue(app.buttons["disclosure-continue"].isEnabled)
-        tap(app.buttons["disclosure-continue"])
-
-        // Location: the app's explanation, then the system's prompt (While Using the App).
-        if app.buttons["location-continue"].waitForExistence(timeout: 5) {
-            shot(app, "04-location")
-            tap(app.buttons["location-continue"])
-            let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-            let allow = springboard.alerts.buttons["Allow While Using App"]
-            if allow.waitForExistence(timeout: 10) { allow.tap() }
-        }
+        phase("join")
+        join(app, code: code, expectedName: "Sim Tester", checkBack: true)
 
         // You're in
         let start = app.buttons["start-recording"]
         XCTAssertTrue(start.waitForExistence(timeout: 20), "did not join")
         shot(app, "05-joined")
 
+        phase("strap")
         // Heart-rate strap (P08-M05): the Simulator's simulated strap, through the same standard format and rules.
         tap(app.buttons["row-heart-rate"])
         let simStrap = app.buttons["strap-simulated-strap"]
@@ -103,49 +84,84 @@ final class RecordingFlowUITests: XCTestCase {
         XCTAssertTrue(start.waitForExistence(timeout: 5))
         start.tap()
 
+        phase("recording")
         // Recording: readings reach the server.
         let sentRow = app.descendants(matching: .any)["row-sent"]
         XCTAssertTrue(sentRow.waitForExistence(timeout: 10))
         let band = app.descendants(matching: .any)["band-title"]
-        XCTAssertTrue(waitUntil(60) { (try? self.storedSamples()) ?? 0 >= 3 }, "no readings reached the server")
+        XCTAssertTrue(waitUntil(60) { ((try? self.samples(sessionId)) ?? []).count >= 3 }, "no readings reached the server")
         XCTAssertTrue(waitUntil(10) { band.label.contains("Recording") })
-        XCTAssertTrue(waitUntil(15) { (try? self.storedHeartRates().compactMap { $0 }.count) ?? 0 >= 2 },
+        XCTAssertTrue(waitUntil(15) { ((try? self.samples(sessionId)) ?? []).compactMap(\.hr).count >= 2 },
                       "no heart rate reached the server")
-        XCTAssertEqual(try storedHeartRateSources(), ["simulated.hrs"])
+        XCTAssertEqual(Set(try samples(sessionId).compactMap(\.hrSource)), ["simulated.hrs"])
         shot(app, "06-recording")
 
+        phase("background")
         // Background: the app keeps recording with the location background mode (the Simulator, not a device).
-        let before = try storedSamples()
+        let before = try samples(sessionId).count
         XCUIDevice.shared.press(.home)
         sleep(3)
         shot(XCUIApplication(bundleIdentifier: "com.apple.springboard"), "07-background")
         sleep(20)
-        let after = try storedSamples()
+        let after = try samples(sessionId).count
         XCTAssertGreaterThan(after, before + 5, "recording did not continue in the background (\(before) → \(after))")
-        app.activate()
-
         // The strap went out of range for 4 s and came back by itself: a gap with no heart rate (unknown, never 0),
-        // then readings again.
-        XCTAssertTrue(waitUntil(20) { self.hasReconnectionGap((try? self.storedHeartRates()) ?? []) },
-                      "no reconnection after the strap was lost: \((try? self.storedHeartRates()) ?? [])")
+        // then readings again. Checked from the server while the app is still in the background.
+        XCTAssertTrue(waitUntil(20) { self.hasReconnectionGap(((try? self.samples(sessionId)) ?? []).map(\.hr)) },
+                      "no reconnection after the strap was lost: \(((try? self.samples(sessionId)) ?? []).map(\.hr))")
 
-        // Interruption (P08-M04): the app is ended mid-recording, then opened again. It continues by itself from
-        // what it kept on the phone, with new sequence numbers (a reused one would be a duplicate and not stored).
-        XCTAssertTrue(sentRow.waitForExistence(timeout: 10))
+        phase("interruption offline")
+        // Ended from the background, reopened without network (#234): it continues by itself, and every reading
+        // it takes now is known to be waiting on the phone.
         app.terminate()
-        let whileClosed = try storedSamples()
-        sleep(3)
+        let sentBeforeOffline = try samples(sessionId)
+        let lastSentSeq = sentBeforeOffline.map(\.seq).max() ?? -1
+        app.launchEnvironment["KINETICS_SIM_OFFLINE"] = "1"
+        let offlineLaunch = Date()
         app.launch()
         let resumed = app.descendants(matching: .any)["resumed"]
-        XCTAssertTrue(resumed.waitForExistence(timeout: 20), "the recording did not continue after the app was ended")
-        XCTAssertTrue(waitUntil(30) { (try? self.storedSamples()) ?? 0 >= whileClosed + 5 },
-                      "no new readings after the app was opened again")
+        XCTAssertTrue(resumed.waitForExistence(timeout: 30), "the recording did not continue after the app was ended")
+        let connection = app.descendants(matching: .any)["row-connection"]
+        XCTAssertTrue(waitUntil(40) { (self.firstNumber(after: "Offline", in: connection.label) ?? 0) >= 5 },
+                      "no readings kept on the phone while offline: \(connection.label)")
+        let waitingOnPhone = try XCTUnwrap(firstNumber(after: "Offline", in: connection.label))
+        shot(app, "09a-offline-waiting")
+        app.terminate()
+        let offlineEnd = Date()
+        let duringOffline = try samples(sessionId)
+        XCTAssertEqual(duringOffline.count, sentBeforeOffline.count, "readings were sent while the app had no network")
+
+        phase("interruption online")
+        app.launchEnvironment.removeValue(forKey: "KINETICS_SIM_OFFLINE")
+        let onlineLaunch = Date()
+        app.launch()
+        XCTAssertTrue(resumed.waitForExistence(timeout: 30), "the recording did not continue after the second interruption")
+        // First the readings that were waiting: all of them, with their own sequence numbers and times.
+        var pending: [Stored] = []
+        XCTAssertTrue(waitUntil(60) {
+            pending = ((try? self.samples(sessionId)) ?? []).filter { $0.seq > lastSentSeq && $0.t <= offlineEnd }
+            return pending.count >= waitingOnPhone
+        }, "readings kept on the phone did not all arrive: \(pending.count) of \(waitingOnPhone)")
+        let pendingSeqs = pending.map(\.seq)
+        XCTAssertEqual(pendingSeqs.count, Set(pendingSeqs).count, "a waiting reading was stored twice")
+        // Not renumbered or altered: sequence order is time order, measured before the offline launch ended, and
+        // uploaded only after the phone was online again.
+        XCTAssertEqual(pending.sorted { $0.seq < $1.seq }.map(\.t), pending.sorted { $0.t < $1.t }.map(\.t))
+        XCTAssertTrue(pending.allSatisfy { $0.receivedAt >= onlineLaunch.addingTimeInterval(-2) },
+                      "a reading measured while offline was stored before the phone was online again")
+        XCTAssertTrue(pending.contains { $0.t >= offlineLaunch }, "nothing measured during the offline launch arrived")
+        // Then new readings, numbered after every waiting one.
+        XCTAssertTrue(waitUntil(30) {
+            ((try? self.samples(sessionId)) ?? []).contains { $0.t > onlineLaunch.addingTimeInterval(1) }
+        }, "no new readings after the app was opened again")
+        let all = try samples(sessionId)
+        let newOnes = all.filter { $0.t > onlineLaunch.addingTimeInterval(1) }
+        XCTAssertGreaterThan(newOnes.map(\.seq).min() ?? 0, pendingSeqs.max() ?? .max, "a new reading reused or preceded a waiting one")
+        XCTAssertEqual(all.map(\.seq).count, Set(all.map(\.seq)).count)
         XCTAssertTrue(app.descendants(matching: .any)["row-storage"].exists)
-        let seqs = try storedSeqs()
-        XCTAssertEqual(seqs.count, Set(seqs).count)
-        XCTAssertEqual(seqs, seqs.sorted(), "readings are not in sequence order")
         shot(app, "09-resumed")
 
+        phase("coach ends")
         // The coach ends the session: the phone stops by itself and says why.
         XCTAssertEqual(try coach("POST", "v1/sessions/\(sessionId)/end", body: "{}").status, 200)
         let reason = app.staticTexts["done-reason"]
@@ -153,9 +169,153 @@ final class RecordingFlowUITests: XCTestCase {
         XCTAssertTrue(reason.label == "Your coach ended the session" || reason.label == "Your coach removed this phone",
                       "unexpected stop reason: \(reason.label)")
         shot(app, "08-done")
+        phase("done")
+    }
+
+    func testStopSharingWhileWaitingForGPSAndAfterAnInterruptedUpload() throws {
+        let code = try required("KINETICS_CODE_STOP")
+        let sessionId = try required("KINETICS_SESSION_STOP")
+        _ = try required("KINETICS_API"); _ = try required("KINETICS_TOKEN")
+        let app = XCUIApplication()
+        // The largest accessibility text size: the Stop control must still be reachable.
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        app.launchEnvironment["KINETICS_SIM_OFFLINE"] = "1"
+        app.launchEnvironment["KINETICS_SIM_FIX_DELAY"] = "15"
+        phase("launch")
+        app.launch()
+
+        phase("join")
+        join(app, code: code, expectedName: "Sim Stopper", checkBack: false)
+        let start = app.buttons["start-recording"]
+        XCTAssertTrue(start.waitForExistence(timeout: 20), "did not join")
+        start.tap()
+
+        phase("stop while waiting for GPS")
+        let band = app.descendants(matching: .any)["band-title"]
+        XCTAssertTrue(waitUntil(10) { band.label.contains("Waiting for GPS") }, "not waiting for GPS: \(band.label)")
+        // Found by its accessibility label, as VoiceOver and Voice Control find it.
+        let stop = app.buttons["Stop sharing"].firstMatch
+        XCTAssertTrue(stop.waitForExistence(timeout: 5), "no Stop sharing control")
+        if !stop.isHittable { app.swipeUp() }
+        XCTAssertTrue(stop.isHittable, "Stop sharing cannot be reached with large text")
+        shot(app, "10-waiting-large-text")
+        stop.tap()
+        let keep = app.buttons["Keep recording"]
+        XCTAssertTrue(keep.waitForExistence(timeout: 5), "Stop did not ask first")
+        shot(app, "10a-stop-asks")
+        keep.tap()
+        XCTAssertTrue(waitUntil(5) { !keep.exists })
+        XCTAssertFalse(band.label.contains("stopped"), "cancelling stopped the recording: \(band.label)")
+        XCTAssertTrue(app.buttons["Stop sharing"].firstMatch.exists)
+
+        phase("stop with readings waiting")
+        // The positions arrive after the delay; the phone has no network, so they wait on it (a delayed upload).
+        let connection = app.descendants(matching: .any)["row-connection"]
+        XCTAssertTrue(waitUntil(45) { (self.firstNumber(after: "Offline", in: connection.label) ?? 0) >= 3 },
+                      "no readings kept on the phone: \(connection.label) · \(band.label)")
+        let stopAgain = app.buttons["Stop sharing"].firstMatch
+        if !stopAgain.isHittable { app.swipeUp() }
+        stopAgain.tap()
+        let confirm = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", "Stop sharing", "stop")).firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), "no confirmation for Stop sharing")
+        confirm.tap()
+        let stoppedAt = Date()
+        XCTAssertTrue(waitUntil(10) { band.label.contains("You stopped sharing") }, "not stopped: \(band.label)")
+        XCTAssertTrue(app.descendants(matching: .any)["tracking-off"].waitForExistence(timeout: 5))
+        let finishing = app.descendants(matching: .any)["finishing"]
+        XCTAssertTrue(finishing.waitForExistence(timeout: 5), "no readings left to upload after Stop")
+        let left = try XCTUnwrap(firstNumber(after: "upload:", in: finishing.label), finishing.label)
+        XCTAssertGreaterThanOrEqual(left, 3)
+        shot(app, "11-stopped-uploading")
+        XCTAssertEqual(try samples(sessionId).count, 0, "readings were sent while the app had no network")
+
+        phase("interrupted upload")
+        // Ended during the upload, reopened online: it only drains what was saved, then erases it.
+        app.terminate()
+        app.launchEnvironment.removeValue(forKey: "KINETICS_SIM_OFFLINE")
+        app.launchEnvironment.removeValue(forKey: "KINETICS_SIM_FIX_DELAY")
+        app.launch()
+        let reason = app.staticTexts["done-reason"]
+        XCTAssertTrue(reason.waitForExistence(timeout: 60), "the saved readings did not finish uploading")
+        XCTAssertEqual(reason.label, "You stopped sharing")
+        let stored = try samples(sessionId)
+        XCTAssertGreaterThanOrEqual(stored.count, left, "readings saved before the interruption were lost")
+        XCTAssertEqual(stored.map(\.seq).count, Set(stored.map(\.seq)).count)
+        XCTAssertTrue(stored.allSatisfy { $0.t <= stoppedAt.addingTimeInterval(1) }, "a reading was measured after Stop")
+        XCTAssertFalse(app.descendants(matching: .any)["erase-failed"].exists, "the saved readings were not erased")
+        shot(app, "12-done-after-interrupted-upload")
+        // No new measurement after the final drain.
+        sleep(5)
+        XCTAssertEqual(try samples(sessionId).count, stored.count, "readings kept arriving after the upload finished")
+        phase("done")
+    }
+
+    // MARK: - Steps
+
+    /// Code, identity, disclosure and location permission, up to the joined screen.
+    private func join(_ app: XCUIApplication, code: String, expectedName: String, checkBack: Bool) {
+        tap(app.buttons["type-code"])
+        let server = app.textFields["server"]
+        server.tap()
+        if let current = server.value as? String, !current.isEmpty, current != server.placeholderValue {
+            server.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count))
+        }
+        server.typeText(api)
+        let codeField = app.textFields["code"]
+        codeField.tap()
+        codeField.typeText(code)
+        shot(app, "01-code")
+        tap(app.buttons["next"])
+
+        // Is this you?
+        let isMe = app.switches["is-me"]
+        XCTAssertTrue(isMe.waitForExistence(timeout: 20), "the lookup did not reach the identity screen")
+        XCTAssertTrue(app.staticTexts[expectedName].exists)
+        switchOn(isMe)
+        shot(app, "02-identity")
+        tap(app.buttons["identity-continue"])
+
+        // What this phone will share
+        let agree = app.switches["agree"]
+        XCTAssertTrue(agree.waitForExistence(timeout: 5))
+        switchOn(agree)
+        shot(app, "03-disclosure")
+        if checkBack {
+            // P08-R01 (#205): Back to "Is this you?" clears the agreement, so it is never carried over to whoever
+            // is chosen next; joining needs it to be given again.
+            tap(app.buttons["disclosure-back"])
+            XCTAssertTrue(isMe.waitForExistence(timeout: 5))
+            tap(app.buttons["identity-continue"])
+            XCTAssertTrue(agree.waitForExistence(timeout: 5))
+            XCTAssertEqual(agree.value as? String, "0", "the agreement survived going Back")
+            XCTAssertFalse(app.buttons["disclosure-continue"].isEnabled, "joining was possible without agreeing again")
+            switchOn(agree)
+        }
+        XCTAssertTrue(app.buttons["disclosure-continue"].isEnabled)
+        tap(app.buttons["disclosure-continue"])
+
+        // Location: the app's explanation, then the system's prompt (While Using the App), unless already allowed.
+        if app.buttons["location-continue"].waitForExistence(timeout: 5) {
+            shot(app, "04-location")
+            tap(app.buttons["location-continue"])
+            let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+            let allow = springboard.alerts.buttons["Allow While Using App"]
+            if allow.waitForExistence(timeout: 10) { allow.tap() }
+        }
     }
 
     // MARK: - Helpers
+
+    private func required(_ name: String) throws -> String {
+        guard let value = env[name], !value.isEmpty else { throw FixtureMissing(name: name) }
+        return value
+    }
+
+    /// Marks a phase in the log and in the result bundle, so a failure names where it happened (#237).
+    private func phase(_ name: String) {
+        print("KINETICS-PHASE \(name) [\(name == "done" ? "end" : "start")] \(String(describing: type(of: self)))/\(self.name)")
+        XCTContext.runActivity(named: "phase: \(name)") { _ in }
+    }
 
     private func tap(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(element.waitForExistence(timeout: 10), "missing \(element)", file: file, line: line)
@@ -187,6 +347,13 @@ final class RecordingFlowUITests: XCTestCase {
         return condition()
     }
 
+    /// The first whole number after `marker` in `text` ("Offline · 12 on phone" → 12).
+    private func firstNumber(after marker: String, in text: String) -> Int? {
+        guard let range = text.range(of: marker) else { return nil }
+        let digits = text[range.upperBound...].drop { !$0.isNumber }.prefix { $0.isNumber }
+        return Int(digits)
+    }
+
     /// The coach's side, as the web app would do it.
     private func coach(_ method: String, _ path: String, body: String? = nil) throws -> (status: Int, json: [String: Any]) {
         var request = URLRequest(url: URL(string: api)!.appendingPathComponent(path))
@@ -206,18 +373,30 @@ final class RecordingFlowUITests: XCTestCase {
         return (result.0, (try? JSONSerialization.jsonObject(with: result.1)) as? [String: Any] ?? [:])
     }
 
-    private func samples() throws -> [[String: Any]] {
+    /// One stored reading, as the coach's trajectory returns it.
+    struct Stored {
+        var seq: Int
+        var t: Date
+        var receivedAt: Date
+        var hr: Double?
+        var hrSource: String?
+    }
+
+    private static let iso: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+
+    private func samples(_ sessionId: String) throws -> [Stored] {
         let (status, json) = try coach("GET", "v1/sessions/\(sessionId)/trajectory")
         guard status == 200 else { return [] }
         let devices = json["devices"] as? [[String: Any]] ?? []
-        return devices.flatMap { ($0["samples"] as? [[String: Any]]) ?? [] }
-    }
-
-    /// Heart rate per stored reading, in time order (nil where there was none).
-    private func storedHeartRates() throws -> [Double?] { try samples().map { $0["hr"] as? Double } }
-
-    private func storedHeartRateSources() throws -> Set<String> {
-        Set(try samples().compactMap { $0["hrSource"] as? String })
+        return devices.flatMap { ($0["samples"] as? [[String: Any]]) ?? [] }.compactMap { s in
+            guard let seq = s["seq"] as? Int, let t = (s["t"] as? String).flatMap(Self.iso.date(from:)),
+                  let received = (s["receivedAt"] as? String).flatMap(Self.iso.date(from:)) else { return nil }
+            return Stored(seq: seq, t: t, receivedAt: received, hr: s["hr"] as? Double, hrSource: s["hrSource"] as? String)
+        }
     }
 
     /// Readings with heart rate, then at least one without, then with again.
@@ -225,19 +404,5 @@ final class RecordingFlowUITests: XCTestCase {
         guard let first = hr.firstIndex(where: { $0 != nil }) else { return false }
         guard let gap = hr[first...].firstIndex(where: { $0 == nil }) else { return false }
         return hr[gap...].contains { $0 != nil }
-    }
-
-    private func storedSeqs() throws -> [Int] {
-        let (status, json) = try coach("GET", "v1/sessions/\(sessionId)/trajectory")
-        guard status == 200 else { return [] }
-        let devices = json["devices"] as? [[String: Any]] ?? []
-        return devices.flatMap { (($0["samples"] as? [[String: Any]]) ?? []).compactMap { $0["seq"] as? Int } }
-    }
-
-    private func storedSamples() throws -> Int {
-        let (status, json) = try coach("GET", "v1/sessions/\(sessionId)/trajectory")
-        guard status == 200 else { return 0 }
-        let devices = json["devices"] as? [[String: Any]] ?? []
-        return devices.reduce(0) { $0 + (($1["samples"] as? [Any])?.count ?? 0) }
     }
 }
