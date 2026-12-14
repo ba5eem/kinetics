@@ -82,8 +82,12 @@ public struct HeartRateMeasurement: Equatable, Sendable {
         }
         var rr: [Double] = []
         if flags & 0x10 != 0 {
+            // RR present means at least one complete interval (#252): a packet without one is truncated.
+            guard let first = u16() else { return .failure(.truncated) }
+            rr.append(Double(first) / 1024)
             while let v = u16() { rr.append(Double(v) / 1024) }
-            // A trailing odd byte is not an interval; it is ignored.
+            // Policy kept from D-049: a trailing odd byte after complete intervals is not an interval; it is
+            // ignored (padding), and the measurement stands.
         }
         return .success(HeartRateMeasurement(bpm: bpm, contact: contact, energyExpendedKJ: energy, rrIntervals: rr))
     }

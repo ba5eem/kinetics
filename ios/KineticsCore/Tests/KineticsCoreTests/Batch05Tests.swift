@@ -539,3 +539,43 @@ import Testing
         #expect(!s.wantsTicks)
     }
 }
+
+/// #252: the RR-present flag needs at least one complete interval.
+@Suite struct RRIntervalTests {
+    let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+
+    @Test func aFlaggedPacketWithoutACompleteIntervalIsTruncated() {
+        // 8-bit and 16-bit bpm, with and without energy; zero or one RR byte after the other fields.
+        let short: [[UInt8]] = [
+            [0x10, 147], [0x10, 148, 0x01],
+            [0x11, 0x93, 0x00], [0x11, 0x93, 0x00, 0x02],
+            [0x18, 147, 0x10, 0x00], [0x18, 147, 0x10, 0x00, 0x05],
+            [0x19, 0x93, 0x00, 0x10, 0x00], [0x19, 0x93, 0x00, 0x10, 0x00, 0x05],
+        ]
+        for bytes in short { #expect(HeartRateMeasurement.parse(bytes) == .failure(.truncated), "\(bytes)") }
+    }
+
+    @Test func validPacketsKeepTheirMeaning() throws {
+        #expect(try HeartRateMeasurement.parse([0x00, 72]).get().rrIntervals.isEmpty)
+        #expect(try HeartRateMeasurement.parse([0x10, 72, 0x00, 0x04]).get().rrIntervals == [1])
+        #expect(try HeartRateMeasurement.parse([0x10, 72, 0x00, 0x04, 0x00, 0x02]).get().rrIntervals == [1, 0.5])
+        #expect(try HeartRateMeasurement.parse([0x10, 72, 0x00, 0x04, 0x07]).get().rrIntervals == [1]) // trailing byte
+        #expect(try HeartRateMeasurement.parse([0x18, 72, 0x10, 0x00, 0x00, 0x04]).get().rrIntervals == [1])
+    }
+
+    @Test func aRejectedPacketIsCountedOnceAndNeverRefreshesTheReading() {
+        var s = HeartRateStrap()
+        _ = s.handle(.radio(.poweredOn), now: t0)
+        _ = s.choose(id: "p1", name: nil, now: t0)
+        _ = s.handle(.connected(id: "p1"), now: t0)
+        _ = s.handle(.chars([.init("2A37", notify: true)]), now: t0)
+        _ = s.handle(.hrOn(), now: t0)
+        _ = s.handle(.hr([0x10, 120, 0x00, 0x04]), now: t0)
+        #expect(s.reading(now: t0)?.bpm == 120)
+        // At the stale boundary a truncated packet arrives: counted once, the old reading is not refreshed.
+        let boundary = t0.addingTimeInterval(s.config.staleAfter)
+        _ = s.handle(.hr([0x10, 147]), now: boundary)
+        #expect(s.malformed == 1 && s.lastAt == t0 && s.last?.bpm == 120)
+        #expect(s.reading(now: boundary.addingTimeInterval(0.01)) == nil)
+    }
+}
