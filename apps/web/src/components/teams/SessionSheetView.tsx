@@ -28,6 +28,11 @@ function without<T>(m: Record<string, T>, key: string): Record<string, T> {
   return next;
 }
 
+/** #124: true when `id` is selected but is not among `choices` (the athlete left the list since it was chosen). */
+function missingChoice(id: string, choices: readonly { athleteId: string }[]): boolean {
+  return id !== "" && !choices.some((c) => c.athleteId === id);
+}
+
 /** P07-M02: the record a coach keeps for one practice or game: attendance, notes, substitutions and drills. */
 export function SessionSheetView({ sessionId }: { sessionId: string }) {
   const canEdit = useCanEdit();
@@ -48,6 +53,8 @@ export function SessionSheetView({ sessionId }: { sessionId: string }) {
   const attQueued = useRef(new Map<string, AttendanceStatus | null>());
   // #122: when a refused athlete's row disappears and focus fell to the page, focus moves to the message about it.
   const focusGone = useRef<string | null>(null);
+  // #124: the label each selected athlete had when chosen, so a selection whose athlete left the record is still named.
+  const [chosenLabels, setChosenLabels] = useState<Record<string, string>>({});
   useEffect(() => {
     const id = focusGone.current;
     if (!id) return;
@@ -74,6 +81,10 @@ export function SessionSheetView({ sessionId }: { sessionId: string }) {
   // #114: labels that tell athletes with the same name and number apart, everywhere on this page.
   const labels = rosterLabels([...roster, ...sheet.notInSession]);
   const label = (e: (typeof roster)[number]) => labels.get(e.athleteId) ?? e.displayName;
+  const remember = (id: string) => {
+    const l = labels.get(id);
+    if (id && l) setChosenLabels((m) => (m[id] === l ? m : { ...m, [id]: l }));
+  };
   const nameOf = (id: string | null) => {
     const e = id ? roster.find((r) => r.athleteId === id) : undefined;
     return e ? label(e) : id ? "Removed athlete" : "—";
@@ -137,6 +148,17 @@ export function SessionSheetView({ sessionId }: { sessionId: string }) {
   const counts = attendanceSummary(sheet);
   const goneProblems = Object.entries(attProblem).filter(([id]) => !roster.some((r) => r.athleteId === id));
   const active = roster.filter((e) => e.status === "active");
+  // #124: a selection is kept only while its athlete is still a choice. One that left (removed from the record,
+  // deactivated, deleted) stays selected but is shown as unavailable and blocks the form until the coach chooses
+  // again: what is shown is always what would be sent, and nothing is redirected to the whole session.
+  const noteGone = missingChoice(note.athleteId, roster);
+  const subInGone = missingChoice(sub.inId, active);
+  const subOutGone = missingChoice(sub.outId, active);
+  const goneOption = (id: string) => (
+    <option value={id} disabled>
+      Unavailable: {chosenLabels[id] ?? "an athlete no longer in this record"} (choose again)
+    </option>
+  );
 
   return (
     <main className="flex-1 w-full max-w-5xl mx-auto p-6 flex flex-col gap-5 min-w-0 [overflow-wrap:anywhere]">
@@ -284,6 +306,7 @@ export function SessionSheetView({ sessionId }: { sessionId: string }) {
               aria-label="Record a substitution"
               onSubmit={(e) => {
                 e.preventDefault();
+                if (subInGone || subOutGone) return setError("Substitution: an athlete you chose is no longer available. Choose again.");
                 const t = sub.time.trim() ? timeOnSessionDay(session.startedAt, sub.time) : undefined;
                 if (t === null) return setError("Time: use hours and minutes, e.g. 19:30.");
                 // #115: the fields are locked while it is sent; the form clears only if it still holds what was sent.
@@ -296,21 +319,28 @@ export function SessionSheetView({ sessionId }: { sessionId: string }) {
               }}
             >
               <Field label="On" htmlFor="sub-in" className="w-56 max-w-full">
-                <select id="sub-in" disabled={pending} className={inputCls} style={fieldStyle} value={sub.inId} onChange={(e) => setSub({ ...sub, inId: e.target.value })} data-tip="On: the athlete who came onto the field">
+                <select id="sub-in" disabled={pending} className={inputCls} style={fieldStyle} value={sub.inId} onChange={(e) => { remember(e.target.value); setSub({ ...sub, inId: e.target.value }); }} data-tip="On: the athlete who came onto the field">
                   <option value="">—</option>
+                  {subInGone && goneOption(sub.inId)}
                   {active.map((e) => <option key={e.athleteId} value={e.athleteId}>{label(e)}</option>)}
                 </select>
               </Field>
               <Field label="Off" htmlFor="sub-out" className="w-56 max-w-full">
-                <select id="sub-out" disabled={pending} className={inputCls} style={fieldStyle} value={sub.outId} onChange={(e) => setSub({ ...sub, outId: e.target.value })} data-tip="Off: the athlete who left the field">
+                <select id="sub-out" disabled={pending} className={inputCls} style={fieldStyle} value={sub.outId} onChange={(e) => { remember(e.target.value); setSub({ ...sub, outId: e.target.value }); }} data-tip="Off: the athlete who left the field">
                   <option value="">—</option>
+                  {subOutGone && goneOption(sub.outId)}
                   {active.map((e) => <option key={e.athleteId} value={e.athleteId}>{label(e)}</option>)}
                 </select>
               </Field>
               <Field label="Time (optional)" htmlFor="sub-time" className="w-36" hint="blank = now">
                 <input id="sub-time" type="time" step={1} readOnly={pending} className={inputCls} style={fieldStyle} value={sub.time} onChange={(e) => setSub({ ...sub, time: e.target.value })} />
               </Field>
-              <button type="submit" disabled={pending || (!sub.inId && !sub.outId) || sub.inId === sub.outId} className={primaryCls + " mb-5"} style={{ background: "var(--accent)", color: "var(--on-accent)" }} data-tip="Record substitution: store who came on and who went off, at the time given (or now)">
+              {(subInGone || subOutGone) && (
+                <p role="alert" className="basis-full text-sm" data-testid="sub-gone">
+                  ⚠ {[subInGone && "On", subOutGone && "Off"].filter(Boolean).join(" and ")}: the athlete you chose is no longer active in this record. Choose again (or —) before recording.
+                </p>
+              )}
+              <button type="submit" disabled={pending || subInGone || subOutGone || (!sub.inId && !sub.outId) || sub.inId === sub.outId} className={primaryCls + " mb-5"} style={{ background: "var(--accent)", color: "var(--on-accent)" }} data-tip="Record substitution: store who came on and who went off, at the time given (or now)">
                 Record substitution
               </button>
             </form>
@@ -341,6 +371,7 @@ export function SessionSheetView({ sessionId }: { sessionId: string }) {
             aria-label="Add a note"
             onSubmit={(e) => {
               e.preventDefault();
+              if (noteGone) return setError("Note: the athlete it was about is no longer in this record. Choose who it is about.");
               // #115: the note is locked while it is sent; the text box clears only if it still holds what was sent.
               const sent = { ...note };
               act(async () => {
@@ -351,15 +382,21 @@ export function SessionSheetView({ sessionId }: { sessionId: string }) {
             }}
           >
             <Field label="About" htmlFor="note-athlete" className="w-56 max-w-full">
-              <select id="note-athlete" disabled={pending} className={inputCls} style={fieldStyle} value={note.athleteId} onChange={(e) => setNote({ ...note, athleteId: e.target.value })} data-tip="About: the whole session, or one athlete on the roster">
+              <select id="note-athlete" disabled={pending} className={inputCls} style={fieldStyle} value={note.athleteId} onChange={(e) => { remember(e.target.value); setNote({ ...note, athleteId: e.target.value }); }} data-tip="About: the whole session, or one athlete on the roster">
                 <option value="">Whole session</option>
+                {noteGone && goneOption(note.athleteId)}
                 {roster.map((e) => <option key={e.athleteId} value={e.athleteId}>{label(e)}</option>)}
               </select>
             </Field>
             <Field label="Note" htmlFor="note-body" className="flex-1 basis-60 min-w-0" hint={`${note.body.length}/500`}>
               <textarea id="note-body" required maxLength={500} rows={2} readOnly={pending} aria-busy={pending} className="min-h-11 rounded-xl border px-3 py-2 w-full" style={fieldStyle} value={note.body} onChange={(e) => setNote({ ...note, body: e.target.value })} />
             </Field>
-            <button type="submit" disabled={pending || !note.body.trim()} className={primaryCls + " mb-5"} style={{ background: "var(--accent)", color: "var(--on-accent)" }} data-tip="Add note: store this coaching note with the session">
+            {noteGone && (
+              <p role="alert" className="basis-full text-sm" data-testid="note-gone">
+                ⚠ About: the athlete this note was about is no longer in this session&apos;s record. Your note is kept; choose who it is about (or Whole session) to add it.
+              </p>
+            )}
+            <button type="submit" disabled={pending || noteGone || !note.body.trim()} className={primaryCls + " mb-5"} style={{ background: "var(--accent)", color: "var(--on-accent)" }} data-tip="Add note: store this coaching note with the session">
               Add note
             </button>
           </form>
