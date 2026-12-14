@@ -56,6 +56,8 @@ export function Detail(p: {
   isolated: boolean;
   onIsolate: () => void;
   onClose: () => void;
+  /** #8: the viewer's live stream is lost; the values below are last known. */
+  streamNote?: string | null;
 }) {
   const { d } = p;
   if (!d) return <p className="card px-4 py-3 text-sm muted min-h-[72px] flex items-center">Select an athlete on the field, in the roster or in the attention strip to inspect, compare or mark them.</p>;
@@ -64,7 +66,7 @@ export function Detail(p: {
   const a = attentionOf(d);
   const rate = receivedRateHz(p.history);
   const facts: [string, ReactNode, string?][] = [
-    ["Status", a ? `${ATTENTION[a].glyph} ${attentionText(d, p.now)}` : "● live", "detail-status"],
+    ["Status", a ? `${ATTENTION[a].glyph} ${attentionText(d, p.now)}` : p.streamNote ? "⚠ last known (live connection lost)" : "● live", "detail-status"],
     ["Heart rate", hrText(d)],
     ["Direction", directionText(d, p.calibration), "detail-direction"],
     ["Position", s === null ? DASH : s.x === null ? "no fix" : fmtAccuracy(s.hAcc)],
@@ -87,7 +89,7 @@ export function Detail(p: {
         <div className="text-[44px] leading-none font-semibold num whitespace-nowrap" style={{ color: a ? "var(--text-2)" : undefined }}>
           {speedText(s?.speed)}<span className="text-base muted"> mph</span>
         </div>
-        {a && <div className="text-xs muted mt-1">last value, not live</div>}
+        {(a || p.streamNote) && <div className="text-xs muted mt-1">last value, not live</div>}
       </div>
       <div className="min-w-0 col-span-2 md:col-span-1">
         <div className="text-xs muted mb-1">Speed · last 3 min · 0–18 mph</div>
@@ -125,7 +127,7 @@ export function Detail(p: {
         {facts.map(([k, v, id]) => (
           <div key={k} className="flex gap-3 min-w-0">
             <dt className="muted w-[78px] shrink-0">{k}</dt>
-            <dd className="num min-w-0" data-testid={id} style={k === "Status" ? { color: a ? "var(--attn)" : "var(--up)" } : undefined}>{v}</dd>
+            <dd className="num min-w-0" data-testid={id} style={k === "Status" ? { color: a || p.streamNote ? "var(--attn)" : "var(--up)" } : undefined}>{v}</dd>
           </div>
         ))}
       </dl>
@@ -242,6 +244,8 @@ export function Roster(p: {
   setSel: (id: string | null) => void;
   teams: string[];
   compare: string[];
+  /** #8: the viewer's live stream is lost; every row is last known. */
+  streamNote?: string | null;
 }) {
   const body = useRef<HTMLTableSectionElement>(null);
   const move = (e: KeyboardEvent<HTMLTableSectionElement>) => {
@@ -254,6 +258,11 @@ export function Roster(p: {
   };
   return (
     <section aria-label="Roster" className="card relative overflow-auto lg:max-h-[calc(100dvh-80px)] lg:sticky lg:top-2" data-testid="roster">
+      {p.streamNote && (
+        <p className="px-3 py-2 text-xs font-semibold" style={{ borderBottom: "var(--border-w) solid var(--border)", background: "var(--warn-bg)", color: "var(--warn-fg)" }} data-testid="roster-stream-note">
+          {p.streamNote}
+        </p>
+      )}
       {p.filterText !== null && (
         <p className="px-3 py-2 text-xs flex flex-wrap items-center gap-2" style={{ borderBottom: "var(--border-w) solid var(--border)" }} data-testid="roster-filter-note">
           <span>Showing {p.list.length} of {p.total} · {p.filterText}</span>
@@ -317,8 +326,8 @@ export function Roster(p: {
                     {cmp && <span className="text-xs" aria-hidden title="In the comparison">⇄</span>}
                   </button>
                 </td>
-                <td className="px-1 py-[3px] text-xs whitespace-nowrap overflow-hidden" style={{ color: a ? "var(--attn)" : "var(--text-2)" }} title={a ? attentionText(d, p.now)! : "live"}>
-                  {shortStatus(d, p.now)}
+                <td className="px-1 py-[3px] text-xs whitespace-nowrap overflow-hidden" style={{ color: a || p.streamNote ? "var(--attn)" : "var(--text-2)" }} title={a ? attentionText(d, p.now)! : p.streamNote ? "last known: the live connection is lost" : "live"} data-testid="roster-status">
+                  {!a && p.streamNote ? "⚠ last known" : shortStatus(d, p.now)}
                 </td>
                 <td className="px-1 py-[3px] num text-right text-[15px] font-semibold" style={{ color: a ? "var(--text-2)" : undefined, fontWeight: a ? 400 : undefined }}>
                   {speedText(d.latest?.speed)}

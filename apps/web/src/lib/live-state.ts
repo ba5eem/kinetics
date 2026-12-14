@@ -29,6 +29,19 @@ export interface LiveState {
   history: Record<string, HistoryPoint[]>;
   /** Session events (marks, drills) in timeline order (P04-M01). */
   events: SessionEvent[];
+  /**
+   * Whether what is shown is current (#8): "waiting" until the first snapshot, "current" once a snapshot
+   * arrived over an open stream, "lost" from the moment the viewer's stream closes until the next snapshot.
+   * A reconnect alone does not make data current again; only a fresh snapshot does. This is the viewer's
+   * connection, kept apart from each device's own state (a device can be live while the viewer is cut off).
+   */
+  stream: StreamState;
+}
+
+export interface StreamState {
+  status: "waiting" | "current" | "lost";
+  /** Client time (ms) the viewer's stream was lost, while status is "lost". */
+  lostAt: number | null;
 }
 
 /**
@@ -40,7 +53,7 @@ export interface LiveState {
 export const HISTORY_WINDOW_MS = 180_000;
 export const HISTORY_LIMIT = 1800;
 
-export const initialLiveState: LiveState = { devices: {}, endedAt: null, updates: 0, history: {}, events: [] };
+export const initialLiveState: LiveState = { devices: {}, endedAt: null, updates: 0, history: {}, events: [], stream: { status: "waiting", lostAt: null } };
 
 export const fixOf = (s: StoredSample | null) => (s && s.x !== null && s.y !== null ? { x: s.x, y: s.y, t: s.t } : null);
 
@@ -72,7 +85,12 @@ export interface BackfillAction {
   type: "backfill";
   devices: { deviceId: string; samples: StoredSample[] }[];
 }
-export type LiveAction = LiveMessage | BackfillAction;
+/** Client-side action (#8): the viewer's live stream closed; shown data is last known until the next snapshot. */
+export interface StreamLostAction {
+  type: "stream_lost";
+  at: number;
+}
+export type LiveAction = LiveMessage | BackfillAction | StreamLostAction;
 
 /**
  * Merges stored samples into a device's history: only those older than the first
@@ -110,7 +128,7 @@ export function liveReducer(state: LiveState, m: LiveAction): LiveState {
         const last = h?.[h.length - 1];
         if (d.latest && (!last || Date.parse(d.latest.t) > last.t)) history[d.deviceId] = appendHistory(h, d.latest);
       }
-      return { ...state, devices, endedAt: m.endedAt, history, events: m.events };
+      return { ...state, devices, endedAt: m.endedAt, history, events: m.events, stream: { status: "current", lostAt: null } };
     }
     case "updates": {
       const devices = { ...state.devices };
@@ -146,6 +164,10 @@ export function liveReducer(state: LiveState, m: LiveAction): LiveState {
     }
     case "event":
       return state.events.some((e) => e.id === m.event.id) ? state : { ...state, events: insertEvent(state.events, m.event) };
+    case "stream_lost":
+      // An ended session has nothing live to lose; a second close keeps the time of the first.
+      if (state.endedAt !== null || state.stream.status === "lost") return state;
+      return { ...state, stream: { status: "lost", lostAt: m.at } };
     case "session_ended":
       return {
         ...state,
@@ -182,6 +204,18 @@ export function countStates(list: DeviceView[]): Counts {
     if (d.state === "live" && d.latest && d.latest.x === null) c.noFix++;
   }
   return c;
+}
+
+/**
+ * The freshness warning shown on the strip, field, roster and detail while the viewer's stream is lost (#8),
+ * or null when the data is current. Words and a glyph, never colour alone.
+ */
+export function streamNote(stream: StreamState, socketOpen: boolean, now: number): string | null {
+  if (stream.status !== "lost") return null;
+  const ago = stream.lostAt === null ? "" : ` ${Math.max(0, Math.round((now - stream.lostAt) / 1000))} s ago`;
+  return socketOpen
+    ? `⚠ Reconnected, waiting for current data. Positions and values shown are last known, from before the connection was lost${ago}.`
+    : `⚠ Live connection lost${ago}. Positions and values shown are last known, not current.`;
 }
 
 /** Why a device needs the coach's attention, or null when it is live with a position. */

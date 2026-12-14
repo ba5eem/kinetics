@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { LiveDeviceState, StoredSample } from "@kinetics/telemetry";
-import { HISTORY_LIMIT, HISTORY_WINDOW_MS, attentionOf, initialLiveState, insertEvent, liveReducer, mergeBackfill, type LiveState } from "./live-state";
+import { HISTORY_LIMIT, HISTORY_WINDOW_MS, attentionOf, initialLiveState, insertEvent, liveReducer, mergeBackfill, streamNote, type LiveState } from "./live-state";
 
 const sample = (seq: number, sec: number, over: Partial<StoredSample> = {}): StoredSample => ({
   seq,
@@ -87,6 +87,36 @@ describe("liveReducer", () => {
     st = liveReducer(st, { type: "session_ended", sessionId: "s", endedAt: "2026-12-11T10:05:00.000Z" });
     expect(Object.values(st.devices).map((d) => d.state)).toEqual(["offline", "offline"]);
     expect(attentionOf(st.devices["1"]!)).toBe("offline");
+  });
+});
+
+describe("viewer stream freshness (#8)", () => {
+  it("marks shown data last known from a lost stream until the next snapshot, not on reconnect alone", () => {
+    let st = snap([device("1", sample(0, 0)), device("2", sample(0, 0))]);
+    expect(st.stream).toEqual({ status: "current", lostAt: null });
+    expect(streamNote(st.stream, true, 0)).toBeNull();
+    st = liveReducer(st, { type: "stream_lost", at: 1_000 });
+    expect(st.stream).toEqual({ status: "lost", lostAt: 1_000 });
+    // Devices keep their own (server) state: the viewer being cut off is not a device going offline.
+    expect(Object.values(st.devices).map((d) => d.state)).toEqual(["live", "live"]);
+    expect(streamNote(st.stream, false, 13_400)).toBe("⚠ Live connection lost 12 s ago. Positions and values shown are last known, not current.");
+    // A second close (failed retry) keeps the first time.
+    st = liveReducer(st, { type: "stream_lost", at: 5_000 });
+    expect(st.stream.lostAt).toBe(1_000);
+    // The socket reopened but no snapshot yet: still last known, and an update alone does not clear it.
+    st = update(st, "1", sample(1, 1));
+    expect(streamNote(st.stream, true, 20_000)).toMatch(/^⚠ Reconnected, waiting for current data/);
+    st = liveReducer(st, { type: "snapshot", sessionId: "s", endedAt: null, devices: [device("1", sample(2, 2)), device("2", sample(2, 2))], events: [] });
+    expect(st.stream).toEqual({ status: "current", lostAt: null });
+    expect(streamNote(st.stream, true, 20_000)).toBeNull();
+  });
+
+  it("treats a close before the first snapshot as lost, and ignores one after the session ended", () => {
+    expect(liveReducer(initialLiveState, { type: "stream_lost", at: 1 }).stream.status).toBe("lost");
+    let st = snap([device("1", sample(0, 0))]);
+    st = liveReducer(st, { type: "session_ended", sessionId: "s", endedAt: "2026-12-11T10:05:00.000Z" });
+    st = liveReducer(st, { type: "stream_lost", at: 1 });
+    expect(st.stream.status).toBe("current");
   });
 });
 

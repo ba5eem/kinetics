@@ -46,6 +46,8 @@ export function useLiveSession(sessionId: string) {
       ws.onmessage = (ev) => dispatch(JSON.parse(String(ev.data)) as LiveMessage);
       ws.onclose = (ev) => {
         setSocket("closed");
+        // What is shown is now last known, until a fresh snapshot arrives (#8).
+        dispatch({ type: "stream_lost", at: Date.now() });
         if (stopped || ev.code === 4404) return;
         const delay = Math.min(10_000, 1000 * 2 ** retry.current++);
         timer = setTimeout(connect, delay);
@@ -87,5 +89,5 @@ export function useLiveSession(sessionId: string) {
   const list = useMemo(() => Object.values(state.devices).sort(byMarker), [state.devices]);
   const counts = useMemo(() => countStates(list), [list]);
 
-  return { session, error, socket, now, list, counts, endedAt: state.endedAt, updates: state.updates, history: state.history, events: state.events };
+  return { session, error, socket, now, list, counts, endedAt: state.endedAt, updates: state.updates, history: state.history, events: state.events, stream: state.stream };
 }
