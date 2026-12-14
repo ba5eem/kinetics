@@ -49,6 +49,8 @@ export interface AppDeps {
   lab?: LabManager;
   /** Enrollment settings (P07-M04); defaults in DEFAULT_ENROLLMENT. */
   enrollment?: Partial<EnrollmentConfig>;
+  /** Most samples one observations request reads (default MAX_METRICS_ROWS); tests use a small cap (audit #18). */
+  maxMetricsRows?: number;
 }
 
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -420,7 +422,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   registerAuthRoutes(app, { pool, config: authConfig, parse });
   registerAthleteRoutes(app, { pool, now });
   registerTeamRoutes(app, { pool, now });
-  registerObservationRoutes(app, { pool, now });
+  registerObservationRoutes(app, { pool, now, maxRows: deps.maxMetricsRows });
   registerReplayRoutes(app, { pool });
   registerSpatialRoutes(app, { pool, now });
   registerPlaybookRoutes(app, { pool, parse });

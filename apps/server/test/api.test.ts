@@ -834,4 +834,27 @@ describe("team analytics (P05-M03)", () => {
     expect((await app.inject({ method: "GET", url: "/v1/sessions/ses_none/observations" })).statusCode).toBe(404);
     expect((await app.inject({ method: "GET", url: `/v1/sessions/${id}/observations?vSprint=1` })).json().error).toBe("invalid_vSprint");
   });
+
+  it("does not check windows past a sample-limit cut, and says so (audit #18)", async () => {
+    const id = await teamPractice(15);
+    // 2 devices × 41 samples at 1 Hz; a cap of 50 rows reads seconds 0–24 (two rows per second).
+    const capped = await buildApp({ pool, config: { WEB_ORIGIN: "http://localhost:3000", LOG_LEVEL: "silent" }, auth: TEST_AUTH, maxMetricsRows: 50 });
+    try {
+      const body = (await capped.inject({ method: "GET", url: `/v1/sessions/${id}/observations`, headers: auth })).json();
+      const t0 = Date.UTC(2026, 0, 15, 15, 0, 0);
+      expect(body).toMatchObject({ truncated: true, completeBefore: new Date(t0 + 24_000).toISOString() });
+      // Both windows (session 0–40 s, drill 0–30 s) reach past the cut: nothing is concluded from them.
+      expect(body.observations).toEqual([]);
+      const check = (rule: string) => body.checks.find((c: { rule: string }) => c.rule === rule);
+      expect(check("sprint.peak_decline")).toEqual({ rule: "sprint.peak_decline", checked: 0, fired: 0, notChecked: [{ reason: "truncated", count: 3 }] });
+      expect(check("data.none")).toEqual({ rule: "data.none", checked: 0, fired: 0, notChecked: [{ reason: "truncated", count: 3 }] });
+      expect(check("group.few_full")).toEqual({ rule: "group.few_full", checked: 0, fired: 0, notChecked: [{ reason: "truncated", count: 2 }] });
+      // The uncapped read is complete and checked as before.
+      const full = (await app.inject({ method: "GET", url: `/v1/sessions/${id}/observations` })).json();
+      expect(full).toMatchObject({ truncated: false, completeBefore: null });
+      expect(full.observations.length).toBeGreaterThan(0);
+    } finally {
+      await capped.close();
+    }
+  });
 });

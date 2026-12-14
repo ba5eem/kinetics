@@ -29,6 +29,8 @@ export interface ObservationsResponse {
   checks: RuleCheck[];
   athletes: number;
   truncated: boolean;
+  /** When truncated: every sample before this device time was read; later windows were not checked (audit #18). */
+  completeBefore?: string | null;
 }
 
 /** Rows shown before "Show all" in one rule's list. */
@@ -79,7 +81,9 @@ export function ObservationsView({ sessionId }: { sessionId: string }) {
                 {data.observations.length} {data.observations.length === 1 ? "observation" : "observations"} · {data.athletes} athletes · {data.windows.length - 1}{" "}
                 {data.windows.length - 1 === 1 ? "drill" : "drills"} · computed {fmtTime(data.computedAt)} · rules {data.version}, metrics {data.metricsVersion} · sprint from{" "}
                 {mpsToMph(data.params.vSprint).toFixed(1)} mph
-                {data.truncated ? " · TOO MUCH DATA: the newest samples were left out" : ""}
+                {data.truncated
+                  ? ` · TOO MUCH DATA: samples after ${data.completeBefore ? fmtTime(data.completeBefore) : "the start"} were not read, so windows reaching past that time were not checked (see "not checked" below)`
+                  : ""}
               </span>
               <button
                 type="button"

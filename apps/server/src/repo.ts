@@ -369,7 +369,15 @@ export async function samplesBetween(
   from: Date,
   to: Date,
   limit = MAX_METRICS_ROWS,
-): Promise<{ byDevice: Map<string, StoredSample[]>; truncated: boolean }> {
+): Promise<{
+  byDevice: Map<string, StoredSample[]>;
+  truncated: boolean;
+  /**
+   * When truncated: every stored sample with device time before this was read (the rows are a
+   * time-ordered prefix; samples at exactly this time may be missing). Null when nothing was cut (audit #18).
+   */
+  completeBefore: Date | null;
+}> {
   const { rows } = await pool.query<StoredRow>(
     `SELECT ${STORED_COLS} FROM telemetry_sample
      WHERE session_id = $1 AND device_time >= $2 AND device_time <= $3
@@ -378,13 +386,14 @@ export async function samplesBetween(
   );
   const truncated = rows.length > limit;
   if (truncated) rows.length = limit;
+  const completeBefore = truncated ? (rows[rows.length - 1]?.device_time ?? from) : null;
   const out = new Map<string, StoredSample[]>();
   for (const r of rows) {
     const list = out.get(r.device_id) ?? [];
     list.push(toStored(r));
     out.set(r.device_id, list);
   }
-  return { byDevice: out, truncated };
+  return { byDevice: out, truncated, completeBefore };
 }
 
 /** Most recent sample (by device time, then seq) for each device in a session. */
