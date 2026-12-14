@@ -60,6 +60,8 @@ interface Ctx {
   now: () => Date;
   /** Simulation Lab clocks: an active run's windows end at its simulated now (audit #271). */
   sim?: SimClocks | null;
+  /** Most samples one read may hold (default MAX_METRICS_ROWS); tests use a small cap (audit #82). */
+  maxRows?: number;
   parse: <S extends z.ZodType>(schema: S, body: unknown, reply: FastifyReply) => z.output<S> | undefined;
 }
 
@@ -150,16 +152,25 @@ const athleteOf = (d: SessionDevice): RepAthlete => ({
 const trackOf = (deviceId: string, samples: Parameters<typeof buildTrack>[1], team: string | null | undefined) =>
   buildTrack(deviceId, samples, EXECUTION_PARAMS, sideOfTeam(team));
 
-/** Tracks of the given devices around a plan, from stored samples. */
-async function tracksAround(pool: Pool, sessionId: string, doc: PlayDoc, snapMs: number, deviceIds: string[]): Promise<Track[]> {
+/**
+ * Tracks of the given devices around a plan, from stored samples. `truncated` when the read reached its sample
+ * limit: the tracks are then incomplete, and nothing definitive may be computed from them (audit #82).
+ */
+async function tracksAround(pool: Pool, sessionId: string, doc: PlayDoc, snapMs: number, deviceIds: string[], maxRows?: number): Promise<{ tracks: Track[]; truncated: boolean }> {
   const w = comparisonWindow(playTiming(doc));
-  const [{ byDevice }, devices] = await Promise.all([
-    repo.samplesBetween(pool, sessionId, new Date(snapMs + (w.fromS - 3) * 1000), new Date(snapMs + (w.toS + 2) * 1000)),
+  const [{ byDevice, truncated }, devices] = await Promise.all([
+    repo.samplesBetween(pool, sessionId, new Date(snapMs + (w.fromS - 3) * 1000), new Date(snapMs + (w.toS + 2) * 1000), maxRows),
     repo.listDevices(pool, sessionId),
   ]);
   const team = new Map(devices.map((d) => [d.deviceId, d.team]));
-  return deviceIds.map((d) => trackOf(d, byDevice.get(d) ?? [], team.get(d)));
+  return { tracks: deviceIds.map((d) => trackOf(d, byDevice.get(d) ?? [], team.get(d))), truncated };
 }
+
+/** The answer when the telemetry around a rep is more than one read may hold (audit #82). */
+const TELEMETRY_LIMIT = {
+  error: "telemetry_limit",
+  message: "There is more telemetry around this snap than one read may hold, so it cannot be fitted or compared completely. Nothing incomplete is shown.",
+};
 
 export function registerExecutionRoutes(app: FastifyInstance, ctx: Ctx) {
   const { pool, parse } = ctx;
@@ -227,7 +238,11 @@ export function registerExecutionRoutes(app: FastifyInstance, ctx: Ctx) {
     }
     const snapMs = Date.parse(body.snapAt);
     if (body.spot && body.dir) return { snapMs, spot: body.spot, dir: body.dir, spotSource: "coach" as const };
-    const tracks = await tracksAround(pool, sessionId, doc, snapMs, body.assignments.map((a) => a.deviceId));
+    const { tracks, truncated } = await tracksAround(pool, sessionId, doc, snapMs, body.assignments.map((a) => a.deviceId), ctx.maxRows);
+    if (truncated) {
+      void reply.code(422).send(TELEMETRY_LIMIT);
+      return null;
+    }
     // The same fit the suggestion showed (#71); the direction is the coach's when given (#76).
     const fit = fitPlacement(doc, tracks, body.assignments, snapMs, EXECUTION_PARAMS, body.dir === null ? {} : { dir: body.dir });
     if (!fit) {
@@ -269,11 +284,24 @@ export function registerExecutionRoutes(app: FastifyInstance, ctx: Ctx) {
     const doc = row.document;
     const w = comparisonWindow(playTiming(doc));
     const devices = await repo.listDevices(pool, session.id);
-    const { byDevice, truncated } = await repo.samplesBetween(pool, session.id, new Date(from + (w.fromS - 3) * 1000), new Date(to + (w.toS + 2) * 1000));
+    const { byDevice, truncated, completeBefore } = await repo.samplesBetween(pool, session.id, new Date(from + (w.fromS - 3) * 1000), new Date(to + (w.toS + 2) * 1000), ctx.maxRows);
     const tracks = devices.map((d) => trackOf(d.deviceId, byDevice.get(d.deviceId) ?? [], d.team));
     const minStarted = snapStarters(doc);
-    const snaps: { t: number; started: number | null; of: number | null }[] =
-      at !== null ? [{ t: at, started: null, of: null }] : findSnaps(tracks, from, to, { minStarted }).slice(0, PLAY_REP_LIMITS.snaps);
+    // Audit #82: a snap is decided only when every sample its suggestion uses was read; the listed snaps are capped.
+    // `searched` is how far the range was really searched, so the rest can be asked for.
+    let searched = to;
+    if (truncated && completeBefore) searched = Math.min(searched, completeBefore.getTime() - (w.toS + 2) * 1000);
+    let snaps: { t: number; started: number | null; of: number | null }[] = [];
+    if (at !== null) {
+      if (!truncated) snaps = [{ t: at, started: null, of: null }];
+    } else {
+      const found = findSnaps(tracks, from, to, { minStarted }).filter((s) => s.t < searched);
+      snaps = found.slice(0, PLAY_REP_LIMITS.snaps);
+      // Snaps are at least snapMinGapS apart: none lies between the last listed one and this.
+      if (found.length > PLAY_REP_LIMITS.snaps) searched = snaps[snaps.length - 1]!.t + EXECUTION_PARAMS.snapMinGapS * 1000;
+    }
+    const moreSnaps = at !== null ? truncated : searched < to;
+    const continueFrom = at === null && moreSnaps && searched > from ? new Date(searched).toISOString() : null;
     const res: SuggestResponse = {
       version: EXECUTION_VERSION,
       playId: row.id,
@@ -290,6 +318,9 @@ export function registerExecutionRoutes(app: FastifyInstance, ctx: Ctx) {
       })),
       athletes: devices.map(athleteOf),
       truncated,
+      moreSnaps,
+      searchedTo: at === null ? new Date(Math.min(searched, to)).toISOString() : null,
+      continueFrom,
     };
     return sendJson(req, reply, res);
   });
@@ -337,7 +368,8 @@ export function registerExecutionRoutes(app: FastifyInstance, ctx: Ctx) {
     if (!rep) return reply.code(404).send({ error: "rep_not_found" });
     const snapMs = Date.parse(rep.snapAt);
     const devices = await repo.listDevices(pool, session.id);
-    const tracks = await tracksAround(pool, session.id, rep.document, snapMs, rep.assignments.map((a) => a.deviceId));
+    const { tracks, truncated } = await tracksAround(pool, session.id, rep.document, snapMs, rep.assignments.map((a) => a.deviceId), ctx.maxRows);
+    if (truncated) return reply.code(422).send({ ...TELEMETRY_LIMIT, rep });
     const fit = fitPlacement(rep.document, tracks, rep.assignments, snapMs);
     const comparison = compareExecution(rep.document, tracks, { ...rep, snapMs }, { spotUncertaintyM: rep.spotSource === "fitted" ? (fit?.uncertaintyM ?? null) : null });
     const res: PlayRepResponse = {

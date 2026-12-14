@@ -1055,7 +1055,20 @@ export interface SuggestResponse {
   minStarted: number;
   snaps: SnapSuggestion[];
   athletes: RepAthlete[];
+  /** The telemetry read reached its sample limit (snaps after `searchedTo` were not looked for). */
   truncated: boolean;
+  /**
+   * Audit #82: the search did not cover the whole range: more than `PLAY_REP_LIMITS.snaps` snaps were found (only
+   * the first are listed), or the sample limit cut the read. Exactly 40 snaps in a fully searched range is false.
+   */
+  moreSnaps: boolean;
+  /** The range was searched for snaps up to (not including) this time; null with `at`. */
+  searchedTo: string | null;
+  /**
+   * With `moreSnaps`: search again from here (to the same end) for the rest. Null when the sample limit leaves
+   * nothing searchable: choose a shorter range.
+   */
+  continueFrom: string | null;
 }
 
 export const PLAY_REP_LIMITS = { repsPerSession: 500, labelChars: 80, suggestRangeS: 30 * 60, snaps: 40 } as const;

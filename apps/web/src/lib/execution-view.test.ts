@@ -1,3 +1,4 @@
+import { findStatus } from "./execution-view";
 import { describe, expect, it } from "vitest";
 import { FIELD_WIDTH_M, YARD_M } from "@kinetics/field";
 import { HASH_Y_M, newPlay } from "@kinetics/playbook";
@@ -188,3 +189,25 @@ describe("snap starters and movement starts (#78, #79)", () => {
     expect(startText({ ...a, kind: "motion", startedS: 0, startEvidence: "start" })).toBe("—");
   });
 });
+
+describe("findStatus (audit #82)", () => {
+  const snap = (k: number) => ({ snapAt: new Date(Date.UTC(2026, 0, 11, 15, 0, k)).toISOString() }) as SnapSuggestion;
+  const base = { minStarted: 2, truncated: false, moreSnaps: false, searchedTo: "2026-01-11T15:10:00.000Z", continueFrom: null, from: "2026-01-11T15:00:00.000Z" };
+  it("tells exactly 40 in a fully searched window apart from 40 of more", () => {
+    const forty = Array.from({ length: 40 }, (_, k) => snap(k));
+    expect(findStatus({ ...base, snaps: forty })).toBe("40 snaps suggested.");
+    const more = findStatus({ ...base, snaps: forty, moreSnaps: true, searchedTo: "2026-01-11T15:04:05.000Z", continueFrom: "2026-01-11T15:04:05.000Z" });
+    expect(more).toMatch(/^40 snaps suggested up to .+\. The search stopped there because at most 40 snaps are listed at a time: more snaps may follow\. Use “Find the next snaps” to continue\.$/);
+  });
+  it("says when the telemetry limit cut the search, and when only a shorter range can help", () => {
+    expect(findStatus({ ...base, snaps: [snap(1)], truncated: true, moreSnaps: true, continueFrom: "2026-01-11T15:02:00.000Z" })).toMatch(/more telemetry than one search reads: more snaps may follow/);
+    expect(findStatus({ ...base, snaps: [], truncated: true, moreSnaps: true })).toBe(
+      "The search could not cover this window: the window holds more telemetry than one search reads. Choose a shorter range in the replay.",
+    );
+  });
+  it("keeps the plain answers for a complete search", () => {
+    expect(findStatus({ ...base, snaps: [snap(1)] })).toBe("1 snap suggested.");
+    expect(findStatus({ ...base, snaps: [] })).toMatch(/^No snap found: no moment when at least 2 athletes/);
+  });
+});
+

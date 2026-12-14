@@ -84,7 +84,14 @@ export function RepView({ sessionId, repId }: { sessionId: string; repId: string
         setError(null);
         setConfirmFor(null); // a reload asks again before deleting (audit #73)
       },
-      (e) => !ac.signal.aborted && setError(`This rep could not be loaded (${String(e)}).`),
+      (e) =>
+        !ac.signal.aborted &&
+        setError(
+          // Audit #82: the API refuses rather than compare from an incomplete read.
+          String(e).includes("422")
+            ? "This rep cannot be compared: there is more telemetry around its snap than one read may hold, and an incomplete comparison is not shown."
+            : `This rep could not be loaded (${String(e)}).`,
+        ),
     );
     return () => ac.abort();
   }, [sessionId, repId, reload]);

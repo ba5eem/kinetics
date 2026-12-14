@@ -55,7 +55,7 @@ export interface AppDeps {
   liveSnapshotGate?: (sessionId: string) => Promise<void>;
   /** How often live subscriptions re-check their access (ms, default 60 s; audit #269). */
   liveRecheckMs?: number;
-  /** Most samples one observations request reads (default MAX_METRICS_ROWS); tests use a small cap (audit #18). */
+  /** Most samples one observations or play-rep read holds (default MAX_METRICS_ROWS); tests use a small cap (audit #18, #82). */
   maxMetricsRows?: number;
 }
 
@@ -517,7 +517,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   registerReplayRoutes(app, { pool });
   registerSpatialRoutes(app, { pool, now, sim });
   registerPlaybookRoutes(app, { pool, parse });
-  registerExecutionRoutes(app, { pool, now, parse, sim });
+  registerExecutionRoutes(app, { pool, now, parse, sim, maxRows: deps.maxMetricsRows });
   registerTeamsRoutes(app, { pool, now, parse });
   registerFieldRoutes(app, { pool, parse });
   registerEnrollmentRoutes(app, { pool, parse, hub, config: enrollmentConfig });

@@ -280,6 +280,105 @@ describe("audit regressions (P08-R01)", () => {
     return d;
   };
 
+  describe("#82: incomplete snap searches are disclosed; no comparison from an incomplete read", () => {
+    /**
+     * Two devices that stand 4 s and then run 2 s, `n` times (one group start every 6 s, from T0 + 4 s),
+     * 10 Hz SYNTHETIC samples, ingested in batches.
+     */
+    async function drills(n: number) {
+      const col = (await post("/v1/playbook/collections", { name: "Starts" })).json();
+      const play: StoredPlay = (await post(`/v1/playbook/collections/${col.id}/plays`, { document: solo() })).json();
+      const sessionId = (await post("/v1/sessions", { name: "Starts", synthetic: true, field: SYNTHETIC_DEMO_FIELD })).json().id as string;
+      for (const [k, dev] of ["dev-A", "dev-B"].entries()) {
+        const r = await post(`/v1/sessions/${sessionId}/devices`, {
+          deviceId: dev, athleteId: `ath-${dev}`, athleteLabel: `Synthetic ${dev}`, marker: dev.slice(-1), expectedIntervalS: 0.1, synthetic: true,
+          capabilities: { position: true, speed: true, heading: false, hr: false, battery: false },
+        });
+        expect(r.statusCode).toBe(201);
+        const samples = Array.from({ length: n * 60 + 40 }, (_, i) => {
+          const inCycle = i % 60;
+          const v = i < n * 60 && inCycle > 40 ? 3 : 0;
+          return { seq: i, t: new Date(T0 + i * 100).toISOString(), ...fieldToGeo({ x: 20 + k * 5 + (inCycle > 40 ? (inCycle - 40) * 0.3 : 0), y: 20 }, SYNTHETIC_DEMO_FIELD), hAcc: 1.5, speed: v, synthetic: true };
+        });
+        for (let i = 0; i < samples.length; i += 500) {
+          const ing = await app.inject({ method: "POST", url: "/v1/telemetry", payload: { schema: TELEMETRY_SCHEMA_ID, sessionId, deviceId: dev, samples: samples.slice(i, i + 500) } });
+          expect(ing.statusCode).toBe(202);
+        }
+      }
+      return { sessionId, play, end: new Date(T0 + (n * 60 + 40) * 100).toISOString() };
+    }
+    const suggest = (a: FastifyInstance, sessionId: string, body: Record<string, unknown>) =>
+      a.inject({ method: "POST", url: `/v1/sessions/${sessionId}/plays/suggest`, headers: auth, payload: body });
+    const from = new Date(T0).toISOString();
+
+    it("exactly 40 snaps and more than 40 are distinguishable; the 41st is reachable by continuing", async () => {
+      const { sessionId, play, end } = await drills(41);
+      const all: SuggestResponse = (await suggest(app, sessionId, { playId: play.id, from, to: end })).json();
+      expect(all.snaps).toHaveLength(40);
+      expect([all.moreSnaps, all.truncated]).toEqual([true, false]);
+      expect(all.continueFrom).not.toBeNull();
+      expect(Date.parse(all.continueFrom!)).toBeGreaterThan(Date.parse(all.snaps[39]!.snapAt));
+      const rest: SuggestResponse = (await suggest(app, sessionId, { playId: play.id, from: all.continueFrom, to: end })).json();
+      expect(rest.snaps).toHaveLength(1);
+      expect([rest.moreSnaps, rest.continueFrom]).toEqual([false, null]);
+      expect(Date.parse(rest.snaps[0]!.snapAt) - Date.parse(all.snaps[39]!.snapAt)).toBeGreaterThan(5000);
+      // A window holding exactly 40: complete, nothing more to find.
+      const forty: SuggestResponse = (await suggest(app, sessionId, { playId: play.id, from, to: new Date(Date.parse(all.snaps[39]!.snapAt) + 3000).toISOString() })).json();
+      expect(forty.snaps).toHaveLength(40);
+      expect([forty.moreSnaps, forty.continueFrom]).toEqual([false, null]);
+    }, 60_000);
+
+    it("a sample limit gives an explicit partial search with a continuation, or a request for a shorter range; rep reads refuse", async () => {
+      const { sessionId, play, end } = await drills(6);
+      const capped = async (maxMetricsRows: number) => {
+        const a = await buildApp({ pool, config: { WEB_ORIGIN: "http://localhost:3000", LOG_LEVEL: "silent" }, auth: TEST_AUTH, maxMetricsRows });
+        return a;
+      };
+      const full: SuggestResponse = (await suggest(app, sessionId, { playId: play.id, from, to: end })).json();
+      expect(full.snaps).toHaveLength(6);
+      // About 3.5 cycles of two devices.
+      const a = await capped(420);
+      try {
+        const part: SuggestResponse = (await suggest(a, sessionId, { playId: play.id, from, to: end })).json();
+        expect(part.truncated).toBe(true);
+        expect(part.moreSnaps).toBe(true);
+        expect(part.snaps.length).toBeGreaterThan(0);
+        expect(part.snaps.length).toBeLessThan(6);
+        // Every listed snap is one of the complete search's, with the same suggestion.
+        for (const s of part.snaps) expect(full.snaps.map((x) => x.snapAt)).toContain(s.snapAt);
+        expect(Date.parse(part.searchedTo!)).toBe(Date.parse(part.continueFrom!));
+        // Continuing reaches every snap.
+        const seen = new Set(part.snaps.map((s) => s.snapAt));
+        let next = part.continueFrom;
+        for (let guard = 0; next && guard < 10; guard++) {
+          const r: SuggestResponse = (await suggest(a, sessionId, { playId: play.id, from: next, to: end })).json();
+          for (const s of r.snaps) seen.add(s.snapAt);
+          next = r.continueFrom;
+        }
+        expect([...seen].sort()).toEqual(full.snaps.map((s) => s.snapAt).sort());
+        // A rep stored with the full read cannot be read back (or refitted) under the cap: no partial comparison.
+        const snapAt = full.snaps[5]!.snapAt;
+        const rep: PlayRep = (await post(`/v1/sessions/${sessionId}/plays`, { playId: play.id, playVersion: play.version, snapAt, spot: null, dir: null, assignments: [{ playerId: play.document.players[0]!.id, deviceId: "dev-A" }] })).json();
+        const tiny = await capped(20);
+        try {
+          const read = await tiny.inject({ method: "GET", url: `/v1/sessions/${sessionId}/plays/${rep.id}`, headers: auth });
+          expect(read.statusCode).toBe(422);
+          expect(read.json()).toMatchObject({ error: "telemetry_limit" });
+          expect(read.json().comparison).toBeUndefined();
+          const fit = await tiny.inject({ method: "POST", url: `/v1/sessions/${sessionId}/plays`, headers: auth, payload: { playId: play.id, playVersion: play.version, snapAt, spot: null, dir: null, assignments: [{ playerId: play.document.players[0]!.id, deviceId: "dev-A" }] } });
+          expect([fit.statusCode, fit.json().error]).toEqual([422, "telemetry_limit"]);
+          // Nothing searchable at all: a request for a shorter range.
+          const none: SuggestResponse = (await suggest(tiny, sessionId, { playId: play.id, from, to: end })).json();
+          expect([none.snaps.length, none.truncated, none.moreSnaps, none.continueFrom]).toEqual([0, true, true, null]);
+        } finally {
+          await tiny.close();
+        }
+      } finally {
+        await a.close();
+      }
+    }, 60_000);
+  });
+
   describe("#83: the 500-rep limit holds under concurrent creates", () => {
     /** A session with `n` reps (one through the API, the rest copied in SQL) and a valid create body. */
     async function filled(n: number) {
