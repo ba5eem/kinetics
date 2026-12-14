@@ -467,15 +467,18 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
         repo.lastReceivedPerDevice(pool, id),
         repo.listEvents(pool, id, LIVE_EVENTS),
       ]);
+      if (session.endedAt) hub.markEnded(id);
       const states: LiveDeviceState[] = devices.map((d) => {
         const lastReceivedAt = received.get(d.deviceId) ?? null;
         const l = latest.get(d.deviceId) ?? null;
-        hub.ensureDevice(id, d.deviceId, d.expectedIntervalS, { latest: l, lastReceivedAt: lastReceivedAt?.getTime() ?? null });
+        if (!session.endedAt) {
+          hub.ensureDevice(id, d.deviceId, d.expectedIntervalS, { latest: l, lastReceivedAt: lastReceivedAt?.getTime() ?? null });
+        }
         return {
           ...d,
           state: session.endedAt ? "offline" : (hub.deviceState(id, d.deviceId) ?? "offline"),
           lastReceivedAt: lastReceivedAt ? lastReceivedAt.toISOString() : null,
-          measuredAt: hub.measuredAt(id, d.deviceId),
+          measuredAt: session.endedAt ? (l ? l.t : null) : hub.measuredAt(id, d.deviceId),
           latest: l,
         };
       });

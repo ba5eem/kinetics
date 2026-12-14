@@ -152,6 +152,55 @@ describe("runPhantomDevice faults (through the real wire schema)", () => {
     const r = await run(roster[0]!, server, 10);
     expect(server.calls()).toBe(3);
     expect(r.samplesAccepted).toBe(3);
+    expect(r.stopReason).toBe("session_ended");
+  });
+
+  it("reports mixed late-upload accepted/duplicate/afterEnd counts, pending samples, and session_ended stopReason (audit #238)", async () => {
+    let calls = 0;
+    const events: { kind: string; detail?: string }[] = [];
+    const fetchImpl = (async (_url: URL, init?: RequestInit) => {
+      calls++;
+      const body = JSON.parse(String(init!.body)) as { samples: unknown[] };
+      if (calls === 1) {
+        return new Response(JSON.stringify({ accepted: body.samples.length, duplicates: 0 }), { status: 202 });
+      }
+      // Second batch returns a mixed 202: 1 accepted, 1 duplicate, 2 afterEnd refused, sessionEnded: true.
+      return new Response(
+        JSON.stringify({ accepted: 1, duplicates: 1, sessionEnded: true, afterEnd: 2 }),
+        { status: 202 },
+      );
+    }) as typeof fetch;
+    // Use delayEvery so a delayed sample stays in flight (pending) when call 2 returns sessionEnded: true.
+    const spec = {
+      ...roster[0]!,
+      faults: { delayEvery: 2 },
+      profile: {
+        ...roster[0]!.profile,
+        samplingHz: 1,
+        transmitIntervalS: 4,
+      },
+    };
+    const r = await runPhantomDevice({
+      target: { baseUrl: "http://fake", token: "t", fetchImpl },
+      sessionId: "ses_mixed",
+      spec,
+      field,
+      count: 15,
+      startMs: Date.UTC(2026, 0, 1),
+      now: () => 0,
+      sleep: async () => {},
+      onEvent: (e) => events.push({ kind: e.kind, detail: e.detail }),
+    });
+    expect(calls).toBe(2);
+    expect(r.samplesAccepted).toBe(4); // 3 from call 1 (1 delayed) + 1 from call 2
+    expect(r.duplicates).toBe(1);
+    expect(r.afterEndRefused).toBe(2);
+    expect(r.rejectedBatches).toBe(0);
+    expect(r.droppedByLoss).toBe(0);
+    expect(r.pending).toBeGreaterThan(0);
+    expect(r.stopReason).toBe("session_ended");
+    expect(r.samplesTaken).toBeLessThan(15);
+    expect(events.at(-1)?.detail).toContain("session_ended");
   });
 
   it("runs a whole squad concurrently", async () => {

@@ -124,7 +124,10 @@ export function liveReducer(state: LiveState, m: LiveAction): LiveState {
     case "snapshot": {
       // On (re)connect the snapshot replaces device state; no reliance on missed messages.
       const devices = Object.fromEntries(
-        m.devices.map((d) => [d.deviceId, { ...d, lastFix: fixOf(d.latest) ?? state.devices[d.deviceId]?.lastFix ?? null }]),
+        m.devices.map((d) => [
+          d.deviceId,
+          { ...d, state: m.endedAt ? ("offline" as const) : d.state, lastFix: fixOf(d.latest) ?? state.devices[d.deviceId]?.lastFix ?? null },
+        ]),
       );
       const history = { ...state.history };
       for (const d of m.devices) {
@@ -166,6 +169,8 @@ export function liveReducer(state: LiveState, m: LiveAction): LiveState {
         ? state
         : { ...state, devices: { ...state.devices, [m.device.deviceId]: fromRegistration(m.device) } };
     case "connection": {
+      // Ended sessions are terminal: devices stay offline (audit #276).
+      if (state.endedAt !== null) return state;
       const d = state.devices[m.deviceId];
       if (!d) return state;
       const measuredAt = m.measuredAt === undefined ? d.measuredAt : m.measuredAt;

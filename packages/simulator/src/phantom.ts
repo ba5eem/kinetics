@@ -308,6 +308,8 @@ export interface PhantomResult {
   duplicates: number;
   /** Batches the server refused as invalid (400/422) and that were dropped. */
   rejectedBatches: number;
+  /** Samples refused by the server because they were measured after the session ended (202 sessionEnded / afterEnd). */
+  afterEndRefused: number;
   /** Samples still unsent when the device stopped. */
   pending: number;
   /** Transmissions the simulated network lost (P03-M01). */
@@ -316,8 +318,8 @@ export interface PhantomResult {
   droppedByLoss: number;
   /** Simulated connection outages that began. */
   outages: number;
-  /** Why the device stopped by itself, if it did. */
-  stopReason: StopReason | null;
+  /** Why the device stopped (by itself, or because the server ended the session). */
+  stopReason: StopReason | "session_ended" | null;
 }
 
 const realSleep = (ms: number, signal?: AbortSignal) =>
@@ -368,7 +370,7 @@ export async function runPhantomDevice(o: PhantomOptions): Promise<PhantomResult
   o.onDevice?.(device, spec);
   const inflight: Transmission[] = []; // ordered by arrival, then by send order
   const result: PhantomResult = {
-    deviceId: spec.deviceId, samplesTaken: 0, samplesAccepted: 0, duplicates: 0, rejectedBatches: 0, pending: 0,
+    deviceId: spec.deviceId, samplesTaken: 0, samplesAccepted: 0, duplicates: 0, rejectedBatches: 0, afterEndRefused: 0, pending: 0,
     lostTransmissions: 0, droppedByLoss: 0, outages: 0, stopReason: null,
   };
   const send = (samples: TelemetrySampleInput[]) =>
@@ -388,6 +390,7 @@ export async function runPhantomDevice(o: PhantomOptions): Promise<PhantomResult
     }
   };
   let stop = false;
+  let serverStopReason: "session_ended" | null = null;
   let flushed = false;
   while (!stop && !o.signal?.aborted) {
     const moreSamples = !device.stopped && (o.count === undefined || device.stats.taken < o.count);
@@ -417,9 +420,15 @@ export async function runPhantomDevice(o: PhantomOptions): Promise<PhantomResult
         }
         result.samplesAccepted += r.accepted;
         result.duplicates += r.duplicates;
-        o.onEvent?.({ deviceId: spec.deviceId, seq, kind: "sent" });
-        // P08-M04: the session ended; only what was measured before the end was stored. Nothing more will be.
-        if (r.sessionEnded) stop = true;
+        if (r.afterEnd) result.afterEndRefused += r.afterEnd;
+        // P08-M04 / audit #238: the session ended; only what was measured before the end was stored. Nothing more will be.
+        if (r.sessionEnded) {
+          stop = true;
+          serverStopReason = "session_ended";
+          o.onEvent?.({ deviceId: spec.deviceId, seq, kind: "sent", detail: `session_ended (afterEnd=${r.afterEnd ?? 0})` });
+        } else {
+          o.onEvent?.({ deviceId: spec.deviceId, seq, kind: "sent" });
+        }
       } catch (e) {
         const status = e instanceof ApiError ? e.status : 0;
         const msg = e instanceof Error ? e.message : String(e);
@@ -430,6 +439,10 @@ export async function runPhantomDevice(o: PhantomOptions): Promise<PhantomResult
           result.rejectedBatches++;
           o.onEvent?.({ deviceId: spec.deviceId, seq, kind: "rejected", detail: msg });
         } else if (status === 401 || status === 404 || status === 409) {
+          if (status === 409) {
+            serverStopReason = "session_ended";
+            result.afterEndRefused += tx.samples.length;
+          }
           o.onEvent?.({ deviceId: spec.deviceId, seq, kind: "error", detail: msg });
           stop = true; // wrong token, or session ended / unknown: nothing will be accepted
         } else {
@@ -446,7 +459,7 @@ export async function runPhantomDevice(o: PhantomOptions): Promise<PhantomResult
   result.lostTransmissions = device.stats.lost;
   result.droppedByLoss = device.stats.droppedByLoss;
   result.outages = device.stats.outages;
-  result.stopReason = device.stopped;
+  result.stopReason = device.stopped ?? serverStopReason;
   return result;
 }
 

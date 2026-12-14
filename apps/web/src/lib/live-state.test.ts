@@ -272,3 +272,29 @@ describe("receipt versus measurement freshness (audit #274)", () => {
   });
 });
 
+describe("ended sessions stay terminal (audit #276)", () => {
+  it("forces devices offline on an ended snapshot and ignores subsequent connection messages", () => {
+    const endedAt = "2026-12-11T10:05:00.000Z";
+    let st = liveReducer(initialLiveState, {
+      type: "snapshot",
+      sessionId: "s",
+      endedAt,
+      devices: [device("1", sample(0, 0), "live")],
+      events: [],
+    });
+    expect(st.devices["1"]!.state).toBe("offline");
+    expect(countStates(Object.values(st.devices))).toMatchObject({ live: 0, stale: 0, offline: 1 });
+    st = liveReducer(st, {
+      type: "connection",
+      sessionId: "s",
+      deviceId: "1",
+      state: "stale",
+      lastReceivedAt: endedAt,
+      measuredAt: endedAt,
+    });
+    expect(st.devices["1"]!.state).toBe("offline");
+    expect(countStates(Object.values(st.devices))).toMatchObject({ live: 0, stale: 0, offline: 1 });
+  });
+});
+
+

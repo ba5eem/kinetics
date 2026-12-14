@@ -348,5 +348,48 @@ describe("LiveHub: subscriptions end with their access (audit #269)", () => {
     })).rejects.toThrow("rolled back");
     expect(a.got.filter((m) => m.type === "updates")).toHaveLength(1);
   });
+
+  it("never seeds or emits heartbeat transitions for an already-ended session (audit #276)", () => {
+    let clock = Date.UTC(2026, 0, 1, 10, 0, 10);
+    const hub = new LiveHub({ now: () => clock, flushMs: 0 });
+    const received: LiveMessage[] = [];
+    const sub = { send: (d: string) => received.push(JSON.parse(d)) };
+
+    // Viewer reopens a session that ended 1 s ago, with a very recent receipt (e.g. just ended or late upload).
+    hub.markEnded("s-ended");
+    const seeded = hub.ensureDevice("s-ended", "d1", 1, {
+      latest: {
+        seq: 5,
+        t: new Date(clock - 1000).toISOString(),
+        receivedAt: new Date(clock - 500).toISOString(),
+        x: 10,
+        y: 10,
+        hAcc: 2,
+        speed: 3,
+        heading: 90,
+        hr: null,
+        battery: 0.9,
+        source: { pos: "gnss", hr: null },
+        synthetic: true,
+      },
+      lastReceivedAt: clock - 500,
+    });
+    expect(seeded.state).toBe("offline");
+    hub.subscribe("s-ended", sub, {
+      type: "snapshot",
+      sessionId: "s-ended",
+      endedAt: new Date(clock - 1000).toISOString(),
+      devices: [],
+      events: [],
+    });
+
+    // Advance past stale (4 s) and offline (15 s) thresholds: no connection transitions should ever fire.
+    clock += 4_000;
+    hub.tick();
+    clock += 15_000;
+    hub.tick();
+    expect(received.filter((m) => m.type === "connection")).toEqual([]);
+  });
 });
+
 
