@@ -63,7 +63,7 @@ import Testing
 
     @Test func thinsToTheSamplingRateAndCountsRejections() {
         var e = engine()
-        _ = e.start(now: t0)
+        _ = e.start(now: t0.addingTimeInterval(-10)) // so fix(-5) is after Start, but older than the last fix
         #expect(e.ingest(fix(0), now: t0) == .recorded(seq: 0))
         #expect(e.ingest(fix(0.4), now: t0) == .thinned)
         #expect(e.ingest(fix(1, simulated: true), now: t0) == .rejected(.simulatedBySoftware))
@@ -309,5 +309,389 @@ import Testing
         #expect(await s.pump(now: { t2 }) == 1)
         #expect(await s.status.queued == 1)
         #expect(await s.status.holding)
+    }
+}
+
+/// A `DurableStateStore` that keeps what was written, and fails while `failing` is set.
+final class FakeStateStore: DurableStateStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _saved: DurableRecordingState?
+    private var _failing = false
+    private var _writes = 0
+    struct Unavailable: Error {}
+    init(_ saved: DurableRecordingState? = nil) { _saved = saved }
+    var saved: DurableRecordingState? { lock.withLock { _saved } }
+    var writes: Int { lock.withLock { _writes } }
+    var failing: Bool {
+        get { lock.withLock { _failing } }
+        set { lock.withLock { _failing = newValue } }
+    }
+    func save(_ state: DurableRecordingState) throws {
+        try lock.withLock {
+            if _failing { throw Unavailable() }
+            _saved = state
+            _writes += 1
+        }
+    }
+}
+
+/// A server whose answers are scripted per request, including the session check.
+final class ScriptedServer: HTTPTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    private var answers: [(Int, String)]
+    private var _paths: [String] = []
+    private var _seqs: [[Int]] = []
+    init(_ answers: [(Int, String)]) { self.answers = answers }
+    var paths: [String] { lock.withLock { _paths } }
+    var seqs: [[Int]] { lock.withLock { _seqs } }
+    func send(_ request: URLRequest) async throws -> (status: Int, body: Data) {
+        try lock.withLock {
+            _paths.append(request.url?.path ?? "")
+            if let b = request.httpBody, let batch = try? JSONDecoder().decode(TelemetryBatch.self, from: b) {
+                _seqs.append(batch.samples.map(\.seq))
+            }
+            guard !answers.isEmpty else { throw URLError(.notConnectedToInternet) }
+            let (s, body) = answers.removeFirst()
+            return (s, Data(body.utf8))
+        }
+    }
+}
+
+/// A server that does not answer until told to (a slow final upload).
+final class SuspendedServer: HTTPTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    private var waiting: [CheckedContinuation<(status: Int, body: Data), Error>] = []
+    private var _requests = 0
+    var requests: Int { lock.withLock { _requests } }
+    func send(_ request: URLRequest) async throws -> (status: Int, body: Data) {
+        try await withCheckedThrowingContinuation { c in
+            lock.withLock { waiting.append(c); _requests += 1 }
+        }
+    }
+    func answer(_ status: Int, _ body: String) {
+        let c = lock.withLock { waiting.isEmpty ? nil : waiting.removeFirst() }
+        c?.resume(returning: (status, Data(body.utf8)))
+    }
+    /// Waits (briefly, really) until `n` requests are waiting.
+    func waitForRequests(_ n: Int) async {
+        for _ in 0..<2000 where requests < n { try? await Task.sleep(nanoseconds: 1_000_000) }
+    }
+}
+
+/// Audit remediation P08-R01: sending after a stop (#202), stopping without waiting for the network (#203),
+/// learning of a remote end without a reading (#204), the durable recording state (#170) and sequence
+/// reservation (#206).
+@Suite struct RecordingRemediationTests {
+    let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+    var expiry: Date { t0.addingTimeInterval(3600) }
+
+    func client(_ t: HTTPTransport) -> KineticsClient {
+        KineticsClient(server: ServerAddress(URL(string: "https://kinetics.school.example")!)!, transport: t)
+    }
+
+    func engine() -> RecordingEngine {
+        RecordingEngine(sessionId: "s1", deviceId: "d1", credentialExpiry: expiry)
+    }
+
+    func fix(_ s: Double) -> LocationFix {
+        LocationFix(timestamp: t0.addingTimeInterval(s), latitude: 21.26, longitude: -157.91, horizontalAccuracy: 4)
+    }
+
+    func at(_ s: Double) -> Date { t0.addingTimeInterval(s) }
+
+    // MARK: #202
+
+    @Test(arguments: [StopReason.stoppedByPerson, .permissionWithdrawn])
+    func aPermanentRefusalAfterALocalStopEndsSendingAfterOneRequest(_ localStop: StopReason) async {
+        for (status, body, ended) in [(409, #"{"error":"session_ended"}"#, StopReason.sessionEnded),
+                                      (401, #"{"error":"invalid_credentials"}"#, .credentialRefused),
+                                      (422, #"{"error":"synthetic_mismatch"}"#, .rejectedByServer)] {
+            let server = ScriptedServer([(status, body)])
+            let s = RecordingSession(engine: engine(), client: client(server), credential: "kd_test")
+            _ = await s.start(now: t0)
+            await s.fix(fix(0.5), now: at(0.5))
+            await s.stop(localStop)
+            let t = at(1)
+            #expect(await s.pump(now: { t }) == 1)
+            for i in 2..<5 { let ti = at(Double(i)); await s.tick(now: ti); #expect(await s.pump(now: { ti }) == 0) }
+            let st = await s.status
+            #expect(server.paths.count == 1)
+            #expect(st.phase == .stopped(localStop)) // the first reason is still the one shown
+            #expect(st.uploadEnded == ended)
+            #expect(st.recorded == 1 && st.sent == 0 && st.discarded == 1 && st.queued == 0)
+            let mayStillSend = await s.engine.mayStillSend
+            #expect(!mayStillSend)
+        }
+    }
+
+    @Test func anExpiredCredentialNeverStartsAnotherUploadDuringAStoppedDrain() async {
+        let server = ScriptedServer([(202, #"{"accepted":1,"duplicates":0}"#)])
+        let s = RecordingSession(engine: engine(), client: client(server), credential: "kd_test")
+        _ = await s.start(now: t0)
+        await s.setOnline(false, now: at(0))
+        await s.fix(fix(0.5), now: at(0.5))
+        await s.stop(.stoppedByPerson)
+        await s.setOnline(true, now: expiry)
+        let e = expiry
+        #expect(await s.pump(now: { e }) == 0) // without a tick first
+        let st = await s.status
+        #expect(server.paths.isEmpty)
+        #expect(st.phase == .stopped(.stoppedByPerson) && st.uploadEnded == .credentialExpired)
+        #expect(st.recorded == 1 && st.sent == 0 && st.discarded == 1 && st.queued == 0)
+    }
+
+    @Test func aStoppedDrainSucceedsAndTransientFailuresRetryWithExactCounts() async {
+        let server = ScriptedServer([(503, ""), (202, #"{"accepted":2,"duplicates":0}"#)])
+        let s = RecordingSession(engine: engine(), client: client(server), credential: "kd_test")
+        _ = await s.start(now: t0)
+        await s.fix(fix(0.5), now: at(0.5))
+        await s.fix(fix(1.5), now: at(1.5))
+        await s.stop(.stoppedByPerson)
+        let t2 = at(2)
+        #expect(await s.pump(now: { t2 }) == 1) // 503: kept
+        do { let st = await s.status; #expect(st.queued == 2 && st.holding && st.uploadEnded == nil) }
+        #expect(await s.pump(now: { t2 }) == 0) // backing off
+        let t5 = at(5)
+        #expect(await s.pump(now: { t5 }) == 1)
+        let st = await s.status
+        #expect(st.recorded == 2 && st.sent == 2 && st.discarded == 0 && st.queued == 0)
+        #expect(await s.pump(now: { t5 }) == 0)
+        #expect(server.paths.count == 2)
+    }
+
+    // MARK: #203
+
+    @Test func aSlowFinalUploadDoesNotDelayAManualStop() async {
+        let server = SuspendedServer()
+        let s = RecordingSession(engine: engine(), client: client(server), credential: "kd_test")
+        _ = await s.start(now: t0)
+        await s.fix(fix(0.5), now: at(0.5))
+        let t3 = at(3)
+        let pump = Task { await s.pump(now: { t3 }) }
+        await server.waitForRequests(1)
+        #expect(server.requests == 1) // the batch is on its way and the server is not answering
+        await s.stop(.stoppedByPerson) // returns while the request is still waiting
+        let st = await s.status
+        let recordingNow = await s.engine.isRecording
+        #expect(st.phase == .stopped(.stoppedByPerson) && !recordingNow)
+        #expect(st.queued == 1) // the pending count is kept while it uploads
+        #expect(await s.fix(fix(4), now: at(4)) == .notRecording)
+        server.answer(202, #"{"accepted":1,"duplicates":0}"#)
+        _ = await pump.value
+        let done = await s.status
+        #expect(done.sent == 1 && done.queued == 0 && done.discarded == 0)
+    }
+
+    @Test func expiryDuringASlowUploadStopsAtOnceAndTheAnswerStillCounts() async {
+        let server = SuspendedServer()
+        var c = RecordingEngine.Config()
+        c.maxPerBatch = 1
+        let s = RecordingSession(engine: RecordingEngine(sessionId: "s1", deviceId: "d1", credentialExpiry: at(60), config: c),
+                                 client: client(server), credential: "kd_test")
+        _ = await s.start(now: t0)
+        await s.fix(fix(0.5), now: at(0.5))
+        await s.fix(fix(1.5), now: at(1.5))
+        let t3 = at(3)
+        let pump = Task { await s.pump(now: { t3 }) }
+        await server.waitForRequests(1)
+        await s.tick(now: at(60)) // the fake clock reaches the expiry while the first batch waits
+        let st = await s.status
+        #expect(st.phase == .stopped(.credentialExpired) && st.uploadEnded == .credentialExpired)
+        #expect(st.queued == 1 && st.discarded == 1) // the one on its way waits for its answer; the other is dropped
+        server.answer(202, #"{"accepted":1,"duplicates":0}"#)
+        #expect(await pump.value == 1) // and no further request
+        let done = await s.status
+        #expect(done.recorded == 2 && done.sent == 1 && done.discarded == 1 && done.queued == 0)
+    }
+
+    // MARK: #204
+
+    @Test func aStationaryPhoneLearnsOfTheEndWithinTheCheckInterval() async {
+        for (status, body, reason) in [(409, #"{"error":"session_ended"}"#, StopReason.sessionEnded),
+                                       (404, #"{"error":"device_not_registered"}"#, .sessionEnded),
+                                       (401, #"{"error":"invalid_credentials"}"#, .credentialRefused)] {
+            let server = ScriptedServer([(200, #"{"state":"active"}"#), (status, body)])
+            let s = RecordingSession(engine: engine(), client: client(server), credential: "kd_test")
+            _ = await s.start(now: t0)
+            // No fix at all (indoors, or standing still): nothing to send.
+            for i in [1.0, 10, 29.9] { let t = at(i); await s.tick(now: t); #expect(await s.pump(now: { t }) == 0) }
+            let t30 = at(30)
+            #expect(await s.pump(now: { t30 }) == 1) // active
+            #expect(await s.status.phase == .waitingForGPS)
+            let t59 = at(59.9)
+            #expect(await s.pump(now: { t59 }) == 0)
+            let t60 = at(60)
+            #expect(await s.pump(now: { t60 }) == 1) // the coach ended the session or removed the phone
+            #expect(await s.status.phase == .stopped(reason))
+            #expect(await s.fix(fix(61), now: at(61)) == .notRecording)
+            #expect(server.paths == ["/v1/device/session", "/v1/device/session"])
+        }
+    }
+
+    @Test func noCheckWhileOfflineOrWhileReadingsAnswerTheSameQuestion() async {
+        let server = ScriptedServer([(202, #"{"accepted":1,"duplicates":0}"#)])
+        let s = RecordingSession(engine: engine(), client: client(server), credential: "kd_test")
+        _ = await s.start(now: t0)
+        await s.setOnline(false, now: t0)
+        let t40 = at(40)
+        #expect(await s.pump(now: { t40 }) == 0) // offline: the local expiry still applies (documented limit)
+        await s.setOnline(true, now: at(41))
+        await s.fix(fix(41), now: at(41))
+        let t43 = at(43)
+        #expect(await s.pump(now: { t43 }) == 1)
+        #expect(server.paths == ["/v1/telemetry"]) // the accepted batch was the answer
+        let t72 = at(72)
+        #expect(await s.pump(now: { t72 }) == 0) // 30 s after that answer, not before
+    }
+
+    @Test(arguments: [(409, #"{"error":"session_ended"}"#), (401, #"{"error":"invalid_credentials"}"#), (200, #"{"state":"active"}"#)])
+    func aRestoredJoinChecksTheSessionAtOnce(_ answer: (Int, String)) async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("kinetics-r204-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = FakeStateStore()
+        let first = RecordingSession(engine: engine(), client: client(ScriptedServer([])), credential: "kd_test",
+                                     journal: RecordingJournal(directory: dir), store: store)
+        _ = await first.start(now: t0)
+        // The app is ended with nothing waiting; the next launch, an hour of no GPS later:
+        let server = ScriptedServer([answer])
+        let (second, _) = try #require(try RecordingSession.restore(
+            from: RecordingJournal(directory: dir), client: client(server), credential: "kd_test",
+            durable: store.saved, store: store, now: at(100)))
+        #expect(await second.engine.isRecording)
+        let t = at(100)
+        #expect(await second.pump(now: { t }) == 1)
+        let phase = await second.status.phase
+        switch answer.0 {
+        case 409: #expect(phase == .stopped(.sessionEnded)); #expect(store.saved?.recording == .stopped(.sessionEnded))
+        case 401: #expect(phase == .stopped(.credentialRefused))
+        default: #expect(phase == .waitingForGPS)
+        }
+    }
+
+    @Test func anEndWithReadingsWaitingStillUploadsWhatCameBefore() async {
+        var e = engine()
+        _ = e.start(now: t0)
+        e.setOnline(false, now: t0)
+        e.ingest(fix(1), now: at(1))
+        e.setOnline(true, now: at(40))
+        // The check is not used while readings wait; but if it answers "ended" (it was in flight), they still go.
+        let dueWithReadings = e.sessionCheckDue(now: at(40))
+        #expect(!dueWithReadings)
+        var stationary = engine()
+        _ = stationary.start(now: t0)
+        let due = stationary.sessionCheckDue(now: at(30))
+        #expect(due)
+        stationary.handleSessionCheck(.stop(.sessionEnded), now: at(30))
+        #expect(stationary.status.phase == .stopped(.sessionEnded) && !stationary.mayStillSend)
+    }
+
+    // MARK: #170
+
+    @Test func theDurableStateDistinguishesInterruptionStopAndAFailedWrite() async throws {
+        func run(stop: StopReason?, failJournal: Bool = false, failStore: Bool = false) async throws -> RecordingEngine {
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("kinetics-r170-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let store = FakeStateStore()
+            let journal = RecordingJournal(directory: dir)
+            let s = RecordingSession(engine: engine(), client: client(ScriptedServer([])), credential: "kd_test",
+                                     journal: journal, store: store)
+            let started = await s.start(now: t0)
+            #expect(started && store.saved?.recording == .active(since: t0))
+            await s.fix(fix(1), now: at(1))
+            if let stop {
+                if failJournal { journal.beforeWrite = { _ in throw FakeStateStore.Unavailable() } }
+                store.failing = failStore
+                await s.stop(stop)
+                #expect(await !s.engine.isRecording) // stopped at once, whatever the storage did
+                if failJournal { #expect(await s.storageProblem != nil) }
+                if failStore { #expect(await s.stateProblem != nil) }
+            }
+            // The app is ended here; the next launch:
+            let (restored, _) = try #require(try RecordingSession.restore(
+                from: RecordingJournal(directory: dir), client: client(ScriptedServer([])), credential: "kd_test",
+                durable: store.saved, store: store, now: at(30)))
+            return await restored.engine
+        }
+        // Interrupted while active: it continues by itself.
+        #expect(try await run(stop: nil).isRecording)
+        // A completed Stop: never again with this enrollment, whatever the callbacks.
+        var stopped = try await run(stop: .stoppedByPerson)
+        #expect(!stopped.isRecording && stopped.status.phase == .stopped(.stoppedByPerson))
+        let late = stopped.ingest(fix(31), now: at(31))
+        #expect(late == .notRecording)
+        let again = stopped.start(now: at(32))
+        #expect(!again)
+        // An incomplete write of the Stop (the journal kept the older, active snapshot): no restart.
+        let journalFailed = try await run(stop: .stoppedByPerson, failJournal: true)
+        #expect(!journalFailed.isRecording && journalFailed.status.phase == .stopped(.stoppedByPerson))
+        // The durable write of the Stop failed instead: the journal's Stop still holds.
+        let storeFailed = try await run(stop: .permissionWithdrawn, failStore: true)
+        #expect(!storeFailed.isRecording && storeFailed.status.phase == .stopped(.permissionWithdrawn))
+    }
+
+    @Test func startIsRefusedWhenItsStateCannotBeSavedAndAFreshEnrollmentStillStarts() async {
+        let store = FakeStateStore()
+        store.failing = true
+        let s = RecordingSession(engine: engine(), client: client(ScriptedServer([])), credential: "kd_test", store: store)
+        let started = await s.start(now: t0)
+        let problem = await s.stateProblem
+        #expect(!started && problem != nil)
+        let phase = await s.status.phase
+        let recording = await s.engine.isRecording
+        #expect(phase == .ready && !recording)
+        // A new enrollment (its own state) starts normally.
+        let fresh = RecordingSession(engine: RecordingEngine(sessionId: "s1", deviceId: "d2", credentialExpiry: expiry),
+                                     client: client(ScriptedServer([])), credential: "kd_other", store: FakeStateStore())
+        let freshStarted = await fresh.start(now: t0)
+        #expect(freshStarted)
+    }
+
+    // MARK: #206
+
+    @Test func noSequenceNumberIsReusedAfterAFailedUpdateAndARestart() async {
+        let store = FakeStateStore()
+        let server = ScriptedServer((0..<5).map { _ in (202, #"{"accepted":1,"duplicates":0}"#) })
+        var c = RecordingEngine.Config()
+        c.maxPerBatch = 1
+        c.minSampleInterval = 0
+        let s = RecordingSession(engine: RecordingEngine(sessionId: "s1", deviceId: "d1", credentialExpiry: expiry, config: c),
+                                 client: client(server), credential: "kd_test", store: store, reservationBlock: 3)
+        _ = await s.start(now: t0)
+        #expect(store.saved?.reservedSeq == 3) // the initial save succeeded
+        store.failing = true // every later update fails
+        for i in 0..<5 { await s.fix(fix(Double(i) + 0.5), now: at(Double(i) + 0.5)) }
+        let t9 = at(9)
+        await s.pump(now: { t9 })
+        // Only numbers covered by the saved reservation were transmitted; the rest wait on the phone.
+        #expect(server.seqs == [[0], [1], [2]])
+        let st = await s.status
+        #expect(st.queued == 2 && st.sent == 3)
+        #expect(await s.stateProblem?.contains("sequence") == true)
+        // A crash now, before anything else is written. The next start uses the durable reservation.
+        let restarted = RecordingEngine(sessionId: "s1", deviceId: "d1", credentialExpiry: expiry,
+                                        startingSeq: store.saved?.reservedSeq ?? 0, config: c)
+        var r = restarted
+        _ = r.start(now: at(20))
+        let next = r.ingest(fix(20.5), now: at(20.5))
+        #expect(next == .recorded(seq: 3))
+        #expect(server.seqs.flatMap { $0 }.max()! < 3)
+    }
+
+    @Test func aDelayedReservationCatchesUpBeforeSending() async {
+        let store = FakeStateStore()
+        let server = ScriptedServer([(202, #"{"accepted":4,"duplicates":0}"#)])
+        var c = RecordingEngine.Config()
+        c.minSampleInterval = 0
+        let s = RecordingSession(engine: RecordingEngine(sessionId: "s1", deviceId: "d1", credentialExpiry: expiry, config: c),
+                                 client: client(server), credential: "kd_test", store: store, reservationBlock: 2)
+        _ = await s.start(now: t0)
+        for i in 0..<4 { await s.fix(fix(Double(i) + 0.5), now: at(Double(i) + 0.5)) }
+        let writesBefore = store.writes
+        let t5 = at(5)
+        await s.pump(now: { t5 })
+        // One write raised the reservation past every number in the batch before it was sent; not one per reading.
+        #expect(store.writes == writesBefore + 1)
+        #expect(store.saved!.reservedSeq > 3)
+        #expect(server.seqs == [[0, 1, 2, 3]])
     }
 }

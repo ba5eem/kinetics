@@ -302,6 +302,20 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     return reply.code(202).send(res);
   });
 
+  // P08-R01 (#204): a device asks whether it may still record, without sending a reading (a phone standing still,
+  // or indoors without GPS, has nothing to send). The same answers as telemetry: 401 when the credential was
+  // revoked or expired (the access hook), 404 when the session or device is gone, 409 once the session ended.
+  // It reveals nothing beyond what the credential already allows (its own session's state).
+  app.get("/v1/device/session", { config: { access: "device" } }, async (req, reply) => {
+    const p = req.principal;
+    if (p?.kind !== "device") return reply.code(403).send({ error: "forbidden" });
+    const session = await repo.getSession(pool, p.sessionId);
+    if (!session) return reply.code(404).send({ error: "session_not_found" });
+    if (!(await repo.getDevice(pool, p.sessionId, p.deviceId))) return reply.code(404).send({ error: "device_not_registered" });
+    if (session.endedAt) return reply.code(409).send({ error: "session_ended" });
+    return reply.send({ sessionId: p.sessionId, deviceId: p.deviceId, state: "active" });
+  });
+
   app.get("/v1/sessions/:id/trajectory", ownedSession("viewer"), async (req, reply) => {
     const id = sessionIdParam(req, reply);
     if (!id) return;
