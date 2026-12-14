@@ -1,4 +1,5 @@
 import CoreLocation
+import Security
 import XCTest
 import KineticsCore
 @testable import KineticsAthlete
@@ -32,7 +33,7 @@ final class AdapterTests: XCTestCase {
 
     func testTheJoinIsKeptInTheKeychainAndForgotten() throws {
         CredentialStore.clear()
-        XCTAssertNil(CredentialStore.load())
+        XCTAssertNil(try CredentialStore.load()) // genuinely absent: nil, not an error
         let credential = try JSONDecoder().decode(DeviceCredential.self, from: Data("""
             {"sessionId":"ses_test","sessionName":"Test","deviceId":"dev_test","label":"Sim","marker":"7",
              "synthetic":true,"credential":"kd_not_a_real_credential","expiresAt":"2099-01-01T00:00:00.000Z"}
@@ -41,16 +42,49 @@ final class AdapterTests: XCTestCase {
                               teamName: nil, credential: credential)
         do {
             try CredentialStore.save(join)
-        } catch {
-            // Unsigned test bundles may have no Keychain access in the Simulator; say so rather than pass silently.
-            throw XCTSkip("Keychain not available to this test host: \(error)")
+        } catch let e as KeychainError where e.isSimulatorRestriction {
+            // Expected only for an unsigned test host in the Simulator: say so rather than pass silently. Any
+            // other failure is a real one and fails the test (#206).
+            throw XCTSkip("Keychain not available to this test host: \(e.localizedDescription)")
         }
-        XCTAssertEqual(CredentialStore.load(), join)
+        XCTAssertEqual(try CredentialStore.load(), join)
+        // The durable recording state rides in the same item: a reservation and a stop survive a relaunch.
+        let store = KeychainStateStore(join: join)
+        try store.save(DurableRecordingState(recording: .active(since: Date(timeIntervalSince1970: 1_800_000_000)), reservedSeq: 600))
+        XCTAssertEqual(try CredentialStore.load()?.durable.reservedSeq, 600)
+        try store.save(DurableRecordingState(recording: .stopped(.stoppedByPerson), reservedSeq: 600))
+        XCTAssertEqual(try CredentialStore.load()?.durable.recording, .stopped(.stoppedByPerson))
         join.nextSeq = 42
+        join.recording = nil
         try CredentialStore.save(join)
-        XCTAssertEqual(CredentialStore.load()?.nextSeq, 42)
+        XCTAssertEqual(try CredentialStore.load()?.nextSeq, 42)
         CredentialStore.clear()
-        XCTAssertNil(CredentialStore.load())
+        XCTAssertNil(try CredentialStore.load())
+    }
+
+    /// #206: an item written before P08-R01 (only `nextSeq`) migrates to a reservation at least that high.
+    func testAnOlderPassMigratesItsSequenceNumber() throws {
+        let old = Data("""
+            {"server":"https://kinetics.school.example","organization":"Synthetic School","nextSeq":17,
+             "credential":{"sessionId":"ses_test","sessionName":"Test","deviceId":"dev_test","label":"Sim","marker":"7",
+             "synthetic":true,"credential":"kd_not_a_real_credential","expiresAt":"2099-01-01T00:00:00.000Z"}}
+            """.utf8)
+        let join = try JSONDecoder().decode(ActiveJoin.self, from: old)
+        XCTAssertNil(join.recording)
+        XCTAssertEqual(join.durable, DurableRecordingState(recording: .notStarted, reservedSeq: 17))
+    }
+
+    /// #206, #224: Keychain failures are told apart: the Simulator restriction, a locked phone, anything else.
+    func testKeychainFailuresAreToldApart() {
+        XCTAssertTrue(KeychainError(status: errSecMissingEntitlement).isSimulatorRestriction)
+        XCTAssertTrue(KeychainError(status: errSecInteractionNotAllowed).isLocked)
+        let other = KeychainError(status: errSecIO)
+        XCTAssertFalse(other.isSimulatorRestriction || other.isLocked)
+        XCTAssertEqual(other.errorDescription, "Keychain error \(errSecIO)")
+        // A pass that cannot be read is shown as such, never as "no recording".
+        XCTAssertTrue(AppModel.unavailableText(CredentialLoadError.unavailable(KeychainError(status: errSecInteractionNotAllowed)))
+            .contains("locked"))
+        XCTAssertTrue(AppModel.unavailableText(JournalError.unreadable(file: "queue.jsonl")).contains("queue.jsonl"))
     }
 
     /// P08-M04: the recording on disk is protected, excluded from backups, and erased.

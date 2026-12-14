@@ -48,6 +48,34 @@ test("a lab run of a drawn play: find snaps, compare, adjust, delete", async ({ 
   await expect(first.getByTestId("snap-mapping")).toBeAttached();
   await expect(first.getByTestId("confirm-defenders")).toHaveCount(0);
 
+  // Audit #72: a slow reply to a search never comes back after the window changed.
+  const drillWindow = await page.locator('[data-testid="rep-window"]:visible').inputValue();
+  const slow = /\/sessions\/[^/]+\/plays(\?.*)?$/;
+  await page.route(slow, async (route) => {
+    if (route.request().method() === "POST") await new Promise((r) => setTimeout(r, 900));
+    await route.continue();
+  });
+  await page.locator('[data-testid="find-snaps"]:visible').click();
+  await page.locator('[data-testid="rep-window"]:visible').selectOption("session");
+  await page.waitForTimeout(1_800);
+  await expect(page.locator('[data-testid="snap-candidate"]:visible')).toHaveCount(0);
+  await expect(page.locator('[data-testid="rep-finder-status"]:visible')).toHaveText("");
+  await page.unroute(slow);
+  await page.locator('[data-testid="rep-window"]:visible').selectOption(drillWindow);
+  await page.locator('[data-testid="find-snaps"]:visible').click();
+  await expect(page.locator('[data-testid="snap-list"]:visible')).toHaveAttribute("data-play-version", "1", { timeout: 30_000 });
+
+  // Audit #72: the play is edited after the suggestion: saving it is refused, nothing is stored, and a new search is offered.
+  const edited = await request.put(`${API}/v1/playbook/plays/${play.id}`, { headers: auth, data: { document: play.document, version: 1 } });
+  expect(edited.status()).toBe(200);
+  await page.locator('[data-testid="compare-snap"]:visible').first().click();
+  await expect(page.locator('[data-testid="rep-finder-status"]:visible')).toContainText("find snaps again");
+  await expect(page.locator('[data-testid="snap-candidate"]:visible')).toHaveCount(0);
+  const sid = page.url().split("/sessions/")[1]!.split("/")[0]!;
+  expect((await (await request.get(`${API}/v1/sessions/${sid}/plays`)).json()).reps).toHaveLength(0);
+  await page.locator('[data-testid="find-snaps"]:visible').click();
+  await expect(page.locator('[data-testid="snap-list"]:visible')).toHaveAttribute("data-play-version", "2", { timeout: 30_000 });
+
   // Compare the first snap: every drawn player lined up; the movers' routes are compared.
   await page.locator('[data-testid="compare-snap"]:visible').first().click();
   await page.waitForURL(/\/plays\/rep_/);
@@ -89,6 +117,32 @@ test("a lab run of a drawn play: find snaps, compare, adjust, delete", async ({ 
   expect(stored.rep.dir).toBe(-1);
   expect(stored.rep.spotSource).toBe("coach");
   expect(stored.rep.version).toBe(2);
+
+  // Audit #73: an edit after the first press disarms Delete; so does Apply.
+  const del = page.locator('[data-testid="rep-delete"]:visible');
+  await del.click();
+  await expect(del).toHaveText("Press again to delete");
+  await page.locator('[data-testid="adj-snap-0.1"]:visible').click();
+  await expect(del).toHaveText("Delete rep");
+  await del.click();
+  await expect(del).toHaveText("Press again to delete");
+  await page.locator('[data-testid="rep-apply"]:visible').click();
+  await expect(page.locator('[data-testid="rep-status"]:visible')).toContainText("Applied");
+  await expect(del).toHaveText("Delete rep");
+  // Audit #73: another editor saves a newer alignment between the two presses: it is kept.
+  const v3 = await (await request.get(`${API}/v1/sessions/${sessionId}/plays/${repId}`)).json();
+  expect(v3.rep.version).toBe(3);
+  await del.click();
+  const other = await request.put(`${API}/v1/sessions/${sessionId}/plays/${repId}`, {
+    headers: auth,
+    data: { label: "Other editor", snapAt: v3.rep.snapAt, spot: v3.rep.spot, dir: v3.rep.dir, assignments: v3.rep.assignments, version: 3 },
+  });
+  expect(other.status()).toBe(200);
+  await del.click();
+  await expect(page.locator('[data-testid="rep-status"]:visible')).toContainText("Not deleted");
+  await expect(page.locator('[data-testid="rep-summary"]:visible')).toBeVisible();
+  await expect(del).toHaveText("Delete rep");
+  expect((await (await request.get(`${API}/v1/sessions/${sessionId}/plays/${repId}`)).json()).rep).toMatchObject({ version: 4, label: "Other editor" });
 
   // Delete asks first; the telemetry stays.
   await page.locator('[data-testid="rep-delete"]:visible').click();

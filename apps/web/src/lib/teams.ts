@@ -21,7 +21,7 @@ const ERRORS: Record<string, string> = {
   roster_full: "The roster is full (120 athletes at most).",
   too_many_teams: "Your organization has the most teams allowed (50).",
   too_many_seasons: "This team has the most seasons allowed (40).",
-  not_on_roster: "That athlete is not on this season's roster.",
+  not_on_roster: "That athlete is not part of this session's record (or not on this season's roster).",
   substitutions_need_a_game: "Substitutions are recorded for games only.",
   session_has_no_season: "This session does not belong to a season, so it has no roster.",
   time_in_future: "That time is in the future.",

@@ -8,7 +8,7 @@ import { calibrateField, deleteField, renameField } from "@/app/venues/actions";
 import { CoachOnly, useCanEdit } from "@/components/account/CoachOnly";
 import { getJson } from "@/lib/api";
 import { fmtTime } from "@/lib/format";
-import { KIND_TEXT, SOURCE_TEXT, averageFixes, axisText, bearingText, metresText, parseCoordinate, qualityText, scaleText, sizeText, type Fix } from "@/lib/fields";
+import { KIND_TEXT, MAX_FIX_SPREAD_M, SOURCE_TEXT, averageFixes, axisText, bearingText, metresText, parseCoordinate, qualityText, scaleText, sizeText, type Fix } from "@/lib/fields";
 import { Card, ErrorText, Field, fieldStyle, inputCls, primaryCls, secondaryCls } from "../lab/ui";
 import { SyntheticChip } from "../SyntheticChip";
 import { ConfirmButton } from "../teams/ConfirmButton";
@@ -36,7 +36,8 @@ function sampleHere(onDone: (f: Fix | null, problem?: string) => void) {
     navigator.geolocation.clearWatch(watch);
     clearTimeout(timer);
     const avg = averageFixes(fixes);
-    onDone(avg, avg ? undefined : problem ?? "No location arrived.");
+    const spread = fixes.length > 0 && !avg ? `The location fixes were more than ${MAX_FIX_SPREAD_M} m apart, so they were not averaged. Stand still on the corner and try again.` : undefined;
+    onDone(avg, avg ? undefined : spread ?? problem ?? "No location arrived.");
   };
   const watch = navigator.geolocation.watchPosition(
     (p) => {

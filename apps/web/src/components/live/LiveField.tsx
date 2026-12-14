@@ -87,6 +87,8 @@ export function LiveField(p: {
   viewExtra?: ReactNode;
   /** Extra rows at the end of the information panel. */
   info?: ReactNode;
+  /** #8: the viewer's live stream is lost; markers are last known positions. Said in words over the field. */
+  streamNote?: string | null;
 }) {
   const [view, setView] = useState<FieldView>(FULL_VIEW);
   const [announce, setAnnounce] = useState("");
@@ -309,6 +311,11 @@ export function LiveField(p: {
         </ToolRow>
       </div>
 
+      {p.streamNote && (
+        <p className="max-sm:order-1 text-sm font-semibold px-3 py-1.5 rounded-lg" style={{ background: "var(--warn-bg)", color: "var(--warn-fg)" }} data-testid="field-stream-note">
+          Field shows last known positions. {p.streamNote.replace(/^⚠ /, "")}
+        </p>
+      )}
       <div
         ref={wrapRef}
         tabIndex={0}

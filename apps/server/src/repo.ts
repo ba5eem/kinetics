@@ -63,7 +63,7 @@ const toSession = (r: SessionRow): SessionSummary => ({
 
 /** `field` is the calibration to record (copied from the venue field when `fieldId` is given). */
 export async function createSession(
-  pool: Pool,
+  pool: Pool | PoolClient,
   input: CreateSession,
   orgId: string,
   field: { originLat: number; originLon: number; bearingDeg: number },
@@ -78,7 +78,7 @@ export async function createSession(
   return (await getSession(pool, id))!;
 }
 
-export async function getSession(pool: Pool, id: string): Promise<SessionSummary | null> {
+export async function getSession(pool: Pool | PoolClient, id: string): Promise<SessionSummary | null> {
   const { rows } = await pool.query<SessionRow>(`${SESSION_SELECT} WHERE s.id = $1`, [id]);
   return rows[0] ? toSession(rows[0]) : null;
 }
@@ -88,13 +88,19 @@ export async function listSessions(pool: Pool, orgId: string, limit = 20): Promi
   return rows.map(toSession);
 }
 
-/** Ends a session (idempotent). Returns the end time, or null if the session does not exist. */
-export async function endSession(pool: Pool, id: string): Promise<string | null> {
-  const { rows } = await pool.query<{ ended_at: Date }>(
-    "UPDATE session SET ended_at = COALESCE(ended_at, now()) WHERE id = $1 RETURNING ended_at",
+/** Ends a session (idempotent). Returns the end time, or null if the session does not exist; `now` is true when this call ended it. */
+export async function endSession(pool: Pool | PoolClient, id: string): Promise<string | null>;
+export async function endSession(pool: Pool | PoolClient, id: string, detail: true): Promise<{ endedAt: string; now: boolean } | null>;
+export async function endSession(pool: Pool | PoolClient, id: string, detail?: true): Promise<string | { endedAt: string; now: boolean } | null> {
+  // The row lock makes "was it already ended" exact under concurrent ends (one success event).
+  const { rows } = await pool.query<{ ended_at: Date; was: Date | null }>(
+    `UPDATE session s SET ended_at = COALESCE(s.ended_at, now()) FROM (SELECT id, ended_at FROM session WHERE id = $1 FOR UPDATE) old
+     WHERE s.id = old.id RETURNING s.ended_at, old.ended_at AS was`,
     [id],
   );
-  return rows[0] ? rows[0].ended_at.toISOString() : null;
+  if (!rows[0]) return null;
+  const endedAt = rows[0].ended_at.toISOString();
+  return detail ? { endedAt, now: rows[0].was === null } : endedAt;
 }
 
 interface DeviceRow {
@@ -184,6 +190,11 @@ export interface SampleRow {
 export interface InsertResult {
   /** Sequence numbers newly stored. */
   inserted: Set<number>;
+  /**
+   * The rows actually stored, in batch order: the first of several rows sharing a new sequence number,
+   * never a resend of one already stored (audit #4). Only these may be published live.
+   */
+  accepted: SampleRow[];
   /** Of those, the ones that arrived after a newer sample from this device was already stored. */
   late: Set<number>;
   counters: DeviceCounters;
@@ -209,15 +220,30 @@ export async function insertSamples(
       [sessionId, deviceId],
     );
     const before = lock[0]?.max_device_time?.getTime() ?? null;
-    // Late = older than the newest sample stored before this batch, or older than one earlier in this batch.
+    // Under the device lock no other batch can store this device's samples, so the sequence numbers
+    // already stored are exact. Duplicates (resends, or a repeated sequence within this batch: the first
+    // row wins) are dropped before anything else, so they can neither advance the time watermark nor
+    // change late flags (audit #4).
+    const { rows: existing } = await client.query<{ seq: string }>(
+      "SELECT seq FROM telemetry_sample WHERE session_id = $1 AND device_id = $2 AND seq = ANY($3::bigint[])",
+      [sessionId, deviceId, samples.map((s) => s.seq)],
+    );
+    const taken = new Set(existing.map((r) => Number(r.seq)));
+    const fresh: SampleRow[] = [];
+    for (const s of samples) {
+      if (taken.has(s.seq)) continue;
+      taken.add(s.seq);
+      fresh.push(s);
+    }
+    // Late = older than the newest sample stored before this batch, or older than one accepted earlier in this batch.
     const lateFlags: boolean[] = [];
     let running = before;
-    for (const s of samples) {
+    for (const s of fresh) {
       const t = s.deviceTime.getTime();
       lateFlags.push(running !== null && t < running);
       running = running === null ? t : Math.max(running, t);
     }
-    const col = <K extends keyof SampleRow>(k: K) => samples.map((s) => s[k]);
+    const col = <K extends keyof SampleRow>(k: K) => fresh.map((s) => s[k]);
     const { rows } = await client.query<{ seq: string; late: boolean; device_time: Date }>(
       `INSERT INTO telemetry_sample (session_id, device_id, received_at, seq, device_time, lat, lon, x_m, y_m,
           position_input, h_acc_m, speed_mps, speed_acc_mps, heading_deg, heading_acc_deg, hr_bpm, battery, source,
@@ -232,7 +258,7 @@ export async function insertSamples(
         sessionId, deviceId, receivedAt,
         col("seq"), col("deviceTime"), col("lat"), col("lon"), col("x"), col("y"), col("positionInput"),
         col("hAcc"), col("speed"), col("speedAcc"), col("heading"), col("headingAcc"), col("hr"), col("battery"),
-        samples.map((s) => JSON.stringify(s.source)), col("synthetic"), lateFlags,
+        fresh.map((s) => JSON.stringify(s.source)), col("synthetic"), lateFlags,
       ],
     );
     const inserted = new Set(rows.map((r) => Number(r.seq)));
@@ -251,6 +277,7 @@ export async function insertSamples(
     await client.query("COMMIT");
     return {
       inserted,
+      accepted: fresh.filter((s) => inserted.has(s.seq)),
       late,
       counters: { accepted: Number(c[0]!.accepted_count), duplicates: Number(c[0]!.duplicate_count), late: Number(c[0]!.late_count) },
     };
@@ -348,7 +375,15 @@ export async function samplesBetween(
   from: Date,
   to: Date,
   limit = MAX_METRICS_ROWS,
-): Promise<{ byDevice: Map<string, StoredSample[]>; truncated: boolean }> {
+): Promise<{
+  byDevice: Map<string, StoredSample[]>;
+  truncated: boolean;
+  /**
+   * When truncated: every stored sample with device time before this was read (the rows are a
+   * time-ordered prefix; samples at exactly this time may be missing). Null when nothing was cut (audit #18).
+   */
+  completeBefore: Date | null;
+}> {
   const { rows } = await pool.query<StoredRow>(
     `SELECT ${STORED_COLS} FROM telemetry_sample
      WHERE session_id = $1 AND device_time >= $2 AND device_time <= $3
@@ -357,13 +392,14 @@ export async function samplesBetween(
   );
   const truncated = rows.length > limit;
   if (truncated) rows.length = limit;
+  const completeBefore = truncated ? (rows[rows.length - 1]?.device_time ?? from) : null;
   const out = new Map<string, StoredSample[]>();
   for (const r of rows) {
     const list = out.get(r.device_id) ?? [];
     list.push(toStored(r));
     out.set(r.device_id, list);
   }
-  return { byDevice: out, truncated };
+  return { byDevice: out, truncated, completeBefore };
 }
 
 /** Most recent sample (by device time, then seq) for each device in a session. */

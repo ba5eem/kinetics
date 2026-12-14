@@ -177,7 +177,8 @@ export function CollectionView({ collectionId }: { collectionId: string }) {
           <ol className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(260px,1fr))]" data-testid="play-list">
             {plays.map((p, i) => (
               <PlayTile
-                key={p.id}
+                // A new version is a new tile: an armed "Delete for good" never carries over to changed content (audit #51).
+                key={`${p.id}:${p.version}`}
                 p={p}
                 i={i}
                 n={plays.length}
@@ -185,7 +186,7 @@ export function CollectionView({ collectionId }: { collectionId: string }) {
                 others={all.filter((c) => c.id !== collectionId)}
                 onMove={move}
                 onMoveTo={(cid) => void result(movePlay(p.id, cid))}
-                onDelete={() => void result(deletePlay(p.id))}
+                onDelete={() => void result(deletePlay(p.id, collectionId, p.version))}
               />
             ))}
           </ol>

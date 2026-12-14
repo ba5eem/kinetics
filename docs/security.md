@@ -24,6 +24,13 @@ Athletes are not accounts. Athletes still appear only through opaque ids and lab
 
 A new install has no accounts. The API prints a **setup code** at start (or uses `KINETICS_SETUP_CODE`, at least 12 characters). `/setup` takes the code, an organization name and the first administrator, creates both and signs the administrator in. Data recorded before P07-M01 is assigned to that first organization. Setup is refused once any account exists, and failed setup attempts are counted like failed sign-ins. Further organizations are made with the command-line tool on the server (`pnpm admin create-org`), which also resets a password (`reset-password`) and lists organizations (`list-orgs`).
 
+**Data from before organizations (audit #85).** Migration 008 puts sessions, Simulation Lab teams and playbook collections recorded before P07-M01 into one organization (`org_default`) with no account. Whichever way the first administrator is made, that decision is taken once, under one lock, in the same transaction that creates the account:
+- `/setup` in the browser claims that organization (renamed to the name given) for the first administrator.
+- `pnpm admin create-org` on such an install **stops before creating anything** and says to use `/setup` or to run it again with `--claim-existing`, which claims the organization exactly as `/setup` does. On any other install it creates a separate, empty organization; a later organization never takes another one's data.
+- **Recovery** for an install where an earlier version created another organization first (the data is intact but has no administrator): `pnpm admin list-orgs` names every organization that has data and no account, and `pnpm admin claim-org --org org_default --admin <username> [--name "School name"]` gives that organization its first administrator. It is refused for an organization that already has accounts. Nothing is moved between organizations.
+
+Tested with the real command-line tool on upgraded and empty databases (`apps/server/test/upgrade.test.ts`).
+
 ## 3. Passwords
 
 | Rule | Value | Basis |
@@ -43,7 +50,9 @@ A new install has no accounts. The API prints a **setup code** at start (or uses
 - **Lifetime:** 7 days at most, ended after 24 hours without use. NIST AAL1 asks for an overall reauthentication limit of no more than 30 days and no idle limit; AAL2 asks for 24 hours and 1 hour idle [S55]. Kinetics sits between the two: a password alone is a single factor (AAL1), and the shorter limits reflect that the data is about young people.
 - **Lockout:** 10 failed sign-ins for one username in 15 minutes refuse further attempts (429) until the window passes. NIST's limit is a maximum, and this is far under it. Counted from the audit, so it survives restarts.
 - **Signing out, disabling an account, resetting or changing a password** end that account's sign-ins (a password change keeps the current one).
+- **At least one enabled administrator (audit #86):** a change of role or enabled state is checked and made under a lock on the organization, re-reading the account and the other administrators, so two simultaneous demotions or disables cannot both succeed when that would leave none. The refused one answers 409 `last_admin` with what to do. Organizations do not wait for each other.
 - **API tokens:** 90 days by default (1–366 or never), revocable, last-used time recorded. A token can never carry a role above its creator's.
+- **Token inventory (audit #88):** `GET /v1/admin/tokens?state=active|expired|revoked|all&after=<id>&limit=1–200` (default `all`, 100) lists the organization's tokens newest first by creation time and then id, so ties and revocations while paging lose or repeat nothing; `next` continues the list, `counts` gives the number in each state, and each entry has its `state` (revoked wins over expired). Administration shows active tokens first, a filter for the other states, and "Show more" until every token has been listed; expired tokens can be revoked too. Simulation Lab tokens are not listed. No secret is ever returned.
 - **Simulation Lab:** a run uses an internal token for the coach who started it, revoked when the run ends; every internal token is revoked when the API starts.
 
 ## 5. Every request
@@ -59,6 +68,8 @@ Every route declares who may call it (`config.access`: `public`, `device`, `view
 ## 6. Access audit
 
 Recorded with time, organization, actor (account, token or device), action, outcome (`ok`, `denied`, `failed`), target and a short detail. **Never** a password, token, credential or cookie value (tested).
+
+**A change and its event commit together (audit #87).** For account creation, changes, password changes and resets, sign-out, API tokens (create, revoke), device registration and credentials, session creation and end, playbook and play-rep deletions, team and season deletions, and the command-line tool, the change and its `ok` event are written in one database transaction (`apps/server/src/db.ts`): if the event cannot be written, the change is rolled back and the API answers 500, so a retry does it once and records it once. Repeating a revocation or an end changes nothing and records nothing. Failed and refused attempts are recorded separately, without secrets. Tested by making the audit write fail (`apps/server/test/security.test.ts`). Other recorded changes (venues and fields, roster and attendance edits, enrollment) still write their event right after the change.
 
 Actions: `auth.setup`, `auth.signin`, `auth.signout`, `account.create`, `account.update`, `account.password_change`, `account.password_reset`, `token.create`, `token.revoke`, `device.authorize`, `session.create`, `session.end`, `session.export`, `athlete.history_read`, `playbook.collection_delete`, `playbook.play_delete`, `play_rep.delete`, `access.denied`, `access.other_organization`.
 

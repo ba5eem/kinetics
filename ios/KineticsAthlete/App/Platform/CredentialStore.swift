@@ -10,12 +10,41 @@ nonisolated struct ActiveJoin: Codable, Equatable, Sendable {
     var organization: String
     var teamName: String?
     var credential: DeviceCredential
-    /// The next telemetry sequence number, so a restarted recording never reuses one (the server would
-    /// discard the new readings as duplicates).
+    /// The next telemetry sequence number before P08-R01; read only to migrate an older item (see `durable`).
     var nextSeq: Int = 0
+    /// The recording's durable state for this enrollment (#170, #206): whether it was started or stopped for good,
+    /// and the sequence numbers reserved before sending. Absent in items written before P08-R01.
+    var recording: DurableRecordingState?
+
+    /// The durable state, migrating an older item (its `nextSeq` was the only record of sent numbers).
+    var durable: DurableRecordingState {
+        var d = recording ?? DurableRecordingState()
+        d.reservedSeq = max(d.reservedSeq, nextSeq)
+        return d
+    }
 }
 
-enum CredentialStore {
+/// A Keychain failure, in words. `isSimulatorRestriction`: the expected case of a Simulator or unsigned test host
+/// without Keychain access (`errSecMissingEntitlement`), as opposed to an unexpected failure on a device.
+nonisolated struct KeychainError: LocalizedError, Equatable, Sendable {
+    let status: OSStatus
+    var isSimulatorRestriction: Bool { status == errSecMissingEntitlement }
+    /// The phone is locked and has not been unlocked since it started (`errSecInteractionNotAllowed`).
+    var isLocked: Bool { status == errSecInteractionNotAllowed }
+    var errorDescription: String? {
+        if isLocked { return "the phone is locked; unlock it and try again" }
+        if isSimulatorRestriction { return "this build has no Keychain access (Simulator or unsigned test host)" }
+        return "Keychain error \(status)"
+    }
+}
+
+/// The pass could not be read: kept, never treated as absent (#224).
+nonisolated enum CredentialLoadError: Error, Equatable, Sendable {
+    case unavailable(KeychainError)
+    case damaged
+}
+
+nonisolated enum CredentialStore {
     static let service = "org.cyclebyte.kinetics.athlete.join"
     static let account = "active"
 
@@ -29,16 +58,24 @@ enum CredentialStore {
         if status == errSecItemNotFound {
             status = SecItemAdd(query.merging(update) { $1 } as CFDictionary, nil)
         }
-        guard status == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
+        guard status == errSecSuccess else { throw KeychainError(status: status) }
     }
 
-    static func load() -> ActiveJoin? {
+    /// The saved join, or nil only when there genuinely is none (`errSecItemNotFound`). Any other failure (the
+    /// phone locked since restart, a Keychain error, an unreadable item) throws, so the caller keeps the recording
+    /// instead of erasing it (#224).
+    static func load() throws -> ActiveJoin? {
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
                                     kSecAttrAccount as String: account, kSecReturnData as String: true,
                                     kSecMatchLimit as String: kSecMatchLimitOne]
         var out: AnyObject?
-        guard SecItemCopyMatching(query as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return nil }
-        return try? JSONDecoder().decode(ActiveJoin.self, from: data)
+        let status = SecItemCopyMatching(query as CFDictionary, &out)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess else { throw CredentialLoadError.unavailable(KeychainError(status: status)) }
+        guard let data = out as? Data, let join = try? JSONDecoder().decode(ActiveJoin.self, from: data) else {
+            throw CredentialLoadError.damaged
+        }
+        return join
     }
 
     /// Forget the session: done when the person finishes, and whenever recording stops for good.
@@ -46,5 +83,19 @@ enum CredentialStore {
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                                     kSecAttrService as String: service, kSecAttrAccount as String: account]
         SecItemDelete(query as CFDictionary)
+    }
+}
+
+/// `DurableRecordingState` in the join's Keychain item, so it is bound to this enrollment and erased with it
+/// (#170, #206). One synchronous Keychain write when recording starts, when it stops, and once per reserved block
+/// of sequence numbers (`RecordingSession.reservationBlock`), from the recording actor, never per reading.
+nonisolated struct KeychainStateStore: DurableStateStore {
+    let join: ActiveJoin
+
+    func save(_ state: DurableRecordingState) throws {
+        var saved = join
+        saved.recording = state
+        saved.nextSeq = state.reservedSeq
+        try CredentialStore.save(saved)
     }
 }

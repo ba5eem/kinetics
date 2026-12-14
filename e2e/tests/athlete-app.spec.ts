@@ -143,3 +143,70 @@ test("refined direction: nothing is recorded while the phone waits for GPS; the 
   await expect(controls).toContainText("recorded 60");
 });
 
+
+for (const size of [{ width: 320, height: 568 }, { width: 390, height: 844 }]) {
+  for (const input of ["pointer", "keyboard"] as const) {
+    test(`refined, session code at ${size.width}×${size.height} (${input}): each step opens at its beginning, focus on its heading (#187)`, async ({ page }) => {
+      await page.setViewportSize(size);
+      await page.goto("/athlete-app/refined");
+      await page.locator('[data-testid="aa-controls"]:visible').getByRole("radio", { name: "Session code" }).click();
+      const p = phone(page);
+      const scroller = p.getByTestId("aa-scroll");
+      const scrollTop = () => scroller.evaluate((el) => el.scrollTop);
+      /** Scroll the phone as far down as it goes, like a person reading to the bottom. */
+      const scrollDown = () => scroller.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+      const headingFocused = () => p.evaluate((el) => document.activeElement?.tagName === "H2" && el.contains(document.activeElement));
+      const press = async (testid: string) => {
+        const b = p.getByTestId(testid);
+        if (input === "keyboard") {
+          await b.focus();
+          await page.keyboard.press("Enter");
+        } else await b.click();
+      };
+
+      await press("aa-start-scan");
+      await scrollDown();
+      await press("aa-simulate-scan");
+      await expect(step(page)).toHaveText("identity");
+      expect(await scrollTop()).toBe(0);
+
+      // Choose Jordan Lee (after scrolling down to the list), then confirm.
+      await scrollDown();
+      const jordan = p.getByRole("radio", { name: /Jordan Lee/ });
+      if (input === "keyboard") {
+        await jordan.focus();
+        await page.keyboard.press("Space");
+      } else await p.getByText("Jordan Lee", { exact: true }).click();
+      await expect(jordan).toBeChecked();
+      await scrollDown();
+      await press("aa-confirm-identity");
+      await expect(step(page)).toHaveText("disclosure");
+
+      // The disclosure opens at its beginning: heading and first item on screen, focus on the heading.
+      expect(await scrollTop()).toBe(0);
+      expect(await headingFocused()).toBe(true);
+      const box = (await scroller.boundingBox())!;
+      const heading = (await p.getByRole("heading", { level: 2 }).first().boundingBox())!;
+      const items = p.getByTestId("aa-disclosure").locator("li");
+      await expect(items).toHaveCount(5);
+      const firstItem = (await items.first().boundingBox())!;
+      expect(heading.y).toBeGreaterThanOrEqual(box.y);
+      expect(firstItem.y).toBeGreaterThanOrEqual(box.y);
+      expect(firstItem.y).toBeLessThan(box.y + box.height);
+      // All five items can be scrolled into view above the actions.
+      await scrollDown();
+      // The sticky bar that holds the actions (its top padding hides what is under it too).
+      const actions = (await p.getByTestId("aa-agree").locator("xpath=..").boundingBox())!;
+      const last = (await items.last().boundingBox())!;
+      expect(last.y + last.height).toBeLessThanOrEqual(actions.y);
+
+      // On to the match step: it opens at its beginning too.
+      await press("aa-agree");
+      await press("aa-perm-continue");
+      await p.getByTestId("aa-ios-prompt").getByRole("button", { name: "Allow While Using App" }).click();
+      await expect(step(page)).toHaveText("waiting");
+      expect(await scrollTop()).toBe(0);
+      await expect(p.getByTestId("aa-match")).toBeInViewport();
+    });
+  }
+}

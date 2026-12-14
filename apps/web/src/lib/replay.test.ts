@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { StoredSample } from "@kinetics/telemetry";
 import type { ReplayColumns, SessionDevice, SessionEvent } from "@kinetics/telemetry";
 import {
-  advance, between, buildTrack, chartSeries, clampRange, deviceViewAt, fmtElapsed, historyOf, lastAtOrBefore, markersOf,
+  advance, between, buildTrack, chartSeries, clampRange, linePatterns, deviceViewAt, fmtElapsed, historyOf, lastAtOrBefore, markersOf,
   parseReplayQuery, recentMark, replayQuery, segmentsOf, stateAt, stepEvent, timeline, trackFromColumns, valueAt,
 } from "./replay";
 import type { HistoryPoint } from "./live-state";
@@ -189,6 +189,54 @@ describe("synchronized chart series (P06-M01)", () => {
     const p = [...pts(3, () => 2), { t: 10_000, speed: 3, hr: null, x: 0, y: 0 }, { t: 10_100, speed: null, hr: null, x: 0, y: 0 }];
     const s = chartSeries(p, (x) => x.speed, 0, 20_000);
     expect(s.map((x) => x.v)).toEqual([2, 2, 2, null, 3, null]);
+  });
+
+  // #23: at epoch-scale times, rounding could leave a sample exactly on a step's upper bound and the loop
+  // re-read it forever. A bounded read counter turns a stall into a test failure instead of a hung worker.
+  const bounded = (budget: number) => {
+    let reads = 0;
+    return (p: HistoryPoint) => {
+      if (++reads > budget) throw new Error("chartSeries did not terminate");
+      return p.speed;
+    };
+  };
+  const epoch = 1797020000000;
+  const track = Array.from({ length: 901 }, (_, i) => ({ t: epoch + i * 100, speed: 3 + Math.sin(i / 7), hr: null, x: 0, y: 0 }));
+
+  it.each([699, 700, 701])("terminates for a 90 s track at 10 Hz with a %i-point budget (#23)", (max) => {
+    const s = chartSeries(track, bounded(901 * 10), epoch, epoch + 90_000, max);
+    for (let i = 1; i < s.length; i++) expect(s[i]!.t).toBeGreaterThanOrEqual(s[i - 1]!.t);
+    expect(s[s.length - 1]!.t).toBe(epoch + 90_000);
+    const vals = track.map((p) => p.speed);
+    const kept = s.map((p) => p.v).filter((v): v is number => v !== null);
+    expect(Math.max(...kept)).toBe(Math.max(...vals));
+    expect(Math.min(...kept)).toBe(Math.min(...vals));
+  });
+
+  it("terminates and keeps extrema for fractional steps, duplicate times and the final endpoint (#23)", () => {
+    for (let max = 3; max < 120; max++) {
+      const p = Array.from({ length: 301 }, (_, i) => ({ t: epoch + 333 * Math.floor(i / 2), speed: i === 300 ? 50 : i % 5, hr: null, x: 0, y: 0 }));
+      const s = chartSeries(p, bounded(301 * 10), epoch, epoch + 333 * 150, max);
+      for (let i = 1; i < s.length; i++) expect(s[i]!.t).toBeGreaterThanOrEqual(s[i - 1]!.t);
+      expect(s.some((x) => x.v === 50 && x.t === epoch + 333 * 150)).toBe(true);
+      expect(Math.min(...s.map((x) => x.v ?? Infinity))).toBe(0);
+    }
+  });
+
+  it("handles a zero span explicitly (#23)", () => {
+    const p = Array.from({ length: 10 }, (_, i) => ({ t: epoch, speed: i, hr: null, x: 0, y: 0 }));
+    const s = chartSeries(p, bounded(100), epoch, epoch, 4);
+    expect(s.map((x) => x.v).sort()).toEqual([0, 9]);
+    expect(s.every((x) => x.t === epoch)).toBe(true);
+  });
+
+  it("assigns line patterns by device in comparison order, whatever a panel leaves out (#24)", () => {
+    const pat = linePatterns(["d2", "d1", "d4"]);
+    // A heart-rate panel that only has d1 and d4 still looks them up by device: dashed and dotted.
+    expect(["d1", "d4"].map((id) => pat.get(id))).toEqual([1, 2]);
+    expect(pat.get("d2")).toBe(0);
+    // Reordering reassigns by the new order.
+    expect([...linePatterns(["d4", "d2", "d1"])]).toEqual([["d4", 0], ["d2", 1], ["d1", 2]]);
   });
 
   it("reads the value at the playhead without interpolating", () => {

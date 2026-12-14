@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState, useTransition } from "react";
+import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import {
   CODE_TTL_MINUTES,
   type CreatedEnrollment,
@@ -31,23 +31,44 @@ const METHODS = [{ v: "paper_form", label: "Paper form" }, { v: "in_person", lab
 const today = () => new Date().toISOString().slice(0, 10);
 const jersey = (j: string | null) => (j ? ` #${j}` : "");
 
-function ConsentForm({ athlete, onDone }: { athlete: EnrollmentRosterAthlete; onDone: (msg: string | null, error?: string) => void }) {
-  const [f, setF] = useState({ givenBy: "parent_guardian", method: athlete.synthetic ? "synthetic" : "paper_form", givenOn: today(), expiresOn: "", note: "" });
+/**
+ * The consent form for one athlete. #149: it is keyed by athlete (a new athlete gets a new, empty form), its
+ * answer is bound to the athlete it was submitted for, and it tells the parent whether it holds unsaved input or
+ * a save in flight, so switching athletes discards a draft only when the coach says so.
+ */
+function ConsentForm({ athlete, onDone, onState }: {
+  athlete: EnrollmentRosterAthlete;
+  onDone: (athleteId: string, msg: string | null, error?: string) => void;
+  onState: (s: { dirty: boolean; saving: boolean }) => void;
+}) {
+  const [initial] = useState(() => ({ givenBy: "parent_guardian", method: athlete.synthetic ? "synthetic" : "paper_form", givenOn: today(), expiresOn: "", note: "" }));
+  const [f, setF] = useState(initial);
   const [pending, run] = useTransition();
   const idp = `consent-${athlete.athleteId}`;
+  const dirty = JSON.stringify(f) !== JSON.stringify(initial);
+  useEffect(() => onState({ dirty, saving: pending }), [dirty, pending, onState]);
+  useEffect(() => () => onState({ dirty: false, saving: false }), [onState]);
+  const who = `${athlete.displayName}${jersey(athlete.jersey)}`;
   return (
     <form
       className="flex flex-wrap items-end gap-3 rounded-xl border p-3"
       style={{ borderColor: "var(--border)" }}
-      aria-label={`Record consent for ${athlete.displayName}`}
+      aria-label={`Record consent for ${who}`}
+      data-testid="consent-form"
+      data-athlete={athlete.athleteId}
       onSubmit={(e) => {
         e.preventDefault();
+        const id = athlete.athleteId;
         run(async () => {
-          const r = await recordConsent(athlete.athleteId, {
-            givenBy: f.givenBy as "athlete" | "parent_guardian", method: f.method as "synthetic", givenOn: f.givenOn,
-            expiresOn: f.expiresOn || null, note: f.note.trim() || null,
-          });
-          onDone(r.ok ? `Consent recorded for ${athlete.displayName}.` : null, r.ok ? undefined : r.error);
+          try {
+            const r = await recordConsent(id, {
+              givenBy: f.givenBy as "athlete" | "parent_guardian", method: f.method as "synthetic", givenOn: f.givenOn,
+              expiresOn: f.expiresOn || null, note: f.note.trim() || null,
+            });
+            onDone(id, r.ok ? `Consent recorded for ${who}.` : null, r.ok ? undefined : `Consent for ${who} was not saved: ${r.error}`);
+          } catch {
+            onDone(id, null, `No answer while saving consent for ${who}, so it is not known whether it was saved. The table shows what is on record now.`);
+          }
         });
       }}
     >
@@ -70,9 +91,10 @@ function ConsentForm({ athlete, onDone }: { athlete: EnrollmentRosterAthlete; on
       <Field label="Note (optional)" htmlFor={`${idp}-note`} className="w-56">
         <input id={`${idp}-note`} maxLength={300} className={inputCls} style={fieldStyle} value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} placeholder="e.g. form filed with the athletic office" />
       </Field>
-      <div className="flex gap-2 mb-0.5">
-        <button type="submit" disabled={pending} className={primaryCls} style={{ background: "var(--accent)", color: "var(--on-accent)" }} data-tip="Save consent: record that consent was given, by whom and how">Save consent</button>
-        <button type="button" className={secondaryCls} style={{ borderColor: "var(--border)" }} onClick={() => onDone(null)} data-tip="Cancel: close this form without saving">Cancel</button>
+      <div className="flex flex-wrap items-center gap-2 mb-0.5">
+        <span className="text-sm font-semibold" data-testid="consent-for">For {who}</span>
+        <button type="submit" disabled={pending} className={primaryCls} style={{ background: "var(--accent)", color: "var(--on-accent)" }} data-tip={`Save consent: record that consent was given for ${who}, by whom and how`}>{pending ? "Saving…" : "Save consent"}</button>
+        <button type="button" disabled={pending} className={secondaryCls} style={{ borderColor: "var(--border)" }} onClick={() => onDone(athlete.athleteId, null)} data-tip="Cancel: close this form without saving">Cancel</button>
       </div>
     </form>
   );
@@ -87,6 +109,10 @@ export function EnrollmentView({ sessionId }: { sessionId: string }) {
   const [ttl, setTtl] = useState<Ttl>(15);
   const [participant, setParticipant] = useState({ label: "", marker: "" });
   const [consentFor, setConsentFor] = useState<string | null>(null);
+  const consentState = useRef({ dirty: false, saving: false });
+  const onConsentState = useCallback((st: { dirty: boolean; saving: boolean }) => {
+    consentState.current = st;
+  }, []);
   const [origin, setOrigin] = useState("");
   const [now, setNow] = useState(0);
   const [pending, run] = useTransition();
@@ -115,6 +141,17 @@ export function EnrollmentView({ sessionId }: { sessionId: string }) {
 
   if (!view) return <main className="p-6">{error ? <ErrorText>{error}</ErrorText> : <p>Loading enrollment…</p>}</main>;
 
+  // #149: switching the consent form to another athlete never carries the draft over; a draft with input is
+  // dropped only when the coach confirms, and not while it is being saved.
+  const openConsent = (athleteId: string) => {
+    const cur = consentFor ? view.roster.find((x) => x.athleteId === consentFor) : undefined;
+    if (cur) {
+      const who = `${cur.displayName}${jersey(cur.jersey)}`;
+      if (consentState.current.saving) return setError(`Consent for ${who} is being saved; wait for it to finish first.`);
+      if (consentState.current.dirty && !window.confirm(`Discard the consent you started entering for ${who}? Nothing is saved for them.`)) return;
+    }
+    setConsentFor(athleteId);
+  };
   const act = (fn: () => Promise<{ ok: true } | { ok: false; error: string }>, done?: string) =>
     run(async () => {
       setError(null);
@@ -285,7 +322,7 @@ export function EnrollmentView({ sessionId }: { sessionId: string }) {
                           </button>
                         )}
                         {canEdit && !a.consent && consentFor !== a.athleteId && (
-                          <button type="button" className={secondaryCls} style={{ borderColor: "var(--border)" }} onClick={() => setConsentFor(a.athleteId)} data-tip={`Record consent: record that consent was given for ${a.displayName} to be tracked during sessions`}>Record consent</button>
+                          <button type="button" className={secondaryCls} style={{ borderColor: "var(--border)" }} onClick={() => openConsent(a.athleteId)} data-tip={`Record consent: record that consent was given for ${a.displayName} to be tracked during sessions`}>Record consent</button>
                         )}
                         {canEdit && a.consent && (
                           <ConfirmButton
@@ -304,10 +341,17 @@ export function EnrollmentView({ sessionId }: { sessionId: string }) {
           {view.roster.length === 0 && <p className="text-sm">No active athletes on this season’s roster.</p>}
           {consentFor && view.roster.find((a) => a.athleteId === consentFor) && (
             <ConsentForm
+              key={consentFor}
               athlete={view.roster.find((a) => a.athleteId === consentFor)!}
-              onDone={(msg, err) => {
-                if (err) return setError(err);
-                setConsentFor(null);
+              onState={onConsentState}
+              onDone={(athleteId, msg, err) => {
+                if (err) {
+                  setError(err);
+                  void load();
+                  return;
+                }
+                // Only the form of the athlete this answer is for closes; another athlete's draft stays open.
+                setConsentFor((cur) => (cur === athleteId ? null : cur));
                 if (msg) {
                   setError(null);
                   setStatus(msg);

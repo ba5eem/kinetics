@@ -45,6 +45,11 @@ public enum FixRejection: String, Equatable, Sendable, CaseIterable {
     case accuracyOutOfRange
     /// Older than the last accepted fix: Core Location can deliver a cached fix first.
     case notNewer
+    /// Measured before the person tapped Start (or before the recording continued after a relaunch): a cached
+    /// position from before the authorized interval, even when it is delivered after Start (D-045).
+    case beforeStart
+    /// Measured too long before it was delivered (`RecordingEngine.Config.maxFixAge`): an old cached position.
+    case stale
 }
 
 public enum FixMapping {

@@ -1,4 +1,4 @@
-import { apiTarget, expect, test } from "./auth";
+import { apiTarget, bearer, expect, test } from "./auth";
 import { SYNTHETIC_DEMO_FIELD } from "@kinetics/field";
 import { buildRoster, registerRoster, runPhantomSquad } from "@kinetics/simulator";
 import { API_PORT } from "../playwright.config";
@@ -103,4 +103,109 @@ test("teams, seasons, rosters, device assignments, practices, attendance, notes 
   // The start page names the team and season of each session.
   await page.goto("/");
   await expect(page.getByTestId("session-team").filter({ hasText: "vs Synthetic Rivals" })).toContainText(`Game · ${teamName} · Fall 2026`);
+});
+
+test("attendance shows only what the server acknowledged: removed athletes, refusals, a lost answer, a failed refresh (#108)", async ({ page }) => {
+  test.setTimeout(90_000);
+  const stamp = Date.now().toString(36);
+  const req = page.request;
+  const post = async (path: string, data: unknown) => {
+    const r = await req.post(path, { headers: bearer(), data });
+    expect(r.status(), path).toBe(201);
+    return r.json();
+  };
+  const team = await post("/v1/teams", { name: `E2E attendance ${stamp}`, level: null, synthetic: true });
+  const season = await post(`/v1/teams/${team.id}/seasons`, { name: "Fall", startsOn: "2026-08-10", endsOn: null });
+  const fill = await post(`/v1/seasons/${season.id}/roster/synthetic`, { count: 3 });
+  const [a, b, c] = (fill.roster as { athleteId: string }[]).map((r) => r.athleteId) as [string, string, string];
+  const session = await post("/v1/sessions", { name: `E2E attendance ${stamp}`, synthetic: true, field, kind: "practice", seasonId: season.id, opponent: null });
+  const sheetUrl = `/v1/sessions/${session.id}/sheet`;
+  const otherCoach = (athleteId: string, status: string | null) => req.put(`/v1/sessions/${session.id}/attendance/${athleteId}`, { headers: bearer(), data: { status } });
+  const removeFromRoster = async (athleteId: string) => expect((await req.delete(`/v1/seasons/${season.id}/roster/${athleteId}`, { headers: bearer() })).status()).toBe(204);
+  /** The summary line the page must show for the record the API has now. */
+  const apiSummary = async () => {
+    const sh = (await (await req.get(sheetUrl)).json()) as { roster: { athleteId: string }[]; attendance: Record<string, string> };
+    const n = (s: string) => sh.roster.filter((r) => sh.attendance[r.athleteId] === s).length;
+    return `Present ${n("present")} · Late ${n("late")} · Excused ${n("excused")} · Absent ${n("absent")} · Not recorded ${sh.roster.filter((r) => !sh.attendance[r.athleteId]).length}`;
+  };
+  const row = (id: string) => page.locator(`[data-testid="attendance-row"][data-athlete="${id}"]`);
+  const summary = page.getByTestId("attendance-summary");
+
+  await page.goto(`/sessions/${session.id}/sheet`);
+  await expect(page.getByTestId("attendance-row")).toHaveCount(3);
+
+  // Removed from the roster in another client, then chosen here: refused, not counted, said plainly.
+  await removeFromRoster(a);
+  await row(a).getByText("Present", { exact: true }).click();
+  await expect(page.getByTestId("attendance-gone-error")).toContainText("Not saved");
+  await expect(row(a)).toHaveCount(0);
+  await expect(summary).toHaveText(await apiSummary());
+  await expect(summary).toContainText("Present 0");
+
+  // A refused clear: B is saved Present, then removed elsewhere; clearing it here is refused.
+  await row(b).getByText("Present", { exact: true }).click();
+  await expect(row(b)).toHaveAttribute("data-saved", "present");
+  await expect(summary).toHaveText(await apiSummary());
+  await removeFromRoster(b);
+  await row(b).getByText("Not recorded", { exact: true }).click();
+  await expect(page.getByTestId("attendance-gone-error")).toHaveCount(2);
+  await expect(summary).toHaveText(await apiSummary());
+
+  // A lost answer: the server saved Present, then another coach recorded Late. The page shows Late, not a re-send.
+  const sheetPage = (u: URL) => u.pathname === `/sessions/${session.id}/sheet`;
+  await page.route(sheetPage, async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    await route.fetch();
+    expect((await otherCoach(c, "late")).ok()).toBe(true);
+    await route.abort("connectionreset");
+  });
+  await row(c).getByText("Present", { exact: true }).click();
+  await expect(row(c).getByTestId("attendance-row-error")).toContainText("not known whether this was saved");
+  await expect(row(c)).toHaveAttribute("data-saved", "late");
+  await expect(summary).toHaveText(await apiSummary());
+  await page.unroute(sheetPage);
+
+  // Saved, but the refresh fails: the acknowledged choice shows, with a note that the record was not refreshed.
+  await page.route(`**${sheetUrl}`, (route) => route.abort("internetdisconnected"));
+  await row(c).getByText("Excused", { exact: true }).click();
+  await expect(row(c).getByTestId("attendance-row-error")).toContainText("could not be refreshed");
+  await expect(row(c)).toHaveAttribute("data-saved", "excused");
+  await page.unroute(`**${sheetUrl}`);
+  await expect(summary).toHaveText(await apiSummary());
+  await page.reload();
+  await expect(summary).toHaveText(await apiSummary());
+});
+
+test("a finished game's record keeps who took part when the roster changes; a later member is added explicitly (audit #106)", async ({ page }) => {
+  const stamp = Date.now().toString(36);
+  const json = async (r: Promise<{ json: () => Promise<unknown>; ok: () => boolean }>) => {
+    const res = await r;
+    expect(res.ok()).toBe(true);
+    return (await res.json()) as Record<string, string>;
+  };
+  const team = await json(page.request.post("/v1/teams", { headers: bearer(), data: { name: `E2E Changes ${stamp}`, synthetic: true } }));
+  const season = await json(page.request.post(`/v1/teams/${team.id}/seasons`, { headers: bearer(), data: { name: "Fall", startsOn: "2026-08-10" } }));
+  const add = (ref: string, displayName: string, jersey: string) =>
+    json(page.request.post(`/v1/seasons/${season.id}/roster`, { headers: bearer(), data: { schoolRef: `${ref}-${stamp}`, displayName, jersey } }));
+  const leaver = await add("E2E-L", "Synthetic Leaver", "10");
+  await add("E2E-S", "Synthetic Stayer", "10");
+  const game = await json(page.request.post("/v1/sessions", { headers: bearer(), data: { name: "Changes game", synthetic: true, field: SYNTHETIC_DEMO_FIELD, seasonId: season.id, kind: "game" } }));
+  await json(page.request.put(`/v1/sessions/${game.id}/attendance/${leaver.athleteId}`, { headers: bearer(), data: { status: "present" } }));
+  await json(page.request.post(`/v1/sessions/${game.id}/end`, { headers: bearer() }));
+  expect((await page.request.delete(`/v1/seasons/${season.id}/roster/${leaver.athleteId}`, { headers: bearer() })).status()).toBe(204);
+  await add("E2E-N", "Synthetic Newcomer", "11");
+
+  await page.goto(`/sessions/${game.id}/sheet`);
+  await expect(page.getByTestId("attendance-row")).toHaveCount(2);
+  await expect(page.getByTestId("attendance-row").filter({ hasText: "Synthetic Leaver" })).toContainText("no longer on the roster");
+  await expect(page.getByTestId("attendance-summary")).toContainText("Present 1 · Late 0 · Excused 0 · Absent 0 · Not recorded 1");
+  // The removed member's attendance can still be corrected.
+  await page.getByTestId("attendance-row").filter({ hasText: "Synthetic Leaver" }).getByText("Late", { exact: true }).click();
+  await expect(page.getByTestId("attendance-summary")).toContainText("Present 0 · Late 1");
+  // The newcomer is listed apart, not counted, and added only on request.
+  await page.getByTestId("not-in-session").getByText(/not part of this session's record/).click();
+  await page.getByTestId("not-in-session-row").filter({ hasText: "Synthetic Newcomer" }).getByRole("button", { name: "Add to this session's record" }).click();
+  await expect(page.getByTestId("attendance-row")).toHaveCount(3);
+  await expect(page.getByTestId("attendance-row").filter({ hasText: "Synthetic Newcomer" })).toContainText("added after the session");
+  await expect(page.getByTestId("attendance-summary")).toContainText("Not recorded 2");
 });

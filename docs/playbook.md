@@ -56,7 +56,7 @@ Reads are open like the rest of the API; changes need the development token unti
 | `GET /v1/playbook/plays/:id` | — | The stored play |
 | `PUT /v1/playbook/plays/:id` | `{ document, version }` | The stored play, version + 1; **409** `version_conflict` with `current` when `version` is not the stored one |
 | `POST /v1/playbook/plays/:id/move` | `{ collectionId }` | The play, last in the other collection |
-| `DELETE /v1/playbook/plays/:id` | — | 204 |
+| `DELETE /v1/playbook/plays/:id?collectionId=&version=` | the collection and version the coach confirmed (required) | 204; **409** `play_changed` with `changed` (`collection`, `version`) and `current` when the play was moved or edited since, and the play is kept |
 
 An invalid document is refused with 400 `invalid_play` and `problems` (sentences from `validatePlay`). Limits: 200 collections, 300 plays per collection, names ≤ 60 characters, descriptions ≤ 300.
 

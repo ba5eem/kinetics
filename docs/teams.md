@@ -26,8 +26,11 @@ What the model needs to hold, and what it should not.
 | `attendance` | session, athlete, status (present/late/excused/absent), who recorded it | **No row = not recorded**: never assumed present or absent. |
 | `session_note` | session, athlete (optional), text ≤ 500, author | |
 | `substitution` | session (a game), time, athlete on, athlete off (at least one), author | |
+| `session_participant` (migration 012) | session, athlete, jersey and positions as they were, source (roster / late / recorded) | Who the session's record is about (audit #106). See below. |
 
-Deleting a team deletes its seasons, rosters and attendance; its sessions and their telemetry stay (the session simply no longer belongs to a season). Deleting an athlete's record (administrators only) deletes their roster places, attendance, notes about them and substitutions naming them. Telemetry recorded from their devices is not deleted by this; retention and deletion of recordings are later work (P09-M03, P10-M04).
+**Session participants (audit #106).** A session's record is about its participants, not about whoever is on the roster today. While a season's session runs, its participants follow the roster (additions and jersey or position edits). When it ends they are fixed: taking someone off the roster later keeps them, their attendance, notes, substitutions and labels in that session (the sheet marks them "no longer on the roster", and a coach can still correct their attendance), and someone who joins the roster later is not counted. A coach adds a later member to a finished session's record explicitly (`POST /v1/sessions/:id/participants/:athleteId`, audited as `participant.add`; the sheet marks them "added after the session"). Removing someone from the roster while a session runs drops them from that session only if nothing was recorded about them there. Migration 012 fills participants for existing sessions from the roster (for finished sessions, only entries added before the session ended) and from anything already recorded about an athlete in the session.
+
+Deleting a team deletes its seasons, rosters and the attendance recorded in their sessions, in one transaction with its audit event (`team.delete` / `season.delete`, with counts; audit #107). Deleting a season directly does the same for that season. The sessions, their telemetry, notes and substitutions stay (the session simply no longer belongs to a season); the attendance of other seasons is unchanged. Migration 012 deletes attendance left behind by team or season deletions before this fix (attendance on a session with no season), which is what those deletions promised. Deleting an athlete's record (administrators only) deletes their roster places, attendance, notes about them and substitutions naming them. Telemetry recorded from their devices is not deleted by this; retention and deletion of recordings are later work (P09-M03, P10-M04).
 
 ## 3. Device assignments
 
@@ -55,12 +58,13 @@ Every route declares its access and, where it names a record, the record's owner
 | `PUT/DELETE /v1/seasons/:id/roster/:athleteId` | coach | Change or remove a roster entry. |
 | `DELETE /v1/roster-athletes/:id` | **admin** | Delete an athlete's record (see §2). |
 | `POST /v1/sessions` | coach | Now also `kind`, `seasonId`, `opponent`. |
-| `GET /v1/sessions/:id/sheet` | viewer | Roster, attendance, devices in the session, notes, substitutions, drills. The read is audited. |
-| `PUT /v1/sessions/:id/attendance/:athleteId` | coach | `{ status }`, or `null` to clear. Also after the session ends. |
+| `GET /v1/sessions/:id/sheet` | viewer | Participants (`roster`, with `onRoster` and `late`), `notInSession` (finished sessions: on the roster now, not participants), attendance, devices in the session, notes, substitutions, drills. The read is audited. |
+| `PUT /v1/sessions/:id/attendance/:athleteId` | coach | `{ status }`, or `null` to clear. Also after the session ends. 404 `not_on_roster` if the athlete is not a participant of the session (also for notes and substitutions). |
+| `POST /v1/sessions/:id/participants/:athleteId` | coach | Adds someone on the season's roster to the session's record (201; 200 if already there; 404 `not_on_roster`). |
 | `POST /v1/sessions/:id/notes`, `DELETE …/notes/:noteId` | coach | |
 | `POST /v1/sessions/:id/substitutions`, `DELETE …/substitutions/:subId` | coach | Games only; time defaults to now, never more than 5 min ahead. |
 
-Audit actions added: `team.create`, `team.update`, `team.delete`, `season.create`, `season.update`, `season.delete`, `season.read`, `roster.add`, `roster.update`, `roster.remove`, `roster.synthetic_fill`, `athlete.delete`, `sheet.read`, `attendance.record`, `note.create`, `note.delete`, `substitution.create`, `substitution.delete`. Audit entries hold ids, never names, school identifiers or note text (tested).
+Audit actions added: `team.create`, `team.update`, `team.delete`, `season.create`, `season.update`, `season.delete`, `season.read`, `roster.add`, `roster.update`, `roster.remove`, `roster.synthetic_fill`, `athlete.delete`, `sheet.read`, `attendance.record`, `note.create`, `note.delete`, `substitution.create`, `substitution.delete`, `participant.add`. Audit entries hold ids, never names, school identifiers or note text (tested).
 
 ## 5. Limitations
 

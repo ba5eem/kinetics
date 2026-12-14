@@ -56,6 +56,28 @@ describe("field screen helpers (P07-M03)", () => {
     expect(averageFixes([{ lat: 1, lon: 2, accuracyM: null }])!.accuracyM).toBeNull();
   });
 
+  it("averages fixes either side of the antimeridian beside them, not at 0° (#129)", () => {
+    // Metres between a result and the antimeridian at the equator.
+    const offM = (lon: number) => Math.abs(180 - Math.abs(lon)) * 111_320;
+    for (const first of [-179.99999, 179.99999]) {
+      const two = averageFixes([{ lat: 0, lon: first, accuracyM: 2 }, { lat: 0, lon: -first, accuracyM: 2 }])!;
+      expect(offM(two.lon)).toBeLessThan(1);
+      expect(two.accuracyM).toBe(2);
+      const five = averageFixes(Array.from({ length: 5 }, (_, i) => ({ lat: 0, lon: i % 2 ? -first : first, accuracyM: i + 1 })))!;
+      expect(offM(five.lon)).toBeLessThan(2);
+      expect(Math.abs(five.lon)).toBeLessThanOrEqual(180);
+      expect(five.accuracyM).toBe(3);
+    }
+    // One side only: the mean stays on that side, within the normal range.
+    const east = averageFixes([{ lat: 10, lon: 179.9999, accuracyM: null }, { lat: 10, lon: 179.9997, accuracyM: null }])!;
+    expect(east.lon).toBeCloseTo(179.9998, 9);
+  });
+
+  it("refuses to average fixes that cannot be one spot (#129)", () => {
+    expect(averageFixes([{ lat: 0, lon: 0, accuracyM: 5 }, { lat: 0, lon: 180, accuracyM: 5 }])).toBeNull();
+    expect(averageFixes([{ lat: 39.1, lon: -95.6, accuracyM: 5 }, { lat: 39.2, lon: -95.6, accuracyM: 5 }])).toBeNull();
+  });
+
   it("explains refusals", () => {
     expect(fieldErrorText(422, { error: "synthetic_mismatch" })).toMatch(/fictional/);
     expect(fieldErrorText(422, { error: "calibration_failed", message: "at least two reference points are needed" })).toMatch(/two reference points/);

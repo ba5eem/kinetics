@@ -159,3 +159,173 @@ test("an invited phone in an adult developer test sends its location until the c
   await expect(p.page.getByTestId("publisher-state")).toHaveText("Stopped");
   await p.ctx.close();
 });
+
+/** A synthetic team, season, roster of `n` and practice for one test. */
+async function practiceWithRoster(request: import("@playwright/test").APIRequestContext, n: number) {
+  const stamp = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  const team = (await (await request.post(`${API}/v1/teams`, { data: { name: `E2E Enroll ${stamp}`, synthetic: true } })).json()).id as string;
+  const season = (await (await request.post(`${API}/v1/teams/${team}/seasons`, { data: { name: "Fall", startsOn: "2026-08-10" } })).json()).id as string;
+  await request.post(`${API}/v1/seasons/${season}/roster/synthetic`, { data: { count: n } });
+  const roster = ((await (await request.get(`${API}/v1/seasons/${season}`)).json()) as SeasonDetail).roster as RosterEntry[];
+  const practice = (await (await request.post(`${API}/v1/sessions`, { data: { name: `Enroll practice ${stamp}`, synthetic: true, field: SYNTHETIC_DEMO_FIELD, seasonId: season, kind: "practice" } })).json()).id as string;
+  return { roster, practice };
+}
+
+test("each consent form belongs to the athlete it was opened for (#149)", async ({ page, request }) => {
+  test.setTimeout(90_000);
+  const { roster, practice } = await practiceWithRoster(request, 3);
+  const [first, second, third] = roster as [RosterEntry, RosterEntry, RosterEntry];
+  const consentOf = async (athleteId: string) => {
+    const v = await (await request.get(`${API}/v1/sessions/${practice}/enrollment`)).json();
+    return (v.roster as { athleteId: string; consent: { givenBy: string; note: string | null } | null }[]).find((a) => a.athleteId === athleteId)!.consent;
+  };
+  let accept = false;
+  let prompts = 0;
+  page.on("dialog", async (d) => {
+    prompts++;
+    if (accept) await d.accept();
+    else await d.dismiss();
+  });
+  await page.goto(`/sessions/${practice}/enroll`);
+  const row = (name: string) => page.getByTestId("enroll-athlete").filter({ hasText: name });
+  const form = page.getByTestId("consent-form");
+
+  // A draft for the first athlete; switching asks, and Cancel keeps it as it is.
+  await row(first.displayName).getByRole("button", { name: "Record consent" }).click();
+  await expect(page.getByTestId("consent-for")).toContainText(first.displayName);
+  await form.getByLabel("Given by").selectOption("athlete");
+  await form.getByLabel("Note (optional)").fill("First athlete only");
+  await row(second.displayName).getByRole("button", { name: "Record consent" }).click();
+  expect(prompts).toBe(1);
+  await expect(form).toHaveAttribute("data-athlete", first.athleteId);
+  await expect(form.getByLabel("Note (optional)")).toHaveValue("First athlete only");
+
+  // Discarding it: the second athlete's form starts empty, and saving records only for them.
+  accept = true;
+  await row(second.displayName).getByRole("button", { name: "Record consent" }).click();
+  await expect(form).toHaveAttribute("data-athlete", second.athleteId);
+  await expect(page.getByTestId("consent-for")).toContainText(second.displayName);
+  await expect(form.getByLabel("Note (optional)")).toHaveValue("");
+  await expect(form.getByLabel("Given by")).toHaveValue("parent_guardian");
+  await form.getByRole("button", { name: "Save consent" }).click();
+  await expect(page.getByRole("status").filter({ hasText: `Consent recorded for ${second.displayName}` })).toBeVisible();
+  expect(await consentOf(second.athleteId)).toMatchObject({ givenBy: "parent_guardian", note: null });
+  expect(await consentOf(first.athleteId)).toBeNull();
+
+  // An untouched form switches without asking; Cancel records nothing.
+  prompts = 0;
+  await row(first.displayName).getByRole("button", { name: "Record consent" }).click();
+  await row(third.displayName).getByRole("button", { name: "Record consent" }).click();
+  expect(prompts).toBe(0);
+  await expect(form).toHaveAttribute("data-athlete", third.athleteId);
+  await form.getByLabel("Note (optional)").fill("Not to be saved");
+  await form.getByRole("button", { name: "Cancel" }).click();
+  await expect(form).toHaveCount(0);
+  expect(await consentOf(third.athleteId)).toBeNull();
+  expect(await consentOf(first.athleteId)).toBeNull();
+
+  // A slow save for the third athlete: it cannot be cancelled or swapped for another athlete while in flight,
+  // and its answer closes only its own form.
+  await page.route((u) => u.pathname === `/sessions/${practice}/enroll`, async (route) => {
+    if (route.request().method() === "POST" && route.request().headers()["next-action"]) await new Promise((r) => setTimeout(r, 1500));
+    await route.fallback();
+  });
+  await row(third.displayName).getByRole("button", { name: "Record consent" }).click();
+  await form.getByLabel("Note (optional)").fill("Third athlete");
+  await form.getByRole("button", { name: "Save consent" }).click();
+  await expect(form.getByRole("button", { name: "Cancel" })).toBeDisabled();
+  await row(first.displayName).getByRole("button", { name: "Record consent" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "being saved" })).toBeVisible();
+  await expect(form).toHaveAttribute("data-athlete", third.athleteId);
+  await expect(page.getByRole("status").filter({ hasText: `Consent recorded for ${third.displayName}` })).toBeVisible();
+  await expect(form).toHaveCount(0);
+  expect(await consentOf(third.athleteId)).toMatchObject({ note: "Third athlete" });
+  expect(await consentOf(first.athleteId)).toBeNull();
+});
+
+test("a sent join cannot be contradicted by Do not join; refusals and repeated taps (#153)", async ({ page, request, browser }) => {
+  test.setTimeout(120_000);
+  const { roster, practice } = await practiceWithRoster(request, 3);
+  const [first, second, third] = roster as [RosterEntry, RosterEntry, RosterEntry];
+  for (const a of roster) await request.post(`${API}/v1/roster-athletes/${a.athleteId}/consents`, { data: { givenBy: "athlete", method: "synthetic", givenOn: "2026-08-01" } });
+  await page.goto(`/sessions/${practice}/enroll`);
+  const row = (name: string) => page.getByTestId("enroll-athlete").filter({ hasText: name });
+  const devicesFor = async (athleteId: string) => {
+    const v = await (await request.get(`${API}/v1/sessions/${practice}/enrollment`)).json();
+    return (v.roster as { athleteId: string; enrolledDeviceId: string | null }[]).find((a) => a.athleteId === athleteId)!.enrolledDeviceId;
+  };
+  const invite = async (name: string) => {
+    await row(name).getByRole("button", { name: "Invite" }).click();
+    await expect(page.getByTestId("enroll-qr")).toBeVisible();
+    return (await page.getByTestId("enroll-code-text").textContent())!.trim();
+  };
+
+  // Before anything is sent: Do not join returns to a clean code form, and nothing is registered.
+  const a = await phone(browser);
+  const code1 = await invite(first.displayName);
+  await a.page.goto(`/enroll#${code1}`);
+  await a.page.getByLabel(`I am ${first.displayName}`).check();
+  await a.page.getByLabel(/I have read what this device will share/).check();
+  await a.page.getByTestId("enroll-do-not-join").click();
+  await expect(a.page.getByLabel("Code from your coach")).toBeVisible();
+  await a.page.getByRole("button", { name: "Continue" }).click();
+  await expect(a.page.getByLabel(`I am ${first.displayName}`)).not.toBeChecked();
+  await expect(a.page.getByLabel(/I have read what this device will share/)).not.toBeChecked();
+  expect(await devicesFor(first.athleteId)).toBeNull();
+
+  // A slow join, tapped twice: one request; no Do not join while it is in flight; then joined.
+  let claims = 0;
+  await a.page.route("**/v1/enroll/claim", async (route) => {
+    claims++;
+    await new Promise((r) => setTimeout(r, 1500));
+    await route.fallback();
+  });
+  await a.page.getByLabel(`I am ${first.displayName}`).check();
+  await a.page.getByLabel(/I have read what this device will share/).check();
+  await a.page.getByRole("button", { name: "Join this session" }).dblclick();
+  await expect(a.page.getByTestId("enroll-submitting")).toContainText("cannot be called back");
+  await expect(a.page.getByTestId("enroll-do-not-join")).toHaveCount(0);
+  await expect(a.page.getByLabel(`I am ${first.displayName}`)).toBeDisabled();
+  await expect(a.page.getByTestId("enroll-done")).toContainText(`Joined as ${first.displayName}`);
+  expect(claims).toBe(1);
+  expect(await devicesFor(first.athleteId)).not.toBeNull();
+  await a.ctx.close();
+
+  // A refusal (the coach cancelled the code meanwhile): said so; the page can go back again.
+  const b = await phone(browser);
+  const code2 = await invite(second.displayName);
+  await b.page.goto(`/enroll#${code2}`);
+  await b.page.getByLabel(`I am ${second.displayName}`).check();
+  await b.page.getByLabel(/I have read what this device will share/).check();
+  await page.getByRole("button", { name: "Cancel code" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Code cancelled" })).toBeVisible();
+  await b.page.getByRole("button", { name: "Join this session" }).click();
+  await expect(b.page.getByRole("alert")).toBeVisible();
+  await expect(b.page.getByTestId("enroll-done")).toHaveCount(0);
+  await expect(b.page.getByTestId("enroll-do-not-join")).toBeVisible();
+  expect(await devicesFor(second.athleteId)).toBeNull();
+  await b.ctx.close();
+
+  // A session code, slow: the join is marked as sent, then waits for the coach, who approves.
+  const c = await phone(browser);
+  await page.getByRole("button", { name: "Open a session code" }).click();
+  const sessionCode = (await page.getByTestId("enroll-code-text").textContent())!.trim();
+  await c.page.route("**/v1/enroll/claim", async (route) => {
+    await new Promise((r) => setTimeout(r, 1500));
+    await route.fallback();
+  });
+  await c.page.goto("/enroll");
+  await c.page.getByLabel("Code from your coach").fill(sessionCode);
+  await c.page.getByRole("button", { name: "Continue" }).click();
+  await c.page.getByRole("radio", { name: new RegExp(third.displayName) }).check();
+  await c.page.getByLabel(/I have read what this device will share/).check();
+  await c.page.getByRole("button", { name: "Ask to join" }).click();
+  await expect(c.page.getByTestId("enroll-submitting")).toBeVisible();
+  await expect(c.page.getByTestId("enroll-do-not-join")).toHaveCount(0);
+  const match = (await c.page.getByTestId("enroll-match").textContent())!.trim();
+  const req = page.getByTestId("enroll-request").filter({ hasText: third.displayName });
+  await expect(req).toContainText(match, { timeout: 10_000 });
+  await req.getByRole("button", { name: "Approve" }).click();
+  await expect(c.page.getByTestId("enroll-done")).toContainText(`Joined as ${third.displayName}`, { timeout: 10_000 });
+  await c.ctx.close();
+});
