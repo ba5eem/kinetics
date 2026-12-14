@@ -278,13 +278,13 @@ describe("a session's record keeps its participants when the roster changes (aud
 
     const sheet = await sheetOf(o, game);
     expect(sheet.roster.map((e) => [e.athleteId, e.jersey, e.onRoster])).toEqual([[a, "21", false], [b, "22", true]]);
-    expect(sheet.attendance).toEqual({ [a]: "present" });
+    expect(sheet.attendance).toEqual({ [a!]: "present" });
     expect(sheet.notInSession.map((e) => e.athleteId)).toEqual([c]);
     expect(await seasonCounts(o, se!, game)).toEqual({ present: 1, late: 0, excused: 0, absent: 0 });
     // The removed member's attendance can still be corrected; the newcomer's cannot be recorded silently.
     expect((await call("PUT", `/v1/sessions/${game}/attendance/${a}`, o.coach, { status: "late" })).statusCode).toBe(200);
     expect((await call("PUT", `/v1/sessions/${game}/attendance/${c}`, o.coach, { status: "present" })).json().error).toBe("not_on_roster");
-    expect((await sheetOf(o, game)).attendance).toEqual({ [a]: "late" });
+    expect((await sheetOf(o, game)).attendance).toEqual({ [a!]: "late" });
   });
 
   it("adds a later member to a finished session only explicitly, audited; a running session follows the roster", async () => {
