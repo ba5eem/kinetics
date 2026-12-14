@@ -104,7 +104,6 @@ test("an API token is shown once, works for tools, and stops working when revoke
   expect(audit).not.toContain(secret);
 });
 
-<<<<<<< HEAD
 test("sign-out is reported only once confirmed: errors, no connection and a lost answer (#89)", async ({ browser }) => {
   const page = await signIn(browser, ADMIN.username, ADMIN.password);
   await expect(page.getByTestId("account-bar")).toContainText("E2E Administrator");
@@ -149,7 +148,8 @@ test("sign-out is reported only once confirmed: errors, no connection and a lost
   await expect(lost.getByTestId("signed-out")).toBeVisible();
   await expect(lost.getByTestId("sign-out-unconfirmed")).toHaveCount(0);
   await lost.context().close();
-=======
+});
+
 test("past 200 tokens, the oldest active one can still be found and revoked (audit #88)", async ({ page }) => {
   test.setTimeout(180_000);
   const stamp = Date.now();
@@ -179,5 +179,4 @@ test("past 200 tokens, the oldest active one can still be found and revoked (aud
   const ids = await rows.evaluateAll((els) => els.map((e) => e.getAttribute("data-token")));
   expect(new Set(ids).size).toBe(ids.length);
   for (const id of newer) await page.request.delete(`/v1/admin/tokens/${id}`);
->>>>>>> worktree-agent-a9d7a028abaa88fa8
 });

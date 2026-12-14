@@ -44,13 +44,10 @@ export function PlayRepsView({ sessionId }: { sessionId: string }) {
   const [found, setFound] = useState<{ key: string; res: SuggestResponse } | null>(null);
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
-<<<<<<< HEAD
   // Per suggested snap: the coach confirmed the defenders matched to devices whose side is not recorded.
   const [confirmed, setConfirmed] = useState<Record<string, boolean>>({});
-=======
   /** Bumped whenever the play or the window changes, so a reply to an earlier search is dropped. */
   const searchRef = useRef(0);
->>>>>>> worktree-agent-a9d7a028abaa88fa8
 
   useEffect(() => {
     const ac = new AbortController();
@@ -96,6 +93,7 @@ export function PlayRepsView({ sessionId }: { sessionId: string }) {
   const invalidate = () => {
     searchRef.current++;
     setFound(null);
+    setConfirmed({});
     setBusy(false);
     setStatus("");
   };
@@ -113,12 +111,8 @@ export function PlayRepsView({ sessionId }: { sessionId: string }) {
       setStatus(r.error);
       return;
     }
-<<<<<<< HEAD
-    setFound(r.data);
-    setConfirmed({});
-=======
     setFound({ key: inputsKey, res: r.data });
->>>>>>> worktree-agent-a9d7a028abaa88fa8
+    setConfirmed({});
     setStatus(
       r.data.snaps.length
         ? `${r.data.snaps.length} snap${r.data.snaps.length === 1 ? "" : "s"} suggested.`
@@ -231,17 +225,11 @@ export function PlayRepsView({ sessionId }: { sessionId: string }) {
             <p className="text-sm" aria-live="polite" data-testid="rep-finder-status">
               {status}
             </p>
-<<<<<<< HEAD
-            {found && found.snaps.length > 0 && play && (
-              <ol className="flex flex-col gap-2" data-testid="snap-list">
-                {found.snaps.map((s, k) => {
-                  const pending = s.suggestion ? unconfirmedDefenders(s, play.document.players) : [];
-                  return (
-=======
             {shown && shown.snaps.length > 0 && play && (
               <ol className="flex flex-col gap-2" data-testid="snap-list" data-play={shown.playId} data-play-version={shown.playVersion}>
-                {shown.snaps.map((s, k) => (
->>>>>>> worktree-agent-a9d7a028abaa88fa8
+                {shown.snaps.map((s, k) => {
+                  const pending = s.suggestion ? unconfirmedDefenders(s, play.document.players) : [];
+                  return (
                   <li key={s.snapAt} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm" data-testid="snap-candidate">
                     <span className="num font-semibold">{clockText(s.snapAt)}</span>
                     <span className="muted">
@@ -256,7 +244,7 @@ export function PlayRepsView({ sessionId }: { sessionId: string }) {
                         <ul className="flex flex-wrap gap-x-4 gap-y-1">
                           {s.suggestion.assignments.map((a) => {
                             const pl = play.document.players.find((x) => x.id === a.playerId);
-                            const ath = found.athletes.find((x) => x.deviceId === a.deviceId);
+                            const ath = shown.athletes.find((x) => x.deviceId === a.deviceId);
                             const unknownSide = s.suggestion!.sideUnknown.includes(a.playerId);
                             return (
                               <li key={a.playerId} data-testid="snap-pair" data-side-unknown={unknownSide ? "yes" : "no"}>

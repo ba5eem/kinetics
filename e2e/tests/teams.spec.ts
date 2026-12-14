@@ -105,7 +105,6 @@ test("teams, seasons, rosters, device assignments, practices, attendance, notes 
   await expect(page.getByTestId("session-team").filter({ hasText: "vs Synthetic Rivals" })).toContainText(`Game · ${teamName} · Fall 2026`);
 });
 
-<<<<<<< HEAD
 test("attendance shows only what the server acknowledged: removed athletes, refusals, a lost answer, a failed refresh (#108)", async ({ page }) => {
   test.setTimeout(90_000);
   const stamp = Date.now().toString(36);
@@ -175,7 +174,8 @@ test("attendance shows only what the server acknowledged: removed athletes, refu
   await expect(summary).toHaveText(await apiSummary());
   await page.reload();
   await expect(summary).toHaveText(await apiSummary());
-=======
+});
+
 test("a finished game's record keeps who took part when the roster changes; a later member is added explicitly (audit #106)", async ({ page }) => {
   const stamp = Date.now().toString(36);
   const json = async (r: Promise<{ json: () => Promise<unknown>; ok: () => boolean }>) => {
@@ -208,5 +208,4 @@ test("a finished game's record keeps who took part when the roster changes; a la
   await expect(page.getByTestId("attendance-row")).toHaveCount(3);
   await expect(page.getByTestId("attendance-row").filter({ hasText: "Synthetic Newcomer" })).toContainText("added after the session");
   await expect(page.getByTestId("attendance-summary")).toContainText("Not recorded 2");
->>>>>>> worktree-agent-a9d7a028abaa88fa8
 });
