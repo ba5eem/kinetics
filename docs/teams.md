@@ -66,6 +66,8 @@ Every route declares its access and, where it names a record, the record's owner
 | `POST /v1/sessions/:id/notes`, `DELETE …/notes/:noteId` | coach | |
 | `POST /v1/sessions/:id/substitutions`, `DELETE …/substitutions/:subId` | coach | Games only; time defaults to now, never more than 5 min ahead. |
 
+Record limits (`TEAM_LIMITS`): 50 teams per organization, 40 seasons per team, 120 roster entries per season, 500 notes and 1,000 substitutions per session (409 `too_many_teams`, `too_many_seasons`, `roster_full`, `too_many_notes`, `too_many_substitutions`). Each limit is checked and the record written in one transaction holding an advisory lock on the owning organization, team, season or session (key 7310440, audit #120), so concurrent writers cannot pass it together; single additions and the synthetic fill share the roster bound, and writers on different parents do not wait for each other.
+
 Audit actions added: `team.create`, `team.update`, `team.delete`, `season.create`, `season.update`, `season.delete`, `season.read`, `roster.add`, `roster.update`, `roster.remove`, `roster.synthetic_fill`, `athlete.delete`, `sheet.read`, `attendance.record`, `note.create`, `note.delete`, `substitution.create`, `substitution.delete`, `participant.add`. Audit entries hold ids, never names, school identifiers or note text (tested). Every change commits in one transaction with its audit event: if the event cannot be written, nothing changes (P08-R01 #87, tested by failure injection).
 
 ## 5. Limitations

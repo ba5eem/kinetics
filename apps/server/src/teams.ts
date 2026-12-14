@@ -46,6 +46,15 @@ const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const MAX_CLOCK_AHEAD_MS = 5 * 60 * 1000;
 const L = TEAM_LIMITS;
 
+/**
+ * Audit #120: capacity checks and the writes they guard run in one transaction holding this advisory lock for the
+ * owning record (`team:<org>`, `season:<team>`, `roster:<season>`, `note:<session>`, `substitution:<session>`), so
+ * two writers at the limit cannot both pass the count. Independent parents do not wait for each other.
+ */
+const CAPACITY_LOCK = 7310440;
+const capacityLock = (db: Db, scope: "team" | "season" | "roster" | "note" | "substitution", parentId: string) =>
+  db.query("SELECT pg_advisory_xact_lock($1, hashtext($2))", [CAPACITY_LOCK, `${scope}:${parentId}`]);
+
 const newId = (prefix: string) => `${prefix}_${randomBytes(9).toString("base64url")}`;
 
 interface Ctx {
@@ -232,14 +241,17 @@ export function registerTeamsRoutes(app: FastifyInstance, ctx: Ctx) {
   app.post("/v1/teams", coach, async (req, reply) => {
     const body = parse(createTeamSchema, req.body, reply);
     if (!body) return;
-    const n = await pool.query<{ n: string }>("SELECT count(*) AS n FROM team WHERE org_id = $1", [orgOf(req)]);
-    if (Number(n.rows[0]!.n) >= L.teams) return reply.code(409).send({ error: "too_many_teams" });
     const id = newId("team");
     try {
-      await tx(pool, async (c) => {
+      const full = await tx(pool, async (c) => {
+        await capacityLock(c, "team", orgOf(req));
+        const n = await c.query<{ n: string }>("SELECT count(*) AS n FROM team WHERE org_id = $1", [orgOf(req)]);
+        if (Number(n.rows[0]!.n) >= L.teams) return true;
         await c.query("INSERT INTO team (id, org_id, name, level, synthetic) VALUES ($1, $2, $3, $4, $5)", [id, orgOf(req), body.name, body.level, body.synthetic]);
         await log(req, "team.create", "team", id, undefined, c);
+        return false;
       });
+      if (full) return reply.code(409).send({ error: "too_many_teams" });
     } catch (e) {
       if (unique(e)) return reply.code(409).send({ error: "team_name_taken" });
       throw e;
@@ -309,14 +321,17 @@ export function registerTeamsRoutes(app: FastifyInstance, ctx: Ctx) {
     const body = parse(seasonSchema, req.body, reply);
     if (!body) return;
     if (!(await getTeam(pool, id))) return reply.code(404).send({ error: "team_not_found" });
-    const n = await pool.query<{ n: string }>("SELECT count(*) AS n FROM season WHERE team_id = $1", [id]);
-    if (Number(n.rows[0]!.n) >= L.seasonsPerTeam) return reply.code(409).send({ error: "too_many_seasons" });
     const sid = newId("sea");
     try {
-      await tx(pool, async (c) => {
+      const full = await tx(pool, async (c) => {
+        await capacityLock(c, "season", id);
+        const n = await c.query<{ n: string }>("SELECT count(*) AS n FROM season WHERE team_id = $1", [id]);
+        if (Number(n.rows[0]!.n) >= L.seasonsPerTeam) return true;
         await c.query("INSERT INTO season (id, team_id, name, starts_on, ends_on) VALUES ($1, $2, $3, $4, $5)", [sid, id, body.name, body.startsOn, body.endsOn]);
         await log(req, "season.create", "season", sid, { team: id }, c);
+        return false;
       });
+      if (full) return reply.code(409).send({ error: "too_many_seasons" });
     } catch (e) {
       if (unique(e)) return reply.code(409).send({ error: "season_name_taken" });
       throw e;
@@ -424,6 +439,8 @@ export function registerTeamsRoutes(app: FastifyInstance, ctx: Ctx) {
     if (!ctxS) return reply.code(404).send({ error: "season_not_found" });
     try {
       const out = await tx(pool, async (c) => {
+        // One bound for single additions and the synthetic fill (audit #120).
+        await capacityLock(c, "roster", id);
         if ((await rosterCount(c, id)) >= L.rosterPerSeason) return { error: "roster_full" as const };
         const known = await existingAthlete(c, orgOf(req), body.schoolRef);
         let athleteId = known?.athleteId;
@@ -471,6 +488,7 @@ export function registerTeamsRoutes(app: FastifyInstance, ctx: Ctx) {
     if (!ctxS) return reply.code(404).send({ error: "season_not_found" });
     if (!ctxS.synthetic) return reply.code(422).send({ error: "synthetic_only" });
     const added = await tx(pool, async (c) => {
+      await capacityLock(c, "roster", id);
       const have = await seasonRoster(c, id);
       if (have.length + body.count > L.rosterPerSeason) return null;
       const devices = new Set(have.map((e) => e.deviceId));
@@ -733,9 +751,10 @@ export function registerTeamsRoutes(app: FastifyInstance, ctx: Ctx) {
     const s = await sessionCtx(id);
     if (!s) return reply.code(404).send({ error: "session_not_found" });
     if (body.athleteId !== null && !(await inSession(s, body.athleteId))) return reply.code(404).send({ error: "not_on_roster" });
-    const n = await pool.query<{ n: string }>("SELECT count(*) AS n FROM session_note WHERE session_id = $1", [id]);
-    if (Number(n.rows[0]!.n) >= L.notesPerSession) return reply.code(409).send({ error: "too_many_notes" });
     const r = await tx(pool, async (c) => {
+      await capacityLock(c, "note", id);
+      const n = await c.query<{ n: string }>("SELECT count(*) AS n FROM session_note WHERE session_id = $1", [id]);
+      if (Number(n.rows[0]!.n) >= L.notesPerSession) return null;
       const ins = await c.query<{ id: string; created_at: Date }>(
         "INSERT INTO session_note (session_id, athlete_id, body, author) VALUES ($1, $2, $3, $4) RETURNING id, created_at",
         [id, body.athleteId, body.body, authorOf(memberOf(req))],
@@ -743,6 +762,7 @@ export function registerTeamsRoutes(app: FastifyInstance, ctx: Ctx) {
       await log(req, "note.create", "session", id, { note: String(ins.rows[0]!.id) }, c);
       return ins;
     });
+    if (!r) return reply.code(409).send({ error: "too_many_notes" });
     const note: SessionNote = { id: String(r.rows[0]!.id), athleteId: body.athleteId, body: body.body, author: authorOf(req.principal), createdAt: r.rows[0]!.created_at.toISOString() };
     return reply.code(201).send(note);
   });
@@ -773,9 +793,10 @@ export function registerTeamsRoutes(app: FastifyInstance, ctx: Ctx) {
     const received = now();
     const t = body.t === undefined ? received : new Date(body.t);
     if (t.getTime() - received.getTime() > MAX_CLOCK_AHEAD_MS) return reply.code(422).send({ error: "time_in_future" });
-    const n = await pool.query<{ n: string }>("SELECT count(*) AS n FROM substitution WHERE session_id = $1", [id]);
-    if (Number(n.rows[0]!.n) >= L.substitutionsPerSession) return reply.code(409).send({ error: "too_many_substitutions" });
     const r = await tx(pool, async (c) => {
+      await capacityLock(c, "substitution", id);
+      const n = await c.query<{ n: string }>("SELECT count(*) AS n FROM substitution WHERE session_id = $1", [id]);
+      if (Number(n.rows[0]!.n) >= L.substitutionsPerSession) return null;
       const ins = await c.query<{ id: string; created_at: Date }>(
         "INSERT INTO substitution (session_id, t, athlete_in, athlete_out, author) VALUES ($1, $2, $3, $4, $5) RETURNING id, created_at",
         [id, t, body.inAthleteId, body.outAthleteId, authorOf(req.principal)],
@@ -783,6 +804,7 @@ export function registerTeamsRoutes(app: FastifyInstance, ctx: Ctx) {
       await log(req, "substitution.create", "session", id, { substitution: String(ins.rows[0]!.id) }, c);
       return ins;
     });
+    if (!r) return reply.code(409).send({ error: "too_many_substitutions" });
     const sub: Substitution = { id: String(r.rows[0]!.id), t: t.toISOString(), inAthleteId: body.inAthleteId, outAthleteId: body.outAthleteId, author: authorOf(req.principal), createdAt: r.rows[0]!.created_at.toISOString() };
     return reply.code(201).send(sub);
   });
