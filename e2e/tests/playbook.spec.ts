@@ -910,8 +910,10 @@ test("the play card holds the whole plan, hash marks follow the ball, and paper 
   const notes = page.getByTestId("play-notes");
   await notes.fill("Snap on two. Z: read the safety.");
   await expect(page.getByTestId("print")).toHaveAttribute("data-tip", "Print the play card, black on white, on one page");
-  await expect(page.getByTestId("print-notes")).toHaveAttribute("data-next-page", "false");
-  await expect(page.getByTestId("print-continued")).toHaveCount(0);
+  // The printed notes are hidden on screen (page.getByTestId finds visible elements only): read them in the visible card.
+  const card = page.getByTestId("playbook-card");
+  await expect(card.locator('[data-testid="print-notes"]')).toHaveAttribute("data-next-page", "false");
+  await expect(card.locator('[data-testid="print-continued"]')).toHaveCount(0);
   expect(pdfPages(await page.pdf({ format: "Letter" }))).toBe(1);
 
   // A long note with line breaks (969 characters): the card says the notes continue, and they start page 2.
@@ -921,7 +923,7 @@ test("the play card holds the whole plan, hash marks follow the ball, and paper 
   long = long.padEnd(969, ".");
   await notes.fill(long);
   await expect(page.getByTestId("print")).toHaveAttribute("data-tip", /continue on the next page/);
-  await expect(page.getByTestId("print-notes")).toHaveAttribute("data-next-page", "true");
+  await expect(card.locator('[data-testid="print-notes"]')).toHaveAttribute("data-next-page", "true");
   await page.emulateMedia({ media: "print" });
   await expect(page.getByTestId("print-continued")).toBeVisible();
   await expect(page.getByTestId("print-notes")).toContainText("(continued)");

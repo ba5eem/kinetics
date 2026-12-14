@@ -164,7 +164,13 @@ test("spacing charts: one moment read by keyboard, mouse and touch, in every the
   test.setTimeout(120_000);
   const roster = buildRoster(6, field, 5, "none");
   const session = await createSyntheticSession(target, { field, hz: 5, name: "E2E spacing moment", roster });
-  await runPhantomSquad({ target, sessionId: session.id, roster, field, hz: 5, count: 150, startMs: Date.now() - 60_000, sleep: noSleep });
+  const t0 = Date.now() - 60_000;
+  await runPhantomSquad({ target, sessionId: session.id, roster, field, hz: 5, count: 150, startMs: t0, sleep: noSleep });
+  // The samples (30 s from t0) precede the session's opening, so the whole-session window (opening to end) has
+  // none of them: a drill covers them, as in the test above.
+  const ev = (data: Record<string, unknown>) => page.request.post(`${API}/v1/sessions/${session.id}/events`, { headers, data });
+  const drill = await (await ev({ kind: "drill_start", label: "Spacing drill", t: new Date(t0).toISOString() })).json();
+  expect((await ev({ kind: "drill_end", label: "Spacing drill", t: new Date(t0 + 30_000).toISOString() })).ok()).toBe(true);
   expect((await page.request.post(`${API}/v1/sessions/${session.id}/end`, { headers })).ok()).toBe(true);
   // Seconds 10 to 14 have no positions for anyone (altered in the browser): those snapshots are missing.
   const MISSING = [10, 11, 12, 13, 14];
@@ -196,7 +202,7 @@ test("spacing charts: one moment read by keyboard, mouse and touch, in every the
 
   await alter(page);
   for (const theme of ["light", "dark", "outdoor"]) {
-    await page.goto(`/sessions/${session.id}/spatial?theme=${theme}`);
+    await page.goto(`/sessions/${session.id}/spatial?window=${drill.id}&theme=${theme}`);
     await expect(page.getByTestId("spacing-chart")).toHaveCount(4);
     const n = groupSpacing(api!.athletes, api!.params).steps.length;
     expect(groupSpacing(api!.athletes, api!.params).steps[12]).toBeNull();
@@ -241,7 +247,7 @@ test("spacing charts: one moment read by keyboard, mouse and touch, in every the
   const phone = await ctx.newPage();
   await alter(phone);
   for (const theme of ["light", "dark", "outdoor"]) {
-    await phone.goto(`/sessions/${session.id}/spatial?theme=${theme}`);
+    await phone.goto(`/sessions/${session.id}/spatial?window=${drill.id}&theme=${theme}`);
     const svg = phone.getByTestId("spacing-chart").first().locator("svg");
     await svg.scrollIntoViewIfNeeded();
     expect(await svg.evaluate((el) => getComputedStyle(el).touchAction)).toBe("pan-y");
