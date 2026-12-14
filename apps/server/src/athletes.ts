@@ -134,37 +134,50 @@ export function registerAthleteRoutes(app: FastifyInstance, deps: { pool: Pool; 
     if (!params) return;
     const sessions = await repo.athleteSessions(pool, orgOf(req), athleteId, MAX_HISTORY_SESSIONS + 1);
     if (sessions.length === 0) return reply.code(404).send({ error: "athlete_not_found" });
-    await audit(pool, { orgId: orgOf(req), actor: req.principal, action: "athlete.history_read", outcome: "ok", targetType: "athlete", targetId: athleteId });
-    const t = now().getTime();
-    let budget = MAX_HISTORY_ROWS;
-    let omitted = Math.max(0, sessions.length - MAX_HISTORY_SESSIONS);
-    const entries: HistoryEntry[] = [];
-    for (const { session: stored, device } of sessions.slice(0, MAX_HISTORY_SESSIONS)) {
-      if (budget <= 0) {
-        omitted++;
-        continue;
+    // Audit #94: recorded once the history is computed (`ok`: the server produced the response; it cannot know whether
+    // a person looked at it), or `failed` when computing it failed.
+    const audited = (outcome: "ok" | "failed") =>
+      audit(pool, { orgId: orgOf(req), actor: req.principal, action: "athlete.history_read", outcome, targetType: "athlete", targetId: athleteId, ...(outcome === "failed" ? { detail: { reason: "error" } } : {}) });
+    const computeHistory = async (): Promise<AthleteHistoryResponse> => {
+      const t = now().getTime();
+      let budget = MAX_HISTORY_ROWS;
+      let omitted = Math.max(0, sessions.length - MAX_HISTORY_SESSIONS);
+      const entries: HistoryEntry[] = [];
+      for (const { session: stored, device } of sessions.slice(0, MAX_HISTORY_SESSIONS)) {
+        if (budget <= 0) {
+          omitted++;
+          continue;
+        }
+        const tl = await sessionOnDataTimeline(pool, stored, deps.sim);
+        const session = tl.session;
+        const events = await repo.listEvents(pool, session.id);
+        const windows = windowsOf(session, events, tl.nowMs(t));
+        const from = new Date(Date.parse(windows[0]!.from) - 5_000);
+        const to = new Date(Date.parse(windows[0]!.to) + (params.hrrSpanS + 10) * 1000);
+        const { samples, truncated } = await repo.deviceSamplesBetween(pool, session.id, device.deviceId, from, to, budget);
+        budget -= samples.length;
+        entries.push(...historyEntries({ session, device, samples, windows, params, hrMaxBpm, truncated }));
       }
-      const tl = await sessionOnDataTimeline(pool, stored, deps.sim);
-      const session = tl.session;
-      const events = await repo.listEvents(pool, session.id);
-      const windows = windowsOf(session, events, tl.nowMs(t));
-      const from = new Date(Date.parse(windows[0]!.from) - 5_000);
-      const to = new Date(Date.parse(windows[0]!.to) + (params.hrrSpanS + 10) * 1000);
-      const { samples, truncated } = await repo.deviceSamplesBetween(pool, session.id, device.deviceId, from, to, budget);
-      budget -= samples.length;
-      entries.push(...historyEntries({ session, device, samples, windows, params, hrMaxBpm, truncated }));
-    }
-    const res: AthleteHistoryResponse = {
-      athleteId,
-      version: ANALYSIS_VERSION,
-      metricsVersion: METRICS_VERSION,
-      computedAt: new Date(t).toISOString(),
-      params,
-      hrMaxBpm,
-      entries,
-      sessionsOmitted: omitted,
+      const res: AthleteHistoryResponse = {
+        athleteId,
+        version: ANALYSIS_VERSION,
+        metricsVersion: METRICS_VERSION,
+        computedAt: new Date(t).toISOString(),
+        params,
+        hrMaxBpm,
+        entries,
+        sessionsOmitted: omitted,
+      };
+      return res;
     };
-    return res;
+    try {
+      const res = await computeHistory();
+      await audited("ok");
+      return res;
+    } catch (e) {
+      await audited("failed").catch((err: unknown) => req.log.error(err));
+      throw e;
+    }
   });
 
   app.get("/v1/athletes/:id/sessions/:sessionId/timeline", ownedSession("viewer", "sessionId"), async (req, reply) => {

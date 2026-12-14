@@ -90,20 +90,64 @@ describe("first-run setup and sign-in", () => {
     expect(status.json().account).toMatchObject({ username: "ad.min", role: "admin" });
   });
 
-  it("gives the same answer for an unknown username and a wrong password, audits both, and locks a username after repeated failures", async () => {
+  it("gives the same answer for an unknown username and a wrong password, and audits both", async () => {
     const unknown = await call("POST", "/v1/auth/signin", {}, { username: "nobody", password: TEST_PASSWORD });
     const wrong = await call("POST", "/v1/auth/signin", {}, { username: "ad.min", password: "not the password at all" });
     expect([unknown.statusCode, wrong.statusCode]).toEqual([401, 401]);
     expect(unknown.json()).toEqual(wrong.json());
-    for (let i = 0; i < 4; i++) await call("POST", "/v1/auth/signin", {}, { username: "ad.min", password: "still not the password" });
-    const locked = await call("POST", "/v1/auth/signin", {}, { username: "ad.min", password: TEST_PASSWORD });
-    expect(locked.statusCode).toBe(429);
-    const rows = await pool.query<{ outcome: string; detail: { reason: string } }>("SELECT outcome, detail FROM audit_event WHERE action = 'auth.signin' AND target_id = 'ad.min' ORDER BY id");
-    expect(rows.rows.filter((r) => r.outcome === "failed")).toHaveLength(5);
-    expect(rows.rows.at(-1)).toMatchObject({ outcome: "denied", detail: { reason: "too_many_attempts" } });
-    // Other usernames are not affected.
-    expect((await call("POST", "/v1/auth/signin", {}, { username: "nobody", password: TEST_PASSWORD })).statusCode).toBe(401);
-    await pool.query("DELETE FROM audit_event WHERE action = 'auth.signin' AND target_id = 'ad.min'");
+    const rows = await pool.query<{ outcome: string; target_id: string }>("SELECT outcome, target_id FROM audit_event WHERE action = 'auth.signin' AND outcome = 'failed' ORDER BY id");
+    expect(rows.rows.map((r) => r.target_id)).toEqual(["nobody", "ad.min"]);
+  });
+
+  it("pauses a username after the default 10 failures in 15 minutes, reports the time left, and recovers when the oldest failure leaves the window (audit #92)", async () => {
+    // A second app on the same database with a controlled clock, a day ahead: its events are in the future for the
+    // main app's clock (the lockout only counts events up to its own now), so no audit record is deleted.
+    const clock = { t: Date.now() + 86_400_000 };
+    const timed = await buildApp({ pool, config: { WEB_ORIGIN: WEB, LOG_LEVEL: "silent" }, auth: TEST_AUTH, now: () => new Date(clock.t) });
+    try {
+      const signin = (username: string, password: string) => timed.inject({ method: "POST", url: "/v1/auth/signin", payload: { username, password } });
+      const t0 = clock.t;
+      for (let i = 0; i < 10; i++) {
+        clock.t = t0 + i * 60_000;
+        expect((await signin("ad.min", "still not the password")).statusCode).toBe(401);
+      }
+      // Ten failures: paused, and the right password does not help. The wait runs to t0 + 15 min.
+      clock.t = t0 + 600_000;
+      const locked = await signin("ad.min", TEST_PASSWORD);
+      expect(locked.statusCode).toBe(429);
+      expect(locked.json()).toEqual({ error: "too_many_attempts", scope: "username", retryAfterS: 300 });
+      expect(locked.headers["retry-after"]).toBe("300");
+      // Refused requests during the pause do not extend it.
+      for (let i = 0; i < 5; i++) expect((await signin("ad.min", TEST_PASSWORD)).statusCode).toBe(429);
+      clock.t = t0 + 900_000 - 1;
+      expect((await signin("ad.min", TEST_PASSWORD)).json().retryAfterS).toBe(1);
+      // At the boundary the first failure leaves the 15-minute window: nine remain, one attempt is allowed.
+      clock.t = t0 + 900_000;
+      expect((await signin("ad.min", TEST_PASSWORD)).statusCode).toBe(200);
+      // Another failure makes ten within the window again; it frees when the second failure (t0 + 1 min) leaves.
+      clock.t = t0 + 900_500;
+      expect((await signin("ad.min", "wrong again, still wrong")).statusCode).toBe(401);
+      expect((await signin("ad.min", TEST_PASSWORD)).json()).toMatchObject({ retryAfterS: 60 });
+      clock.t = t0 + 960_000;
+      expect((await signin("ad.min", TEST_PASSWORD)).statusCode).toBe(200);
+      // An unknown username is paused exactly like a known one (no hint which exist).
+      clock.t = t0 + 2 * 86_400_000;
+      for (let i = 0; i < 10; i++) expect((await signin("no.such.user", "whatever whatever")).statusCode).toBe(401);
+      expect((await signin("no.such.user", "whatever whatever")).json()).toEqual({ error: "too_many_attempts", scope: "username", retryAfterS: 900 });
+      // Other usernames are not affected.
+      expect((await signin("ad.min", TEST_PASSWORD)).statusCode).toBe(200);
+      // Every attempt is kept in the audit: failures and refusals alike.
+      const rows = await pool.query<{ outcome: string; target_id: string }>(
+        "SELECT outcome, target_id FROM audit_event WHERE action = 'auth.signin' AND at >= $1 ORDER BY id", [new Date(t0)],
+      );
+      const count = (u: string, o: string) => rows.rows.filter((r) => r.target_id === u && r.outcome === o).length;
+      expect([count("ad.min", "failed"), count("ad.min", "denied"), count("ad.min", "ok")]).toEqual([11, 8, 3]);
+      expect([count("no.such.user", "failed"), count("no.such.user", "denied")]).toEqual([10, 1]);
+    } finally {
+      await timed.close();
+    }
+    // The main app's clock is a day behind: none of those events are in its window.
+    expect((await call("POST", "/v1/auth/signin", {}, { username: "ad.min", password: TEST_PASSWORD })).statusCode).toBe(200);
   });
 
   it("refuses cookie-authenticated changes from another site's page (CSRF), and allows our own", async () => {
@@ -493,6 +537,31 @@ describe("API tokens and accounts", () => {
 });
 
 describe("access audit", () => {
+  it("records a history read that failed as failed, and one that completed as ok (audit #94)", async () => {
+    const f = await fixture();
+    let broken = false;
+    const failing = await buildApp({
+      pool, config: { WEB_ORIGIN: WEB, LOG_LEVEL: "silent" }, auth: TEST_AUTH,
+      now: () => {
+        if (broken) throw new Error("injected failure while computing");
+        return new Date();
+      },
+    });
+    try {
+      const read = () => failing.inject({ method: "GET", url: "/v1/athletes/ath-a1/history", headers: f.a.viewer });
+      const before = (await audit(f.a.orgId, "athlete.history_read")).length;
+      broken = true;
+      expect((await read()).statusCode).toBe(500);
+      broken = false;
+      expect((await read()).statusCode).toBe(200);
+      const after = (await audit(f.a.orgId, "athlete.history_read")).slice(before);
+      expect(after.map((e) => [e.outcome, e.detail.reason ?? null])).toEqual([["failed", "error"], ["ok", null]]);
+      expect(after.every((e) => e.target_id === "ath-a1" && !JSON.stringify(e.detail).includes("A athlete"))).toBe(true);
+    } finally {
+      await failing.close();
+    }
+  });
+
   it("records exports, reads of athlete history and administrative changes, and never a secret", async () => {
     const f = await fixture();
     expect((await call("GET", `/v1/sessions/${f.sessionId}/export?format=json`, f.a.coach)).statusCode).toBe(200);
@@ -504,6 +573,9 @@ describe("access audit", () => {
       expect(actions.has(a), a).toBe(true);
     }
     expect(events.find((e) => e.action === "athlete.history_read")).toMatchObject({ actor: "token:test viewer", targetId: "ath-a1" });
+    // Audit #94: an export is recorded as started and, separately, as sent (same exportId).
+    const exp = events.filter((e) => e.action.startsWith("session.export")).reverse();
+    expect(exp.map((e) => e.action)).toEqual(["session.export", "session.export_end"]);
     const all = (await pool.query<{ row: string }>("SELECT row_to_json(a)::text AS row FROM audit_event a")).rows.map((r) => r.row).join("\n");
     expect(all).not.toMatch(/k[tds]_[A-Za-z0-9_-]{20,}/);
     expect(all).not.toContain(TEST_PASSWORD);

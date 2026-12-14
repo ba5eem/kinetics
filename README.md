@@ -33,7 +33,7 @@ one-time **setup code** when it starts; show it with:
 docker compose logs server
 ```
 
-(Or choose the code yourself: put `KINETICS_SETUP_CODE=<at least 12 characters>` in a `.env` file next to
+(Or choose the code yourself: put `KINETICS_SETUP_CODE=<12 to 40 characters>` in a `.env` file next to
 `docker-compose.yml` before the first start.) Open http://localhost:3000: a new install goes to **Setup**. Enter the
 setup code, your organization's name and the first administrator's name, username and password. The code stops working
 once that administrator exists. Add coaches and viewers later under **Administration** ([`docs/security.md`](docs/security.md)).
