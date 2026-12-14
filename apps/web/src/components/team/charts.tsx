@@ -134,6 +134,8 @@ export interface TrendPointView {
   detail: string;
   stat: Stat;
   care: string[];
+  /** For a session without values: "3 missing". */
+  missingText?: string;
 }
 
 /**
@@ -177,6 +179,20 @@ export function SessionTrendChart(p: { data: TrendPointView[]; toDisplay: (v: nu
         {p.data.map((d, i) => {
           const s = d.stat;
           const bw = Math.min(28, step * 0.5);
+          if (s.n === 0 || s.median === null) {
+            // A session where nobody has a value: its slot stays, with no dot (never a median of nothing).
+            const none = `${d.date} · ${d.detail}: no athlete has a value, n 0${d.missingText ? ` (${d.missingText})` : ""}`;
+            return (
+              <g key={d.key} data-tip={none} data-testid="trend-point-missing" tabIndex={0} role="img" aria-label={none} style={{ outline: "none" }}>
+                <rect x={x(i) - step / 2} y={M.t} width={step} height={ih} fill="transparent" />
+                <text x={x(i)} y={M.t + ih / 2} textAnchor="middle" fontSize={11} fill="var(--text-2)">no values</text>
+                {(i % every === 0 || i === p.data.length - 1) && (
+                  <text x={x(i)} y={H - M.b + 18} textAnchor="middle" fontSize={12} fill="var(--text-2)">{d.date}</text>
+                )}
+                <text x={x(i)} y={H - M.b + 34} textAnchor="middle" fontSize={11} fill="var(--text-2)" className="num">n 0</text>
+              </g>
+            );
+          }
           const tip =
             `${d.date} · ${d.detail}: median ${p.fmt(s.median!)} ${p.unit}, n ${s.n}` +
             (s.n >= 4 && s.q1 !== null ? `, IQR ${p.fmt(s.q1)}–${p.fmt(s.q3!)}` : "") +
