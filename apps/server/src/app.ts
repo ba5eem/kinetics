@@ -32,7 +32,7 @@ import { registerReplayRoutes } from "./replay";
 import { registerSpatialRoutes } from "./spatial";
 import { registerPlaybookRoutes } from "./playbook";
 import { registerExecutionRoutes } from "./execution";
-import { bindToRoster, registerTeamsRoutes, seasonContext } from "./teams";
+import { bindToRoster, registerTeamsRoutes, seasonContext, syncOpenSessions } from "./teams";
 import { fieldForSession, registerFieldRoutes } from "./fields";
 import { DEFAULT_ENROLLMENT, recordCoachRegistration, registerEnrollmentRoutes, type EnrollmentConfig } from "./enrollment";
 import { LiveHub } from "./live-hub";
@@ -134,6 +134,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     }
     const session = await tx(pool, async (c) => {
       const s = await repo.createSession(c, body, orgOf(req), field!, body.fieldId ?? null);
+      // Its participants: the season's roster now, then while it runs (audit #106).
+      if (body.seasonId !== null) await syncOpenSessions(c, body.seasonId);
       await authRepo.audit(c, { orgId: orgOf(req), actor: req.principal, action: "session.create", outcome: "ok", targetType: "session", targetId: s.id, detail: { synthetic: s.synthetic, kind: s.kind, ...(s.team ? { season: s.team.seasonId } : {}), ...(s.venueField ? { field: s.venueField.id } : {}) } });
       return s;
     });

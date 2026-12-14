@@ -92,6 +92,12 @@ export async function recordAttendance(sessionId: string, athleteId: string, sta
   return send("PUT", `/v1/sessions/${sessionId}/attendance/${athleteId}`, { status });
 }
 
+/** Adds someone on the season's roster to a session's record, e.g. after the session ended (audit #106). */
+export async function addParticipant(sessionId: string, athleteId: string): Promise<TeamResult<RosterEntry>> {
+  if (!ID_RE.test(sessionId) || !ID_RE.test(athleteId)) return bad();
+  return send("POST", `/v1/sessions/${sessionId}/participants/${athleteId}`);
+}
+
 export async function addNote(sessionId: string, athleteId: string | null, body: string): Promise<TeamResult<SessionNote>> {
   if (!ID_RE.test(sessionId) || (athleteId !== null && !ID_RE.test(athleteId))) return bad();
   return send("POST", `/v1/sessions/${sessionId}/notes`, { athleteId, body });
