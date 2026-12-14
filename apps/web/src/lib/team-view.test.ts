@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { statOf } from "@kinetics/metrics";
 import { DASH } from "./format";
-import { CARE_TEXT, fmtCi, fmtFlagCounts, fmtMedianIqr, fmtMissing, fmtRange, fmtTeam, teamLabel, teamReportPath, teamUnit, toDisplay } from "./team-view";
+import { CARE_TEXT, trendAthletesText, trendBaselineText, fmtCi, fmtFlagCounts, fmtMedianIqr, fmtMissing, fmtRange, fmtTeam, teamLabel, teamReportPath, teamUnit, toDisplay } from "./team-view";
 
 describe("team view formatting (P05-M03)", () => {
   it("converts SI only at the display edge", () => {
@@ -57,5 +57,20 @@ describe("team view formatting (P05-M03)", () => {
     expect(fmtFlagCounts({ n: 7, flags: {} }, {})).toBe("");
     for (const text of Object.values(CARE_TEXT)) expect(text.length).toBeGreaterThan(10);
     expect(teamReportPath("abc")).toBe("/sessions/abc/team");
+  });
+
+  it("a session without values reads n = 0 with its total and missing count, and the next comparison names its baseline (#13)", () => {
+    const none = { n: 0, median: null, q1: null, q3: null, min: null, max: null, ci: null };
+    const empty = { stat: none, total: 3, missing: 3, comparedWith: null, skipped: 0 };
+    expect(trendAthletesText(empty)).toBe("0 of 3 (3 missing): no values");
+    expect(fmtMedianIqr(none, "m")).toBe("—");
+    expect(fmtCi(none, "m")).toBe("—");
+    expect(fmtRange(none, "m")).toBe("—");
+    expect(trendBaselineText(empty, (t) => t.slice(0, 10))).toMatch(/no median, and nothing to compare/);
+    const after = { stat: { ...none, n: 2, median: 4 }, total: 2, missing: 0, comparedWith: { sessionId: "a", sessionName: "Practice a", t: "2026-09-01T16:00:00Z" }, skipped: 1 };
+    expect(trendAthletesText(after)).toBe("2 of 2");
+    expect(trendBaselineText(after, (t) => t.slice(0, 10))).toBe("Compared with 2026-09-01 · Practice a (1 session without values skipped)");
+    expect(trendBaselineText({ ...after, comparedWith: null, skipped: 0 }, (t) => t)).toBeNull();
+    expect(CARE_TEXT.after_gap).toMatch(/without values/);
   });
 });

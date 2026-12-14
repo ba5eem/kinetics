@@ -1,5 +1,5 @@
 import { FIELD_WIDTH_M, FIELD_LENGTH_M, YARD_M } from "@kinetics/field";
-import type { AttackDir, ExecutionComparison, PlayerComparison, PlayRep, RepAthlete, SnapSuggestion } from "@kinetics/metrics";
+import type { AttackDir, ExecutionComparison, PlacementFit, PlacementSummary, PlayerComparison, PlayRep, RepAthlete, SnapSuggestion } from "@kinetics/metrics";
 import { HASH_Y_M, playTiming, positionsAt, type PlayDoc, type PlayPoint } from "@kinetics/playbook";
 
 /*
@@ -194,4 +194,40 @@ export const unconfirmedDefenders = (s: SnapSuggestion, players: readonly DrawnP
 export function assignmentsToSave(s: SnapSuggestion, players: readonly DrawnPlayer[], confirmed: boolean) {
   const pending = new Set(confirmed ? [] : unconfirmedDefenders(s, players));
   return (s.suggestion?.assignments ?? []).filter((a) => !pending.has(a.playerId));
+}
+
+/**
+ * The fitted spot and direction that saving `assignmentsToSave` gives: the suggestion's own fit, or its
+ * fit without the unconfirmed defenders when they are left out. This is what the finder shows and what
+ * the save asks the API to confirm (#71). Null when nothing would be fitted.
+ */
+export function placementToSave(s: SnapSuggestion, players: readonly DrawnPlayer[], confirmed: boolean): PlacementSummary | null {
+  const sg = s.suggestion;
+  if (!sg) return null;
+  const leftOut = !confirmed && unconfirmedDefenders(s, players).length > 0;
+  if (!leftOut) return { spot: sg.spot, dir: sg.dir, dirFrom: sg.dirFrom, uncertaintyM: sg.spotUncertaintyM };
+  return assignmentsToSave(s, players, false).length ? sg.withoutUnconfirmed : null;
+}
+
+/** How the direction was decided, for the finder; empty when the data decided it clearly. */
+export function dirFromText(from: PlacementFit["dirFrom"]): string {
+  switch (from) {
+    case "none":
+      return " (not determined by the positions: check it in the comparison)";
+    case "coach":
+      return " (as you chose)";
+    default:
+      return "";
+  }
+}
+
+/** The ball and direction of a fit, as the finder writes them. */
+export const placementText = (p: Pick<PlacementSummary, "spot" | "dir" | "dirFrom">) =>
+  `ball ${spotLineText(p.spot, p.dir)}, ${spotAcrossText(p.spot, p.dir)}, ${dirText(p.dir)}${dirFromText(p.dirFrom)}`;
+
+/** Why a snap has no automatic match, and what the coach can do (#76). */
+export function noMatchText(s: SnapSuggestion): string {
+  if (s.devicesAtSnap.length === 0)
+    return "No athlete has a stored position at this moment, so nothing can be matched or compared. Choose another window, or another moment in the replay.";
+  return `${s.devicesAtSnap.length === 1 ? "Only 1 device has" : `${s.devicesAtSnap.length} devices have`} a position at this moment: not enough to match athletes to drawn players automatically. Choose who wore ${s.devicesAtSnap.length === 1 ? "it" : "them"} and the direction below.`;
 }

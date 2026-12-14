@@ -324,17 +324,28 @@ export interface SessionPoint {
   /** Start of the window, device time. */
   t: string;
   durationS: number;
+  /** n = 0 (and every statistic null) when no athlete of this series had a value in the session: never a median of nothing. */
   stat: Stat;
   total: number;
   missing: number;
-  /** Caveats for comparing this session's median with the previous point of the same series. */
-  care: ("duration" | "fewer_athletes" | "different_athletes" | "no_interval")[];
+  /**
+   * Caveats for comparing this session's median with the previous session of the same series that has values
+   * (`comparedWith`). Empty for a session without values (there is nothing to compare).
+   */
+  care: ("duration" | "fewer_athletes" | "different_athletes" | "no_interval" | "after_gap")[];
+  /** The session this point's caveats compare with: the previous one in the series with at least one value; null for the first, or when n = 0. */
+  comparedWith: { sessionId: string; sessionName: string; t: string } | null;
+  /** Sessions of this series without any value between `comparedWith` and this one (the comparison skips them; `after_gap` when > 0). */
+  skipped: number;
 }
 
 export interface SessionSeries {
   comparison: string;
   comparisonLabel: string;
+  /** Every session in which an athlete of this series took part, including those where none had a value (n = 0). */
   points: SessionPoint[];
+  /** Sessions with at least one value. */
+  withValues: number;
 }
 
 /** Share of athletes two sessions must have in common (of the larger of the two) before their medians are compared without care. */
@@ -343,8 +354,11 @@ export const SAME_ATHLETES_SHARE = 0.75;
 /**
  * One metric of one group across sessions: one series per comparison group (never mixed), one
  * point per session, oldest first. Entries: one window per athlete per session, all of the same
- * activity. Caveats against the previous point: window lengths differ by more than 20 % (totals and rates),
- * fewer than half the athletes, under 75 % of athletes in common (of the larger session), or no interval.
+ * activity. A session in which no athlete of the series has a value stays in the series as a point with
+ * n = 0, its total and missing count, and no statistics (#13); a series whose sessions all lack values is kept too.
+ * Caveats compare a session with the previous one that has values: window lengths differ by more than 20 %
+ * (totals and rates), fewer than half the athletes, under 75 % of athletes in common (of the larger session),
+ * no interval, or sessions without values in between (`after_gap`).
  */
 export function acrossSessions(entries: readonly HistoryEntry[], metricId: string): SessionSeries[] {
   const bySeries = new Map<string, { label: string; bySession: Map<string, { e0: HistoryEntry; values: number[]; ids: Set<string>; total: number; missing: number }> }>();
@@ -364,11 +378,17 @@ export function acrossSessions(entries: readonly HistoryEntry[], metricId: strin
   }
   const out: SessionSeries[] = [];
   for (const [comparison, s] of bySeries) {
-    const raw = [...s.bySession.values()].filter((p) => p.values.length > 0).sort((a, b) => Date.parse(a.e0.window.from) - Date.parse(b.e0.window.from));
-    const points: SessionPoint[] = raw.map((p, i) => {
-      const prev = raw[i - 1];
-      const care: SessionPoint["care"] = [];
+    const raw = [...s.bySession.values()].sort((a, b) => Date.parse(a.e0.window.from) - Date.parse(b.e0.window.from));
+    let prev: (typeof raw)[number] | undefined;
+    let skipped = 0;
+    const points: SessionPoint[] = raw.map((p) => {
       const stat = statOf(p.values);
+      const base = { sessionId: p.e0.sessionId, sessionName: p.e0.sessionName, t: p.e0.window.from, durationS: p.e0.durationS, stat, total: p.total, missing: p.missing };
+      if (p.values.length === 0) {
+        if (prev) skipped++;
+        return { ...base, care: [], comparedWith: null, skipped: 0 };
+      }
+      const care: SessionPoint["care"] = [];
       if (prev) {
         const longer = Math.max(p.e0.durationS, prev.e0.durationS);
         if (DURATION_DEPENDENT.has(metricId) && longer > 0 && Math.abs(p.e0.durationS - prev.e0.durationS) / longer > DURATION_TOLERANCE) care.push("duration");
@@ -376,13 +396,23 @@ export function acrossSessions(entries: readonly HistoryEntry[], metricId: strin
         const kept = [...prev.ids].filter((id) => p.ids.has(id)).length;
         const larger = Math.max(prev.ids.size, p.ids.size);
         if (larger > 0 && kept / larger < SAME_ATHLETES_SHARE) care.push("different_athletes");
+        if (skipped > 0) care.push("after_gap");
       }
       if (stat.ci === null) care.push("no_interval");
-      return { sessionId: p.e0.sessionId, sessionName: p.e0.sessionName, t: p.e0.window.from, durationS: p.e0.durationS, stat, total: p.total, missing: p.missing, care };
+      const point: SessionPoint = {
+        ...base,
+        care,
+        comparedWith: prev ? { sessionId: prev.e0.sessionId, sessionName: prev.e0.sessionName, t: prev.e0.window.from } : null,
+        skipped: prev ? skipped : 0,
+      };
+      prev = p;
+      skipped = 0;
+      return point;
     });
-    if (points.length) out.push({ comparison, comparisonLabel: s.label, points });
+    if (points.length) out.push({ comparison, comparisonLabel: s.label, points, withValues: points.filter((p) => p.stat.n > 0).length });
   }
-  return out.sort((a, b) => b.points.length - a.points.length || a.comparison.localeCompare(b.comparison));
+  // Series with values first (most sessions with values), then by sessions, then by key.
+  return out.sort((a, b) => b.withValues - a.withValues || b.points.length - a.points.length || a.comparison.localeCompare(b.comparison));
 }
 
 /** Per athlete: in how many of the sessions read they took part, and in how many with full coverage. Roster order. */

@@ -10,6 +10,7 @@ import {
   groupGrid,
   groupRegions,
   groupSpacing,
+  hasArea,
   hullOf,
   polygonArea,
   regionBox,
@@ -22,6 +23,7 @@ import {
   visitedArea,
   weightedPercentile,
   type AthleteSpatial,
+  type SpacingProbe,
 } from "./spatial";
 import { gen, T0 } from "./test-helpers";
 
@@ -446,6 +448,203 @@ describe("audit regressions (P08-R01)", () => {
       // A pre-start fix never stands in for the first step.
       const c = run(at([{ s: -0.1, x: 30, y: 10 }, { s: 0.7, x: 31, y: 10 }]), 0, 2, 1);
       expect(c.track.slice(0, 2)).toEqual([null, null]);
+    });
+  });
+
+  describe("#36 a clipped interval is placed at the midpoint of its admitted part", () => {
+    // x = 6 → 12 m over 0–2 s, y = 5 m; device speed 3 m/s at both ends (5 m/s for high speed).
+    const pair = (v = 3, y0 = 5, y1 = 5) => at([{ s: 0, x: 6, y: y0, speed: v }, { s: 2, x: 12, y: y1, speed: v }]);
+    const only = (a: AthleteSpatial) => {
+      expect(a.regions.length).toBe(4);
+      expect(a.cells.length).toBe(4);
+      return { region: a.regions[0]!, cell: a.cells[0]! };
+    };
+
+    it("the audit example: 1.6–2.6 s counts beyond the goal line, centroid 11.4 m", () => {
+      const a = run(pair(), 1.6, 2.6, 1);
+      expect(a.onFieldS).toBeCloseTo(0.4, 9);
+      const { region, cell } = only(a);
+      expect(region).toBe(regionOf(11.4, 5));
+      expect(regionText(region)).toMatch(/^Left goal line to 20/);
+      expect(cell).toBe(baseCellOf(11.4, 5));
+      expect(a.centroid).toEqual({ x: 11.4, y: 5 });
+      expect(a.rangeX).toEqual([11.4, 11.4]);
+    });
+
+    it("clipped on the right, on both ends, and the whole interval", () => {
+      expect(run(pair(), 0, 0.4, 1).centroid!.x).toBeCloseTo(6.6, 9); // admitted 0–0.4 s: middle at 0.2 s
+      const both = run(pair(), 1.4, 1.8, 1); // middle at 1.6 s: x = 10.8, past the goal line
+      expect(both.centroid!.x).toBeCloseTo(10.8, 9);
+      expect(only(both).region).toBe(regionOf(10.8, 5));
+      expect(run(pair(), 0, 2, 1).centroid!.x).toBeCloseTo(9, 9); // unclipped: the plain midpoint
+    });
+
+    it("a sideline crossing: the admitted part off the field counts as off-field time", () => {
+      // y = −2 → 4 m: the admitted part 0–0.8 s has its middle at y = −0.8 m (off the field).
+      const a = run(pair(3, -2, 4), 0, 0.8, 1);
+      expect(a.offFieldS).toBeCloseTo(0.8, 9);
+      expect(a.onFieldS).toBe(0);
+      expect(a.cells).toEqual([]);
+      const b = run(pair(3, -2, 4), 1.2, 2, 1); // middle at 1.6 s: y = 2.8 m, on the field
+      expect(b.onFieldS).toBeCloseTo(0.8, 9);
+    });
+
+    it("an interval across a gap is still excluded", () => {
+      const a = run(at([{ s: 0, x: 6, y: 5, speed: 3 }, { s: 10, x: 12, y: 5, speed: 3 }]), 8, 10, 1);
+      expect(a.onFieldS).toBe(0);
+      expect(a.quality.coveredS).toBe(0);
+      expect(hasArea(a)).toBe(false);
+    });
+
+    it("time, distance, high-speed distance and the typical area use the same location", () => {
+      const a = run(pair(5), 1.6, 2.6, 1);
+      const { region, cell } = only(a);
+      expect(a.regions).toEqual([region, 0.4, 2, 2]);
+      expect(a.cells).toEqual([cell, 0.4, 2, 2]);
+      expect(a.distanceM).toBe(2);
+      expect(a.hsrM).toBe(2);
+      expect(baseCellOf(a.centroid!.x, a.centroid!.y)).toBe(cell);
+      expect(regionOf(a.rangeX![0], a.rangeY![0])).toBe(region);
+    });
+  });
+
+  describe("#37 accuracy thresholds use the full median, also after JSON", () => {
+    const json = <T>(v: T): T => JSON.parse(JSON.stringify(v));
+    const ath = (hAcc: number, x = 20) => run(still(x, 10, 3, 1, hAcc), 0, 3, 1);
+    const five = 5 * YARD_M;
+    const ten = 10 * YARD_M;
+
+    it.each([
+      [4.5719, 5],
+      [five, 5],
+      [4.573, 10],
+      [9.1439, 10],
+      [ten, 10],
+      [9.1441, 20],
+    ])("median accuracy %s m allows %s-yard squares", (h, finest) => {
+      const a = json(ath(h));
+      expect(a.quality.medianHAccM).toBe(h);
+      expect(gridLimit([a, json(ath(1, 40))])).toMatchObject({ finest, worstHAccM: h });
+    });
+
+    it.each([
+      [4.999, null],
+      [5, null],
+      [5.004, "accuracy_too_low"],
+    ])("spacing with three athletes at %s m: withheld %s", (h, withheld) => {
+      const g = [0, 1, 2].map((k) => ({ deviceId: `d${k}`, ...json(ath(h as number, 20 + 6 * k)) }));
+      const sp = groupSpacing(g, SPATIAL_PARAMS);
+      expect(sp.withheld).toBe(withheld);
+      expect(sp.worstHAccM).toBe(h);
+      // The possible error is an upper bound: never rounded down.
+      expect(sp.uncertaintyM! * 1).toBeGreaterThanOrEqual(2 * (h as number) - 1e-9);
+    });
+  });
+
+  describe("#40 nearest athlete versus nearest teammate", () => {
+    // Team A in a line 12 m apart; team B 1 m beside each of them.
+    const mk = (id: string, x: number, y: number, team: string | null) => ({ deviceId: id, team, ...run(still(x, y, 3, 1, 1), 0, 3, 1) });
+    const A = [mk("a1", 20, 10, "A"), mk("a2", 20, 22, "A"), mk("a3", 20, 34, "A")];
+    const B = [mk("b1", 21, 10, "B"), mk("b2", 21, 22, "B"), mk("b3", 21, 34, "B")];
+
+    it("a two-team group gives the nearest athlete (1 m), labelled as athletes", () => {
+      const s = groupSpacing([...A, ...B], SPATIAL_PARAMS);
+      expect(s.nearestOf).toBe("athlete");
+      expect(s.summary!.nearestM.median).toBe(1);
+      expect(s.nearestByAthlete.a1).toBe(1);
+    });
+
+    it("one known team gives within-team distances, labelled as teammates", () => {
+      const s = groupSpacing(A, SPATIAL_PARAMS);
+      expect(s.nearestOf).toBe("teammate");
+      expect(s.summary!.nearestM.median).toBe(12);
+      expect(s.nearestByAthlete).toEqual({ a1: 12, a2: 12, a3: 12 });
+    });
+
+    it("unassigned or partly unassigned teams are athletes, never teammates", () => {
+      const none = [mk("n1", 20, 10, null), mk("n2", 20, 22, null), mk("n3", 20, 34, null)];
+      expect(groupSpacing(none, SPATIAL_PARAMS).nearestOf).toBe("athlete");
+      expect(groupSpacing([...A.slice(0, 2), none[2]!], SPATIAL_PARAMS).nearestOf).toBe("athlete");
+      // Without team information at all (older callers): athletes.
+      expect(groupSpacing(A.map(({ team: _t, ...rest }) => rest), SPATIAL_PARAMS).nearestOf).toBe("athlete");
+    });
+  });
+
+  describe("#41 spacing accumulates in linear time", () => {
+    const q = { positions: 1, accuracyUnknown: 0, medianHAccM: 1 };
+    const squad = (n: number, steps: number, missing?: (k: number, i: number) => boolean) =>
+      Array.from({ length: n }, (_, i) => {
+        const track: (number | null)[] = [];
+        for (let k = 0; k < steps; k++) {
+          const off = missing?.(k, i);
+          track.push(off ? null : 10 + (i % 11) * 4 + (k % 7) * 0.1, off ? null : 5 + Math.floor(i / 11) * 7);
+        }
+        return { deviceId: `d${i}`, quality: q, track };
+      });
+
+    it("nearest distances and their medians match a reference fixture with missing steps", () => {
+      // Three athletes on a line at 0, 3 and 10 m; at step 1 the middle one is missing.
+      const tr = (x: number, miss: boolean) => [x, 10, miss ? null : x, miss ? null : 10, x, 10];
+      const g = [
+        { deviceId: "a", quality: q, track: tr(20, false) },
+        { deviceId: "b", quality: q, track: tr(23, true) },
+        { deviceId: "c", quality: q, track: tr(30, false) },
+      ];
+      const s = groupSpacing(g, { ...SPATIAL_PARAMS, spacingMinShare: 0.5 });
+      expect(s.steps.map((x) => x?.nearestM ?? null)).toEqual([3, null, 3]); // median of 3, 3 and 7
+      // Step 1 has two athletes (< 3): not used. a: [3, 3] → 3; b: [3, 3] → 3; c: [7, 7] → 7.
+      expect(s.nearestByAthlete).toEqual({ a: 3, b: 3, c: 7 });
+    });
+
+    it.each([3600, 7200])("22 athletes × %i steps: one append per athlete per counted step", (steps) => {
+      const g = squad(22, steps, (k, i) => i === 21 && k % 10 === 0);
+      const probe: SpacingProbe = { appends: 0 };
+      const t0 = Date.now();
+      const s = groupSpacing(g, SPATIAL_PARAMS, probe);
+      const ms = Date.now() - t0;
+      expect(s.stepsUsed).toBe(steps);
+      expect(probe.appends).toBe(22 * steps - steps / 10);
+      // Not a benchmark: only a guard far above the linear cost, well below the earlier quadratic one.
+      expect(ms).toBeLessThan(5000);
+    });
+  });
+
+  describe("#42 an interval that brackets the window counts consistently", () => {
+    // Fixes at 0 and 2 s, 2 m/s; the window 0.5–1.5 s has no fix inside it.
+    const bracket = (hAcc: number | null = 1, x = 20) => at([{ s: 0, x, y: 20, speed: 2, hAcc }, { s: 2, x: x + 4, y: 20, speed: 2, hAcc }]);
+
+    it("coverage, time, distance and cells agree; no route or snapshot is invented", () => {
+      const a = run(bracket(), 0.5, 1.5, 1);
+      expect(a.quality.positions).toBe(0);
+      expect(a.quality.positionCoverage).toBe(1);
+      expect(a.quality.coveredS).toBe(1);
+      expect(a.onFieldS).toBe(1);
+      expect(a.distanceM).toBe(2);
+      expect(cellsOf(a)).toEqual([{ i: baseCellOf(22, 20), s: 1, m: 2, hsr: 0 }]);
+      expect(a.areaHAcc).toEqual({ medianM: 1, unknown: 0, n: 2 });
+      expect(hasArea(a)).toBe(true);
+      expect(a.route).toEqual([]);
+      expect(a.track.every((v) => v === null)).toBe(true);
+    });
+
+    it("the ends' accuracy governs the grid; an excessive gap contributes nothing", () => {
+      expect(gridLimit([run(bracket(8), 0.5, 1.5, 1)]).finest).toBe(10);
+      expect(gridLimit([run(bracket(null), 0.5, 1.5, 1)])).toMatchObject({ finest: 10, unknown: 1 });
+      const gap = run(at([{ s: 0, x: 20, y: 20, speed: 2 }, { s: 20, x: 24, y: 20, speed: 2 }]), 5, 6, 1);
+      expect(gap.quality.coveredS).toBe(0);
+      expect(hasArea(gap)).toBe(false);
+      expect(gridLimit([gap, run(still(30, 20, 3, 1, 1), 0, 3, 1)]).finest).toBe(5);
+    });
+
+    it("a group of bracketed and directly sampled athletes sums both", () => {
+      const a = run(bracket(1, 20), 0.5, 1.5, 1);
+      const b = run(still(60, 20, 3, 10, 1), 0.5, 1.5, 0.1);
+      expect(b.quality.positions).toBeGreaterThan(0);
+      const g = groupGrid([a, b], 5, "time");
+      expect(g.athletes).toBe(2);
+      expect(g.total).toBeCloseTo(2, 9);
+      expect(groupRegions([a, b], "distance").total).toBeCloseTo(2, 9);
+      expect(gridLimit([a, b]).finest).toBe(5);
     });
   });
 });

@@ -112,6 +112,26 @@ export function unplacePoint(p: PlayPoint, losX: number, hash: Hash): PlayPoint 
 }
 
 const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+
+/** Coordinates are stored to the centimetre (`roundPlay`). */
+const toCm = (v: number) => Math.round(v * 100) / 100;
+/** A limit moved outward to the next whole centimetre (48.768 m → 48.77 m), so a stored, rounded boundary value stays valid. */
+const cmOutward = (v: number) => (v >= 0 ? Math.ceil(v * 100 - 1e-6) : Math.floor(v * 100 + 1e-6)) / 100;
+
+/**
+ * Whether a coordinate is inside the play area **as it will be stored**: the value is rounded to the
+ * centimetre first and compared with the limits taken outward to the centimetre. Validation and
+ * storage therefore use the same boundary: any accepted value, once normalized, is accepted again,
+ * and a second normalization changes nothing. The allowance is under one centimetre (it only
+ * admits values that round onto the outward boundary); anything further out is still refused.
+ */
+export function inPlayArea(p: PlayPoint): boolean {
+  const L = PLAY_LIMITS;
+  const x = toCm(p.x);
+  const y = toCm(p.y);
+  return x >= cmOutward(L.minX) && x <= cmOutward(L.maxX) && Math.abs(y) <= cmOutward(L.maxAbsY);
+}
+
 const ID_RE = /^[A-Za-z0-9_-]{1,24}$/;
 
 /** Every problem with a document, as short sentences; empty when it is valid. */
@@ -128,7 +148,7 @@ export function validatePlay(doc: unknown): string[] {
   const point = (p: unknown, where: string) => {
     const q = p as PlayPoint;
     if (!q || !isNum(q.x) || !isNum(q.y)) return out.push(`${where}: x and y must be numbers.`);
-    if (q.x < L.minX || q.x > L.maxX || Math.abs(q.y) > L.maxAbsY) out.push(`${where}: outside the play area.`);
+    if (!inPlayArea(q)) out.push(`${where}: outside the play area.`);
   };
   const ids = new Set<string>();
   const players = Array.isArray(d.players) ? d.players : (out.push("players must be a list."), []);
@@ -165,10 +185,13 @@ export function validatePlay(doc: unknown): string[] {
   });
   const notes = Array.isArray(d.notesOnField) ? d.notesOnField : (out.push("notesOnField must be a list."), []);
   if (notes.length > L.notesOnField) out.push(`At most ${L.notesOnField} notes on the field.`);
+  const noteIds = new Map<string, number>();
   notes.forEach((n, i) => {
     const w = `notesOnField[${i}]`;
     if (!n || typeof n !== "object") return out.push(`${w}: not an object.`);
     if (typeof n.id !== "string" || !ID_RE.test(n.id)) out.push(`${w}: invalid id.`);
+    else if (noteIds.has(n.id)) out.push(`${w}: id ${n.id} is already used by notesOnField[${noteIds.get(n.id)}]; give each note its own id.`);
+    else noteIds.set(n.id, i);
     if (typeof n.text !== "string" || n.text.trim().length < 1 || n.text.length > L.noteChars) out.push(`${w}: text must be 1–${L.noteChars} characters.`);
     point(n, w);
   });
@@ -179,6 +202,32 @@ export function validatePlay(doc: unknown): string[] {
 export function nextId(doc: PlayDoc, prefix: string): string {
   const used = new Set([...doc.players.map((p) => p.id), ...doc.actions.map((a) => a.id), ...doc.notesOnField.map((n) => n.id)]);
   for (let i = 1; ; i++) if (!used.has(`${prefix}${i}`)) return `${prefix}${i}`;
+}
+
+/**
+ * Give every field note its own id. Documents saved before note ids were checked for uniqueness
+ * may hold two notes with one id; the first keeps it and each later duplicate gets a new id
+ * (`nextId`). Text and positions are never changed or dropped. Returns the same object when
+ * nothing needed repair.
+ */
+export function repairNoteIds(doc: PlayDoc): PlayDoc {
+  const seen = new Set<string>();
+  let dup = false;
+  for (const n of doc.notesOnField) {
+    if (seen.has(n.id)) dup = true;
+    seen.add(n.id);
+  }
+  if (!dup) return doc;
+  const kept = new Set<string>();
+  let out: PlayDoc = { ...doc, notesOnField: [] };
+  for (const n of doc.notesOnField) {
+    // Ids still to come are reserved too, so a repaired id never collides with a later note.
+    const reserve: PlayDoc = { ...out, notesOnField: [...out.notesOnField, ...doc.notesOnField] };
+    const id = kept.has(n.id) ? nextId(reserve, "n") : n.id;
+    kept.add(id);
+    out = { ...out, notesOnField: [...out.notesOnField, { ...n, id }] };
+  }
+  return out;
 }
 
 /** The play flipped left ↔ right (the same play run to the other side). */
@@ -201,7 +250,7 @@ export function removePlayer(doc: PlayDoc, playerId: string): PlayDoc {
 
 /** Round every coordinate to the centimetre (what is stored). */
 export function roundPlay(doc: PlayDoc): PlayDoc {
-  const r = (v: number) => Math.round(v * 100) / 100;
+  const r = toCm;
   const f = <T extends PlayPoint>(p: T): T => ({ ...p, x: r(p.x), y: r(p.y) });
   return {
     ...doc,

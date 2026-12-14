@@ -220,8 +220,56 @@ describe("across sessions", () => {
     expect(series!.points[2]!.care).toEqual(["duration", "fewer_athletes", "different_athletes", "no_interval"]);
     // Rates depend on the window length too (shorter windows show higher rates): same caveat.
     expect(acrossSessions(es, "distance.rate")[0]!.points[2]!.care).toContain("duration");
-    // Heart rate does not add up over the window: no duration caveat.
-    expect(acrossSessions(es, "hr.mean")).toEqual([]);
+    // No athlete has a heart rate: the series stays, every session n = 0 with its total and missing count, no statistics.
+    const [hr] = acrossSessions(es, "hr.mean");
+    expect(hr!.withValues).toBe(0);
+    expect(hr!.points.map((p) => [p.sessionId, p.stat.n, p.total, p.missing, p.stat.median, p.stat.ci, p.care])).toEqual([
+      ["a", 0, 4, 4, null, null, []],
+      ["b", 0, 4, 4, null, null, []],
+      ["c", 0, 1, 1, null, null, []],
+    ]);
+  });
+
+  it("keeps a session where nobody has a value, with n = 0, and says the next comparison skips it (#13)", () => {
+    const es = [
+      entry({ marker: 1, session: "a", window: day(0), distance: 3 }),
+      entry({ marker: 1, session: "b", window: day(1), distance: null }),
+      entry({ marker: 1, session: "c", window: day(2), distance: 4 }),
+    ];
+    const [series] = acrossSessions(es, "distance");
+    expect(series!.points.map((p) => p.sessionId)).toEqual(["a", "b", "c"]);
+    expect(series!.withValues).toBe(2);
+    const [a, b, c] = series!.points;
+    expect(b).toMatchObject({ total: 1, missing: 1, care: [], comparedWith: null, skipped: 0 });
+    expect(b!.stat).toEqual({ n: 0, median: null, q1: null, q3: null, min: null, max: null, ci: null });
+    expect(a!.comparedWith).toBeNull();
+    expect(c!.comparedWith).toMatchObject({ sessionId: "a" });
+    expect(c!.skipped).toBe(1);
+    expect(c!.care).toContain("after_gap");
+    expect(c!.stat.median).toBe(4);
+  });
+
+  it("partial coverage: n of total with the missing count; a leading empty session is no gap", () => {
+    const es = [
+      ...[1, 2].map((m) => entry({ marker: m, session: "a", window: day(0), distance: null })),
+      ...[1, 2, 3].map((m) => entry({ marker: m, session: "b", window: day(1), distance: m === 3 ? null : 1000 })),
+      ...[1, 2, 3].map((m) => entry({ marker: m, session: "c", window: day(2), distance: 1000 + m })),
+    ];
+    const [series] = acrossSessions(es, "distance");
+    expect(series!.points.map((p) => [p.stat.n, p.total, p.missing])).toEqual([[0, 2, 2], [2, 3, 1], [3, 3, 0]]);
+    expect(series!.points[1]!.comparedWith).toBeNull();
+    expect(series!.points[1]!.care).not.toContain("after_gap");
+    expect(series!.points[2]!.comparedWith).toMatchObject({ sessionId: "b" });
+    expect(series!.points[2]!.skipped).toBe(0);
+  });
+
+  it("orders series with values before a series without any", () => {
+    const es = [
+      entry({ marker: 1, session: "a", window: day(0), distance: null, sensor: WATCH1 }),
+      entry({ marker: 1, session: "b", window: day(1), distance: null, sensor: WATCH1 }),
+      entry({ marker: 2, session: "a", window: day(0), distance: 10 }),
+    ];
+    expect(acrossSessions(es, "distance").map((s) => [s.comparison, s.withValues])).toEqual([[VEST10.key, 1], [WATCH1.key, 0]]);
   });
 
   it("flags a session that adds many athletes as well as one that loses them", () => {

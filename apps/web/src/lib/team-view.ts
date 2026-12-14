@@ -79,7 +79,25 @@ export const CARE_TEXT: Record<SessionPoint["care"][number], string> = {
   fewer_athletes: "fewer than half as many athletes as the previous session",
   different_athletes: "under 75 % of the athletes in common with the previous session",
   no_interval: `fewer than ${MEDIAN_CI_MIN_N} athletes: no interval for the median`,
+  after_gap: "compared with an earlier session: sessions without values lie in between",
 };
+
+/** "2 of 3 (1 missing)"; "0 of 3 (3 missing): no values" for a session where nobody has a value. */
+export function trendAthletesText(pt: Pick<SessionPoint, "stat" | "total" | "missing">): string {
+  return `${pt.stat.n} of ${pt.total}${pt.missing ? ` (${pt.missing} missing)` : ""}${pt.stat.n === 0 ? ": no values" : ""}`;
+}
+
+/**
+ * What a session's caveats are measured against, in words: which session it is compared with and how many
+ * sessions without values the comparison skips. Null for the first session with values; for a session with
+ * no values, says that nothing is compared.
+ */
+export function trendBaselineText(pt: Pick<SessionPoint, "stat" | "comparedWith" | "skipped">, fmtDate: (iso: string) => string): string | null {
+  if (pt.stat.n === 0) return "No athlete has a value in this session: no median, and nothing to compare";
+  if (!pt.comparedWith) return null;
+  const skipped = pt.skipped ? ` (${pt.skipped} session${pt.skipped === 1 ? "" : "s"} without values skipped)` : "";
+  return `Compared with ${fmtDate(pt.comparedWith.t)} · ${pt.comparedWith.sessionName}${skipped}`;
+}
 
 /** "3 of 7 partial coverage · 7 of 7 low rate". */
 export function fmtFlagCounts(s: Pick<Split, "flags" | "n">, flagText: Record<string, { short: string }>): string {

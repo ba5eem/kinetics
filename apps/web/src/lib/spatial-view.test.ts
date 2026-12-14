@@ -1,12 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { YARD_M } from "@kinetics/field";
-import type { SpatialAthleteRow, SpatialWindow } from "@kinetics/metrics";
+import { SPATIAL_PARAMS, groupSpacing, type SpatialAthleteRow, type SpatialWindow } from "@kinetics/metrics";
 import { parseReplayQuery } from "./replay";
 import {
   activeRoutes,
   windowKeyOf,
   DEFAULT_QUERY,
+  fmtAccAgainst,
   fmtShare,
+  gridExplanation,
+  nearestText,
+  withheldText,
   gridOptions,
   gridUsed,
   parseSpatialQuery,
@@ -72,6 +76,65 @@ describe("spatial view text", () => {
     expect(gridUsed(5, [athlete(6.4)])).toBe(10);
     expect(gridUsed(20, [athlete(1)])).toBe(20);
     expect(gridUsed(null, [athlete(1)])).toBe(5);
+  });
+});
+
+describe("accuracy cutoffs after JSON (#37)", () => {
+  const json = <T>(v: T): T => JSON.parse(JSON.stringify(v));
+  const five = 5 * YARD_M;
+  const ten = 10 * YARD_M;
+
+  it.each([
+    [4.5719, "5"],
+    [five, "5"],
+    [4.573, "10"],
+    [9.1439, "10"],
+    [ten, "10"],
+    [9.1441, "20"],
+  ])("median %s m: grid used, options and explanation agree on %s yd", (h, finest) => {
+    const g = json([athlete(h), athlete(1)]);
+    expect(String(gridUsed(null, g))).toBe(finest);
+    const opts = gridOptions(g);
+    expect(opts.find((o) => o.unavailable === null)!.id).toBe(finest);
+    const text = gridExplanation(g);
+    expect(text).toContain(`Finest grid allowed: ${finest} yd`);
+    // The withheld option's reason reads differently from the cutoff it failed.
+    const withheld = opts.filter((o) => o.unavailable !== null);
+    for (const o of withheld) {
+      const cutoff = Number(o.id) * YARD_M;
+      expect(o.unavailable).toContain(fmtAccAgainst(h, cutoff));
+      expect(fmtAccAgainst(h, cutoff)).not.toBe(fmtAccAgainst(cutoff, h));
+    }
+  });
+
+  it("shows enough decimals near a cutoff, and equal values as equal", () => {
+    expect(fmtAccAgainst(4.573, five)).toBe("4.573 m");
+    expect(fmtAccAgainst(five, 4.573)).toBe("4.572 m");
+    expect(fmtAccAgainst(9.1441, ten)).toBe("9.1441 m");
+    expect(fmtAccAgainst(5.004, 5)).toBe("5.004 m");
+    expect(fmtAccAgainst(5, 5)).toBe("5.0 m");
+    expect(fmtAccAgainst(2.8, five)).toBe("2.8 m");
+    expect(fmtAccAgainst(null, 5)).toBe("not reported");
+  });
+
+  it.each([
+    [4.999, null],
+    [5, null],
+    [5.004, "accuracy_too_low"],
+  ])("spacing at %s m after JSON: %s, and the text names the worst accuracy", (h, reason) => {
+    const row = (id: string, x: number) =>
+      ({ deviceId: id, team: "A", quality: { positions: 3, accuracyUnknown: 0, medianHAccM: h }, trackHAcc: { medianM: h, unknown: 0, n: 3 }, track: [x, 10, x, 10, x, 10] }) as unknown as SpatialAthleteRow;
+    const sp = groupSpacing(json([row("a", 20), row("b", 26), row("c", 32)]), SPATIAL_PARAMS);
+    expect(sp.withheld).toBe(reason);
+    if (reason) expect(withheldText(sp.withheld!, SPATIAL_PARAMS, sp.worstHAccM)).toContain("The worst here is 5.004 m.");
+  });
+});
+
+describe("nearest wording (#40)", () => {
+  it("teammates only for one known team", () => {
+    expect(nearestText("teammate").label).toBe("Nearest teammate");
+    expect(nearestText("athlete").label).toBe("Nearest athlete");
+    expect(nearestText("athlete").tip).toMatch(/whatever their team/);
   });
 });
 

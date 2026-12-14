@@ -25,6 +25,8 @@ describe("field screen helpers (P07-M03)", () => {
     expect(qualityText({ method: "corners", quality: "check_points", points: [] })).toMatchObject({ symbol: "!", label: "Check the corners" });
     expect(qualityText({ method: "corners", quality: "unchecked", points: [] }).label).toBe("Not checked");
     expect(qualityText({ method: "manual", quality: "unchecked", points: [] }).label).toBe("Entered by hand");
+    expect(qualityText({ method: "corners", quality: "no_bearing", points: [] })).toMatchObject({ symbol: "✕", label: "Cannot fix the bearing" });
+    expect(qualityText({ method: "corners", quality: "no_bearing", points: [] }).detail).toMatch(/cannot be saved or used/);
   });
 
   it("describes the scale check", () => {
