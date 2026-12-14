@@ -1,18 +1,20 @@
 # Kinetics by Cyclebyte
 
-Free, open-source sports intelligence for schools, amateur teams and sporting organisations that cannot afford professional athlete monitoring. It is self-hosted, with no accounts, ads or tracking.
+Free, open-source sports intelligence for schools, amateur teams and sporting organisations that cannot afford professional athlete monitoring. It is self-hosted, with no ads, no tracking and no Cyclebyte account: each install has its own accounts (administrator, coach, viewer) that the school creates and keeps.
 
 > **Status: production coaching dashboard (P04), foundational metrics (P05-M01) and individual athlete analysis (P05-M02, awaiting approval).** Start and end a session in the web app, stream a squad of phantom (simulated) athletes through the real API into the **live coaching view**: teams and positions, movement direction, speed, heart rate, trails, accuracy, connection state, the drill, athlete inspection, group filters, side-by-side comparison and event marking ([`docs/design/live-coaching.md`](docs/design/live-coaching.md)). On the field: pan and zoom by mouse, touch or keyboard, athlete isolation, position groups, 10 s to 3 min of movement history, speed and heart-rate bands, field coverage, formation spacing and accuracy, each offered only when the measurements exist ([`docs/design/field-interactions.md`](docs/design/field-interactions.md)). Then replay the stored session with play, pause, scrubbing and speed controls, and open its **metrics**: distance, speeds, moving time, high-speed running, sprints, accelerations (10 Hz devices only), heart-rate statistics, zones, load and recovery, per session or drill, each with its data quality and the reason when a value is unknown ([`docs/metrics.md`](docs/metrics.md)). Each athlete has a **history** across sessions (`/athletes`): trends against their own median, records, a session timeline and like-for-like comparisons that block values from different kinds of device ([`docs/athlete-analysis.md`](docs/athlete-analysis.md)). Injected faults (disconnects, delays, duplicates, position gaps, a malformed packet) show how imperfect telemetry is handled. Phantom devices can follow synthetic football drills and an 11-on-11 scrimmage, with synthetic heart rate and fatigue ([`docs/physiology.md`](docs/physiology.md); illustrative, not for medical use). The **Simulation Lab** (`/lab`) runs all of this from the browser: virtual teams, scenarios, device settings and failures, pause and speed, export, and exact reproductions ([`docs/simulation-lab.md`](docs/simulation-lab.md)). Team sessions are **synthetic**. An adult developer can also send their own phone's browser location from `/publish` as a labelled **developer test** ([`docs/iphone-testing.md`](docs/iphone-testing.md)). This is not ready for real athletes. See `ROADMAP.md` and `NEXT.md`.
 
 ## What works today
 
 ```
-phantom device ───────── HTTP POST /v1/telemetry ─────────▶ Fastify server ──▶ PostgreSQL
-phone browser (/publish) ─HTTPS─▶ web /api/publish (allowlist) ─▶     │
-                                                                      │ WebSocket /v1/sessions/:id/live
-                                                                      ▼
-                                       Next.js web app (start/end session, live field, replay)
+phantom simulator ──── HTTP /v1 (coach API token, then a credential per device) ────▶ Fastify API ──▶ PostgreSQL
+                                                                                        ▲      │
+browser: coach pages (sign-in), /publish, /enroll ──▶ Next.js web app ── /v1/* ────────┘      │
+  (phones over HTTPS through the optional Caddy service)   ◀── WebSocket /v1/sessions/:id/live ┘
 ```
+
+The browser only talks to the web app, which forwards `/v1/*` (API calls and the live WebSocket) to the API; every
+request is checked against the signed-in account's role and organization ([`docs/security.md`](docs/security.md)).
 
 ## Quick start (Docker)
 
@@ -24,7 +26,30 @@ docker compose up --build
 
 This starts PostgreSQL, the API (http://localhost:4000) and the web app (http://localhost:3000). The first build takes a few minutes.
 
-Open http://localhost:3000 and press **Start session**. The session page is the live coaching view ([`docs/design/live-coaching.md`](docs/design/live-coaching.md)); until devices join, it shows the command that connects the phantom squad to it. Run it in a second terminal; it sends **synthetic** telemetry for 22 athletes at 1 Hz, five of them with injected faults:
+**1. First run: create the organization and its administrator.** A new install has no accounts. The API prints a
+one-time **setup code** when it starts; show it with:
+
+```bash
+docker compose logs server
+```
+
+(Or choose the code yourself: put `KINETICS_SETUP_CODE=<at least 12 characters>` in a `.env` file next to
+`docker-compose.yml` before the first start.) Open http://localhost:3000: a new install goes to **Setup**. Enter the
+setup code, your organization's name and the first administrator's name, username and password. The code stops working
+once that administrator exists. Add coaches and viewers later under **Administration** ([`docs/security.md`](docs/security.md)).
+
+**2. Give the simulator a token.** The phantom simulator is a tool, not a person, so it signs in with an API token:
+under **Administration → API tokens**, create one with the **Coach** role. It is shown once. Put it in the `.env` file
+next to `docker-compose.yml` (git ignores `.env`; never commit a token or paste it into an issue):
+
+```bash
+KINETICS_API_TOKEN=<the kt_… token>
+```
+
+Compose passes it to the simulator. Keeping it in `.env` rather than on the command line keeps it out of your shell
+history.
+
+**3. Start a session and connect the phantom squad.** Press **Start session**. The session page is the live coaching view ([`docs/design/live-coaching.md`](docs/design/live-coaching.md)); until devices join, it shows (to coaches and administrators) the command that connects the phantom squad to it. Run it in a second terminal, in the folder with `docker-compose.yml`; it sends **synthetic** telemetry for 22 athletes at 1 Hz, five of them with injected faults:
 
 ```bash
 docker compose run --rm simulator --session <session id from the page>
@@ -73,7 +98,23 @@ Open a session, then **Devices and enrollment** (`/sessions/<id>/enroll`):
 
 Phones must reach the address in the QR code, and only HTTPS pages get location (see below). See [`docs/enrollment.md`](docs/enrollment.md).
 
-Stop everything with `docker compose down`. Add `-v` to also delete the database.
+Stop everything with `docker compose down`. Add `-v` to also delete the database (and with it every account: the next start is a first run again).
+
+### Administration from the command line
+
+The server's command-line tool creates further organizations, gives an organization without an account its first
+administrator, resets a forgotten password and lists organizations ([`docs/security.md`](docs/security.md) §2). It runs
+where the server runs:
+
+```bash
+# With Docker Compose (from the folder with docker-compose.yml; the stack must be running):
+docker compose exec server node_modules/.bin/tsx src/admin-cli.ts list-orgs
+# Without Docker, from the repository root (uses DATABASE_URL from .env):
+pnpm --filter @kinetics/server admin list-orgs
+```
+
+The other commands are `create-org`, `claim-org` and `reset-password`; run the tool without a command for their options.
+(`pnpm admin …` works only inside `apps/server`: the repository root has no `admin` script.)
 
 ### Testing with your own iPhone (adult developer only)
 
@@ -83,9 +124,9 @@ Safari only shares location with HTTPS pages, so an optional Caddy service adds 
 KINETICS_HTTPS_HOST=192.168.1.20 docker compose --profile https up --build
 ```
 
-Then open `https://192.168.1.20:8443/publish` on the phone (your computer's address). The one-time certificate setup, safety rules and the full test procedure are in [`docs/iphone-testing.md`](docs/iphone-testing.md). Only the session creator's own location, outdoors and non-contact; never athletes or students.
+Then open `https://192.168.1.20:8443/publish` on the phone (your computer's address) and sign in with a coach or administrator account of your organization. The one-time certificate setup, safety rules and the full test procedure are in [`docs/iphone-testing.md`](docs/iphone-testing.md). Only the session creator's own location, outdoors and non-contact; never athletes or students.
 
-If port 5432, 4000 or 3000 is already in use, set `POSTGRES_PORT`, `API_PORT` or `WEB_PORT`, for example `WEB_PORT=3001 docker compose up --build`. Ports are published on 127.0.0.1 only, because the read API has no login until the security phase (P07).
+If port 5432, 4000 or 3000 is already in use, set `POSTGRES_PORT`, `API_PORT` or `WEB_PORT`, for example `WEB_PORT=3001 docker compose up --build`. Ports are published on 127.0.0.1 only. Pages and API calls need a sign-in (P07-M01; the exceptions are sign-in, first-run setup and device enrollment), but Kinetics has had no security review for exposure beyond your own computer: do not publish it on a network or the internet, and use synthetic data only (no real student data before the owner authorizes it).
 
 ## Development without Docker (optional)
 
@@ -137,10 +178,10 @@ pnpm dev               # API on :4000 (runs migrations on start) + web on :3000
 
 **First run.** Open http://localhost:3000. A new install asks for the **setup code** the API prints when it starts (or set `KINETICS_SETUP_CODE` in `.env`), then creates your organization and its first administrator. Add coaches and viewers under **Administration** ([`docs/security.md`](docs/security.md)).
 
-In a second terminal, start the phantom squad (22 synthetic athletes at 1 Hz). It needs a coach API token: create one under **Administration → API tokens**, then:
+In a second terminal, start the phantom squad (22 synthetic athletes at 1 Hz). It needs a coach API token: create one under **Administration → API tokens** and set `KINETICS_API_TOKEN=<the kt_… token>` in `.env` (the simulator reads it from there, as the Docker walkthrough above does), then:
 
 ```bash
-KINETICS_API_TOKEN=kt_… pnpm simulate
+pnpm simulate
 ```
 
 Open the "Watch live" link it prints, or http://localhost:3000.
