@@ -242,7 +242,7 @@ final class RecordingFlowUITests: XCTestCase {
         XCTAssertTrue(stop.isHittable, "Stop sharing cannot be reached with large text")
         shot(app, "10-waiting-large-text")
         stop.tap()
-        let keep = app.buttons["Keep recording"]
+        let keep = app.buttons["Keep recording"].firstMatch
         XCTAssertTrue(keep.waitForExistence(timeout: 5), "Stop did not ask first")
         shot(app, "10a-stop-asks")
         keep.tap()
@@ -258,7 +258,7 @@ final class RecordingFlowUITests: XCTestCase {
         let stopAgain = app.buttons["Stop sharing"].firstMatch
         if !stopAgain.isHittable { app.swipeUp() }
         stopAgain.tap()
-        let confirm = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", "Stop sharing", "stop")).firstMatch
+        let confirm = app.buttons.matching(identifier: "stop-confirm").firstMatch
         XCTAssertTrue(confirm.waitForExistence(timeout: 5), "no confirmation for Stop sharing")
         confirm.tap()
         let stoppedAt = Date()
