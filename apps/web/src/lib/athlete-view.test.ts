@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { HistoryEntry } from "@kinetics/metrics";
-import { activityOptions, differenceDirection, fmtDifference, fmtValue, groupFor, groupOptions, parseBpm, sprintRows, timelineTarget, verdictText, windowName } from "./athlete-view";
+import { activityOptions, differenceDirection, fmtDifference, fmtValue, groupFor, groupOptions, parseBpm, sprintRows, timelineShown, timelineTarget, verdictText, windowName } from "./athlete-view";
 
 /* P05-M02: athlete history display helpers. */
 
@@ -109,5 +109,17 @@ describe("timeline target (#19)", () => {
     expect(timelineTarget(null, es, "ses_new")).toEqual({ sessionId: "ses_new", inHistory: true });
     expect(timelineTarget(null, [], null)).toEqual({ sessionId: null, inHistory: true });
     expect(timelineTarget("/session", es, "ses_new")).toEqual({ sessionId: null, inHistory: false });
+  });
+});
+
+describe("timelineShown (#19)", () => {
+  it("draws a linked session's timeline even when the history page has no entries", () => {
+    const t = timelineTarget("ses_old/session", [], null);
+    expect(timelineShown(null, t)).toBe(true);
+  });
+  it("draws nothing without history and without a link, and always with history in view", () => {
+    expect(timelineShown(null, timelineTarget(null, [], null))).toBe(false);
+    expect(timelineShown(null, timelineTarget("/session", [], null))).toBe(false);
+    expect(timelineShown("g", timelineTarget(null, [], null))).toBe(true);
   });
 });
