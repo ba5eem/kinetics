@@ -537,6 +537,31 @@ describe("API tokens and accounts", () => {
 });
 
 describe("access audit", () => {
+  it("records a history read that failed as failed, and one that completed as ok (audit #94)", async () => {
+    const f = await fixture();
+    let broken = false;
+    const failing = await buildApp({
+      pool, config: { WEB_ORIGIN: WEB, LOG_LEVEL: "silent" }, auth: TEST_AUTH,
+      now: () => {
+        if (broken) throw new Error("injected failure while computing");
+        return new Date();
+      },
+    });
+    try {
+      const read = () => failing.inject({ method: "GET", url: "/v1/athletes/ath-a1/history", headers: f.a.viewer });
+      const before = (await audit(f.a.orgId, "athlete.history_read")).length;
+      broken = true;
+      expect((await read()).statusCode).toBe(500);
+      broken = false;
+      expect((await read()).statusCode).toBe(200);
+      const after = (await audit(f.a.orgId, "athlete.history_read")).slice(before);
+      expect(after.map((e) => [e.outcome, e.detail.reason ?? null])).toEqual([["failed", "error"], ["ok", null]]);
+      expect(after.every((e) => e.target_id === "ath-a1" && !JSON.stringify(e.detail).includes("A athlete"))).toBe(true);
+    } finally {
+      await failing.close();
+    }
+  });
+
   it("records exports, reads of athlete history and administrative changes, and never a secret", async () => {
     const f = await fixture();
     expect((await call("GET", `/v1/sessions/${f.sessionId}/export?format=json`, f.a.coach)).statusCode).toBe(200);
@@ -548,6 +573,9 @@ describe("access audit", () => {
       expect(actions.has(a), a).toBe(true);
     }
     expect(events.find((e) => e.action === "athlete.history_read")).toMatchObject({ actor: "token:test viewer", targetId: "ath-a1" });
+    // Audit #94: an export is recorded as started and, separately, as sent (same exportId).
+    const exp = events.filter((e) => e.action.startsWith("session.export")).reverse();
+    expect(exp.map((e) => e.action)).toEqual(["session.export", "session.export_end"]);
     const all = (await pool.query<{ row: string }>("SELECT row_to_json(a)::text AS row FROM audit_event a")).rows.map((r) => r.row).join("\n");
     expect(all).not.toMatch(/k[tds]_[A-Za-z0-9_-]{20,}/);
     expect(all).not.toContain(TEST_PASSWORD);

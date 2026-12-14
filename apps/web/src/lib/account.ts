@@ -94,8 +94,11 @@ export const AUDIT_ACTIONS: Record<string, string> = {
   "device.authorize": "Device authorized for a session",
   "session.create": "Session started",
   "session.end": "Session ended",
-  "session.export": "Session exported",
-  "athlete.history_read": "Athlete history viewed",
+  // Audit #94: what the server can establish. An export is started, then sent completely (or not, "failed");
+  // a history read means the server computed and returned it, not that a person looked at it.
+  "session.export": "Session export started",
+  "session.export_end": "Session export finished sending",
+  "athlete.history_read": "Athlete history returned",
   "playbook.collection_delete": "Playbook collection deleted",
   "playbook.play_delete": "Play deleted",
   "play_rep.delete": "Rep deleted",
@@ -110,7 +113,7 @@ export const AUDIT_FILTERS: { value: string; label: string }[] = [
   { value: "token.", label: "API tokens" },
   { value: "device.", label: "Device authorizations" },
   { value: "session.", label: "Sessions and exports" },
-  { value: "athlete.", label: "Athlete history views" },
+  { value: "athlete.", label: "Athlete history reads" },
   { value: "access.", label: "Refused requests" },
 ];
 

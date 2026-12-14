@@ -34,7 +34,11 @@ describe("account helpers (P07-M01)", () => {
 describe("administration helpers", () => {
   it("names every audited action and formats details", async () => {
     const { AUDIT_ACTIONS, auditDetail } = await import("./account");
-    expect(AUDIT_ACTIONS["athlete.history_read"]).toBe("Athlete history viewed");
+    // Audit #94: no label claims more than the server knows.
+    expect(AUDIT_ACTIONS["athlete.history_read"]).toBe("Athlete history returned");
+    expect(AUDIT_ACTIONS["session.export"]).toBe("Session export started");
+    expect(AUDIT_ACTIONS["session.export_end"]).toMatch(/finished sending/);
+    expect(Object.values(AUDIT_ACTIONS).some((l) => /viewed|exported$/.test(l))).toBe(false);
     expect(auditDetail({ username: "x", role: { from: "coach", to: "viewer" }, none: null })).toBe("username: x · role: coach → viewer");
   });
   it("makes 24-character temporary passwords in groups of four", async () => {

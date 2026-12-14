@@ -64,6 +64,18 @@ async function fixture() {
 const exportOf = (id: string, format: "csv" | "json", signal?: AbortSignal) =>
   fetch(`${base}/v1/sessions/${id}/export?format=${format}`, { headers: org.coach, signal });
 
+/** The export's audit events, start and end, by exportId (audit #94). Waits for the end event, written on close. */
+async function exportAudit(sessionId: string) {
+  for (let i = 0; i < 60; i++) {
+    const { rows } = await pool.query<{ action: string; outcome: string; detail: Record<string, unknown> }>(
+      "SELECT action, outcome, detail FROM audit_event WHERE target_id = $1 AND action LIKE 'session.export%' ORDER BY id", [sessionId],
+    );
+    if (rows.some((r) => r.action === "session.export_end")) return rows;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  throw new Error("no session.export_end event");
+}
+
 describe("export reads one snapshot (audit #7)", () => {
   for (const format of ["csv", "json"] as const) {
     it(`${format}: writes on either side of the cursor while it streams are not in it, nor a device registered meanwhile`, async () => {
@@ -101,6 +113,12 @@ describe("export reads one snapshot (audit #7)", () => {
         }
         expect(rows.map((r) => `${r.device}${r.seq}`)).toEqual(["A0", "A5", "A10", "A15", "B0", "B5", "B10", "B15"]);
         expect(rows.every((r) => r.synthetic)).toBe(true);
+        // Audit #94: started, then sent completely, under one exportId; no content in either event.
+        const events = await exportAudit(f.id);
+        expect(events.map((e) => [e.action, e.outcome])).toEqual([["session.export", "ok"], ["session.export_end", "ok"]]);
+        expect(events[0]!.detail).toMatchObject({ format, synthetic: true });
+        expect(events[1]!.detail).toEqual({ exportId: events[0]!.detail.exportId });
+        expect(String(events[0]!.detail.exportId)).toMatch(/^exp_/);
         // The writes did happen: a new export has them.
         between = null;
         const again = await (await exportOf(f.id, "json")).json() as { samples: unknown[]; devices: unknown[] };
@@ -146,6 +164,28 @@ describe("export reads one snapshot (audit #7)", () => {
       expect(left.rows[0].n).toBe(0);
       expect(pool.totalCount - pool.idleCount).toBe(0);
       expect(pagesRead).toBeLessThan(20); // of about 104
+      // Audit #94: the interrupted download is not recorded as a completed export.
+      const events = await exportAudit(f.id);
+      expect(events.map((e) => [e.action, e.outcome, e.detail.reason ?? null])).toEqual([["session.export", "ok", null], ["session.export_end", "failed", "interrupted"]]);
+      expect(events[1]!.detail.exportId).toBe(events[0]!.detail.exportId);
+    } finally {
+      between = null;
+    }
+  });
+
+  it("a read that fails part-way is recorded as a failed export, not a completed one (audit #94)", async () => {
+    const f = await fixture();
+    between = async (i) => {
+      if (i === 1) throw new Error("injected read failure");
+    };
+    try {
+      const res = await exportOf(f.id, "csv");
+      expect(res.status).toBe(200); // headers were sent before the failure
+      await res.text().catch(() => "");
+      const events = await exportAudit(f.id);
+      expect(events.map((e) => [e.action, e.outcome, e.detail.reason ?? null])).toEqual([["session.export", "ok", null], ["session.export_end", "failed", "error"]]);
+      for (let i = 0; i < 50 && pool.totalCount !== pool.idleCount; i++) await new Promise((r) => setTimeout(r, 50));
+      expect(pool.totalCount - pool.idleCount).toBe(0);
     } finally {
       between = null;
     }

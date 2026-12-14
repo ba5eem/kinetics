@@ -18,7 +18,7 @@ import {
 } from "@kinetics/telemetry";
 import type { Config } from "./config";
 import { installAccess, memberOf, open, orgOf, ownedSession, viewer, coach } from "./auth/access";
-import { OWASP_SCRYPT } from "./auth/crypto";
+import { newId, OWASP_SCRYPT } from "./auth/crypto";
 import * as authRepo from "./auth/repo";
 import { DEFAULT_AUTH, registerAuthRoutes, type AuthConfig } from "./auth/routes";
 import { exportFilename, openExport, type ExportOptions } from "./export";
@@ -499,17 +499,33 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     const snap = await openExport(pool, id, deps.exportOptions);
     if (!snap) return reply.code(404).send({ error: "session_not_found" });
     const { session } = snap;
+    // Audit #94: `session.export` records that the export was authorized and started; `session.export_end`, with the
+    // same exportId, records how it ended: `ok` once the server handed the last byte to the connection, `failed` when
+    // the download was interrupted or the read failed. Neither records the content, nor that a person opened the file.
+    const exportId = newId("exp");
+    const base = { orgId: orgOf(req), actor: req.principal, targetType: "session", targetId: id } as const;
     try {
-      await authRepo.audit(pool, { orgId: orgOf(req), actor: req.principal, action: "session.export", outcome: "ok", targetType: "session", targetId: id, detail: { format, synthetic: session.synthetic } });
+      await authRepo.audit(pool, { ...base, action: "session.export", outcome: "ok", detail: { exportId, format, synthetic: session.synthetic } });
     } catch (e) {
       await snap.close();
       throw e;
     }
+    const body = snap.stream(format);
+    let streamFailed = false;
+    body.on("error", () => {
+      streamFailed = true;
+    });
+    reply.raw.once("close", () => {
+      const sent = reply.raw.writableFinished && !streamFailed;
+      void authRepo
+        .audit(pool, { ...base, action: "session.export_end", outcome: sent ? "ok" : "failed", detail: sent ? { exportId } : { exportId, reason: streamFailed ? "error" : "interrupted" } })
+        .catch((e: unknown) => req.log.error(e));
+    });
     return reply
       .header("content-type", format === "csv" ? "text/csv; charset=utf-8" : "application/json; charset=utf-8")
       .header("content-disposition", `attachment; filename="${exportFilename(session, format)}"`)
       .header("x-kinetics-synthetic", String(session.synthetic))
-      .send(snap.stream(format));
+      .send(body);
   });
 
   registerAuthRoutes(app, { pool, config: authConfig, parse, now, accessChange: (key, change) => hub.revalidate(key, change) });
