@@ -201,3 +201,116 @@ describe("planned versus executed plays API (P06-M04)", () => {
     expect((await get(`/v1/sessions/${sessionId}/plays/${rep.id}`)).statusCode).toBe(404);
   });
 });
+
+describe("audit regressions (P08-R01)", () => {
+  type Fix = { s: number; x: number; y: number; hAcc: number | null; v?: number };
+  /** A play, a synthetic session and one device per entry, each with its team and SYNTHETIC samples (s from T0, field metres). */
+  async function custom(doc: PlayDoc, devices: { id: string; team: string | null; fixes: Fix[] }[]) {
+    const col = (await post("/v1/playbook/collections", { name: "Audit" })).json();
+    const pr = await post(`/v1/playbook/collections/${col.id}/plays`, { document: doc });
+    expect(pr.statusCode).toBe(201);
+    const play: StoredPlay = pr.json();
+    const sessionId = (await post("/v1/sessions", { name: "Audit", synthetic: true, field: SYNTHETIC_DEMO_FIELD })).json().id as string;
+    for (const d of devices) {
+      const r = await post(`/v1/sessions/${sessionId}/devices`, {
+        deviceId: d.id, athleteId: `ath-${d.id}`, athleteLabel: `Synthetic ${d.id}`, marker: d.id.slice(-2), team: d.team,
+        expectedIntervalS: 0.1, synthetic: true, capabilities: { position: true, speed: true, heading: false, hr: false, battery: false },
+      });
+      expect(r.statusCode).toBe(201);
+      const samples = d.fixes.map((f, i) => ({ seq: i, t: new Date(T0 + Math.round(f.s * 1000)).toISOString(), ...fieldToGeo({ x: f.x, y: f.y }, SYNTHETIC_DEMO_FIELD), hAcc: f.hAcc, speed: f.v ?? 0, synthetic: true }));
+      const ing = await app.inject({ method: "POST", url: "/v1/telemetry", payload: { schema: TELEMETRY_SCHEMA_ID, sessionId, deviceId: d.id, samples } });
+      expect(ing.statusCode).toBe(202);
+    }
+    return { sessionId, play: play, doc: play.document };
+  }
+  const still = (x: number, y: number, fromS: number, toS: number, hAcc: number | null): Fix[] =>
+    Array.from({ length: Math.round((toS - fromS) * 10) + 1 }, (_, k) => ({ s: fromS + k / 10, x, y, hAcc }));
+  const snapAt = new Date(T0 + SNAP_S * 1000).toISOString();
+  const solo = () => {
+    const d = newPlay("Solo", null);
+    d.players.push({ id: "o1", side: "offense", label: "QB", x: 0, y: 0 });
+    return d;
+  };
+
+  it("#66: the accuracy of the rep's own positions decides, not the samples read around it", async () => {
+    // 1 m between −3.5 and −1.6 s before the snap; 8 m from the snap to +0.7 s.
+    const { sessionId, play, doc } = await custom(solo(), [{ id: "dev-QB", team: null, fixes: [...still(30, 20, SNAP_S - 3.5, SNAP_S - 1.6, 1), ...still(30, 20, SNAP_S, SNAP_S + 0.7, 8)] }]);
+    const assignments = [{ playerId: doc.players[0]!.id, deviceId: "dev-QB" }];
+    const rep: PlayRep = (await post(`/v1/sessions/${sessionId}/plays`, { playId: play.id, snapAt, spot: { x: 30, y: 20 }, dir: 1, assignments })).json();
+    const c: PlayRepResponse = (await get(`/v1/sessions/${sessionId}/plays/${rep.id}`)).json();
+    expect(c.comparison.players[0]).toMatchObject({ status: "accuracy", medianAccM: 8, uncertaintyM: null });
+  });
+
+  it("#66: good positions in the rep stay comparable however poor the padding (5 m inclusive)", async () => {
+    const { sessionId, play, doc } = await custom(solo(), [{ id: "dev-QB", team: null, fixes: [...still(30, 20, SNAP_S - 3.5, SNAP_S - 1.6, 9), ...still(30, 20, SNAP_S, SNAP_S + 0.7, 5)] }]);
+    const assignments = [{ playerId: doc.players[0]!.id, deviceId: "dev-QB" }];
+    const rep: PlayRep = (await post(`/v1/sessions/${sessionId}/plays`, { playId: play.id, snapAt, spot: { x: 30, y: 20 }, dir: 1, assignments })).json();
+    const c: PlayRepResponse = (await get(`/v1/sessions/${sessionId}/plays/${rep.id}`)).json();
+    expect(c.comparison.players[0]).toMatchObject({ status: "compared", medianAccM: 5, uncertaintyM: 5 });
+  });
+
+  it("#67: a fitted spot without snap accuracy withholds distances instead of adding 0", async () => {
+    const d = newPlay("Solo route", null);
+    d.players.push({ id: "o1", side: "offense", label: "X", x: 0, y: 0 });
+    d.actions.push({ id: "a1", playerId: "o1", kind: "route", points: [{ x: 10, y: 0 }], speedMps: 6, delayS: 0 });
+    const fixes: Fix[] = [{ s: SNAP_S, x: 30, y: 20, hAcc: null }, ...[0.1, 0.2, 0.3].map((t) => ({ s: SNAP_S + t, x: 30 + 6 * t, y: 20, hAcc: 1, v: 6 }))];
+    const { sessionId, play } = await custom(d, [{ id: "dev-X", team: null, fixes }]);
+    const rep: PlayRep = (await post(`/v1/sessions/${sessionId}/plays`, { playId: play.id, snapAt, spot: null, dir: null, assignments: [{ playerId: "o1", deviceId: "dev-X" }] })).json();
+    expect(rep.spotSource).toBe("fitted");
+    const c: PlayRepResponse = (await get(`/v1/sessions/${sessionId}/plays/${rep.id}`)).json();
+    expect(c.fit!.uncertaintyM).toBeNull();
+    expect(c.comparison.spotUncertaintyUnknown).toBe(true);
+    expect(c.comparison.players[0]).toMatchObject({ status: "spot", uncertaintyM: null, actions: [] });
+  });
+
+  it("#68: after a missed turn the end is not credited to an earlier fix", async () => {
+    const d = newPlay("Out and back", null);
+    d.players.push({ id: "o1", side: "offense", label: "X", x: 0, y: 0 });
+    d.actions.push({ id: "a1", playerId: "o1", kind: "route", points: [{ x: 10, y: 0 }, { x: 3, y: 0 }], speedMps: 6, delayS: 0 });
+    const fixes: Fix[] = [...still(30, 20, SNAP_S - 3, SNAP_S, 1), { s: SNAP_S + 0.6, x: 33, y: 20, hAcc: 1, v: 5 }, { s: SNAP_S + 1.5, x: 35, y: 20, hAcc: 1, v: 2 }];
+    const { sessionId, play } = await custom(d, [{ id: "dev-X", team: null, fixes }]);
+    const rep: PlayRep = (await post(`/v1/sessions/${sessionId}/plays`, { playId: play.id, snapAt, spot: { x: 30, y: 20 }, dir: 1, assignments: [{ playerId: "o1", deviceId: "dev-X" }] })).json();
+    const c: PlayRepResponse = (await get(`/v1/sessions/${sessionId}/plays/${rep.id}`)).json();
+    const [turn, end] = c.comparison.players[0]!.actions[0]!.points;
+    expect(turn).toMatchObject({ reached: false });
+    expect(turn!.closestS).toBeCloseTo(1.5, 6);
+    expect(end).toMatchObject({ reached: false, closestM: null, closestS: null });
+  });
+
+  it("#69 and #70: the finder withholds unreliable distances and never assigns an offense device to a defender", async () => {
+    const d = newPlay("Mini", null);
+    d.players.push({ id: "o1", side: "offense", label: "A", x: 0, y: 0 }, { id: "o2", side: "offense", label: "B", x: 0, y: 6 }, { id: "d1", side: "defense", label: "D", x: 4, y: 3 });
+    const at = [
+      [30, 24],
+      [30, 30],
+      [34, 27],
+    ];
+    const devs = (team: string | null, hAcc: number) => at.map(([x, y], i) => ({ id: `dev-${i}`, team, fixes: still(x!, y!, SNAP_S - 5, SNAP_S + 5, hAcc) }));
+    {
+      const { sessionId, play } = await custom(d, devs("Offense", 1));
+      const s: SuggestResponse = (await post(`/v1/sessions/${sessionId}/plays/suggest`, { playId: play.id, at: snapAt })).json();
+      const sug = s.snaps[0]!.suggestion!;
+      expect(sug.assignments.map((a) => a.playerId).sort()).toEqual(["o1", "o2"]);
+      expect(sug.sideUnknown).toEqual([]);
+      expect(sug.meanDistanceM).toBeCloseTo(0, 6);
+      expect(sug.meanDistanceUncertaintyM).not.toBeNull();
+      // Persisting an offense device on the defender is refused; the defender stays not tracked.
+      const bad = await post(`/v1/sessions/${sessionId}/plays`, { playId: play.id, snapAt, spot: { x: 30, y: 24 }, dir: 1, assignments: [...sug.assignments, { playerId: "d1", deviceId: "dev-2" }] });
+      expect(bad.statusCode).toBe(400);
+      expect(bad.json().problems.join()).toMatch(/registered to Offense/);
+      const rep: PlayRep = (await post(`/v1/sessions/${sessionId}/plays`, { playId: play.id, snapAt, spot: sug.spot, dir: sug.dir, assignments: sug.assignments })).json();
+      const c: PlayRepResponse = (await get(`/v1/sessions/${sessionId}/plays/${rep.id}`)).json();
+      expect(c.comparison.players.find((p) => p.label === "D")!.status).toBe("untracked");
+    }
+    await pool.query("TRUNCATE play_rep, play, play_collection, session_event, telemetry_sample, session_device, session CASCADE");
+    {
+      // 7 m everywhere, team names that say nothing about the side: matched, listed for confirmation, no distance shown.
+      const { sessionId, play } = await custom(d, devs("Eagles", 7));
+      const sug = ((await post(`/v1/sessions/${sessionId}/plays/suggest`, { playId: play.id, at: snapAt })).json() as SuggestResponse).snaps[0]!.suggestion!;
+      expect(sug.assignments).toHaveLength(3);
+      expect([...sug.sideUnknown].sort()).toEqual(["d1", "o1", "o2"]);
+      expect(sug).toMatchObject({ meanDistanceM: null, meanDistanceUncertaintyM: null, meanDistanceUnavailable: "accuracy" });
+      expect(sug.excluded).toHaveLength(3);
+    }
+  });
+});

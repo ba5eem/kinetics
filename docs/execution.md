@@ -26,6 +26,9 @@ What it does **not** do, by design (ROADMAP P06-M04): there is no ball, so nothi
 ## 3. Assignment, ball spot and direction
 
 - **Assignment suggestion** (`suggestAssignments`): for each direction (+x or −x) and each device as the anchor of the drawn player nearest the ball, place the drawing; cost of drawn player *p* and device *d* = mean distance at the snap, at +1.5 s and, when there are motions, at the start of the first motion − 0.5 s. Pairs farther than the gate (5 yd + the device's accuracy) cost the gate; each player also has a "no device" column at 2 × gate. Hungarian assignment; three rounds of refitting the spot from the matched pairs. The direction and anchor with the lowest total cost win.
+  - **Accuracy is local** (P08-R01, audit #66): the device's accuracy in the gate is the median `hAcc` of its positions inside this snap's comparison window (§4), not of everything read for a search range, so a wider search cannot change the gate for the same evidence.
+  - **Known sides are respected** (audit #70): a device registered with the team or unit "Offense" or "Defense" (any case; "Defence" too) is never assigned to a drawn player of the other side, however well it fits. Any other team label (a team name) says nothing reliable about the side and is never interpreted. Pairs with such a device are listed (`sideUnknown`), and the finder shows the whole proposed mapping; drawn **defenders** matched to a device without a recorded side are saved only when the coach ticks a confirmation (assumption: the drawn defense is usually an untracked opponent). The API refuses to save an assignment that contradicts a recorded side.
+  - **What the finder shows** (audit #69): the optimizer's cost is internal. The displayed mean distance between drawing and recording covers only matched devices whose local accuracy is known and at most 5 m (`compareMaxAccuracyM`, inclusive), with its possible error: the mean accuracy of those devices + the refitted spot's error (rms(`hAcc` at the snap) / √n over all matched pairs). Devices left out are named with the reason. With no eligible device, or a spot whose error is unknown (a matched device reported no accuracy at the snap), no number is shown and the reason is (`meanDistanceUnavailable`).
 - **Fitted placement** (`fitPlacement`): spot = mean (recorded − drawn) at the snap over the assigned players; direction = the one whose drawn movement over the first 2 s agrees with the recorded movement, otherwise the smaller residual. Spot uncertainty = rms(hAcc) / √n.
 - The coach can instead place the ball by hand (a yard at a time, flip the direction).
 
@@ -33,10 +36,11 @@ What it does **not** do, by design (ROADMAP P06-M04): there is no ball, so nothi
 
 Per drawn player:
 
-- **Status:** `compared`; `untracked` (no device assigned); `accuracy` (median `hAcc` over `compareMaxAccuracyM` 5 m, or unknown: distances withheld); `no-data` (no stored position in the window).
-- **Possible error** u = median `hAcc` + the fitted spot's uncertainty (when fitted). Every distance in the app is shown with it, and marked "within the possible error" when it is no larger.
+- **Status:** `compared`; `untracked` (no device assigned); `accuracy` (median `hAcc` over `compareMaxAccuracyM` 5 m, or unknown: distances withheld; 5 m itself is compared); `spot` (the ball spot was fitted, but a contributing device reported no accuracy at the snap, so the spot's possible error is unknown: distances withheld; placing the ball by hand compares); `no-data` (no stored position in the window).
+- **Accuracy and cadence come from the compared positions** (P08-R01, audit #66): the median `hAcc` and the median interval are of the stored positions inside the rep's window only. The positions read a few seconds either side (to detect starts) never change the status, the possible error or the cadence shown.
+- **Possible error** u = median `hAcc` + the fitted spot's uncertainty (when fitted). A fitted spot whose uncertainty is unknown is never counted as 0 (audit #67): the rep says so and its players get status `spot`. A spot placed by the coach adds nothing (the coach's placement has no measured error). Every distance in the app is shown with it, and marked "within the possible error" when it is no larger.
 - **Lined up:** the stored position nearest the snap (within `nearestS` 0.5 s) minus the drawn alignment, as along (downfield/upfield) and across (offense's left/right).
-- **Per drawn movement:** `startedS` (the first start within ±1 s of the drawn start; shown for routes and blocks); `pathMedianM`, `pathP90M` (distance from each stored position in the movement's window to the drawn polyline); for each drawn point the closest stored position after the previous point's closest one: distance, along/across, time; `reached` = within `reachM` 3 yd + u.
+- **Per drawn movement:** `startedS` (the first start within ±1 s of the drawn start; shown for routes and blocks); `pathMedianM`, `pathP90M` (distance from each stored position in the movement's window to the drawn polyline); for each drawn point the closest stored position **strictly after** the previous point's closest one, whether that point was reached or not (P08-R01, audit #68: closest times strictly increase along a movement, one fix never serves two points, a later real return to a point can qualify): distance, along/across, time; `reached` = within `reachM` 3 yd + u. When no stored position is left after the previous point's, the point has no evidence (`closestM` null, shown as "no stored position after the previous point"), which is not the same as a measured miss.
 - **Windows:** the rep uses stored positions from min(0, first drawn start) − 1 s to the last drawn end + max(3 s, 50 % of the play); each movement uses its drawn start − 0.5 s to its drawn end + max(1 s, 50 % of its duration) (max(3 s, …) for a player's last movement), never past the next movement's start + 1 s. A start is looked for within ±1 s of the drawn start. Stored positions only; nothing is interpolated or smoothed.
 
 ## 5. Parameters (`EXECUTION_PARAMS`, returned by the API)
@@ -44,6 +48,8 @@ Per drawn player:
 `maxAccuracyM` 10 · `compareMaxAccuracyM` 5 · `stillMps` 0.5 · `movingMps` 2 · `startWindowS` 1 · `snapMinShare` 0.6 · `snapMinGapS` 5 · `nearestS` 0.5 · `reachM` 2.743 (3 yd) · `assignGateM` 4.572 (5 yd). All are assumptions to tune with real recordings.
 
 ## 6. Synthetic validation (measured 2026-12-12)
+
+_The table below was measured with the methods as first implemented. P08-R01 (2026-12-13) changed the closest-approach order (§4), local accuracy and known sides (§3); the validation has not been re-run since, so its "drawn points reached" and assignment figures are not confirmed for the current methods._
 
 The simulator's `play` scenario runs a drawn play rep after rep: every drawn player is a **synthetic** athlete; deliberate differences from the drawing (assumptions, not measurements of real athletes): alignment SD 0.4 m, start 0–0.25 s after the snap on offense and 0.3–0.5 s on defense, each drawn point moved by SD 0.5 m, speed min(planned, 0.95 × top speed) with acceleration, a walk back and a 5–10 s huddle between reps.
 
@@ -62,7 +68,7 @@ Ten seeds × 4 simulated minutes (72 snaps), test play `gun-2x2` vs `d-43` (6 mo
 - The closest approach to a drawn point comes a median **1.2–1.4 s later than drawn**: the drawing's timing is constant speed from a standing start, the synthetic athletes accelerate. The app says so on the screen.
 - At 7 m reported accuracy (watch class) every player is withheld (`accuracy`), as intended.
 - **SYNTHETIC ONLY.** This shows the methods recover what the simulation did. It says nothing about real athletes, real devices or real plays.
-- Tests: `packages/metrics/src/execution.test.ts` (15), `packages/simulator/src/football/playreps.test.ts` (6), `apps/server/test/execution.test.ts` (4), `e2e/tests/execution.spec.ts`.
+- Tests: `packages/metrics/src/execution.test.ts` (32), `packages/simulator/src/football/playreps.test.ts` (6), `apps/server/test/execution.test.ts` (9), `apps/web/src/lib/execution-view.test.ts`, `e2e/tests/execution.spec.ts`.
 
 ## 7. Limitations
 

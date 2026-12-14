@@ -1,20 +1,25 @@
 import { describe, expect, it } from "vitest";
 import { FIELD_WIDTH_M, YARD_M } from "@kinetics/field";
 import { HASH_Y_M, newPlay } from "@kinetics/playbook";
+import type { PlayerComparison, SnapSuggestion } from "@kinetics/metrics";
 import {
   acrossText,
   alongText,
+  assignmentsToSave,
   clockText,
   drawnAt,
   fromSnapText,
+  matchDistanceText,
   offsetText,
   parsePlaysQuery,
   placed,
   recordedAt,
   spotAcrossText,
   spotLineText,
+  statusText,
   timeDiffText,
   trailOf,
+  unconfirmedDefenders,
   viewBoxOf,
   withinError,
 } from "./execution-view";
@@ -91,5 +96,37 @@ describe("trailOf (P06-M04)", () => {
     expect(trailOf(rec, 0, 1).map((p) => p.t)).toEqual([-0.4, 0, 1]);
     expect(trailOf(rec, -1.5, -0.5).map((p) => p.t)).toEqual([-2, -0.6]);
     expect(trailOf(rec, null, 3)).toEqual([]);
+  });
+});
+
+describe("snap finder wording and saving (P08-R01 #69, #70)", () => {
+  const base = { assignments: [{ playerId: "o1", deviceId: "a" }, { playerId: "d1", deviceId: "b" }], spot: { x: 30, y: 20 }, dir: 1 as const, excluded: [], sideUnknown: [] as string[] };
+  const snap = (sg: Partial<NonNullable<SnapSuggestion["suggestion"]>>): SnapSuggestion => ({
+    snapAt: "2026-01-11T15:00:10.000Z",
+    started: null,
+    of: null,
+    suggestion: { ...base, meanDistanceM: null, meanDistanceUncertaintyM: null, meanDistanceOf: 0, meanDistanceUnavailable: "accuracy", ...sg },
+  });
+  const players = [{ id: "o1", side: "offense" as const }, { id: "d1", side: "defense" as const }];
+
+  it("never shows a number without its possible error, and says why none is shown", () => {
+    expect(matchDistanceText(snap({}).suggestion!)).toBe("distance from the drawing not shown (device accuracy worse than 5 m)");
+    expect(matchDistanceText(snap({ meanDistanceUnavailable: "accuracy_unknown" }).suggestion!)).toContain("not reported");
+    expect(matchDistanceText(snap({ meanDistanceM: yd(1), meanDistanceUncertaintyM: yd(2), meanDistanceOf: 2, meanDistanceUnavailable: null }).suggestion!)).toBe("on average 1.0 yd ± 2.0 yd from the drawing");
+    expect(
+      matchDistanceText(snap({ meanDistanceM: yd(1), meanDistanceUncertaintyM: yd(2), meanDistanceOf: 1, meanDistanceUnavailable: null, excluded: [{ deviceId: "b", reason: "accuracy" }] }).suggestion!),
+    ).toBe("on average 1.0 yd ± 2.0 yd from the drawing (1 of 2 matched devices; 1 left out for accuracy)");
+  });
+
+  it("defenders on devices with no recorded side are saved only once confirmed", () => {
+    const s = snap({ sideUnknown: ["o1", "d1"] });
+    expect(unconfirmedDefenders(s, players)).toEqual(["d1"]);
+    expect(assignmentsToSave(s, players, false)).toEqual([{ playerId: "o1", deviceId: "a" }]);
+    expect(assignmentsToSave(s, players, true)).toHaveLength(2);
+    expect(assignmentsToSave(snap({}), players, false)).toHaveLength(2);
+  });
+
+  it("a fitted spot of unknown error explains why the player is not compared", () => {
+    expect(statusText({ status: "spot", medianAccM: 1 } as PlayerComparison, { compareMaxAccuracyM: 5 })).toMatch(/possible error is unknown/);
   });
 });

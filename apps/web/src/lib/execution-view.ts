@@ -1,5 +1,5 @@
 import { FIELD_WIDTH_M, FIELD_LENGTH_M, YARD_M } from "@kinetics/field";
-import type { AttackDir, ExecutionComparison, PlayerComparison, PlayRep, RepAthlete } from "@kinetics/metrics";
+import type { AttackDir, ExecutionComparison, PlayerComparison, PlayRep, RepAthlete, SnapSuggestion } from "@kinetics/metrics";
 import { HASH_Y_M, playTiming, positionsAt, type PlayDoc, type PlayPoint } from "@kinetics/playbook";
 
 /*
@@ -90,6 +90,8 @@ export function statusText(p: PlayerComparison, params: { compareMaxAccuracyM: n
       return p.medianAccM === null
         ? "Not compared: the device mostly did not report its accuracy."
         : `Not compared: typical accuracy ${p.medianAccM.toFixed(1)} m is worse than ${params.compareMaxAccuracyM} m. The path is drawn with its band.`;
+    case "spot":
+      return "Not compared: the ball spot was fitted from devices that did not all report their accuracy at the snap, so its possible error is unknown. Place the ball by hand to compare.";
     default:
       return "";
   }
@@ -171,4 +173,25 @@ export function parsePlaysQuery(search: string): { from: number | null; to: numb
   const to = num("to");
   const ok = from !== null && to !== null && to > from;
   return { from: ok ? from : null, to: ok ? to : null, at: num("at") };
+}
+
+/** The finder's distance between drawing and recording: only from devices accurate enough, with its possible error (#69). */
+export function matchDistanceText(sg: NonNullable<SnapSuggestion["suggestion"]>): string {
+  if (sg.meanDistanceM === null)
+    return sg.meanDistanceUnavailable === "accuracy_unknown"
+      ? "distance from the drawing not shown (a device's accuracy is not reported)"
+      : "distance from the drawing not shown (device accuracy worse than 5 m)";
+  const part = sg.excluded.length ? ` (${sg.meanDistanceOf} of ${sg.assignments.length} matched devices; ${sg.excluded.length} left out for accuracy)` : "";
+  return `on average ${fmtYd1(sg.meanDistanceM)} ± ${fmtYd1(sg.meanDistanceUncertaintyM)} from the drawing${part}`;
+}
+
+type DrawnPlayer = { id: string; side: "offense" | "defense" };
+
+/** Defenders matched to a device with no recorded side: tracked only once the coach confirms (#70). */
+export const unconfirmedDefenders = (s: SnapSuggestion, players: readonly DrawnPlayer[]) =>
+  (s.suggestion?.sideUnknown ?? []).filter((id) => players.find((p) => p.id === id)?.side === "defense");
+
+export function assignmentsToSave(s: SnapSuggestion, players: readonly DrawnPlayer[], confirmed: boolean) {
+  const pending = new Set(confirmed ? [] : unconfirmedDefenders(s, players));
+  return (s.suggestion?.assignments ?? []).filter((a) => !pending.has(a.playerId));
 }

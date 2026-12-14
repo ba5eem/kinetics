@@ -9,6 +9,8 @@ import {
   findSnaps,
   fitPlacement,
   hungarian,
+  localAccuracy,
+  sideOfTeam,
   startsOf,
   suggestAssignments,
   toField,
@@ -299,5 +301,197 @@ describe("geometry", () => {
     expect(distanceToPath({ x: 5, y: 2 }, path)).toBe(2);
     expect(distanceToPath({ x: 12, y: 5 }, path)).toBe(2);
     expect(distanceToPath({ x: -3, y: -4 }, path)).toBe(5);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// Audit regressions (P08-R01)
+
+/** A play with the given players (play frame, metres) and routes. */
+function smallPlay(players: { label: string; side: "offense" | "defense"; x: number; y: number }[], routes: { label: string; points: PlayPoint[] }[] = []): PlayDoc {
+  const doc = newPlay("Audit", null);
+  players.forEach((p, i) => doc.players.push({ id: `p${i}`, side: p.side, label: p.label, x: p.x, y: p.y }));
+  routes.forEach((r, i) => doc.actions.push({ id: `r${i}`, playerId: doc.players.find((p) => p.label === r.label)!.id, kind: "route", points: r.points, speedMps: 6, delayS: 0 }));
+  return doc;
+}
+/** Samples (s from T0, field x, y, hAcc; speed 0 unless given). */
+const fixes = (pts: { s: number; x: number; y: number; hAcc: number | null; v?: number }[]): StoredSample[] =>
+  pts.map((p, i) => ({ seq: i, t: new Date(T0 + Math.round(p.s * 1000)).toISOString(), x: p.x, y: p.y, hAcc: p.hAcc, speed: p.v ?? 0, hr: null, hrSource: null }) as StoredSample);
+const standing = (x: number, y: number, fromS: number, toS: number, hAcc: number | null, hz = 10) =>
+  Array.from({ length: Math.round((toS - fromS) * hz) + 1 }, (_, k) => ({ s: fromS + k / hz, x, y, hAcc }));
+
+describe("#66 the accuracy gate uses the rep's own positions", () => {
+  // A stationary drawing; the ball placed by hand at (30, 20); the snap at T0 + 10 s.
+  const doc = smallPlay([{ label: "QB", side: "offense", x: 0, y: 0 }]);
+  const snapMs = T0 + 10_000;
+  const rep = { snapMs, spot: { x: 30, y: 20 }, dir: 1 as AttackDir, assignments: [{ playerId: "p0", deviceId: "d" }], spotSource: "coach" as const };
+  const qb = (inAcc: number | null, padAcc: number | null) =>
+    buildTrack("d", fixes([...standing(30, 20, 6.5, 8.4, padAcc), ...standing(30, 20, 10, 10.7, inAcc)]));
+
+  it("8 m (or unknown) in the window with good padding withholds; good in the window with poor padding compares", () => {
+    const poorIn = compareExecution(doc, [qb(8, 1)], rep).players[0]!;
+    expect(poorIn).toMatchObject({ status: "accuracy", medianAccM: 8, uncertaintyM: null });
+    expect(compareExecution(doc, [qb(null, 1)], rep).players[0]).toMatchObject({ status: "accuracy", medianAccM: null });
+    const goodIn = compareExecution(doc, [qb(1, 8)], rep).players[0]!;
+    expect(goodIn).toMatchObject({ status: "compared", medianAccM: 1, uncertaintyM: 1 });
+  });
+
+  it("the 5 m limit is inclusive", () => {
+    expect(compareExecution(doc, [qb(5, 1)], rep).players[0]).toMatchObject({ status: "compared", uncertaintyM: 5 });
+    expect(compareExecution(doc, [qb(5.01, 1)], rep).players[0]!.status).toBe("accuracy");
+  });
+
+  it("changing only context samples changes neither cadence, uncertainty nor status", () => {
+    const a = compareExecution(doc, [buildTrack("d", fixes([...standing(30, 20, 6.5, 8.4, 1, 10), ...standing(30, 20, 10, 10.7, 2)]))], rep).players[0]!;
+    const b = compareExecution(doc, [buildTrack("d", fixes([...standing(30, 20, 6.5, 8.4, 9, 2), ...standing(30, 20, 10, 10.7, 2)]))], rep).players[0]!;
+    expect(b).toEqual(a);
+    expect(a.intervalS).toBeCloseTo(0.1, 9);
+    expect(localAccuracy(buildTrack("d", fixes(standing(30, 20, 10, 10.7, 2))), snapMs - 1000, snapMs + 3000)).toEqual({ medianAccM: 2, intervalS: expect.closeTo(0.1, 9), n: 8 });
+  });
+});
+
+describe("#67 an unknown fitted-spot error is never treated as zero", () => {
+  const doc = smallPlay([{ label: "X", side: "offense", x: 0, y: 5 }], [{ label: "X", points: [{ x: 10, y: 5 }] }]);
+  const snapMs = T0 + 10_000;
+  // No accuracy at the snap; 1 m at +0.1, +0.2 and +0.3 s.
+  const track = buildTrack("d", fixes([{ s: 10, x: 30, y: 25, hAcc: null }, ...[0.1, 0.2, 0.3].map((d) => ({ s: 10 + d, x: 30 + d * 6, y: 25, hAcc: 1, v: 6 }))]));
+  const assignments = [{ playerId: "p0", deviceId: "d" }];
+
+  it("a fit with a device missing snap accuracy has no error estimate, and the comparison is withheld", () => {
+    const fit = fitPlacement(doc, [track], assignments, snapMs)!;
+    expect(fit.uncertaintyM).toBeNull();
+    const c = compareExecution(doc, [track], { snapMs, spot: fit.spot, dir: fit.dir, assignments, spotSource: "fitted" }, { spotUncertaintyM: fit.uncertaintyM });
+    expect(c.spotUncertaintyUnknown).toBe(true);
+    const x = c.players[0]!;
+    expect(x).toMatchObject({ status: "spot", uncertaintyM: null, actions: [] });
+    expect(x.alignment.distanceM).toBeNull();
+  });
+
+  it("a known fitted error still adds to the device's; a coach-placed spot keeps the device's alone", () => {
+    const known = buildTrack("d", fixes([{ s: 10, x: 30, y: 25, hAcc: 1 }, ...[0.1, 0.2, 0.3].map((d) => ({ s: 10 + d, x: 30 + d * 6, y: 25, hAcc: 1, v: 6 }))]));
+    const fit = fitPlacement(doc, [known], assignments, snapMs)!;
+    expect(fit.uncertaintyM).toBe(1);
+    const c = compareExecution(doc, [known], { snapMs, spot: fit.spot, dir: fit.dir, assignments, spotSource: "fitted" }, { spotUncertaintyM: fit.uncertaintyM });
+    expect(c.spotUncertaintyUnknown).toBe(false);
+    expect(c.players[0]).toMatchObject({ status: "compared", uncertaintyM: 2 });
+    const coach = compareExecution(doc, [track], { snapMs, spot: { x: 30, y: 20 }, dir: 1, assignments, spotSource: "coach" });
+    expect(coach.spotUncertaintyUnknown).toBe(false);
+    expect(coach.players[0]).toMatchObject({ status: "compared", uncertaintyM: 1 });
+  });
+});
+
+describe("#68 closest approaches stay in route order", () => {
+  const snapMs = T0 + 10_000;
+  // Spot at x = 30 (dir +1); the route goes to x = 40, then back to x = 33, at y = 20.
+  const doc = smallPlay([{ label: "X", side: "offense", x: 0, y: 0 }], [{ label: "X", points: [{ x: 10, y: 0 }, { x: 3, y: 0 }] }]);
+  const rep = { snapMs, spot: { x: 30, y: 20 }, dir: 1 as AttackDir, assignments: [{ playerId: "p0", deviceId: "d" }], spotSource: "coach" as const };
+  const pointsOf = (pts: { s: number; x: number }[]) =>
+    compareExecution(doc, [buildTrack("d", fixes([...standing(30, 20, 7, 10, 1), ...pts.map((p) => ({ s: 10 + p.s, x: p.x, y: 20, hAcc: 1 }))]))], rep).players[0]!.actions[0]!.points;
+
+  it("after a missed turn, the end is not credited to an earlier fix", () => {
+    const [turn, end] = pointsOf([{ s: 0.6, x: 33 }, { s: 1.5, x: 35 }]);
+    expect(turn).toMatchObject({ reached: false, closestS: 1.5, closestM: 5 });
+    // Nothing after +1.5 s: no evidence for the end (not a measured miss).
+    expect(end).toMatchObject({ reached: false, closestM: null, closestS: null });
+  });
+
+  it("closest times strictly increase, a single fix never serves two points, and a later real return qualifies", () => {
+    const [turn, end] = pointsOf([{ s: 0.6, x: 36 }, { s: 1.5, x: 40 }, { s: 2.2, x: 36 }, { s: 3, x: 33 }]);
+    expect(turn).toMatchObject({ reached: true, closestS: 1.5 });
+    expect(end).toMatchObject({ reached: true, closestS: 3, closestM: 0 });
+    // Adjacent targets: two drawn points at almost the same place and one fix near them.
+    const adj = smallPlay([{ label: "X", side: "offense", x: 0, y: 0 }], [{ label: "X", points: [{ x: 10, y: 0 }, { x: 10, y: 0.5 }] }]);
+    const c = compareExecution(adj, [buildTrack("d", fixes([...standing(30, 20, 7, 10, 1), { s: 11.5, x: 40, y: 20, hAcc: 1 }]))], rep).players[0]!.actions[0]!.points;
+    expect(c[0]).toMatchObject({ reached: true, closestS: 1.5 });
+    expect(c[1]).toMatchObject({ closestM: null, closestS: null, reached: false });
+  });
+
+  it("sparse end-of-track data: the last point has no later fix", () => {
+    const pts = pointsOf([{ s: 1.7, x: 40 }]);
+    expect(pts[0]).toMatchObject({ reached: true, closestS: 1.7 });
+    expect(pts[1]!.closestM).toBeNull();
+  });
+});
+
+describe("#69 the snap finder shows no movement distance from unreliable evidence", () => {
+  const doc = play();
+  const snapMs = T0 + 12_000;
+  const with_ = (acc: (label: string) => number | null) =>
+    [...record(doc, { spot, dir: 1, snapsS: [12], hAcc: 2 })].map(([id, s]) => {
+      const a = acc(id.slice(4));
+      return buildTrack(id, s.map((x) => ({ ...x, hAcc: a })));
+    });
+
+  it("all devices above 5 m: no number, reason accuracy, every device listed as excluded", () => {
+    const s = suggestAssignments(doc, with_(() => 7), snapMs)!;
+    expect(s.assignments.length).toBeGreaterThan(0);
+    expect(s).toMatchObject({ meanDistanceM: null, meanDistanceUncertaintyM: null, meanDistanceOf: 0, meanDistanceUnavailable: "accuracy" });
+    expect(s.excluded).toHaveLength(s.assignments.length);
+  });
+
+  it("missing accuracy: no number, reason accuracy_unknown", () => {
+    const s = suggestAssignments(doc, with_(() => null), snapMs)!;
+    expect(s).toMatchObject({ meanDistanceM: null, meanDistanceUnavailable: "accuracy_unknown" });
+  });
+
+  it("exactly 5 m: a mean with its possible error (device accuracy plus the fitted spot's)", () => {
+    const s = suggestAssignments(doc, with_(() => 5), snapMs)!;
+    expect(s.meanDistanceUnavailable).toBeNull();
+    expect(s.meanDistanceM!).toBeLessThan(0.1);
+    expect(s.meanDistanceOf).toBe(s.assignments.length);
+    expect(s.meanDistanceUncertaintyM).toBeCloseTo(5 + 5 / Math.sqrt(s.assignments.length), 9);
+  });
+
+  it("mixed devices: the mean covers the eligible ones and names the excluded", () => {
+    const s = suggestAssignments(doc, with_((l) => (l === "X" || l === "Z" ? 7 : 2)), snapMs)!;
+    expect(s.meanDistanceOf).toBe(s.assignments.length - 2);
+    expect(s.excluded.map((e) => e.deviceId).sort()).toEqual(["dev-X", "dev-Z"]);
+    expect(s.excluded.every((e) => e.reason === "accuracy")).toBe(true);
+    expect(s.meanDistanceM).not.toBeNull();
+  });
+
+  it("samples far from the snap cannot change the gate or the reported distance", () => {
+    const near = with_(() => 2);
+    const padded = near.map((t) => ({ ...t, pos: [...t.pos.map((p) => ({ ...p, t: p.t - 60_000, hAcc: 9 })), ...t.pos] }));
+    expect(suggestAssignments(doc, padded, snapMs)).toEqual(suggestAssignments(doc, near, snapMs));
+  });
+});
+
+describe("#70 assignments respect known sides", () => {
+  const doc = smallPlay([
+    { label: "A", side: "offense", x: 0, y: 0 },
+    { label: "B", side: "offense", x: 0, y: 6 },
+    { label: "D", side: "defense", x: 4, y: 3 },
+  ]);
+  const snapMs = T0 + 10_000;
+  const tracks = (sides: ("offense" | "defense" | null)[]) =>
+    [
+      [30, 24],
+      [30, 30],
+      [34, 27],
+    ].map(([x, y], i) => buildTrack(`d${i}`, fixes(standing(x!, y!, 5, 15, 1)), undefined, sides[i]!));
+
+  it("only the explicit unit labels give a side", () => {
+    expect(["Offense", " offense ", "DEFENSE", "Defence", "Eagles", "", null].map(sideOfTeam)).toEqual(["offense", "offense", "defense", "defense", null, null, null]);
+  });
+
+  it("an offense-only session leaves the untracked defender unassigned despite a perfect fit, and the rep says Not tracked", () => {
+    const s = suggestAssignments(doc, tracks(["offense", "offense", "offense"]), snapMs)!;
+    expect(s.assignments.map((a) => a.playerId).sort()).toEqual(["p0", "p1"]);
+    expect(s.sideUnknown).toEqual([]);
+    const c = compareExecution(doc, tracks(["offense", "offense", "offense"]), { snapMs, spot: s.spot, dir: s.dir, assignments: s.assignments, spotSource: "coach" });
+    expect(c.players.find((p) => p.label === "D")!.status).toBe("untracked");
+  });
+
+  it("mixed sides match each side's players", () => {
+    const s = suggestAssignments(doc, tracks(["offense", "offense", "defense"]), snapMs)!;
+    expect(s.assignments).toHaveLength(3);
+    expect(s.assignments.find((a) => a.playerId === "p2")!.deviceId).toBe("d2");
+  });
+
+  it("unknown sides are matched but listed for the coach to confirm", () => {
+    const s = suggestAssignments(doc, tracks([null, null, null]), snapMs)!;
+    expect(s.assignments).toHaveLength(3);
+    expect([...s.sideUnknown].sort()).toEqual(["p0", "p1", "p2"]);
   });
 });

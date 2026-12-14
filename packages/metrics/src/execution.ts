@@ -95,8 +95,23 @@ export interface TrackPos {
   hAcc: number | null;
 }
 
+/** Which side of a drawn play a device can be: from its registered team or unit, only when that says so. */
+export type TrackSide = "offense" | "defense";
+
+/**
+ * The side a registered team or unit label states: "Offense" or "Defense" (any case and spacing;
+ * "Defence" too), as the phantom devices and the Simulation Lab register them. Any other label (a team
+ * name) says nothing reliable about the side of a drawn play, so it gives null: never guessed (#70).
+ */
+export function sideOfTeam(team: string | null | undefined): TrackSide | null {
+  const t = (team ?? "").trim().toLowerCase();
+  return t === "offense" ? "offense" : t === "defense" || t === "defence" ? "defense" : null;
+}
+
 export interface Track {
   deviceId: string;
+  /** The side the device's registered team states (`sideOfTeam`); null when not known. */
+  side: TrackSide | null;
   /** Used positions (accuracy within the gate or not reported), by device time. */
   pos: TrackPos[];
   /** One speed per usable sample (device speed, else from positions). */
@@ -109,7 +124,7 @@ export interface Track {
   lowAccuracy: number;
 }
 
-export function buildTrack(deviceId: string, samples: readonly StoredSample[], params: ExecutionParams = EXECUTION_PARAMS): Track {
+export function buildTrack(deviceId: string, samples: readonly StoredSample[], params: ExecutionParams = EXECUTION_PARAMS, side: TrackSide | null = null): Track {
   const { points } = prepare(samples);
   const pos: TrackPos[] = [];
   let lowAccuracy = 0;
@@ -129,6 +144,7 @@ export function buildTrack(deviceId: string, samples: readonly StoredSample[], p
   for (let i = 1; i < pos.length; i++) gaps.push((pos[i]!.t - pos[i - 1]!.t) / 1000);
   return {
     deviceId,
+    side,
     pos,
     speed: sp.points.map((s) => ({ t: s.t, v: s.v })),
     medianAccM: unknown * 2 > pos.length ? null : median(accs),
@@ -136,6 +152,41 @@ export function buildTrack(deviceId: string, samples: readonly StoredSample[], p
     lowAccuracy,
   };
 }
+
+/** Accuracy and cadence of a set of used positions. */
+export interface LocalAccuracy {
+  /** Median reported accuracy, m; null when none reported one, or when most did not. */
+  medianAccM: number | null;
+  /** Median time between consecutive positions, s; null with fewer than two. */
+  intervalS: number | null;
+  /** Positions considered. */
+  n: number;
+}
+
+/** Accuracy and cadence of the given positions (the same rules as a track's). */
+export function accuracyOf(pos: readonly TrackPos[]): LocalAccuracy {
+  let unknown = 0;
+  const accs: number[] = [];
+  for (const p of pos) {
+    if (p.hAcc === null) unknown++;
+    else accs.push(p.hAcc);
+  }
+  const gaps: number[] = [];
+  for (let i = 1; i < pos.length; i++) gaps.push((pos[i]!.t - pos[i - 1]!.t) / 1000);
+  return { medianAccM: unknown * 2 > pos.length ? null : median(accs), intervalS: median(gaps), n: pos.length };
+}
+
+/**
+ * Accuracy and cadence of a track's positions in [fromMs, toMs] only. Comparisons and suggestions use
+ * this, not the whole track: the samples read around a rep (to detect starts) or a wider search range
+ * must not change the gate for the same evidence (#66).
+ */
+export function localAccuracy(track: Track, fromMs: number, toMs: number): LocalAccuracy {
+  return accuracyOf(track.pos.slice(lowerBound(track.pos, fromMs), lowerBound(track.pos, toMs + 1)));
+}
+
+/** A player's distances are withheld unless the accuracy is known and at most this (inclusive). */
+const accuracyPermits = (acc: number | null, params: ExecutionParams) => acc !== null && acc <= params.compareMaxAccuracyM;
 
 /** First index with t ≥ tMs (binary search). */
 function lowerBound<T extends { t: number }>(xs: readonly T[], tMs: number): number {
@@ -337,8 +388,26 @@ export interface AssignmentSuggestion {
   assignments: Assignment[];
   spot: PlayPoint;
   dir: AttackDir;
-  /** Mean distance between drawn and recorded positions of the suggested pairs, m. */
-  meanDistanceM: number;
+  /**
+   * Mean distance between drawn and recorded positions over the suggested pairs whose device's accuracy
+   * around this snap permits a distance (known, at most `compareMaxAccuracyM`), m. Null when none does,
+   * or when the fitted spot's possible error is unknown. Not the optimizer's internal cost (#69).
+   */
+  meanDistanceM: number | null;
+  /** Possible error of that mean: the mean accuracy of the pairs it covers plus the fitted spot's, m. */
+  meanDistanceUncertaintyM: number | null;
+  /** Pairs the mean covers. */
+  meanDistanceOf: number;
+  /** Why no mean is given (null when it is). */
+  meanDistanceUnavailable: "accuracy" | "accuracy_unknown" | null;
+  /** Suggested devices left out of the mean, and why. */
+  excluded: { deviceId: string; reason: "accuracy" | "accuracy_unknown" }[];
+  /**
+   * Drawn players matched to a device whose side is not known (its team is not "Offense" or
+   * "Defense"). Matches of the other side's players (defense) need the coach's confirmation before
+   * they are treated as tracked (#70).
+   */
+  sideUnknown: string[];
 }
 
 /**
@@ -346,7 +415,9 @@ export interface AssignmentSuggestion {
  * For each direction and each device as the anchor of the drawn player nearest the ball, the
  * spot follows; devices are assigned optimally to drawn players by the mean distance between drawn
  * and recorded positions at the snap, 1.5 s after it and, when motions are drawn, 0.5 s before the first; the spot is refitted to the pairs;
- * three rounds. Pairs further apart than `assignGateM` (+ the device's accuracy) are dropped.
+ * three rounds. Pairs further apart than `assignGateM` (+ the device's accuracy around this snap) are
+ * dropped, and so is any pair whose device has a known side (`Track.side`) different from the drawn
+ * player's: an offense device never plays a defender, however well it fits (#70).
  * Null when fewer than two devices have a position at the snap.
  */
 export function suggestAssignments(
@@ -365,6 +436,10 @@ export function suggestAssignments(
   if (devs.length < 2) return null;
   const anchor = players.reduce((a, b) => (Math.hypot(b.x, b.y) < Math.hypot(a.x, a.y) ? b : a));
   const big = 1e6;
+  // Accuracy of each device around this snap only (its comparison window), never of the whole search range (#66).
+  const cw = comparisonWindow(timing);
+  const local = tracks.map((tr) => localAccuracy(tr, snapMs + cw.fromS * 1000, snapMs + cw.toS * 1000));
+  const sideOk = (i: number, j: number) => tracks[j]!.side === null || tracks[j]!.side === players[i]!.side;
   const pairCost = (i: number, j: number, spot: PlayPoint, dir: AttackDir) => {
     let s = 0;
     let n = 0;
@@ -377,7 +452,7 @@ export function suggestAssignments(
     }
     return n ? s / n : big;
   };
-  const gate = (j: number) => params.assignGateM + (tracks[j]!.medianAccM ?? params.compareMaxAccuracyM);
+  const gate = (j: number) => params.assignGateM + (local[j]!.medianAccM ?? params.compareMaxAccuracyM);
   let best: AssignmentSuggestion | null = null;
   let bestScore = Infinity;
   for (const dir of [1, -1] as AttackDir[]) {
@@ -390,6 +465,7 @@ export function suggestAssignments(
         // Rows: drawn players; columns: devices, plus one "no device" column per player.
         const cost = players.map((_, i) => [
           ...devs.map((j) => {
+            if (!sideOk(i, j)) return big;
             const c = pairCost(i, j, spot, dir);
             return c <= gate(j) ? c : big;
           }),
@@ -412,12 +488,25 @@ export function suggestAssignments(
       }
       if (pairs.length >= 1 && score < bestScore - 1e-9) {
         bestScore = score;
-        const mean = pairs.reduce((s, [i, j]) => s + pairCost(i, j, spot, dir), 0) / pairs.length;
+        // A displayable mean: only pairs whose device's accuracy permits a distance, with its possible error.
+        const eligible = pairs.filter(([, j]) => accuracyPermits(local[j]!.medianAccM, params));
+        const excluded = pairs
+          .filter(([, j]) => !accuracyPermits(local[j]!.medianAccM, params))
+          .map(([, j]) => ({ deviceId: tracks[j]!.deviceId, reason: local[j]!.medianAccM === null ? ("accuracy_unknown" as const) : ("accuracy" as const) }));
+        // The spot was refitted from every pair's position at the snap: its error is rms(accuracy) / √n, unknown if any is.
+        const snapAccs = pairs.map(([, j]) => rec[j]![0]!.hAcc);
+        const spotErr = snapAccs.some((a) => a === null) ? null : Math.sqrt(snapAccs.reduce((s: number, a) => s + a! * a!, 0) / snapAccs.length) / Math.sqrt(snapAccs.length);
+        const unavailable = eligible.length === 0 ? (excluded.some((e) => e.reason === "accuracy_unknown") ? "accuracy_unknown" : "accuracy") : spotErr === null ? "accuracy_unknown" : null;
         best = {
           assignments: pairs.map(([i, j]) => ({ playerId: players[i]!.id, deviceId: tracks[j]!.deviceId })),
           spot,
           dir,
-          meanDistanceM: mean,
+          meanDistanceM: unavailable ? null : eligible.reduce((s, [i, j]) => s + pairCost(i, j, spot, dir), 0) / eligible.length,
+          meanDistanceUncertaintyM: unavailable ? null : eligible.reduce((s, [, j]) => s + local[j]!.medianAccM!, 0) / eligible.length + spotErr!,
+          meanDistanceOf: unavailable ? 0 : eligible.length,
+          meanDistanceUnavailable: unavailable,
+          excluded,
+          sideUnknown: pairs.filter(([, j]) => tracks[j]!.side === null).map(([i]) => players[i]!.id),
         };
       }
     }
@@ -541,7 +630,11 @@ export interface ActionComparison {
   points: PointComparison[];
 }
 
-export type PlayerStatus = "compared" | "untracked" | "accuracy" | "no-data";
+/**
+ * "spot": the ball spot was fitted but its possible error is unknown (a contributing device reported no
+ * accuracy at the snap), so no distance to the drawing can be given with a bound (#67).
+ */
+export type PlayerStatus = "compared" | "untracked" | "accuracy" | "spot" | "no-data";
 
 export interface PlayerComparison {
   playerId: string;
@@ -574,6 +667,8 @@ export interface ExecutionComparison {
   spotSource: ExecutionRep["spotSource"];
   /** Possible error of the spot (fitted from the alignment), m; null when placed by the coach or unknown. */
   spotUncertaintyM: number | null;
+  /** The spot was fitted but its possible error is unknown: distances are withheld (players' status "spot"). */
+  spotUncertaintyUnknown: boolean;
   players: PlayerComparison[];
 }
 
@@ -612,6 +707,8 @@ export function compareExecution(
   const byDev = new Map(tracks.map((t) => [t.deviceId, t]));
   const devOf = new Map(rep.assignments.map((a) => [a.playerId, a.deviceId]));
   const spotUnc = rep.spotSource === "fitted" ? (opts.spotUncertaintyM ?? null) : null;
+  // A fitted spot with an unknown error is not an exact origin: never add 0 for it (#67).
+  const spotUnknown = rep.spotSource === "fitted" && spotUnc === null;
   const p0 = positionsAt(doc, timing, 0);
   const players: PlayerComparison[] = doc.players.map((pl) => {
     const deviceId = devOf.get(pl.id) ?? null;
@@ -634,14 +731,17 @@ export function compareExecution(
     const from = lowerBound(tr.pos, at(win.fromS));
     const to = lowerBound(tr.pos, at(win.toS) + 1);
     const inWin = tr.pos.slice(from, to);
-    base.medianAccM = tr.medianAccM;
-    base.intervalS = tr.intervalS;
+    // Accuracy and cadence of the positions compared, not of the samples read around them (#66).
+    const acc = accuracyOf(inWin);
+    base.medianAccM = acc.medianAccM;
+    base.intervalS = acc.intervalS;
     base.recorded = inWin.map((p) => ({ t: (p.t - rep.snapMs) / 1000, x: p.x, y: p.y }));
     if (inWin.length === 0) return { ...base, status: "no-data" };
     const r0 = positionAt(tr, rep.snapMs, params.nearestS);
     base.alignment.recorded = r0 ? { x: r0.x, y: r0.y } : null;
-    if (tr.medianAccM === null || tr.medianAccM > params.compareMaxAccuracyM) return { ...base, status: "accuracy" };
-    const u = tr.medianAccM + (spotUnc ?? 0);
+    if (!accuracyPermits(acc.medianAccM, params)) return { ...base, status: "accuracy" };
+    if (spotUnknown) return { ...base, status: "spot" };
+    const u = acc.medianAccM! + (spotUnc ?? 0);
     base.status = "compared";
     base.uncertaintyM = u;
     if (r0) {
@@ -663,7 +763,8 @@ export function compareExecution(
       // Started moving: a start within ±1 s of the planned start, when the player was standing.
       const st = startsOf(tr, at(a.startS - params.startWindowS), at(a.startS + params.startWindowS), params);
       const startedS = st.length ? (st[0]! - rep.snapMs) / 1000 : null;
-      // Each drawn point, in order: the closest recorded position after the previous point's.
+      // Each drawn point, in order: the closest recorded position strictly after the previous point's
+      // (whether or not that point was reached). None left: no evidence (closestM null), not a miss.
       let afterMs = at(startS);
       let tAlong = a.startS;
       const points: PointComparison[] = [];
@@ -687,7 +788,9 @@ export function compareExecution(
         }
         const v = toPlayVector(best.x - q.x, best.y - q.y, rep.dir);
         const reached = bestD <= params.reachM + u;
-        if (reached) afterMs = best.t;
+        // The next point's closest approach must come strictly later, reached or not: approaches stay in
+        // route order after a miss, and one fix never serves two points (#68).
+        afterMs = best.t + 1;
         points.push({ index: i - 1, planned: q, plannedS, closestM: bestD, closestS: (best.t - rep.snapMs) / 1000, alongM: v.along, acrossM: v.across, reached });
       }
       return {
@@ -704,7 +807,7 @@ export function compareExecution(
     });
     return base;
   });
-  return { version: EXECUTION_VERSION, fromS: win.fromS, toS: win.toS, spotSource: rep.spotSource, spotUncertaintyM: spotUnc, players };
+  return { version: EXECUTION_VERSION, fromS: win.fromS, toS: win.toS, spotSource: rep.spotSource, spotUncertaintyM: spotUnc, spotUncertaintyUnknown: spotUnknown, players };
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -8,7 +8,7 @@ import type { PlayRepListResponse, SnapSuggestion, SuggestResponse } from "@kine
 import type { CollectionResponse, PlayCollection, StoredPlay } from "@kinetics/playbook";
 import { createRep, suggestReps } from "@/app/sessions/play-rep-actions";
 import { getJson } from "@/lib/api";
-import { clockText, dirText, fmtYd1, parsePlaysQuery, repName, spotAcrossText, spotLineText } from "@/lib/execution-view";
+import { assignmentsToSave, clockText, dirText, matchDistanceText, parsePlaysQuery, repName, spotAcrossText, spotLineText, unconfirmedDefenders } from "@/lib/execution-view";
 import { useTheme } from "../concepts/shared";
 import { TeamHeader, selectStyle } from "../team/parts";
 
@@ -43,6 +43,8 @@ export function PlayRepsView({ sessionId }: { sessionId: string }) {
   const [found, setFound] = useState<SuggestResponse | null>(null);
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
+  // Per suggested snap: the coach confirmed the defenders matched to devices whose side is not recorded.
+  const [confirmed, setConfirmed] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     const ac = new AbortController();
@@ -94,6 +96,7 @@ export function PlayRepsView({ sessionId }: { sessionId: string }) {
       return;
     }
     setFound(r.data);
+    setConfirmed({});
     setStatus(
       r.data.snaps.length
         ? `${r.data.snaps.length} snap${r.data.snaps.length === 1 ? "" : "s"} suggested.`
@@ -110,7 +113,7 @@ export function PlayRepsView({ sessionId }: { sessionId: string }) {
       snapAt: s.snapAt,
       spot: null,
       dir: null,
-      assignments: s.suggestion?.assignments ?? [],
+      assignments: s.suggestion ? assignmentsToSave(s, play.document.players, !!confirmed[s.snapAt]) : [],
     });
     setBusy(false);
     if (!r.ok) {
@@ -208,15 +211,51 @@ export function PlayRepsView({ sessionId }: { sessionId: string }) {
             </p>
             {found && found.snaps.length > 0 && play && (
               <ol className="flex flex-col gap-2" data-testid="snap-list">
-                {found.snaps.map((s, k) => (
+                {found.snaps.map((s, k) => {
+                  const pending = s.suggestion ? unconfirmedDefenders(s, play.document.players) : [];
+                  return (
                   <li key={s.snapAt} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm" data-testid="snap-candidate">
                     <span className="num font-semibold">{clockText(s.snapAt)}</span>
                     <span className="muted">
                       {s.started !== null ? `${s.started} of ${s.of} athletes started moving together` : "your snap time"}
                       {s.suggestion
-                        ? ` · ${s.suggestion.assignments.length} of ${play.document.players.length} drawn players matched to a device, on average ${fmtYd1(s.suggestion.meanDistanceM)} from the drawing · ball ${spotLineText(s.suggestion.spot, s.suggestion.dir)}, ${spotAcrossText(s.suggestion.spot, s.suggestion.dir)}, ${dirText(s.suggestion.dir)}`
+                        ? ` · ${s.suggestion.assignments.length} of ${play.document.players.length} drawn players matched to a device, ${matchDistanceText(s.suggestion)} · ball ${spotLineText(s.suggestion.spot, s.suggestion.dir)}, ${spotAcrossText(s.suggestion.spot, s.suggestion.dir)}, ${dirText(s.suggestion.dir)}`
                         : " · no positions to match"}
                     </span>
+                    {s.suggestion && s.suggestion.assignments.length > 0 && (
+                      <details className="basis-full text-sm" data-testid="snap-mapping">
+                        <summary className="cursor-pointer min-h-11 flex items-center">Who the app matched to which device</summary>
+                        <ul className="flex flex-wrap gap-x-4 gap-y-1">
+                          {s.suggestion.assignments.map((a) => {
+                            const pl = play.document.players.find((x) => x.id === a.playerId);
+                            const ath = found.athletes.find((x) => x.deviceId === a.deviceId);
+                            const unknownSide = s.suggestion!.sideUnknown.includes(a.playerId);
+                            return (
+                              <li key={a.playerId} data-testid="snap-pair" data-side-unknown={unknownSide ? "yes" : "no"}>
+                                <span aria-hidden>{pl?.side === "defense" ? "△" : "○"} </span>
+                                {pl?.label ?? a.playerId} ({pl?.side}) ← {ath ? `#${ath.marker} ${ath.athleteLabel}` : a.deviceId}
+                                {unknownSide ? <span className="muted"> · side not recorded</span> : ""}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </details>
+                    )}
+                    {pending.length > 0 && (
+                      <label className="basis-full flex items-center gap-2 text-sm min-h-11">
+                        <input
+                          type="checkbox"
+                          className="h-5 w-5"
+                          checked={!!confirmed[s.snapAt]}
+                          onChange={(e) => setConfirmed({ ...confirmed, [s.snapAt]: e.target.checked })}
+                          data-testid="confirm-defenders"
+                        />
+                        <span>
+                          Also track {pending.length} drawn defender{pending.length === 1 ? "" : "s"} matched to devices whose team is not recorded as Offense or
+                          Defense (check the list above). Unticked, they stay not tracked.
+                        </span>
+                      </label>
+                    )}
                     <button
                       type="button"
                       className={btn}
@@ -229,7 +268,8 @@ export function PlayRepsView({ sessionId }: { sessionId: string }) {
                       Compare
                     </button>
                   </li>
-                ))}
+                  );
+                })}
               </ol>
             )}
             <p className="text-xs muted">
