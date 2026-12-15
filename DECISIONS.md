@@ -648,7 +648,7 @@ Owner approvals are recorded only when given explicitly.
 - **Not verified:** no iPhone or Apple Watch has been used. Workout mirroring does not run in the Simulator (Apple DTS, 2024 [W25]), so the iPhone–watch link has never carried a value. Battery effect, delivery delay while the iPhone app is in the background, and reading quality during football movement are unmeasured. A consumer watch is never recommended for contact drills.
 
 ## D-052 — P08-R01 audit remediation: concurrency, integrity, security, iOS lifecycle and verification decisions
-- **Date:** 2026-12-15 · **Status:** Proposed (awaiting owner approval with P08-R01). Details: `docs/audit/remediation.md`, `docs/audit/lead-notes.md`, `docs/audit/batches/*.md`.
+- **Date:** 2026-12-15 · **Status:** Accepted. Approved by the owner with P08-R01, 2026-12-15: "approved. close all resolved issues and merge pr's". Details: `docs/audit/remediation.md`, `docs/audit/lead-notes.md`, `docs/audit/batches/*.md`.
 - **Advisory lock keys in use (PostgreSQL `pg_advisory_xact_lock`):**
   - `7310424` — play-rep capacity per session (`#83`, `server-03`).
   - `7310425` — playbook collection and play capacity per organization (`#59`, `server-03`).

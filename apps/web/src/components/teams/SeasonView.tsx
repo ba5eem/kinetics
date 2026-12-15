@@ -7,7 +7,7 @@ import type { ExistingAthlete, RosterEntry, SeasonDetail, SeasonSession, SeasonS
 import { addToRoster, deleteSeason, fillSynthetic, removeFromRoster, startSeasonSession, updateRoster } from "@/app/teams/actions";
 import { CoachOnly, useCanEdit } from "@/components/account/CoachOnly";
 import { getJson } from "@/lib/api";
-import { fmtDateTime, fmtTime } from "@/lib/format";
+import { fmtDateTime } from "@/lib/format";
 import { ATTENDANCE, KIND_LABEL, mergeSessionPages, parsePositions, positionsText, positionsToSend, schoolRefProblem, seasonDates } from "@/lib/teams";
 import { Card, ErrorText, Field, fieldStyle, inputCls, primaryCls, secondaryCls } from "../lab/ui";
 import { SyntheticChip } from "../SyntheticChip";

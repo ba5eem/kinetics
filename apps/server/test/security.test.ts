@@ -410,6 +410,7 @@ const MATRIX: [string, Case][] = [
   ["POST /v1/playbook/collections", { d: "create", req: () => ({ body: { name: "Matrix collection" } }) }],
   ["POST /v1/teams", { d: "create", req: () => ({ body: { name: `Matrix team ${Date.now().toString(36)}`, synthetic: true } }) }],
   ["POST /v1/venues", { d: "create", req: () => ({ body: { name: `Matrix venue ${Date.now().toString(36)}`, synthetic: true } }) }],
+  ["POST /v1/venues/demo", { d: "create", req: () => ({ body: {} }) }],
   ["POST /v1/lab/teams", { d: "create", req: () => ({ body: { name: "Matrix lab team", generate: { seed: 4 } } }) }],
   ["POST /v1/lab/preview", {
     d: "create", req: () => ({ body: { teamId: null, playId: null, scenario: "routes", minutes: 1, athletes: 2, seed: 1, device: { profile: "ideal", samplingHz: 1 }, failures: [] } }),

@@ -2,7 +2,7 @@
 
 _Last updated: 2026-12-15_
 
-## Owner approval pending: **YES** — P08-R01 (Audit remediation: GitHub issues #2–#277) is **Awaiting owner approval** (PR #282 + separate PR #281). Do not start P09-M01 until the owner approves P08-R01.
+## Owner approval pending: **NO** — P08-R01 (Audit remediation: GitHub issues #2–#277) approved and merged to `main` (2026-12-15). Awaiting owner authorization to start **P09-M01 — Session reports** (or follow-up on `#199`, `#200`).
 
 ## Milestones
 - **INIT, P00-M01, P01-M01–M04, P02-M01–M03, P03-M01–M04, P04-M01–M03, P05-M01:** approved and completed (owner, 2026-12-11).
@@ -31,10 +31,10 @@ _Last updated: 2026-12-15_
 - **P08-M05 — Bluetooth sensor integration:** authorized 2026-12-13 ("Approved, continue", after the P08-M04 report recommended P08-M05). Approved 2026-12-13 ("Approved. Continue"; D-049 Accepted).
 - **P08-M06 — Affordable hardware research:** authorized 2026-12-13 ("Approved. Continue", after the P08-M05 report recommended P08-M06). Approved 2026-12-13 ("Approved. Continue"; D-050 Accepted). The test-strap purchase has **not** been approved.
 - **P08-M07 — Apple Watch integration:** authorized 2026-12-13 ("Approved. Continue", after the P08-M06 report recommended P08-M07). Approved 2026-12-13 ("Approved. Start with the issues, resolve them all."; D-051 Accepted).
-- **P08-R01 — Audit remediation:** authorized 2026-12-13. Status: **Awaiting owner approval** (PR #282 `gemini/p08-r01-finish`, 249 issues; separate PR #281 `gemini/p08-r01-audit`, 28 issues).
+- **P08-R01 — Audit remediation:** authorized 2026-12-13. Approved and completed 2026-12-15 ("approved. close all resolved issues and merge pr's"; D-052 Accepted; PR #282 + PR #281 merged to `main`; `#199` and `#200` remain open).
 
 ## Exact next task
-- Owner review and approval of P08-R01 (PR #282 and PR #281, `docs/audit/remediation.md`, D-052), merge to `main`, and close resolved GitHub issues.
+- Awaiting owner authorization to start **P09-M01 — Session reports** (and/or resolve remaining deferred issues `#199`, `#200`).
 - Recommended next milestone after approval: **P09-M01 — Session reports**.
 - Real student data stays prohibited until the owner explicitly authorizes it.
 
