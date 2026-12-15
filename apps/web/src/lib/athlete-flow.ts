@@ -34,6 +34,7 @@ export type Step =
   | { s: "disclosure" }
   | { s: "permissions"; stage: PermStage }
   | { s: "waiting" }
+  | { s: "requestExpired" }
   | { s: "declined" }
   | { s: "joined" }
   | { s: "recording" }
@@ -60,6 +61,8 @@ export interface FlowState {
    * when it reconnects (its next check), so it keeps waiting until then.
    */
   coachDecision: "approved" | "declined" | null;
+  /** #199: seconds spent waiting for coach approval on the current session-code request (expires at REQUEST_TIMEOUT_S). */
+  waitElapsed: number;
   /** #191: the pass (device credential) ran out; nothing more can be uploaded with it. */
   passExpired: boolean;
   /** Simulated heart-rate strap paired. */
@@ -105,6 +108,8 @@ export type FlowAction =
   | { t: "fixedInSettings" }
   | { t: "coachApproves" }
   | { t: "coachDeclines" }
+  /** #199: the pending session-code join request timed out after 10 minutes without approval. */
+  | { t: "requestExpires" }
   | { t: "startRecording" }
   | { t: "stop"; reason: StopReason }
   /** #191: the pass's time runs out (while joined, recording or uploading). */
@@ -114,6 +119,8 @@ export type FlowAction =
 
 /** Readings uploaded per second while finishing (a batch holds at most 500; one batch every 2 s is assumed). */
 export const DRAIN_PER_SECOND = 250;
+/** #199: pending session-code join requests expire after 10 minutes without coach approval. */
+export const REQUEST_TIMEOUT_S = 600;
 
 export const initialFlow = (code: CodeCase = "invite", strap = false, online = true, gps = true, attempt = 0): FlowState => ({
   step: { s: "start" },
@@ -121,6 +128,7 @@ export const initialFlow = (code: CodeCase = "invite", strap = false, online = t
   code,
   who: null,
   coachDecision: null,
+  waitElapsed: 0,
   passExpired: false,
   strap,
   online,
@@ -134,7 +142,7 @@ export const initialFlow = (code: CodeCase = "invite", strap = false, online = t
 });
 
 /** Steps before the device holds a credential: leaving shares nothing. */
-const BEFORE_JOIN: StepName[] = ["start", "scan", "type", "codeProblem", "noConnection", "identity", "disclosure", "permissions", "waiting", "declined"];
+const BEFORE_JOIN: StepName[] = ["start", "scan", "type", "codeProblem", "noConnection", "identity", "disclosure", "permissions", "waiting", "requestExpired", "declined"];
 export const sharesNothingYet = (s: FlowState) => BEFORE_JOIN.includes(s.step.s);
 
 export function flowReducer(st: FlowState, a: FlowAction): FlowState {
@@ -142,7 +150,7 @@ export function flowReducer(st: FlowState, a: FlowAction): FlowState {
   // Returning to the first screen ends the attempt: a new one starts with nothing chosen or agreed.
   const go = (step: Step): FlowState =>
     step.s === "start" && at !== "start"
-      ? { ...st, step, attempt: st.attempt + 1, who: null, coachDecision: null }
+      ? { ...st, step, attempt: st.attempt + 1, who: null, coachDecision: null, waitElapsed: 0 }
       : { ...st, step };
   switch (a.t) {
     case "restart":
@@ -156,14 +164,14 @@ export function flowReducer(st: FlowState, a: FlowAction): FlowState {
     case "setOnline":
       // A phone that reconnects while waiting checks with the server and receives the coach's answer (#193).
       if (a.on && at === "waiting" && st.coachDecision)
-        return { ...st, online: true, coachDecision: null, step: { s: st.coachDecision === "approved" ? "joined" : "declined" } };
+        return { ...st, online: true, coachDecision: null, waitElapsed: 0, step: { s: st.coachDecision === "approved" ? "joined" : "declined" } };
       return { ...st, online: a.on };
     case "scan":
       return at === "start" || at === "type" || at === "codeProblem" ? go({ s: "scan" }) : st;
     case "type":
       return at === "start" || at === "scan" || at === "codeProblem" ? go({ s: "type" }) : st;
     case "back":
-      if (at === "scan" || at === "type" || at === "codeProblem" || at === "declined" || at === "noConnection") return go({ s: "start" });
+      if (at === "scan" || at === "type" || at === "codeProblem" || at === "declined" || at === "requestExpired" || at === "noConnection") return go({ s: "start" });
       if (at === "disclosure") return go({ s: "identity" });
       if (at === "permissions") return go({ s: "disclosure" });
       return st;
@@ -202,11 +210,15 @@ export function flowReducer(st: FlowState, a: FlowAction): FlowState {
     case "coachApproves":
     case "coachDeclines": {
       // One answer per request. Offline, the coach's answer waits on the server until this phone checks again (#193).
+      // Once expired (step.s === "requestExpired"), any late approval is ignored (#199).
       if (at !== "waiting" || st.coachDecision) return st;
       const decision = a.t === "coachApproves" ? "approved" : "declined";
       if (!st.online) return { ...st, coachDecision: decision };
       return go({ s: decision === "approved" ? "joined" : "declined" });
     }
+    case "requestExpires":
+      // #199: pending request times out after 10 minutes without coach approval. Terminal: late approval cannot join.
+      return at === "waiting" ? { ...st, waitElapsed: REQUEST_TIMEOUT_S, coachDecision: null, step: { s: "requestExpired" } } : st;
     case "startRecording":
       return at === "joined" ? go({ s: "recording" }) : st;
     case "stop": {
@@ -224,6 +236,14 @@ export function flowReducer(st: FlowState, a: FlowAction): FlowState {
     case "tick": {
       const n = Math.max(0, Math.floor(a.seconds));
       if (n === 0) return st;
+      if (at === "waiting") {
+        // #199: advancing the clock while waiting expires the pending request at 10 minutes (REQUEST_TIMEOUT_S).
+        const waitElapsed = st.waitElapsed + n;
+        if (waitElapsed >= REQUEST_TIMEOUT_S) {
+          return { ...st, waitElapsed: REQUEST_TIMEOUT_S, coachDecision: null, step: { s: "requestExpired" } };
+        }
+        return { ...st, waitElapsed };
+      }
       if (at === "recording") {
         // Without a usable position nothing is recorded: the time runs, the reading count does not.
         if (!st.gps) return { ...st, elapsed: st.elapsed + n, sent: st.online ? st.sent + st.queued : st.sent, queued: st.online ? 0 : st.queued };
@@ -251,7 +271,7 @@ export function flowReducer(st: FlowState, a: FlowAction): FlowState {
 const afterPermission = (st: FlowState): FlowState => {
   // #193: joining sends the claim to the server; offline, nothing is sent.
   if (!st.online) return { ...st, step: { s: "noConnection", op: "claim", tries: 0 } };
-  return { ...st, step: st.code === "session" ? { s: "waiting" } : { s: "joined" }, coachDecision: null };
+  return { ...st, step: st.code === "session" ? { s: "waiting" } : { s: "joined" }, coachDecision: null, waitElapsed: 0 };
 };
 
 /** The server's answer to a code lookup (online only). */
@@ -373,6 +393,35 @@ export function recordingStatus(st: FlowState): RecordingStatus {
 /** #195: the timer's accessible name says whether time is being recorded or only passing. */
 export const timerLabel = (st: FlowState) =>
   st.step.s === "recording" && !st.gps ? `Session time ${clock(st.elapsed)}; not recording: waiting for GPS` : `Session time ${clock(st.elapsed)}`;
+
+/**
+ * #200: concise status text for a dedicated polite live region. Intentionally omits the per-second elapsed timer and
+ * changing queued/uploaded counts so unchanged ticks never trigger speech or DOM mutations inside `aria-live="polite"`.
+ * Transitions (GPS loss/recovery, offline/online, stop, completion) produce one concise announcement.
+ */
+export function statusAnnouncement(st: FlowState): string {
+  switch (st.step.s) {
+    case "recording":
+      if (!st.gps) {
+        return st.recorded === 0
+          ? "Waiting for GPS. Nothing is recorded until the position is good."
+          : "Waiting for GPS. Position lost. Nothing is recorded until it is back.";
+      }
+      if (!st.online) {
+        return "Recording on phone. No connection; readings stay on this phone until it can upload.";
+      }
+      return "Recording. Sending to your coach.";
+    case "stopped":
+      return st.online
+        ? `${STOP_TEXT[st.step.reason].title}. Finishing upload.`
+        : `${STOP_TEXT[st.step.reason].title}. No connection; readings stay on this phone until it can upload.`;
+    case "done":
+      return "Tracking is off. Kinetics is not using your location.";
+    default:
+      return "";
+  }
+}
+
 /**
  * What the coach sees around a session-code join (audit #198). Sending the request already shows the coach the
  * chosen name and number, a short description of the phone and the match number (`EnrollmentRequest`), so the
@@ -387,6 +436,7 @@ export const JOIN_REQUEST_TEXT = {
     `Your coach can see this join request now: ${name}, this phone’s description and this number. No location is recorded or sent until your coach approves and you press Start recording.`,
   waitingShort: "Your coach sees your name and this number now. No location is recorded until you press Start.",
   expires: "The request ends in 10 minutes if your coach doesn’t approve it.",
+  expired: "Your join request ran out after 10 minutes without coach approval. No location was recorded or sent. Ask your coach for a current session code and start again to send a new request.",
   cancelTip: "Cancel: withdraw the join request; no location was recorded",
   declined: "Your coach saw the join request and didn’t approve this phone. No location was recorded or sent.",
 } as const;
@@ -430,6 +480,7 @@ export function joinStepIndex(step: Step): number | null {
     case "permissions":
       return 3;
     case "waiting":
+    case "requestExpired":
     case "declined":
       return 4;
     default:

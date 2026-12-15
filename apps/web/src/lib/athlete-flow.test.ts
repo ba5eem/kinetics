@@ -3,6 +3,7 @@ import {
   DEMO,
   DRAIN_PER_SECOND,
   JOIN_REQUEST_TEXT,
+  REQUEST_TIMEOUT_S,
   clock,
   flowReducer,
   initialFlow,
@@ -11,6 +12,7 @@ import {
   recordingStatus,
   scenarioCode,
   sharesNothingYet,
+  statusAnnouncement,
   timerLabel,
   typedCodeProblem,
   type CodeCase,
@@ -372,3 +374,86 @@ describe("join request copy (audit #198)", () => {
     }
   });
 });
+
+describe("ten-minute coach approval timeout (audit #199)", () => {
+  it("stays waiting at 599 s and expires at 600 s (REQUEST_TIMEOUT_S), independently of code expiry", () => {
+    const waiting = toJoined(initialFlow("session"));
+    expect(waiting.step.s).toBe("waiting");
+    const justBefore = flowReducer(waiting, { t: "tick", seconds: REQUEST_TIMEOUT_S - 1 });
+    expect(justBefore.step.s).toBe("waiting");
+    expect(justBefore.waitElapsed).toBe(REQUEST_TIMEOUT_S - 1);
+
+    const expired = flowReducer(justBefore, { t: "tick", seconds: 1 });
+    expect(expired.step.s).toBe("requestExpired");
+    expect(expired.waitElapsed).toBe(REQUEST_TIMEOUT_S);
+    expect(sharesNothingYet(expired)).toBe(true);
+    expect(joinStepIndex(expired.step)).toBe(4);
+  });
+
+  it("expires directly via requestExpires, ignores late approval/decline, and allows a fresh attempt", () => {
+    const waiting = toJoined(initialFlow("session"));
+    const expired = flowReducer(waiting, { t: "requestExpires" });
+    expect(expired.step.s).toBe("requestExpired");
+
+    // Late coach actions leave the expired request terminal.
+    expect(flowReducer(expired, { t: "coachApproves" }).step.s).toBe("requestExpired");
+    expect(flowReducer(expired, { t: "coachDeclines" }).step.s).toBe("requestExpired");
+
+    // Back / Restart starts a fresh attempt with clean state.
+    const retry = flowReducer(expired, { t: "back" });
+    expect(retry.step.s).toBe("start");
+    expect(retry.attempt).toBe(expired.attempt + 1);
+    expect(retry.who).toBeNull();
+    expect(retry.waitElapsed).toBe(0);
+    const rejoined = flowReducer(toJoined(retry), { t: "coachApproves" });
+    expect(rejoined.step.s).toBe("joined");
+  });
+});
+
+describe("polite live status announcements (audit #200)", () => {
+  it("does not change across ticks when recording state is unchanged (online, offline, searching, or uploading)", () => {
+    const recOnline = flowReducer(toJoined(initialFlow("invite")), { t: "startRecording" });
+    const a0 = statusAnnouncement(recOnline);
+    const a1 = statusAnnouncement(flowReducer(recOnline, { t: "tick", seconds: 1 }));
+    const a60 = statusAnnouncement(flowReducer(recOnline, { t: "tick", seconds: 60 }));
+    expect(a0).toBe("Recording. Sending to your coach.");
+    expect(a1).toBe(a0);
+    expect(a60).toBe(a0);
+
+    const recOffline = flowReducer(recOnline, { t: "setOnline", on: false });
+    const o0 = statusAnnouncement(recOffline);
+    const o10 = statusAnnouncement(flowReducer(recOffline, { t: "tick", seconds: 10 }));
+    expect(o0).toMatch(/No connection/);
+    expect(o10).toBe(o0);
+
+    const stopped = flowReducer(flowReducer(recOffline, { t: "tick", seconds: 10 }), { t: "stop", reason: "stoppedByPerson" });
+    expect(stopped.step.s).toBe("stopped");
+    const s0 = statusAnnouncement(stopped);
+    const s1 = statusAnnouncement(flowReducer(stopped, { t: "tick", seconds: 1 }));
+    expect(s0).toMatch(/You stopped sharing/);
+    expect(s1).toBe(s0);
+  });
+
+  it("changes concisely on GPS loss, recovery, connection loss, stop, and completion", () => {
+    let st = flowReducer(toJoined(initialFlow("invite")), { t: "startRecording" });
+    st = flowReducer(st, { t: "tick", seconds: 5 });
+    expect(statusAnnouncement(st)).toBe("Recording. Sending to your coach.");
+
+    st = flowReducer(st, { t: "setGps", on: false });
+    expect(statusAnnouncement(st)).toMatch(/Position lost/);
+
+    st = flowReducer(st, { t: "setGps", on: true });
+    expect(statusAnnouncement(st)).toBe("Recording. Sending to your coach.");
+
+    st = flowReducer(st, { t: "setOnline", on: false });
+    expect(statusAnnouncement(st)).toMatch(/No connection/);
+
+    st = flowReducer(st, { t: "tick", seconds: 5 });
+    st = flowReducer(st, { t: "stop", reason: "stoppedByPerson" });
+    expect(statusAnnouncement(st)).toMatch(/You stopped sharing/);
+
+    st = flowReducer(st, { t: "finish" });
+    expect(statusAnnouncement(st)).toBe("Tracking is off. Kinetics is not using your location.");
+  });
+});
+
