@@ -646,3 +646,39 @@ Owner approvals are recorded only when given explicitly.
 - **Health app.** The finished workout is saved to the athlete's own Health app, as Apple asks workout apps to save or offer to save [W2]; Kinetics does not read it.
 - **HealthKit rules.** Heart rate leaves the phone only to the school's Kinetics server for the session the athlete joined, after the athlete's choice in the app; no advertising, no iCloud. An App Store release would need a privacy policy [W19] (App Store publication needs owner approval).
 - **Not verified:** no iPhone or Apple Watch has been used. Workout mirroring does not run in the Simulator (Apple DTS, 2024 [W25]), so the iPhone–watch link has never carried a value. Battery effect, delivery delay while the iPhone app is in the background, and reading quality during football movement are unmeasured. A consumer watch is never recommended for contact drills.
+
+## D-052 — P08-R01 audit remediation: concurrency, integrity, security, iOS lifecycle and verification decisions
+- **Date:** 2026-12-15 · **Status:** Proposed (awaiting owner approval with P08-R01). Details: `docs/audit/remediation.md`, `docs/audit/lead-notes.md`, `docs/audit/batches/*.md`.
+- **Advisory lock keys in use (PostgreSQL `pg_advisory_xact_lock`):**
+  - `7310424` — play-rep capacity per session (`#83`, `server-03`).
+  - `7310425` — playbook collection and play capacity per organization (`#59`, `server-03`).
+  - `7310440` — team/season/roster/note/substitution capacity under concurrent writers (`#120`, `server-04`).
+  - `7310441` — venue capacity per organization (`#136`, `server-05`); field capacity per venue uses `FOR NO KEY UPDATE` on the venue row.
+- **Database migrations added (`012`–`016`):**
+  - `012_session_participants.sql`: frozen `session_participant` snapshots at session end (`#106`) and removal of orphaned attendance on team/season delete (`#107`).
+  - `013_concurrency_and_consent.sql`: optimistic concurrency revisions on teams, seasons, rosters, venues, fields and calibrations (409 on stale writes), stable `team_id` grouping, UTC consent dates and overlap/supersede rules (`server-02`).
+  - `014_lab_run_elapsed.sql`: transactional `closeRun` and simulation-time `"now"` for Lab analytics (`server-03`).
+  - `015_device_replacement.sql`: partial unique index on active session devices (`replaced_at` / `replaced_by`, 409 `device_replaced`) so a removed device keeps its history while a replacement can be enrolled (`#154`, `server-05`).
+  - `016_lab_member_ids.sql`: stable synthetic Lab member ids (`mbr_…`) and run lineages (`lin_…`) so unrelated Lab rosters do not collide on `syn-athlete-NN` (`#272`, `server-05`).
+- **Server consistency, concurrency and security:**
+  - Every mutating change commits atomically with its audit event (`#87`); CSV/JSON exports and venue/field reads run in `REPEATABLE READ READ ONLY` snapshots (`#7`, `#134`, `#137`); session start takes `FOR SHARE OF f` on its field (`#135`).
+  - First organization over pre-existing data must claim it explicitly (`--claim-existing` / `claim-org`), otherwise `unclaimed_data` (`#85`); Docker images run as non-root with `node`-owned files.
+  - Lockout counts failed attempts only with `retry-after` and scope; setup code length is 12–40 chars; `export_end` is audited; practices and games require a season; roster binding accepts roster athletes only; route-by-route isolation matrix covers all routes (`server-04`).
+  - Live WebSocket subscriptions are bound to auth (closed `4401` on revoke/expiry, rechecked every 60 s); stale/offline uses measurement age with clock offset ≤ 10 s (`server-03`).
+  - Ended sessions expire their open enrollment codes and waiting requests (`reason: "session_ended"`, `#156`); active enrollment work is always listed ahead of keyset-paged history (`#160`); consent states distinguish `current`, `scheduled`, `expired`, `superseded`, `withdrawn` with scheduled-only withdrawal (`#162`); enrollment lookup/claim uses the transaction's own connection (`#164`).
+  - `GET /v1/sessions` supports `state=all|active|ended` and keyset cursor paging so every active session stays visible while ended sessions page newest-first (`#278`).
+- **Metrics, packages and provenance:**
+  - `speed.max` v1 exact best 1 s window; per-window speed-source classes kept separate; `1e-9` threshold tolerance; unknown ball-spot error withholds distances; `no_bearing` when `spreadRatio < 0.1`; shared `fitPlacement` with `expectFit` / 409 `fit_changed`; spatial budget capped at 1,296,000 athlete-steps (`packages-01`, `packages-02`, `server-03`).
+  - Single heart-rate provenance policy (`hrProvenance`) shared across live, replay, history and team reports; `simulated.*` sources always classify as synthetic (`#273`).
+- **Web coaching app, phone tracker and athlete-app previews:**
+  - Live "last known" banner on stream loss; drafts preserved in `sessionStorage` and locked while saving; app never silently picks a replacement athlete or field; school IDs never reach the phone; viewers receive no enrollment screen (`web-01`–`web-05`, `docs-misc`).
+  - Phone tracker checks Geolocation availability before Start, separates waiting-for-fix from recording, drains pre-end batches after stop/session end, and accounts for every reading (`#161`, `#236`).
+  - Enrollment refresh uses `SnapshotGate` to discard stale reads (`#163`); athlete-app previews unify join-request copy (`JOIN_REQUEST_TEXT`, `#198`), enforce code/server validation (`#192`), offline queuing and held coach decisions (`#193`), GPS-search honesty (`#194`, `#195`), pass-expiry accounting (`#191`), focus-trapped modals (`#197`) and 320 px wrapping (`#196`).
+- **iOS app and KineticsCore:**
+  - Single `send-outcomes.json` decision table shared by web and native; `RecordingSession` single owner with `DurableRecordingState` in Keychain and per-recording journal directories; `GET /v1/device/session` checked at Start and every 30 s idle; disclosure updated to `2026-12-14` (`disclosure_changed` for older clients); approximate location stops recording (`permissionWithdrawn`); heart rate matched to fix measurement time; strap ready only after subscription confirmation; Swift toolchain verified by pinned SHA-256 and signature before extraction (`ios-01`–`ios-05`).
+  - Stop sharing confirmation uses `.alert` instead of `.confirmationDialog` so iOS 26 popovers never hide "Keep recording" (`#203` CI follow-up), and the strap-searching `Label` combines its children into one accessibility element (`#247` CI follow-up).
+- **Test infrastructure (`#102`, `#277`):**
+  - E2E API and web host/port configuration lives in one module (`e2e/tests/endpoints.ts`), allowing isolated runs on alternate ports without source edits (`#102`).
+  - The accessibility matrix (`e2e/tests/a11y.spec.ts`) runs as five independent per-viewport test cases that flush incremental results and attach partial progress (including any unfinished screen on timeout) in `finally` (`#277`).
+- **Separate parallel branch:** 28 Low/Medium issues (`#12, #22, #30, #31, #44–#47, #63–#65, #84, #104, #105, #125–#128, #145–#147, #166, #167, #199, #200, #238, #275, #276`) are tracked in separate PR #281 (`gemini/p08-r01-audit`).
+

@@ -1,8 +1,8 @@
 # NEXT — Current State
 
-_Last updated: 2026-12-13_
+_Last updated: 2026-12-15_
 
-## Owner approval pending: **NO** — P08-R01 (Audit remediation: GitHub issues #2–#277) is authorized and in progress.
+## Owner approval pending: **YES** — P08-R01 (Audit remediation: GitHub issues #2–#277) is **Awaiting owner approval** (PR #282 + separate PR #281). Do not start P09-M01 until the owner approves P08-R01.
 
 ## Milestones
 - **INIT, P00-M01, P01-M01–M04, P02-M01–M03, P03-M01–M04, P04-M01–M03, P05-M01:** approved and completed (owner, 2026-12-11).
@@ -31,11 +31,34 @@ _Last updated: 2026-12-13_
 - **P08-M05 — Bluetooth sensor integration:** authorized 2026-12-13 ("Approved, continue", after the P08-M04 report recommended P08-M05). Approved 2026-12-13 ("Approved. Continue"; D-049 Accepted).
 - **P08-M06 — Affordable hardware research:** authorized 2026-12-13 ("Approved. Continue", after the P08-M05 report recommended P08-M06). Approved 2026-12-13 ("Approved. Continue"; D-050 Accepted). The test-strap purchase has **not** been approved.
 - **P08-M07 — Apple Watch integration:** authorized 2026-12-13 ("Approved. Continue", after the P08-M06 report recommended P08-M07). Approved 2026-12-13 ("Approved. Start with the issues, resolve them all."; D-051 Accepted).
-- **P08-R01 — Audit remediation:** authorized 2026-12-13 (same message; the owner chose to fix their audit findings now rather than at the end). Status: **In progress**.
+- **P08-R01 — Audit remediation:** authorized 2026-12-13. Status: **Awaiting owner approval** (PR #282 `gemini/p08-r01-finish`, 249 issues; separate PR #281 `gemini/p08-r01-audit`, 28 issues).
 
 ## Exact next task
-- P08-R01: work through GitHub issues #2–#277 (Highs first, by area: server, web, metrics/packages, iOS, docs/CI). For each: confirm, fix, regression test, record in `docs/audit/remediation.md`. Keep CI green. Then report and STOP.
+- Owner review and approval of P08-R01 (PR #282 and PR #281, `docs/audit/remediation.md`, D-052), merge to `main`, and close resolved GitHub issues.
+- Recommended next milestone after approval: **P09-M01 — Session reports**.
 - Real student data stays prohibited until the owner explicitly authorizes it.
+
+## Record: P08-R01 (2026-12-15, awaiting owner approval)
+
+### What was produced (`docs/audit/remediation.md`, `docs/audit/batches/*.md`, D-052 Proposed)
+- Merged all 21 remediation batches (`docs-misc`, `hardware-docs`, `ios-01`–`ios-05`, `packages-01`–`packages-03`, `server-01`–`server-05`, `web-01`–`web-06`), `e2e-wip`, plus `#102` (single E2E endpoints config), `#277` (per-viewport `a11y.spec.ts` matrix with incremental/attached partial results), and CI/e2e/iOS follow-ups (`#117`, `#137`, `#154/#162`, `#159`, `#203` iOS 26 Stop alert, `#247` strap-searching accessibility element & 40 s drop delay).
+- Separate PR #281 (`gemini/p08-r01-audit`) holds the 28-issue Gemini share (`#12, #22, #30, #31, #44–#47, #63–#65, #84, #104, #105, #125–#128, #145–#147, #166, #167, #199, #200, #238, #275, #276`).
+
+### Test results (2026-12-15)
+- **GitHub Actions CI run [`49422635907`](https://github.com/ba5eem/kinetics/actions/runs/49422635907) (commit `e75f9ba`):** all 5 jobs **passed**:
+  - `test` (25m30s): `pnpm lint`, `pnpm typecheck`, 71 Vitest files / **1,276 passed** (`field` 47, `telemetry` 104, `playbook` 20, `metrics` 206, `simulator` 145, `web` 443, `server` 311), Playwright e2e **160 passed** (22.2 m).
+  - `docker` (1m41s): passed.
+  - `ios-core` (1m27s): Swift `KineticsCore` **240 tests in 43 suites passed**; telemetry contract **83 passed**; `live-contract.sh` **6 of 6 passed**.
+  - `ios-app` (19m02s): `AdapterTests` **9 of 9 passed**; `RecordingFlowUITests` **2 of 2 UI walks passed** (`testJoinRecordInTheBackgroundAndStopWhenTheSessionEnds` + `testStopSharingWhileWaitingForGPSAndAfterAnInterruptedUpload`).
+  - `watch-app` (5m46s): passed.
+- **Local isolated `#102` verification:** `e2e/tests/accounts.spec.ts` passed **12 of 12** on alternate ports `4450`/`3450` against fresh database `kinetics_e2e_iso`.
+- **Docker Compose (`docker compose up --build -d`):** `postgres` (healthy), `server` (healthy, all 16 migrations `001`–`016` applied, `/health` → `{"ok":true}`), `web` (Up, `307 -> /signin`).
+- **Admin CLI via Compose:** `docker compose exec server node_modules/.bin/tsx src/admin-cli.ts` printed full usage (`create-org`, `claim-org`, `reset-password`, `list-orgs`, exit `2`); `list-orgs` printed `No organizations yet: open /setup in the web app.` (exit `0`).
+
+### Limitations (P08-R01)
+- No physical iPhone, Apple Watch, or Bluetooth heart-rate strap was tested; iOS and watchOS verification ran in GitHub Actions macOS Simulators only.
+- Swift is not installed in the Linux devbox container; `ios-core` ran in GitHub Actions CI (`ubuntu-24.04` with verified Swift toolchain).
+- PR #281 (`gemini/p08-r01-audit`) is separate and still requires owner review/merge alongside PR #282 (with `#199` and `#200` deferred from PR #281 due to the `athlete-app/` boundary).
 
 ## Record: P08-M07 (2026-12-13, approved)
 
