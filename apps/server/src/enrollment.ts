@@ -287,8 +287,8 @@ async function expireUncollected(c: Db, sessionId: string): Promise<void> {
   for (const r of rows) await releaseReservation(c, sessionId, r.device_id);
 }
 
-/** The same field marker as a roster-bound coach registration (audit #116). */
-const initials = rosterInitials;
+/** The same grapheme-aware field marker as a roster-bound coach registration (audits #116, #166). */
+export const initials = rosterInitials;
 
 interface Person {
   athleteId: string | null;

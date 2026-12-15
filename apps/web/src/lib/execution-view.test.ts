@@ -12,6 +12,8 @@ import {
   drawnAt,
   firstDrawnStartS,
   fromSnapText,
+  generatedRepLabel,
+  labelForRealignment,
   matchDistanceText,
   noMatchText,
   placementText,
@@ -21,6 +23,7 @@ import {
   placed,
   rebaseDraft,
   recordedAt,
+  repName,
   spotAcrossText,
   snapStartersText,
   spotLineText,
@@ -299,3 +302,28 @@ describe("adjustment edits made while Apply is in flight (P08-R01 #80)", () => {
     expect(rebaseDraft(mine, v1, theirs)).toEqual({ snapMs: 1300, spot: { x: 50, y: 24 }, dir: 1, assignments: { o1: "x", o2: "b" } });
   });
 });
+
+describe("generated vs custom rep labels on snap realignment (audit #84)", () => {
+  const doc = newPlay("Alternate", "gun-2x2");
+  const snapA = "2026-12-12T20:13:20.000Z";
+  const snapB = "2026-12-12T20:14:00.100Z";
+
+  it("derives the name from the current snap when label is null and updates after realignment", () => {
+    const before = { label: null, document: doc, snapAt: snapA };
+    expect(repName(before)).toBe(`Alternate · ${clockText(snapA)}`);
+    const after = { label: labelForRealignment(before), document: doc, snapAt: snapB };
+    expect(after.label).toBeNull();
+    expect(repName(after)).toBe(`Alternate · ${clockText(snapB)}`);
+  });
+
+  it("clears legacy generated labels on realignment so they track the new snap, while preserving explicit custom labels", () => {
+    const legacy = { label: generatedRepLabel({ document: doc, snapAt: snapA }), document: doc, snapAt: snapA };
+    expect(labelForRealignment(legacy)).toBeNull();
+    expect(repName({ label: labelForRealignment(legacy), document: doc, snapAt: snapB })).toBe(`Alternate · ${clockText(snapB)}`);
+
+    const custom = { label: "3rd & 7 conversion", document: doc, snapAt: snapA };
+    expect(labelForRealignment(custom)).toBe("3rd & 7 conversion");
+    expect(repName({ label: labelForRealignment(custom), document: doc, snapAt: snapB })).toBe("3rd & 7 conversion");
+  });
+});
+

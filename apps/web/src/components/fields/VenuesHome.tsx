@@ -79,10 +79,10 @@ export function VenuesHome() {
             }}
           >
             <Field label="Venue name" htmlFor="venue-name" className="flex-1 min-w-[220px]">
-              <input id="venue-name" required maxLength={80} className={inputCls} style={fieldStyle} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="e.g. Home stadium" />
+              <input id="venue-name" required maxLength={80} className={inputCls} style={fieldStyle} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="e.g. Home stadium" data-tip="Venue name: unique name for this ground or complex in your organization (up to 80 characters)" />
             </Field>
             <Field label="Notes (optional)" htmlFor="venue-notes" className="flex-1 min-w-[220px]">
-              <input id="venue-notes" maxLength={300} className={inputCls} style={fieldStyle} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} placeholder="e.g. Behind the gym" />
+              <input id="venue-notes" maxLength={300} className={inputCls} style={fieldStyle} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} placeholder="e.g. Behind the gym" data-tip="Notes: optional details such as access or landmarks (up to 300 characters)" />
             </Field>
             <label className="min-h-11 inline-flex items-center gap-2 text-sm" data-tip="Synthetic: a fictional venue for demonstrations; it takes synthetic positions only. Untick for a real place your organization uses">
               <input type="checkbox" checked={form.synthetic} onChange={(e) => setForm({ ...form, synthetic: e.target.checked })} />

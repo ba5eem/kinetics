@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { averageFixes, axisText, bearingText, fieldErrorText, cornerKeyBox, fieldChoiceLabels, metresText, parseCoordinatePair, parseDegrees, qualityText, scaleBarMetres, scaleText, sizeText } from "./fields";
+import { averageFixes, axisText, bearingText, fieldErrorText, formatAccuracyInput, cornerKeyBox, fieldChoiceLabels, metresText, parseAccuracyInput, parseCoordinatePair, parseDegrees, qualityText, scaleBarMetres, scaleText, sizeText } from "./fields";
 
 describe("field screen helpers (P07-M03)", () => {
   it("states sizes in the units a coach uses", () => {
@@ -161,5 +161,37 @@ describe("field screen helpers (P07-M03)", () => {
     expect(fieldErrorText(422, { error: "outside_projection_domain", message: "corner B would be at latitude 80.00050°" })).toBe(
       "Kinetics maps fields between 80° S and 80° N only. (corner B would be at latitude 80.00050°)",
     );
+  });
+
+  it("preserves sub-decimetre positive accuracy values and explains the 1,000 m ceiling (#145)", () => {
+    // Sub-decimetre median from five 0.03 m fixes must never round to "0.0".
+    const sub = averageFixes(Array.from({ length: 5 }, () => ({ lat: 39.1, lon: -95.6, accuracyM: 0.03 })))!;
+    expect(sub.accuracyM).toBe(0.03);
+    const formattedSub = formatAccuracyInput(sub.accuracyM);
+    expect(formattedSub).toBe("0.03");
+    expect(parseAccuracyInput(formattedSub)).toEqual({ value: 0.03 });
+    expect(formatAccuracyInput(0.005)).toBe("0.005");
+    expect(parseAccuracyInput(formatAccuracyInput(0.005))).toEqual({ value: 0.005 });
+
+    // Ordinary readings and mixed missing readings.
+    expect(formatAccuracyInput(4)).toBe("4.0");
+    expect(formatAccuracyInput(3.7)).toBe("3.7");
+    const mixed = averageFixes([
+      { lat: 39.1, lon: -95.6, accuracyM: 0.03 },
+      { lat: 39.1, lon: -95.6, accuracyM: null },
+      { lat: 39.1, lon: -95.6, accuracyM: 0.05 },
+    ])!;
+    expect(formatAccuracyInput(mixed.accuracyM)).toBe("0.04");
+    expect(formatAccuracyInput(null)).toBe("");
+    expect(formatAccuracyInput(0)).toBe("");
+
+    // Validation: blank stays unknown (null), valid passes, invalid explains the (0, 1000] bounds.
+    expect(parseAccuracyInput("")).toEqual({ value: null });
+    expect(parseAccuracyInput("   ")).toEqual({ value: null });
+    expect(parseAccuracyInput("1000")).toEqual({ value: 1000 });
+    expect(parseAccuracyInput("0")).toEqual({ problem: expect.stringMatching(/above 0 and at most 1,000 m/) });
+    expect(parseAccuracyInput("-2")).toEqual({ problem: expect.stringMatching(/above 0 and at most 1,000 m/) });
+    expect(parseAccuracyInput("1000.1")).toEqual({ problem: expect.stringMatching(/1,000 m/) });
+    expect(parseAccuracyInput("abc")).toEqual({ problem: expect.stringMatching(/above 0 and at most 1,000 m/) });
   });
 });

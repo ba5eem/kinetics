@@ -7,7 +7,7 @@ import type { ExistingAthlete, RosterEntry, SeasonDetail, SeasonSession, SeasonS
 import { addToRoster, deleteSeason, fillSynthetic, removeFromRoster, startSeasonSession, updateRoster } from "@/app/teams/actions";
 import { CoachOnly, useCanEdit } from "@/components/account/CoachOnly";
 import { getJson } from "@/lib/api";
-import { fmtTime } from "@/lib/format";
+import { fmtDateTime } from "@/lib/format";
 import { ATTENDANCE, KIND_LABEL, mergeSessionPages, parsePositions, positionsText, positionsToSend, schoolRefProblem, seasonDates } from "@/lib/teams";
 import { Card, ErrorText, Field, fieldStyle, inputCls, primaryCls, secondaryCls } from "../lab/ui";
 import { SyntheticChip } from "../SyntheticChip";
@@ -296,19 +296,49 @@ export function SeasonView({ id }: { id: string }) {
             </div>
           )}
           <div className="flex flex-wrap items-end gap-2">
-            <Field label="Synthetic athletes" htmlFor="fill-count" className="w-40">
-              <input id="fill-count" type="number" min={1} max={60} className={inputCls + " num"} style={fieldStyle} value={fill} onChange={(e) => setFill(e.target.value)} />
-            </Field>
-            <button
-              type="button"
-              className={secondaryCls}
-              style={{ borderColor: "var(--border)" }}
-              disabled={pending || !(Number(fill) >= 1 && Number(fill) <= 60)}
-              data-tip="Fill with synthetic athletes: add this many synthetic athletes, each assigned the next free phantom device (phantom-01…) so the phantom simulator plays them"
-              onClick={() => act(() => fillSynthetic(season.id, Math.round(Number(fill))), "Synthetic athletes added.")}
-            >
-              Fill with synthetic athletes
-            </button>
+            {(() => {
+              const trimmed = fill.trim();
+              const whole = /^\d+$/.test(trimmed) ? Number(trimmed) : null;
+              const validFill = whole !== null && whole >= 1 && whole <= 60;
+              const fillProblem = trimmed === "" ? "Enter a whole number between 1 and 60." : !validFill ? "Enter a whole number between 1 and 60 (no decimals)." : null;
+              return (
+                <>
+                  <Field label="Synthetic athletes" htmlFor="fill-count" className="w-40">
+                    <input
+                      id="fill-count"
+                      type="number"
+                      min={1}
+                      max={60}
+                      step={1}
+                      aria-invalid={!!fillProblem}
+                      aria-describedby={fillProblem ? "fill-count-err" : undefined}
+                      className={inputCls + " num"}
+                      style={fieldStyle}
+                      value={fill}
+                      onChange={(e) => setFill(e.target.value)}
+                    />
+                  </Field>
+                  <button
+                    type="button"
+                    className={secondaryCls}
+                    style={{ borderColor: "var(--border)" }}
+                    disabled={pending || !validFill}
+                    data-tip="Fill with synthetic athletes: add this many synthetic athletes, each assigned the next free phantom device (phantom-01…) so the phantom simulator plays them"
+                    onClick={() => {
+                      if (fillProblem || whole === null) return setError(fillProblem ?? "Enter a whole number between 1 and 60.");
+                      act(() => fillSynthetic(season.id, whole), "Synthetic athletes added.");
+                    }}
+                  >
+                    Fill with synthetic athletes
+                  </button>
+                  {fillProblem && (
+                    <p id="fill-count-err" role="alert" className="text-xs w-full" style={{ color: "var(--down)" }}>
+                      {fillProblem}
+                    </p>
+                  )}
+                </>
+              );
+            })()}
           </div>
         </CoachOnly>
       </Card>
@@ -324,7 +354,7 @@ export function SeasonView({ id }: { id: string }) {
               <span className="text-[11px] font-bold tracking-wider rounded-full border px-2.5 py-1" style={{ borderColor: "var(--border)" }}>{KIND_LABEL[s.kind].toUpperCase()}</span>
               <b>{s.name}</b>
               {s.opponent && <span>vs {s.opponent}</span>}
-              <span className="num text-sm" style={{ color: s.endedAt ? "var(--text-2)" : "var(--up)" }}>{s.endedAt ? `Ended ${fmtTime(s.endedAt)}` : `● In progress since ${fmtTime(s.startedAt)}`}</span>
+              <span className="num text-sm" style={{ color: s.endedAt ? "var(--text-2)" : "var(--up)" }}>{s.endedAt ? `Ended ${fmtDateTime(s.endedAt)}` : `● In progress since ${fmtDateTime(s.startedAt)}`}</span>
               <span className="flex-1" />
               <span className="num text-sm" aria-label={`Attendance recorded: ${ATTENDANCE.map((a) => `${s.attendance[a.status]} ${a.label.toLowerCase()}`).join(", ")}`}>
                 {ATTENDANCE.map((a) => `${a.code} ${s.attendance[a.status]}`).join(" · ")}

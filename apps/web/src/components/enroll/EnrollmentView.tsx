@@ -93,13 +93,13 @@ function ConsentForm({ athlete, onDone, onState }: {
         </select>
       </Field>
       <Field label="Given on" htmlFor={`${idp}-on`} className="w-40">
-        <input id={`${idp}-on`} type="date" required className={inputCls} style={fieldStyle} value={f.givenOn} onChange={(e) => { setOverlaps(null); setF({ ...f, givenOn: e.target.value }); }} />
+        <input id={`${idp}-on`} type="date" required className={inputCls} style={fieldStyle} value={f.givenOn} onChange={(e) => { setOverlaps(null); setF({ ...f, givenOn: e.target.value }); }} data-tip="Given on: the UTC calendar date when consent took effect" />
       </Field>
       <Field label="Last day (optional)" htmlFor={`${idp}-until`} className="w-40" hint="UTC date; blank = until withdrawn">
-        <input id={`${idp}-until`} type="date" className={inputCls} style={fieldStyle} value={f.expiresOn} onChange={(e) => { setOverlaps(null); setF({ ...f, expiresOn: e.target.value }); }} />
+        <input id={`${idp}-until`} type="date" className={inputCls} style={fieldStyle} value={f.expiresOn} onChange={(e) => { setOverlaps(null); setF({ ...f, expiresOn: e.target.value }); }} data-tip="Last day: optional UTC date when consent ends; leave blank for consent that lasts until withdrawn" />
       </Field>
       <Field label="Note (optional)" htmlFor={`${idp}-note`} className="w-56">
-        <input id={`${idp}-note`} maxLength={300} className={inputCls} style={fieldStyle} value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} placeholder="e.g. form filed with the athletic office" />
+        <input id={`${idp}-note`} maxLength={300} className={inputCls} style={fieldStyle} value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} placeholder="e.g. form filed with the athletic office" data-tip="Note: optional reference such as where the signed form is filed (up to 300 characters)" />
       </Field>
       <div className="flex flex-wrap items-center gap-2 mb-0.5">
         <span className="text-sm font-semibold" data-testid="consent-for">For {who}</span>
@@ -531,10 +531,10 @@ export function EnrollmentView({ sessionId }: { sessionId: string }) {
                 }}
               >
                 <Field label="Name on the field" htmlFor="enroll-label" className="w-64">
-                  <input id="enroll-label" required maxLength={60} className={inputCls} style={fieldStyle} value={participant.label} onChange={(e) => setParticipant({ ...participant, label: e.target.value })} />
+                  <input id="enroll-label" required maxLength={60} className={inputCls} style={fieldStyle} value={participant.label} onChange={(e) => setParticipant({ ...participant, label: e.target.value })} data-tip="Name on the field: how this participant is labelled during the session (up to 60 characters)" />
                 </Field>
                 <Field label="Marker" htmlFor="enroll-marker" className="w-24" hint="1–3 characters">
-                  <input id="enroll-marker" required maxLength={3} className={inputCls} style={fieldStyle} value={participant.marker} onChange={(e) => setParticipant({ ...participant, marker: e.target.value })} />
+                  <input id="enroll-marker" required maxLength={3} className={inputCls} style={fieldStyle} value={participant.marker} onChange={(e) => setParticipant({ ...participant, marker: e.target.value })} data-tip="Marker: 1–3 characters drawn on this participant's dot on the field" />
                 </Field>
                 <button type="submit" disabled={pending} className={primaryCls + " mb-5"} style={{ background: "var(--accent)", color: "var(--on-accent)" }} data-tip="Invite: show a QR code and code that one device can use, once">Invite</button>
               </form>

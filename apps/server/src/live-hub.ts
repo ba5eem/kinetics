@@ -148,6 +148,13 @@ export class LiveHub {
     return s;
   }
 
+  /** Marks a session ended without broadcasting (e.g. when a viewer opens an already-ended session, audit #276). */
+  markEnded(sessionId: string): void {
+    this.ended.add(sessionId);
+    if (this.ended.size > ENDED_REMEMBERED) this.ended.delete(this.ended.values().next().value!);
+    this.sessions.get(sessionId)?.devices.clear();
+  }
+
   /** Seeds device state (e.g. from the database when a subscriber connects after a restart). */
   ensureDevice(
     sessionId: string,
@@ -155,6 +162,17 @@ export class LiveHub {
     expectedIntervalS: number,
     seed?: { latest: StoredSample | null; lastReceivedAt: number | null },
   ): DeviceState {
+    if (this.ended.has(sessionId)) {
+      const latest = seed?.latest ?? null;
+      return {
+        expectedIntervalS,
+        lastT: latest ? Date.parse(latest.t) : null,
+        lastSeq: latest ? latest.seq : -1,
+        lastReceivedAt: seed?.lastReceivedAt ?? null,
+        offsetMs: null,
+        state: "offline",
+      };
+    }
     const s = this.session(sessionId);
     let d = s.devices.get(deviceId);
     if (!d) {

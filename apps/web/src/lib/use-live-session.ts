@@ -35,6 +35,9 @@ export function useLiveSession(sessionId: string) {
     return () => ac.abort();
   }, [sessionId]);
 
+  const [snapshotSeq, setSnapshotSeq] = useState(0);
+  const [backfillAttempt, setBackfillAttempt] = useState(0);
+
   useEffect(() => {
     let ws: WebSocket | null = null;
     let timer: ReturnType<typeof setTimeout> | null = null;
@@ -43,7 +46,11 @@ export function useLiveSession(sessionId: string) {
       setSocket("connecting");
       ws = new WebSocket(liveUrl(sessionId));
       ws.onopen = () => { retry.current = 0; setSocket("open"); };
-      ws.onmessage = (ev) => dispatch(JSON.parse(String(ev.data)) as LiveMessage);
+      ws.onmessage = (ev) => {
+        const msg = JSON.parse(String(ev.data)) as LiveMessage;
+        dispatch(msg);
+        if (msg.type === "snapshot") setSnapshotSeq((n) => n + 1);
+      };
       ws.onclose = (ev) => {
         setSocket("closed");
         // What is shown is now last known, until a fresh snapshot arrives (#8).
@@ -61,30 +68,40 @@ export function useLiveSession(sessionId: string) {
     };
   }, [sessionId]);
 
-  // P04-M02: once the first snapshot has arrived, load the last few minutes of stored
-  // samples, so movement history and traces are complete from the start. Once per page.
-  // Thinned to 2 samples a second per device: the 1- and 3-minute history and the traces are drawn
-  // at about that resolution anyway, and newer data arrives live at full rate. A fifth of the bytes
-  // at 10 Hz (measured in docs/design/field-interactions.md §9).
-  const backfilled = useRef(false);
+  // P04-M02 / audit #275: on the first snapshot and after every reconnect snapshot, load a bounded
+  // overlap of the last 3 minutes of stored samples so both initial history and reconnect gaps are
+  // restored. Obsolete fetches are aborted and transient failures retry with backoff.
   const newest = useMemo(() => {
     let t = -Infinity;
     for (const d of Object.values(state.devices)) if (d.latest) t = Math.max(t, Date.parse(d.latest.t));
     return t;
   }, [state.devices]);
+  const newestRef = useRef(newest);
+  useEffect(() => {
+    newestRef.current = newest;
+  }, [newest]);
   const hasData = Number.isFinite(newest);
   useEffect(() => {
-    if (!hasData || backfilled.current) return;
-    backfilled.current = true;
-    const since = new Date(newest - HISTORY_WINDOW_MS).toISOString();
+    if (!hasData || snapshotSeq === 0) return;
+    const anchor = newestRef.current;
+    if (!Number.isFinite(anchor)) return;
+    const since = new Date(anchor - HISTORY_WINDOW_MS).toISOString();
     const ac = new AbortController();
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
     getJson<TrajectoryResponse>(`/v1/sessions/${encodeURIComponent(sessionId)}/trajectory?since=${encodeURIComponent(since)}&stepMs=${BACKFILL_STEP_MS}`, ac.signal)
-      .then((r) => dispatch({ type: "backfill", devices: r.devices.map((d) => ({ deviceId: d.deviceId, samples: d.samples })) }))
+      .then((r) => {
+        if (!ac.signal.aborted) dispatch({ type: "backfill", devices: r.devices.map((d) => ({ deviceId: d.deviceId, samples: d.samples })) });
+      })
       .catch(() => {
-        // Not fatal: history then fills up from the live stream, as before P04-M02.
+        if (ac.signal.aborted) return;
+        // Transient fetch failure: allow a bounded retry so a reconnect gap still recovers.
+        retryTimer = setTimeout(() => setBackfillAttempt((n) => n + 1), 3000);
       });
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when data first exists
-  }, [hasData, sessionId]);
+    return () => {
+      ac.abort();
+      if (retryTimer) clearTimeout(retryTimer);
+    };
+  }, [hasData, snapshotSeq, backfillAttempt, sessionId]);
 
   const list = useMemo(() => Object.values(state.devices).sort(byMarker), [state.devices]);
   const counts = useMemo(() => countStates(list), [list]);

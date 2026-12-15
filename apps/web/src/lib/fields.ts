@@ -40,6 +40,28 @@ export function metresText(m: number): string {
   return `${Math.round(m)} m`;
 }
 
+/**
+ * Formats a measured horizontal accuracy (metres) for an editable input box (#145).
+ * Positive sub-decimetre readings keep their precision instead of rounding to "0.0",
+ * which would fail positive-accuracy validation. Unknown or non-positive values stay blank.
+ */
+export function formatAccuracyInput(m: number | null): string {
+  if (m === null || !Number.isFinite(m) || m <= 0) return "";
+  if (m < 0.1) return String(Number(m.toPrecision(4)));
+  return m.toFixed(1);
+}
+
+/** Parses an optional reported accuracy box (metres): blank → null, otherwise (0, 1000] (#145). */
+export function parseAccuracyInput(text: string): { value: number | null } | { problem: string } {
+  const t = text.trim();
+  if (!t) return { value: null };
+  const n = Number(t);
+  if (!Number.isFinite(n) || !(n > 0 && n <= 1000)) {
+    return { problem: "reported accuracy must be above 0 and at most 1,000 m, or blank" };
+  }
+  return { value: n };
+}
+
 /** The verdict on a calibration, in words and a symbol, never colour alone. */
 export function qualityText(c: Pick<FieldCalibrationRecord, "method" | "quality" | "points">): { symbol: string; label: string; detail: string } {
   if (c.method === "manual") {

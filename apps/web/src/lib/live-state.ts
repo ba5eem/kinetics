@@ -106,12 +106,22 @@ export type LiveAction = LiveMessage | BackfillAction | StreamLostAction;
  * point already received live (the live stream stays the source for what is
  * newer), in device-time order, then trimmed to the history window.
  */
+/**
+ * Merges stored backfill samples with retained live history (audit #275).
+ * Covers both older pre-snapshot history and mid-window reconnect gaps without
+ * duplicating timestamps or overwriting fresher live points on collisions.
+ */
 export function mergeBackfill(h: HistoryPoint[] | undefined, samples: StoredSample[]): HistoryPoint[] {
-  const first = h?.[0]?.t ?? Infinity;
-  const older = samples.map(point).filter((p) => p.t < first);
-  older.sort((a, b) => a.t - b.t);
-  const dedup = older.filter((p, i) => i === 0 || p.t !== older[i - 1]!.t);
-  return trimHistory([...dedup, ...(h ?? [])]);
+  const byTime = new Map<number, HistoryPoint>();
+  for (const s of samples) {
+    const p = point(s);
+    if (!byTime.has(p.t)) byTime.set(p.t, p);
+  }
+  for (const p of h ?? []) {
+    byTime.set(p.t, p);
+  }
+  const merged = [...byTime.values()].sort((a, b) => a.t - b.t);
+  return trimHistory(merged);
 }
 
 export function liveReducer(state: LiveState, m: LiveAction): LiveState {
@@ -124,7 +134,10 @@ export function liveReducer(state: LiveState, m: LiveAction): LiveState {
     case "snapshot": {
       // On (re)connect the snapshot replaces device state; no reliance on missed messages.
       const devices = Object.fromEntries(
-        m.devices.map((d) => [d.deviceId, { ...d, lastFix: fixOf(d.latest) ?? state.devices[d.deviceId]?.lastFix ?? null }]),
+        m.devices.map((d) => [
+          d.deviceId,
+          { ...d, state: m.endedAt ? ("offline" as const) : d.state, lastFix: fixOf(d.latest) ?? state.devices[d.deviceId]?.lastFix ?? null },
+        ]),
       );
       const history = { ...state.history };
       for (const d of m.devices) {
@@ -166,6 +179,8 @@ export function liveReducer(state: LiveState, m: LiveAction): LiveState {
         ? state
         : { ...state, devices: { ...state.devices, [m.device.deviceId]: fromRegistration(m.device) } };
     case "connection": {
+      // Ended sessions are terminal: devices stay offline (audit #276).
+      if (state.endedAt !== null) return state;
       const d = state.devices[m.deviceId];
       if (!d) return state;
       const measuredAt = m.measuredAt === undefined ? d.measuredAt : m.measuredAt;

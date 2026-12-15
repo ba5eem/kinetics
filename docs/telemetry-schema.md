@@ -179,7 +179,7 @@ Response: `sessionId`, `version` (definitions, `p05-m01`), `computedAt`, `window
 
 ## 6c. Athlete analysis (`/v1/athletes…`, P05-M02)
 
-One athlete's history across sessions, by the opaque `athleteId` of `session_device`; definitions and comparison rules in [`athlete-analysis.md`](athlete-analysis.md). Needs a viewer of the organization; each read is audited once it completes or fails (`athlete.history_read`, `ok` or `failed`). Athlete-level access control comes with P07-M02.
+One athlete's history across sessions, by the opaque `athleteId` of `session_device` (bound to the shared roster identity in managed season sessions); definitions and comparison rules in [`athlete-analysis.md`](athlete-analysis.md). Needs a viewer of the organization; each read is audited once it completes or fails (`athlete.history_read`, `ok` or `failed`). Roles are organization-wide (D-042): there is no per-athlete access control.
 
 | Route | Returns | Errors |
 |---|---|---|

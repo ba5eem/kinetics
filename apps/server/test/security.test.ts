@@ -410,6 +410,7 @@ const MATRIX: [string, Case][] = [
   ["POST /v1/playbook/collections", { d: "create", req: () => ({ body: { name: "Matrix collection" } }) }],
   ["POST /v1/teams", { d: "create", req: () => ({ body: { name: `Matrix team ${Date.now().toString(36)}`, synthetic: true } }) }],
   ["POST /v1/venues", { d: "create", req: () => ({ body: { name: `Matrix venue ${Date.now().toString(36)}`, synthetic: true } }) }],
+  ["POST /v1/venues/demo", { d: "create", req: () => ({ body: {} }) }],
   ["POST /v1/lab/teams", { d: "create", req: () => ({ body: { name: "Matrix lab team", generate: { seed: 4 } } }) }],
   ["POST /v1/lab/preview", {
     d: "create", req: () => ({ body: { teamId: null, playId: null, scenario: "routes", minutes: 1, athletes: 2, seed: 1, device: { profile: "ideal", samplingHz: 1 }, failures: [] } }),
@@ -1179,3 +1180,63 @@ describe("API token inventory (audit #88)", () => {
     expect((await page(o, `after=${theirs}`)).statusCode).toBe(400);
   });
 });
+
+describe("bounded filtered access-audit queries (audit #105)", () => {
+  it("uses keyset and category indexes on multi-organization history without full sequential scans", async () => {
+    const a = await makeOrg(pool, "Audit Scale A");
+    const b = await makeOrg(pool, "Audit Scale B");
+    // Seed 12,000 unrelated session events across both orgs plus 3 rare account events in A and 2 in B.
+    await pool.query(
+      `INSERT INTO audit_event (org_id, actor_label, action, outcome, target_type, target_id, detail)
+       SELECT CASE WHEN g % 2 = 0 THEN $1 ELSE $2 END, 'coach', 'session.start', 'ok', 'session', 'ses_' || g, '{}'
+       FROM generate_series(1, 12000) g`,
+      [a.orgId, b.orgId],
+    );
+    await pool.query(
+      `INSERT INTO audit_event (org_id, actor_label, action, outcome, target_type, target_id, detail)
+       VALUES
+         ($1, 'admin', 'account.create', 'ok', 'account', 'acc_1', '{}'),
+         ($2, 'admin', 'account.create', 'ok', 'account', 'acc_b1', '{}'),
+         ($1, 'admin', 'account.update', 'ok', 'account', 'acc_1', '{}'),
+         ($2, 'admin', 'account.update', 'ok', 'account', 'acc_b1', '{}'),
+         ($1, 'admin', 'account.password_reset', 'ok', 'account', 'acc_1', '{}')`,
+      [a.orgId, b.orgId],
+    );
+    await pool.query("ANALYZE audit_event");
+
+    // Functional check: rare category pages cleanly in descending ID order, scoped strictly to org A.
+    const p1 = (await call("GET", "/v1/admin/audit?action=account.&limit=2", a.admin)).json();
+    expect(p1.events.map((e: { action: string }) => e.action)).toEqual(["account.password_reset", "account.update"]);
+    expect(p1.next).toBe(p1.events[1].id);
+    const p2 = (await call("GET", `/v1/admin/audit?action=account.&limit=2&before=${p1.next}`, a.admin)).json();
+    expect(p2.events.map((e: { action: string }) => e.action)).toEqual(["account.create"]);
+    expect(p2.next).toBeNull();
+
+    // Planner check: neither unfiltered nor rare category queries fall back to a Seq Scan.
+    const explainText = async (sql: string, params: unknown[]) => {
+      const r = await pool.query<{ "QUERY PLAN": string }>(`EXPLAIN ${sql}`, params);
+      return r.rows.map((row) => row["QUERY PLAN"]).join("\n");
+    };
+    const unfilteredPlan = await explainText(
+      "SELECT id, at, actor_label, action, outcome, target_type, target_id, detail FROM audit_event WHERE org_id = $1 ORDER BY id DESC LIMIT $2",
+      [a.orgId, 50],
+    );
+    expect(unfilteredPlan).not.toMatch(/Seq Scan/);
+    expect(unfilteredPlan).toMatch(/Index Scan/);
+
+    const filteredFirstPlan = await explainText(
+      "SELECT id, at, actor_label, action, outcome, target_type, target_id, detail FROM audit_event WHERE org_id = $1 AND split_part(action, '.', 1) = $2 ORDER BY id DESC LIMIT $3",
+      [a.orgId, "account", 50],
+    );
+    expect(filteredFirstPlan).not.toMatch(/Seq Scan/);
+    expect(filteredFirstPlan).toMatch(/audit_event_org_category_id/);
+
+    const filteredNextPlan = await explainText(
+      "SELECT id, at, actor_label, action, outcome, target_type, target_id, detail FROM audit_event WHERE org_id = $1 AND id < $2::bigint AND split_part(action, '.', 1) = $3 ORDER BY id DESC LIMIT $4",
+      [a.orgId, p1.next, "account", 50],
+    );
+    expect(filteredNextPlan).not.toMatch(/Seq Scan/);
+    expect(filteredNextPlan).toMatch(/audit_event_org_category_id/);
+  });
+});
+

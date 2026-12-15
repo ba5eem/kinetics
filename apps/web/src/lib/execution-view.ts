@@ -130,8 +130,15 @@ export function statusText(p: PlayerComparison, params: { compareMaxAccuracyM: n
 
 export const athleteText = (a: RepAthlete | undefined) => (a ? `#${a.marker} ${a.athleteLabel}` : "—");
 
-/** A rep's name in lists: its label, or the play's name. */
-export const repName = (rep: Pick<PlayRep, "label" | "document">) => rep.label ?? rep.document.name;
+/** Default generated label for a rep at its current snap time (audit #84). */
+export const generatedRepLabel = (rep: Pick<PlayRep, "document" | "snapAt">) => `${rep.document.name} · ${clockText(rep.snapAt)}`;
+
+/** A rep's name in lists and headers: its explicit custom label, or the play name with its current snap time. */
+export const repName = (rep: Pick<PlayRep, "label" | "document" | "snapAt">) => rep.label ?? generatedRepLabel(rep);
+
+/** Label to send on realignment: clears a legacy generated label so the name tracks the new snap, preserving custom labels. */
+export const labelForRealignment = (rep: Pick<PlayRep, "label" | "document" | "snapAt">): string | null =>
+  rep.label === null || rep.label === generatedRepLabel(rep) ? null : rep.label;
 
 /** A field point of the play frame placed by a rep. */
 export const placed = (q: PlayPoint, rep: Pick<PlayRep, "spot" | "dir">): PlayPoint => ({ x: rep.spot.x + rep.dir * q.x, y: rep.spot.y + rep.dir * q.y });

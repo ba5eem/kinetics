@@ -121,17 +121,16 @@ export function PlayRepsView({ sessionId }: { sessionId: string }) {
   /** The alignment saved for a snap: the fit shown (or a revised one the coach accepted), or the coach's manual match. */
   const placementOf = (s: SnapSuggestion): Placement | null => {
     if (!play) return null;
-    const label = `${play.document.name} · ${clockText(s.snapAt)}`;
     if (s.suggestion) {
       const fit = revised[s.snapAt] ?? placementToSave(s, play.document.players, !!confirmed[s.snapAt]);
       const assignments = assignmentsToSave(s, play.document.players, !!confirmed[s.snapAt]);
       // Nothing left to fit (every match was an unconfirmed defender): no impossible fit is sent.
       if (!fit || assignments.length === 0) return null;
-      return { label, snapAt: s.snapAt, spot: null, dir: null, assignments, expectFit: { spot: fit.spot, dir: fit.dir } };
+      return { label: null, snapAt: s.snapAt, spot: null, dir: null, assignments, expectFit: { spot: fit.spot, dir: fit.dir } };
     }
     const m = manual[s.snapAt];
     if (!m || !m.playerId || !m.deviceId || m.dir === null) return null;
-    return { label, snapAt: s.snapAt, spot: null, dir: m.dir, assignments: [{ playerId: m.playerId, deviceId: m.deviceId }] };
+    return { label: null, snapAt: s.snapAt, spot: null, dir: m.dir, assignments: [{ playerId: m.playerId, deviceId: m.deviceId }] };
   };
 
   const compare = async (s: SnapSuggestion, k: number) => {

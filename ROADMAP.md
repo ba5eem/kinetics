@@ -45,7 +45,7 @@ Statuses: Not started · Authorized · Researching · In progress · Testing · 
 | P08-M05 | Bluetooth sensor integration | Approved and completed | Owner, 2026-12-13 |
 | P08-M06 | Affordable hardware research | Approved and completed | Owner, 2026-12-13 |
 | P08-M07 | Apple Watch integration | Approved and completed | Owner, 2026-12-13 |
-| P08-R01 | Audit remediation (GitHub issues #2–#277) | Awaiting owner approval | Authorized 2026-12-13; PR #282 (249 issues, CI green) + PR #281 (28 issues) |
+| P08-R01 | Audit remediation (GitHub issues #2–#277) | Approved and completed | Owner, 2026-12-15 (PR #282 + PR #281; #199, #200 deferred) |
 | P09-M01 | Session reports | Not started | — |
 | P09-M02 | Longitudinal development | Not started | — |
 | P09-M03 | Data portability | Not started | — |
@@ -419,7 +419,7 @@ Inspect available Xcode and Apple development environments before implementation
 - STOP.
 
 ### P08-R01 — Audit remediation
-- **Status:** Awaiting owner approval (authorized by the owner 2026-12-13: "Approved. Start with the issues, resolve them all."; PR #282 `gemini/p08-r01-finish` covers 249 issues with all 5 CI jobs green on run `49422635907`; separate PR #281 `gemini/p08-r01-audit` covers the remaining 28 issues).
+- **Status:** Approved and completed (owner, 2026-12-15: "approved. close all resolved issues and merge pr's"; D-052 Accepted; PR #282 `gemini/p08-r01-finish` + PR #281 `gemini/p08-r01-audit` merged to `main`; `#199` and `#200` remain open for owner follow-up).
 - **Scope:** the 276 open GitHub issues #2–#277 filed by the owner (74 High, 156 Medium, 46 Low), each with finding, affected files, recommended fix and acceptance criteria.
 - **Requirements:** treat each finding as a hypothesis (CLAUDE.md "Audits"): reproduce or confirm from the code, classify, fix, add a regression test where testable, and record the resolution. Findings not reproduced are recorded with the reason, not silently closed. Highs first. Existing tests, Docker and CI stay green.
 - **Record:** `docs/audit/remediation.md` (one line per issue: status, commit, test); summary decision D-052.

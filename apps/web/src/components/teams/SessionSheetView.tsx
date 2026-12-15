@@ -6,11 +6,11 @@ import type { AttendanceStatus, SessionSheet } from "@kinetics/telemetry";
 import { addNote, addParticipant, addSubstitution, deleteNote, deleteSubstitution, recordAttendance } from "@/app/teams/actions";
 import { CoachOnly, useCanEdit } from "@/components/account/CoachOnly";
 import { getJson } from "@/lib/api";
-import { fmtTime } from "@/lib/format";
+import { fmtSessionSpan, fmtTime } from "@/lib/format";
 import { ATTENDANCE, KIND_LABEL, attendanceSummary, rosterLabels, substitutionInstant, substitutionTimeText } from "@/lib/teams";
 import { Card, ErrorText, Field, fieldStyle, inputCls, primaryCls, secondaryCls } from "../lab/ui";
 import { SyntheticChip } from "../SyntheticChip";
-import { TeamsHeader } from "./shared";
+import { TeamsHeader, TeamsNotice } from "./shared";
 
 /** A copy of `m` without `key`. */
 function without<T>(m: Record<string, T>, key: string): Record<string, T> {
@@ -161,8 +161,9 @@ export function SessionSheetView({ sessionId }: { sessionId: string }) {
         title={`${KIND_LABEL[session.kind]} record: ${session.name}`}
         chips={<>{session.opponent && <span>vs {session.opponent}</span>}{session.synthetic && <SyntheticChip />}</>}
       />
+      {(season || session.synthetic) && <TeamsNotice />}
       <p className="text-sm flex flex-wrap gap-x-4 gap-y-1" style={{ color: "var(--text-2)" }}>
-        <span className="num">{session.endedAt ? `${fmtTime(session.startedAt)} – ${fmtTime(session.endedAt)}` : `● In progress since ${fmtTime(session.startedAt)}`}</span>
+        <span className="num">{fmtSessionSpan(session.startedAt, session.endedAt)}</span>
         <Link href={`/sessions/${session.id}`} className="underline min-h-11 inline-flex items-center" data-tip="Field: open this session's live or final field, metrics and log">Field and metrics</Link>
         <Link href={`/sessions/${session.id}/replay`} className="underline min-h-11 inline-flex items-center" data-tip="Replay: play this session back from its stored data">Replay</Link>
       </p>

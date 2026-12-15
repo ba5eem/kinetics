@@ -5,7 +5,38 @@ import { fmtDuration } from "./metrics-view";
 
 /* P05-M04: how observations read. Values arrive in SI; conversion happens here only. */
 
-export const pctOf = (x: number | null) => (x === null ? DASH : `${Math.round(x * 100)} %`);
+const PCT_THRESHOLDS = [OBS.fullCoverage, OBS.hrCoverage, OBS.groupFullShare, OBS.sprintDropShare, 1] as const;
+
+export function pctOf(x: number | null): string {
+  if (x === null) return DASH;
+  const pct = x * 100;
+  const whole = Math.round(pct);
+  // Audit #22: if whole-percent rounding crosses a rule threshold (e.g. 89.75 % → 90 %),
+  // show up to two decimals (or an explicit inequality) so the explanation matches why the rule fired.
+  for (const t of PCT_THRESHOLDS) {
+    const tPct = t * 100;
+    if ((x < t && whole >= tPct) || (x > t && whole <= tPct)) {
+      const two = Number(pct.toFixed(2));
+      if ((x < t && two < tPct) || (x > t && two > tPct)) {
+        return `${two.toString()} %`;
+      }
+      return x < t ? `< ${tPct} %` : `> ${tPct} %`;
+    }
+  }
+  return `${whole} %`;
+}
+
+function fmtHz(v: number): string {
+  const one = Number(v.toFixed(1));
+  if ((v < OBS.lowRateHz && one >= OBS.lowRateHz) || (v > OBS.lowRateHz && one <= OBS.lowRateHz)) {
+    const two = Number(v.toFixed(2));
+    if ((v < OBS.lowRateHz && two < OBS.lowRateHz) || (v > OBS.lowRateHz && two > OBS.lowRateHz)) {
+      return `${v.toFixed(2)} Hz`;
+    }
+    return v < OBS.lowRateHz ? `< ${OBS.lowRateHz} Hz` : `> ${OBS.lowRateHz} Hz`;
+  }
+  return `${v.toFixed(1)} Hz`;
+}
 
 /** One evidence value in display units. */
 export function fmtEvidence(e: Pick<Evidence, "value" | "unit">): string {
@@ -16,7 +47,7 @@ export function fmtEvidence(e: Pick<Evidence, "value" | "unit">): string {
     case "s":
       return fmtDuration(e.value);
     case "Hz":
-      return `${e.value.toFixed(1)} Hz`;
+      return fmtHz(e.value);
     case "m/s":
       return `${mpsToMph(e.value).toFixed(1)} mph`;
     case "boolean":

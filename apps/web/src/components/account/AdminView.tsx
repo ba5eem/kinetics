@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { getJson, sendJson, trySendJson } from "@/lib/api";
 import { AUDIT_ACTIONS, AUDIT_FILTERS, auditDetail, authErrorText, nextTokenExpiry, NO_ANSWER, pagedFailed, pagedLoaded, pagedMore, pagedRetryFirst, pagedStart, ROLE_TEXT, temporaryPassword, tokensFromLostCreation, tokenStatus, type PagedList, type Role } from "@/lib/account";
 import { useAccount } from "./AccountProvider";
-import { cardCls, cardStyle, Field, FormError, inputCls, inputStyle, PASSWORD_HINT, primaryCls, primaryStyle, secondaryCls, secondaryStyle } from "./forms";
+import { cardCls, cardStyle, Field, FormError, inputCls, inputStyle, PASSWORD_HINT, primaryCls, primaryStyle, secondaryCls, secondaryStyle, USERNAME_HINT } from "./forms";
 
 /**
  * Administration (P07-M01): the organization's accounts and roles, API tokens for tools such as the
@@ -221,7 +221,7 @@ function ResetPassword({ account, onPending, onDone }: { account: Account; onPen
     <form onSubmit={submit} className="w-full flex flex-wrap items-end gap-2 min-w-0" aria-busy={pending}>
       <div className="min-w-0 grow basis-64">
         <Field id={`reset-${account.id}`} label={`New password for ${account.displayName}`} hint={PASSWORD_HINT}>
-          <input id={`reset-${account.id}`} required minLength={15} maxLength={512} autoComplete="off" readOnly={pending} className={`${inputCls} num`} style={inputStyle} value={password} onChange={(e) => setPassword(e.target.value)} data-testid="reset-input" />
+          <input id={`reset-${account.id}`} required minLength={15} maxLength={512} autoComplete="off" readOnly={pending} className={`${inputCls} num`} style={inputStyle} value={password} onChange={(e) => setPassword(e.target.value)} aria-describedby={`reset-${account.id}-hint`} data-testid="reset-input" />
         </Field>
       </div>
       <button type="submit" disabled={pending} className={primaryCls} style={primaryStyle} data-testid="reset-submit" data-tip="Set password: save this password; their sign-ins end">{pending ? "Setting…" : "Set password"}</button>
@@ -284,16 +284,16 @@ function CreateAccount({ onCreated, known }: { onCreated: () => void; known: str
         <Field id="na-name" label="Name">
           <input id="na-name" required maxLength={80} className={inputCls} style={inputStyle} value={f.displayName} onChange={(e) => setF({ ...f, displayName: e.target.value })} />
         </Field>
-        <Field id="na-username" label="Username" hint="3–40: letters, digits, dot, dash or underscore. No email address is needed.">
-          <input id="na-username" required maxLength={40} autoCapitalize="none" spellCheck={false} autoComplete="off" className={inputCls} style={inputStyle} value={f.username} onChange={(e) => setF({ ...f, username: e.target.value })} />
+        <Field id="na-username" label="Username" hint={USERNAME_HINT}>
+          <input id="na-username" required maxLength={40} autoCapitalize="none" spellCheck={false} autoComplete="off" className={inputCls} style={inputStyle} value={f.username} onChange={(e) => setF({ ...f, username: e.target.value })} aria-describedby="na-username-hint" />
         </Field>
         <Field id="na-role" label="Role">
           <select id="na-role" className={selectCls} style={inputStyle} value={f.role} onChange={(e) => setF({ ...f, role: e.target.value as Role })}>
             {ROLES.map((r) => <option key={r} value={r}>{ROLE_TEXT[r].name}</option>)}
           </select>
         </Field>
-        <Field id="na-password" label="Temporary password" hint="Generated for you; change it if you like. They should change it after signing in.">
-          <input id="na-password" required minLength={15} maxLength={512} autoComplete="off" className={`${inputCls} num`} style={inputStyle} value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} />
+        <Field id="na-password" label="Temporary password" hint={`Generated for you; they should change it after signing in. ${PASSWORD_HINT}`}>
+          <input id="na-password" required minLength={15} maxLength={512} autoComplete="off" className={`${inputCls} num`} style={inputStyle} value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} aria-describedby="na-password-hint" />
         </Field>
       </div>
       <FormError text={error} />

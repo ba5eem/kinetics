@@ -33,6 +33,7 @@ import {
   ROUTE_DASHES,
   ROUTE_PATTERN_NAMES,
   acrossText,
+  emptyFieldExplanation,
   fmtAcc,
   fmtMeasure,
   fmtSeconds,
@@ -42,10 +43,12 @@ import {
   gridExplanation,
   gridOptions,
   gridUsed,
+  groupOptionValue,
   nearestText,
   groupsOf,
   hsrText,
   inGroup,
+  parseGroupOptionValue,
   parseSpatialQuery,
   rangeAlongText,
   replayLinkOf,
@@ -207,14 +210,14 @@ export function SpatialView({ sessionId }: { sessionId: string }) {
                 <select
                   className="min-h-11 rounded-full px-3 text-sm font-semibold max-w-full"
                   style={selectStyle}
-                  value={s.group}
-                  onChange={(e) => set({ group: e.target.value })}
+                  value={groupOptionValue(s.group)}
+                  onChange={(e) => set({ group: parseGroupOptionValue(e.target.value) })}
                   data-testid="spatial-group"
                   data-tip="Group: the athletes the heatmap, regions and spacing add up"
                 >
-                  <option value="all">Everyone ({athletes.length})</option>
+                  <option value="">Everyone ({athletes.length})</option>
                   {teams.map((t) => (
-                    <option key={t} value={t}>
+                    <option key={t} value={groupOptionValue(t)}>
                       {t} ({athletes.filter((a) => a.team === t).length})
                     </option>
                   ))}
@@ -425,12 +428,15 @@ function FieldNote(p: { data: SpatialResponse; group: SpatialAthleteRow[]; grid:
       </div>
     );
   }
-  if (g.total === 0)
+  if (g.total === 0) {
+    const exp = emptyFieldExplanation(p.group, p.measure, p.data.params);
     return (
-      <p className="text-sm muted" data-testid="field-note">
-        No {m.short} to show: {p.measure === "hsr" ? `no one in the group ran at or above ${hsrText(p.data.params)} on the field in this window.` : "no position on the playing surface in this window."}
-      </p>
+      <div className={box} data-testid="field-note">
+        <p className="text-sm muted">{exp.message}</p>
+        {exp.showGridRule && <p className="muted">{gridExplanation(p.group)}</p>}
+      </div>
     );
+  }
   const top = g.values.indexOf(g.max);
   return (
     <div className={box} data-testid="field-note">

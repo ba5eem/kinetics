@@ -661,3 +661,34 @@ describe("enrollment changes commit with their audit event (audit #87)", () => {
     }
   });
 });
+
+describe("Unicode roster initials (audit #166)", () => {
+  it("produces valid grapheme-aware markers for supplementary-plane and emoji names on review, claim, and registration", async () => {
+    const s = await freshSeason(0, "Unicode Initials");
+    const add = async (ref: string, name: string) =>
+      (await call("POST", `/v1/seasons/${s.season}/roster`, org.coach, { schoolRef: ref, displayName: name })).json().athleteId as string;
+
+    const runner = await add("UNI-1", "🏃 Runner");
+    const deseret = await add("UNI-2", "𐐀lpha 𐐁eta");
+    const combining = await add("UNI-3", "e\u0301clair Smith");
+    const family = await add("UNI-4", "👨‍👩‍👧‍👦 Runner");
+
+    for (const [id, expected] of [
+      [runner, "🏃R"],
+      [deseret, "𐐀𐐁"],
+      [combining, "E\u0301S"],
+      [family, "R"],
+    ] as const) {
+      await consent(id, org.coach, { givenOn: utcDay(-1) });
+      const inv = (await invite(s.session, id)).json() as CreatedEnrollment;
+      const lookup = (await anon("/v1/enroll/lookup", { code: inv.code })).json();
+      expect(lookup.invitee.marker).toBe(expected);
+      expect(lookup.invitee.marker).not.toContain("\uFFFD");
+      const claimed = (await anon("/v1/enroll/claim", claimBody(inv.code))).json() as ClaimedCredential;
+      expect(claimed.marker).toBe(expected);
+      const reg = (await view(s.session)).devices.find((d) => d.deviceId === claimed.deviceId);
+      expect(reg?.marker).toBe(expected);
+    }
+  });
+});
+

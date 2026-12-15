@@ -451,3 +451,68 @@ describe("the projection's domain (#133)", () => {
     expect((await call("POST", "/v1/sessions", org.coach, { name: "x", synthetic: true, fieldId: f.id })).json().error).toBe("field_not_calibrated");
   });
 });
+
+describe("atomic demo venue creation (audit #147)", () => {
+  it("allocates a free name past 20 collisions, handles concurrency, rolls back on failure, and enforces capacity", async () => {
+    const fresh = await makeOrg(pool, "DemoCapOrg");
+    // Occupy the first 20 demo names directly.
+    for (let n = 1; n <= 20; n++) {
+      const name = n === 1 ? "Demo venue (synthetic)" : `Demo venue ${n} (synthetic)`;
+      const r = await call("POST", "/v1/venues", fresh.coach, { name, synthetic: true });
+      expect(r.statusCode).toBe(201);
+    }
+
+    // 21st demo venue succeeds in one atomic call with a calibrated synthetic American football field.
+    const v21 = await call("POST", "/v1/venues/demo", fresh.coach);
+    expect(v21.statusCode).toBe(201);
+    const body21 = v21.json() as Venue;
+    expect(body21.name).toBe("Demo venue 21 (synthetic)");
+    expect(body21.synthetic).toBe(true);
+    expect(body21.fields).toHaveLength(1);
+    expect(body21.fields[0]).toMatchObject({ name: "Main field", kind: "american_football", usableForSessions: true });
+    expect(body21.fields[0]!.calibration?.quality).toBe("consistent");
+    expect(body21.fields[0]!.calibration?.points).toHaveLength(4);
+
+    // Concurrent clicks allocate distinct complete demo venues without collisions or partial rows.
+    const concurrent = await Promise.all([
+      call("POST", "/v1/venues/demo", fresh.coach),
+      call("POST", "/v1/venues/demo", fresh.coach),
+      call("POST", "/v1/venues/demo", fresh.coach),
+    ]);
+    expect(concurrent.map((r) => r.statusCode)).toEqual([201, 201, 201]);
+    const names = concurrent.map((r) => (r.json() as Venue).name).sort();
+    expect(names).toEqual(["Demo venue 22 (synthetic)", "Demo venue 23 (synthetic)", "Demo venue 24 (synthetic)"]);
+    for (const r of concurrent) {
+      const v = r.json() as Venue;
+      expect(v.fields).toHaveLength(1);
+      expect(v.fields[0]!.usableForSessions).toBe(true);
+    }
+
+    // Simulated failure after venue and field creation leaves no stranded venue or field; retry claims the same free name.
+    const before = (await pool.query<{ n: string }>("SELECT count(*) AS n FROM venue WHERE org_id = $1", [fresh.orgId])).rows[0]!.n;
+    await failAudit(pool, "field.calibrate");
+    try {
+      const failed = await call("POST", "/v1/venues/demo", fresh.coach);
+      expect(failed.statusCode).toBe(500);
+    } finally {
+      await failAudit(pool, null);
+    }
+    const afterFail = (await pool.query<{ n: string }>("SELECT count(*) AS n FROM venue WHERE org_id = $1", [fresh.orgId])).rows[0]!.n;
+    expect(afterFail).toBe(before);
+    const retry = await call("POST", "/v1/venues/demo", fresh.coach);
+    expect(retry.statusCode).toBe(201);
+    expect((retry.json() as Venue).name).toBe("Demo venue 25 (synthetic)");
+
+    // Fill the org to FIELD_LIMITS.venues (100) and verify prompt 409 too_many_venues.
+    const countNow = Number((await pool.query<{ n: string }>("SELECT count(*) AS n FROM venue WHERE org_id = $1", [fresh.orgId])).rows[0]!.n);
+    for (let i = countNow; i < 100; i++) {
+      await pool.query(
+        "INSERT INTO venue (id, org_id, name, notes, synthetic) VALUES ($1, $2, $3, NULL, true)",
+        [`ven_fill_${i}`, fresh.orgId, `Filler ${i}`],
+      );
+    }
+    const full = await call("POST", "/v1/venues/demo", fresh.coach);
+    expect(full.statusCode).toBe(409);
+    expect(full.json().error).toBe("too_many_venues");
+  });
+});

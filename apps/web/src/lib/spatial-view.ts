@@ -35,8 +35,8 @@ export interface SpatialQuery {
   /** A time range (device time, epoch ms), from the replay. Overrides `window`. */
   start: number | null;
   end: number | null;
-  /** "all", or a team label. */
-  group: string;
+  /** null = Everyone, or a literal team label (including "all", audit #46). */
+  group: string | null;
   mode: SpatialMode;
   measure: SpatialMeasure;
   /** Requested grid; the view uses the finest the accuracy allows when this is finer. */
@@ -44,7 +44,11 @@ export interface SpatialQuery {
   routes: string[];
 }
 
-export const DEFAULT_QUERY: SpatialQuery = { window: "session", start: null, end: null, group: "all", mode: "heatmap", measure: "time", grid: null, routes: [] };
+export const DEFAULT_QUERY: SpatialQuery = { window: "session", start: null, end: null, group: null, mode: "heatmap", measure: "time", grid: null, routes: [] };
+
+/** Value for the <select> group control: "" for Everyone, "team:<name>" for a team label (audit #46). */
+export const groupOptionValue = (group: string | null): string => (group === null ? "" : `team:${group}`);
+export const parseGroupOptionValue = (value: string): string | null => (value.startsWith("team:") ? value.slice(5) : null);
 
 export function parseSpatialQuery(search: string): SpatialQuery {
   const q = new URLSearchParams(search);
@@ -56,12 +60,22 @@ export function parseSpatialQuery(search: string): SpatialQuery {
   const mode = q.get("mode") as SpatialMode;
   const measure = q.get("measure") as SpatialMeasure;
   const grid = Number(q.get("grid")) as GridYards;
-  const group = q.get("group");
+  const rawGroup = q.get("group");
+  let group: string | null = null;
+  if (rawGroup !== null) {
+    if (rawGroup.startsWith("team:")) {
+      const team = rawGroup.slice(5);
+      if (team.length > 0 && team.length <= 40) group = team;
+    } else if (rawGroup !== "" && rawGroup !== "all" && rawGroup.length <= 40) {
+      // Backwards compatibility for ordinary saved links like ?group=Offense.
+      group = rawGroup;
+    }
+  }
   return {
     window: ID.test(w) ? w : "session",
     start: range ? start : null,
     end: range ? end : null,
-    group: group && group.length <= 40 ? group : "all",
+    group,
     mode: SPATIAL_MODES.includes(mode) ? mode : "heatmap",
     measure: MEASURES.includes(measure) ? measure : "time",
     grid: (GRID_YARDS as readonly number[]).includes(grid) ? grid : null,
@@ -76,7 +90,7 @@ export function spatialQuery(s: SpatialQuery, theme: string): string {
     q.set("start", String(Math.round(s.start)));
     q.set("end", String(Math.round(s.end)));
   } else if (s.window !== "session") q.set("window", s.window);
-  if (s.group !== "all") q.set("group", s.group);
+  if (s.group !== null) q.set("group", `team:${s.group}`);
   if (s.mode !== "heatmap") q.set("mode", s.mode);
   if (s.measure !== "time") q.set("measure", s.measure);
   if (s.grid !== null) q.set("grid", String(s.grid));
@@ -129,9 +143,10 @@ export function fmtAccAgainst(m: number | null, cutoffM: number): string {
 }
 
 export function fmtSeconds(s: number): string {
-  if (s < 60) return `${Math.round(s)} s`;
-  const m = Math.floor(s / 60);
-  return `${m}:${String(Math.round(s - m * 60)).padStart(2, "0")}`;
+  const total = Math.round(s);
+  if (total < 60) return `${total} s`;
+  const m = Math.floor(total / 60);
+  return `${m}:${String(total - m * 60).padStart(2, "0")}`;
 }
 
 export const MEASURE_TEXT: Record<SpatialMeasure, { label: string; short: string; unit: string; tip: string }> = {
@@ -226,7 +241,62 @@ export function gridExplanation(athletes: readonly SpatialAthleteRow[]): string 
 export const hsrText = (p: SpatialParams) => `${mpsToMph(p.vHsr).toFixed(1)} mph`;
 
 export const groupsOf = (athletes: readonly SpatialAthleteRow[]) => [...new Set(athletes.map((a) => a.team).filter((t): t is string => t !== null))].sort();
-export const inGroup = (a: SpatialAthleteRow, group: string) => group === "all" || a.team === group;
+export const inGroup = (a: SpatialAthleteRow, group: string | null) => group === null || a.team === group;
+
+/**
+ * Explanation when a spatial measure sums to zero across the group (audit #44).
+ * Distinguishes no on-field positions, missing speed readings (unknown, not zero),
+ * no high-speed effort, and genuine measured zero movement while keeping the grid rule visible.
+ */
+export function emptyFieldExplanation(
+  group: readonly SpatialAthleteRow[],
+  measure: SpatialMeasure,
+  params: SpatialParams,
+): { message: string; showGridRule: boolean } {
+  const m = MEASURE_TEXT[measure];
+  const onField = group.filter((a) => a.onFieldS > 0);
+  if (onField.length === 0) {
+    const offOnly = group.some((a) => a.offFieldS > 0);
+    return {
+      message: offOnly
+        ? `No ${m.short} to show: all positions in this window were off the playing surface.`
+        : `No ${m.short} to show: no position on the playing surface in this window.`,
+      showGridRule: false,
+    };
+  }
+  const hasIncompleteSpeed = onField.some((a) => a.noSpeedS > 0);
+  const speedCaveat = hasIncompleteSpeed ? " Speed readings were missing for part of the on-field time." : "";
+  if (measure === "hsr") {
+    const anySpeed = onField.some((a) => a.hsrM !== null);
+    if (!anySpeed) {
+      return {
+        message: "No high-speed distance to show: no speed readings were available on the field in this window (unknown, not zero).",
+        showGridRule: true,
+      };
+    }
+    return {
+      message: `No high-speed distance to show: no one in the group ran at or above ${hsrText(params)} on the field in this window.${speedCaveat}`,
+      showGridRule: true,
+    };
+  }
+  if (measure === "distance") {
+    const anySpeed = onField.some((a) => a.distanceM !== null);
+    if (!anySpeed) {
+      return {
+        message: "No distance to show: no speed readings were available on the field in this window (distance is unknown, not zero).",
+        showGridRule: true,
+      };
+    }
+    return {
+      message: `0 yd of measured distance on the field (${onField.length} athlete${onField.length === 1 ? "" : "s"} had on-field positions without movement).${speedCaveat}`,
+      showGridRule: true,
+    };
+  }
+  return {
+    message: `No ${m.short} to show: no position on the playing surface in this window.`,
+    showGridRule: false,
+  };
+}
 
 // ---------------------------------------------------------------------------------------------
 // Time series thinning for the spacing chart

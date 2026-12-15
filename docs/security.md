@@ -18,7 +18,7 @@ Sources are numbered after `docs/privacy-law.md` (S48–S54) and listed in §9.
 | **Device credential** | `kd_…`, issued when a device is registered in a session. Valid for **that device in that session only**, and only while the session runs. Telemetry needs it. |
 | **Audit event** | One row per security-relevant action (§6). |
 
-Athletes are not accounts. Athletes still appear only through opaque ids and labels on session devices; per-athlete access control and team rosters come with P07-M02.
+Athletes are not accounts. Managed teams share roster identities (a school-controlled identifier and display name, never an email) across seasons (P07-M02, D-042). Roles (viewer, coach, administrator) are organization-wide; there are no per-team or per-athlete permissions. Deleting a roster athlete record removes it from rosters without deleting historical telemetry recorded from their devices.
 
 ## 2. First run
 

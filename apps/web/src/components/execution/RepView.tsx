@@ -17,6 +17,7 @@ import {
   firstDrawnStartS,
   fmtYd1,
   fromSnapText,
+  labelForRealignment,
   offsetText,
   placed,
   recordedAt,
@@ -126,7 +127,7 @@ export function RepView({ sessionId, repId }: { sessionId: string; repId: string
   const apply = async () => {
     if (!data || !draft) return;
     const p: Placement = {
-      label: data.rep.label,
+      label: labelForRealignment(data.rep),
       snapAt: new Date(draft.snapMs).toISOString(),
       spot: draft.spot,
       dir: draft.spot ? draft.dir : null,

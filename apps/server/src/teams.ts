@@ -105,8 +105,8 @@ const SEASON_SELECT = `SELECT s.id, s.team_id, s.name, s.starts_on::text AS star
 const ROSTER_SELECT = `SELECT e.athlete_id, a.school_ref, a.display_name, e.jersey, e.positions, e.device_id, e.status, a.synthetic,
   e.version, a.version AS athlete_version, (SELECT count(*) FROM roster_entry o WHERE o.athlete_id = a.id) AS rosters
   FROM roster_entry e JOIN roster_athlete a ON a.id = e.athlete_id`;
-/** Roster order: jersey number (numerically), then name. Athletes without a number come last. */
-const ROSTER_ORDER = `ORDER BY (e.jersey IS NULL), length(e.jersey), e.jersey, a.display_name, a.id`;
+/** Roster order: jersey number (numerically, preserving leading zeros), then name. Athletes without a number come last. */
+const ROSTER_ORDER = `ORDER BY (e.jersey IS NULL), CASE WHEN e.jersey ~ '^[0-9]+$' THEN e.jersey::int END, length(e.jersey), e.jersey, a.display_name, a.id`;
 
 type Db = Pool | PoolClient;
 
@@ -231,9 +231,30 @@ export async function seasonSessionsPage(
   };
 }
 
-/** A field marker for a roster athlete without a jersey: up to three initials, letters only (jerseys are digits). */
-export const rosterInitials = (name: string) =>
-  name.split(/\s+/).filter(Boolean).map((w) => w[0]!.toUpperCase()).join("").slice(0, 3) || "?";
+const GRAPHEMES = new Intl.Segmenter("en", { granularity: "grapheme" });
+const MAX_MARKER_CODE_POINTS = 3;
+
+/**
+ * A field marker for a roster or enrolled athlete without a jersey (audits #116, #166):
+ * takes the first grapheme of each word without splitting surrogate pairs or combining sequences,
+ * while keeping the total within PostgreSQL's 3-code-point `char_length` marker limit.
+ * Falls back to "?" when no grapheme fits.
+ */
+export function rosterInitials(name: string): string {
+  let out = "";
+  let codePoints = 0;
+  for (const word of name.split(/\s+/).filter(Boolean)) {
+    const first = GRAPHEMES.segment(word)[Symbol.iterator]().next().value?.segment;
+    if (!first) continue;
+    const upper = first.toUpperCase();
+    const len = [...upper].length;
+    if (len === 0 || codePoints + len > MAX_MARKER_CODE_POINTS) continue;
+    out += upper;
+    codePoints += len;
+    if (codePoints >= MAX_MARKER_CODE_POINTS) break;
+  }
+  return out || "?";
+}
 
 /**
  * Device assignment (P07-M02): a device registered in a season's session, and assigned on that season's

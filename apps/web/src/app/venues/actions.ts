@@ -1,6 +1,5 @@
 "use server";
 
-import { CORNERS, DEFAULT_SIZE, SYNTHETIC_DEMO_FIELD, cornerXY, fieldToGeo } from "@kinetics/field";
 import type { CalibrateFieldInput, FieldCalibrationRecord, FieldKindValue, Venue, VenueField } from "@kinetics/telemetry";
 import { callApi } from "@/lib/coach-api";
 import { fieldErrorText } from "@/lib/fields";
@@ -67,27 +66,9 @@ export async function calibrateField(id: string, input: CalibrateFieldInput): Pr
 
 /**
  * A fictional venue with one American football field, calibrated from four synthetic corners placed at the
- * built-in demo field's location. For trying the screens and for demonstrations; never a real place.
+ * built-in demo field's location. Created atomically on the server (#147) so collisions past 20, concurrent
+ * clicks, and failures never leave stranded partial demos.
  */
 export async function addDemoVenue(): Promise<FieldResult<Venue>> {
-  // The first free name of "Demo venue (synthetic)", "Demo venue 2 (synthetic)", …
-  let v: FieldResult<Venue> = { ok: false, error: "No free name for a demo venue." };
-  for (let n = 1; n <= 20; n++) {
-    const name = n === 1 ? "Demo venue (synthetic)" : `Demo venue ${n} (synthetic)`;
-    const res = await callApi("POST", "/v1/venues", { name, notes: "Fictional location for demonstrations", synthetic: true });
-    if (!(res instanceof Response)) return { ok: false, error: res.error };
-    const json = (await res.json().catch(() => null)) as unknown;
-    if (res.ok) {
-      v = { ok: true, data: json as Venue };
-      break;
-    }
-    if ((json as { error?: string } | null)?.error !== "venue_name_taken") return { ok: false, error: fieldErrorText(res.status, json) };
-  }
-  if (!v.ok) return v;
-  const f = await send<VenueField>("POST", `/v1/venues/${v.data.id}/fields`, { name: "Main field", kind: "american_football" });
-  if (!f.ok) return f;
-  const points = CORNERS.map((corner) => ({ corner, ...fieldToGeo(cornerXY(corner, DEFAULT_SIZE.american_football), SYNTHETIC_DEMO_FIELD), source: "synthetic" as const, accuracyM: null }));
-  const c = await send("PUT", `/v1/fields/${f.data.id}/calibration`, { method: "corners", points, expectedRevision: f.data.calibrationRevision });
-  if (!c.ok) return c;
-  return { ok: true, data: v.data };
+  return send<Venue>("POST", "/v1/venues/demo");
 }

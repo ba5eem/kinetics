@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { getJson, sendJson } from "@/lib/api";
 import { authErrorText, SETUP_CODE_MAX, type Me } from "@/lib/account";
-import { cardCls, cardStyle, Field, FormError, inputCls, inputStyle, PASSWORD_HINT, primaryCls, primaryStyle } from "./forms";
+import { cardCls, cardStyle, Field, FormError, inputCls, inputStyle, PASSWORD_HINT, primaryCls, primaryStyle, USERNAME_HINT } from "./forms";
 
 /** First run: the organization and its first administrator, with the setup code from the server's log. */
 export function SetupForm() {
@@ -60,7 +60,7 @@ export function SetupForm() {
       <Field id="setup-name" label="Your name">
         <input id="setup-name" required maxLength={80} autoComplete="name" className={inputCls} style={inputStyle} value={f.displayName} onChange={set("displayName")} />
       </Field>
-      <Field id="setup-username" label="Username" hint="3–40 characters: letters, digits, dot, dash or underscore. No email address is needed.">
+      <Field id="setup-username" label="Username" hint={USERNAME_HINT}>
         <input id="setup-username" required maxLength={40} autoComplete="username" autoCapitalize="none" spellCheck={false} className={inputCls} style={inputStyle} value={f.username} onChange={set("username")} aria-describedby="setup-username-hint" />
       </Field>
       <Field id="setup-password" label="Password" hint={PASSWORD_HINT}>
