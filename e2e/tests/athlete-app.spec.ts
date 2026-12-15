@@ -692,3 +692,99 @@ test("refined: the location prompt keeps focus, and Escape neither closes it nor
   // Focus is on the new screen's heading, not behind it.
   expect(await p.evaluate((el) => el.contains(document.activeElement))).toBe(true);
 });
+
+test("refined: pending request times out after 10 minutes, ignores late approval, and allows a fresh attempt (#199)", async ({ page }) => {
+  await page.goto("/athlete-app/refined");
+  await controls(page).getByRole("radio", { name: "Session code" }).click();
+  const p = phone(page);
+  await p.getByTestId("aa-start-scan").click();
+  await p.getByTestId("aa-simulate-scan").click();
+  await p.getByText("Alex Kim", { exact: true }).click();
+  await p.getByTestId("aa-confirm-identity").click();
+  await p.getByTestId("aa-agree").click();
+  await p.getByTestId("aa-perm-continue").click();
+  await p.getByTestId("aa-ios-prompt").getByRole("button", { name: "Allow While Using App" }).click();
+  await expect(step(page)).toHaveText("waiting");
+
+  // Advancing 9 minutes leaves the request pending; the 10th minute expires it.
+  for (let i = 0; i < 9; i++) await plusMinute(page);
+  await expect(step(page)).toHaveText("waiting");
+  await plusMinute(page);
+  await expect(step(page)).toHaveText("requestExpired");
+  await expect(p.getByTestId("aa-request-expired")).toContainText("10 minutes");
+
+  // Late approval cannot join an expired request.
+  await expect(controls(page).getByTestId("aa-coach-approve")).toHaveAttribute("aria-disabled", "true");
+  await controls(page).getByTestId("aa-coach-approve").click({ force: true });
+  await expect(step(page)).toHaveText("requestExpired");
+
+  // Starting again creates a fresh attempt that can be approved.
+  await p.getByTestId("aa-request-expired-again").click();
+  await expect(step(page)).toHaveText("start");
+  await p.getByTestId("aa-start-scan").click();
+  await p.getByTestId("aa-simulate-scan").click();
+  await p.getByText("Alex Kim", { exact: true }).click();
+  await p.getByTestId("aa-confirm-identity").click();
+  await p.getByTestId("aa-agree").click();
+  await p.getByTestId("aa-perm-continue").click();
+  await p.getByTestId("aa-ios-prompt").getByRole("button", { name: "Allow While Using App" }).click();
+  await expect(step(page)).toHaveText("waiting");
+  await controls(page).getByTestId("aa-coach-approve").click();
+  await expect(step(page)).toHaveText("joined");
+});
+
+for (const concept of ["refined", "glance"] as const) {
+  test(`concept ${concept}: per-second timer and offline queue ticks do not mutate aria-live regions; state transitions announce concisely (#200)`, async ({ page }) => {
+    await page.goto(`/athlete-app/${concept}`);
+    await join(page, concept);
+    await phone(page).getByTestId("aa-start-recording").click();
+    await expect(step(page)).toHaveText("recording");
+    await expect(page.getByTestId("aa-live-status")).toHaveText("Recording. Sending to your coach.");
+
+    // Observe every aria-live region in the preview across several online ticks.
+    await page.evaluate(() => {
+      const root = document.querySelector('[data-testid="athlete-app-preview"]')!;
+      const log: string[] = [];
+      (window as unknown as { __liveMutations: string[] }).__liveMutations = log;
+      const obs = new MutationObserver((records) => {
+        for (const r of records) {
+          const el = (r.target instanceof Element ? r.target : r.target.parentElement)?.closest("[aria-live]");
+          if (el) log.push(el.textContent?.trim() ?? "");
+        }
+      });
+      obs.observe(root, { subtree: true, childList: true, characterData: true });
+      (window as unknown as { __liveObs: MutationObserver }).__liveObs = obs;
+    });
+
+    const beforeTimer = await phone(page).getByTestId("aa-timer").textContent();
+    await plusMinute(page);
+    await plusMinute(page);
+    await plusMinute(page);
+    await expect(phone(page).getByTestId("aa-timer")).not.toHaveText(beforeTimer ?? "");
+    const onlineMutations = await page.evaluate(() => (window as unknown as { __liveMutations: string[] }).__liveMutations.slice());
+    expect(onlineMutations).toEqual([]);
+
+    // Transition to offline: exactly one concise announcement, then further ticks add queued readings without mutating aria-live.
+    await controls(page).getByRole("radio", { name: "Offline" }).click();
+    await expect(page.getByTestId("aa-live-status")).toContainText("No connection");
+    await page.evaluate(() => {
+      (window as unknown as { __liveMutations: string[] }).__liveMutations.length = 0;
+    });
+    await plusMinute(page);
+    await plusMinute(page);
+    const offlineTickMutations = await page.evaluate(() => (window as unknown as { __liveMutations: string[] }).__liveMutations.slice());
+    expect(offlineTickMutations).toEqual([]);
+
+    // GPS loss, GPS recovery, and stop produce concise status announcements.
+    await controls(page).getByRole("radio", { name: "Searching" }).click();
+    await expect(page.getByTestId("aa-live-status")).toContainText("Position lost");
+    await controls(page).getByRole("radio", { name: "Position" }).click();
+    await expect(page.getByTestId("aa-live-status")).toContainText("Recording on phone");
+    await phone(page).getByTestId("aa-stop").click();
+    await phone(page).getByTestId("aa-confirm-stop").click();
+    await expect(page.getByTestId("aa-live-status")).toContainText("You stopped sharing");
+
+    await page.evaluate(() => (window as unknown as { __liveObs: MutationObserver }).__liveObs.disconnect());
+  });
+}
+

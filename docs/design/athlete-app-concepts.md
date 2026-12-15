@@ -220,3 +220,9 @@ Unchanged from §5, still open: uploading after the session ends (server change,
 - Full e2e suite (fresh database): 58 of 58 passed.
 - Screenshots were taken from freshly built Docker images.
 
+**Live announcements and screen-reader verification path (audit #200):**
+- The elapsed timer (`aa-timer`) and changing upload/offline counts are exposed on demand (`aria-label`, `role="progressbar"`) and are intentionally kept out of `aria-live="polite"` regions so per-second ticks do not interrupt or drown out state transitions.
+- A single mounted polite live region (`data-testid="aa-live-status"`, `aria-live="polite" aria-atomic="true"`, driven by `statusAnnouncement` in `apps/web/src/lib/athlete-flow.ts`) announces only meaningful state transitions: GPS loss, GPS recovery, connection loss, stop, and tracking-off completion.
+- Automated regression coverage (`e2e/tests/athlete-app.spec.ts`) attaches a `MutationObserver` to every `[aria-live]` element during recording ticks (online and offline) to confirm zero live-region mutations while the timer and queue count advance, and verifies concise announcements on GPS loss, recovery, offline, and stop.
+- Manual screen-reader verification path (not yet run on physical assistive hardware): open `/athlete-app/refined` and `/athlete-app/glance` with VoiceOver (macOS Safari / iOS Safari) or NVDA (Windows Firefox/Chrome), start recording, let 10 seconds pass online and 10 seconds offline (confirm no per-second timer or queue chatter is spoken), then toggle GPS to Searching and back to Position, toggle Network to Offline, and press Stop → confirm each transition produces a single concise announcement and the timer/count remain readable when focused.
+

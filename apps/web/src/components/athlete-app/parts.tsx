@@ -448,7 +448,7 @@ export function UploadBar(p: { st: FlowState }) {
       >
         <div className="h-full" style={{ width: `${pct}%`, background: "var(--accent)" }} />
       </div>
-      <p className="text-[15px] num" aria-live="polite">
+      <p className="text-[15px] num">
         {pct}% uploaded · {readings(st.queued)} left
       </p>
       {!st.online && (

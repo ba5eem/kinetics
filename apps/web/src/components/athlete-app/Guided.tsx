@@ -196,6 +196,12 @@ export function Guided({ st, dispatch }: ScreenProps) {
           <p className="text-[15px]" data-testid="aa-waiting-note">{JOIN_REQUEST_TEXT.waiting(me?.label ?? "the name you chose")} {JOIN_REQUEST_TEXT.expires}</p>
         </Screen>
       );
+    case "requestExpired":
+      return (
+        <Screen title="This join request timed out" step={at} actions={<Btn onClick={() => dispatch({ t: "back" })} tip="Start again with a new join request" testid="aa-request-expired-again">Start again</Btn>}>
+          <p role="alert" className="text-[17px]" data-testid="aa-request-expired">{JOIN_REQUEST_TEXT.expired}</p>
+        </Screen>
+      );
     case "declined":
       return (
         <Screen title="Your coach didn’t approve this phone" actions={<Btn onClick={() => dispatch({ t: "back" })} tip="Start again from the beginning">Start again</Btn>}>
@@ -241,7 +247,7 @@ export function Guided({ st, dispatch }: ScreenProps) {
             ) : null
           }
         >
-          <div className="flex flex-col items-center gap-1 pt-2" aria-live="polite">
+          <div className="flex flex-col items-center gap-1 pt-2">
             <p className="text-[17px] font-bold text-center" style={{ color: r.tone === "ok" ? "var(--up)" : "var(--warn-fg)" }} data-testid="aa-state">
               <span aria-hidden="true">{r.glyph} </span>
               {r.title}

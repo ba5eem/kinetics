@@ -81,7 +81,7 @@ export function Refined({ st, dispatch }: ScreenProps) {
       const t = TONE[r.tone];
       return (
         <>
-          <div className="px-5 pt-4 pb-5 flex flex-col gap-2" style={{ background: t.bg, color: t.fg }} aria-live="polite">
+          <div className="px-5 pt-4 pb-5 flex flex-col gap-2" style={{ background: t.bg, color: t.fg }}>
             <h2 className="text-[34px] leading-[1.05] font-extrabold tracking-tight" data-testid="aa-state">
               <span aria-hidden="true">{r.glyph} </span>
               {r.title}

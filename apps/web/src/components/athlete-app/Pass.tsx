@@ -249,6 +249,12 @@ export function Pass({ st, dispatch }: ScreenProps) {
           <p className="text-[15px]" data-testid="aa-waiting-note">{JOIN_REQUEST_TEXT.waiting(me?.label ?? "the name you chose")} {JOIN_REQUEST_TEXT.expires}</p>
         </Body>
       );
+    case "requestExpired":
+      return (
+        <Body title="Join request timed out" actions={<Btn onClick={() => dispatch({ t: "back" })} tip="Remove the expired request and start again" testid="aa-request-expired-again">Start again</Btn>}>
+          <p role="alert" className="text-[17px]" data-testid="aa-request-expired">{JOIN_REQUEST_TEXT.expired}</p>
+        </Body>
+      );
     case "declined":
       return (
         <Body title="Pass not approved" actions={<Btn onClick={() => dispatch({ t: "back" })} tip="Remove the pass and start again">Start again</Btn>}>

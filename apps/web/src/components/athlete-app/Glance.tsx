@@ -214,6 +214,12 @@ export function Glance({ st, dispatch }: ScreenProps) {
           <p className="text-[17px]" data-testid="aa-waiting-note">{JOIN_REQUEST_TEXT.waitingShort}</p>
         </Big>
       );
+    case "requestExpired":
+      return (
+        <Big glyph="!" tone="warn" title="Timed out" actions={<Btn onClick={() => dispatch({ t: "back" })} tip="Start again with a new join request" testid="aa-request-expired-again">Start again</Btn>}>
+          <p role="alert" className="text-[20px]" data-testid="aa-request-expired">{JOIN_REQUEST_TEXT.expired}</p>
+        </Big>
+      );
     case "declined":
       return (
         <Big glyph="✕" tone="warn" title="Not approved" actions={<Btn onClick={() => dispatch({ t: "back" })} tip="Start again from the beginning">Start again</Btn>}>
@@ -262,7 +268,7 @@ export function Glance({ st, dispatch }: ScreenProps) {
           overlay={stopSheet}
         >
           <p className="leading-none font-extrabold num py-4 whitespace-nowrap" style={{ fontSize: fitNum(clock(st.elapsed), 88, 40) }} aria-label={timerLabel(st)} data-testid="aa-timer">{clock(st.elapsed)}</p>
-          <p className="text-[22px] font-bold" aria-live="polite">{r.line}</p>
+          <p className="text-[22px] font-bold">{r.line}</p>
           {!r.capturing && r.backlog && <p className="text-[19px] font-bold">{r.backlog}.</p>}
           <p className="text-[17px] font-semibold">
             {st.gps ? "➤ Location precise" : "➤ Searching for GPS · not recording"} · {st.strap ? "♥ strap connected" : "♥ no strap (not measured)"}
