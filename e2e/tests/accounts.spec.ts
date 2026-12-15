@@ -1,8 +1,8 @@
 import { type Browser, type Page } from "@playwright/test";
 import { SYNTHETIC_DEMO_FIELD } from "@kinetics/field";
 import { createSyntheticSession } from "@kinetics/simulator";
-import { API_PORT } from "../playwright.config";
-import { ADMIN, apiTarget, expect, test } from "./auth";
+import { API_BASE_URL } from "../playwright.config";
+import { ADMIN, apiTarget, expect, test, visibleTestIds } from "./auth";
 
 /**
  * P07-M01 in the browser: sign-in and sign-out, accounts and roles made by an administrator,
@@ -12,7 +12,8 @@ import { ADMIN, apiTarget, expect, test } from "./auth";
 
 async function signIn(browser: Browser, username: string, password: string, next = "/"): Promise<Page> {
   const ctx = await browser.newContext({ storageState: { cookies: [], origins: [] } });
-  const page = await ctx.newPage();
+  // Visible elements only, as for the suite's own page (Next.js keeps hidden copies of pages it has left).
+  const page = visibleTestIds(await ctx.newPage());
   await page.goto(next);
   await expect(page).toHaveURL(/\/signin/);
   await page.getByLabel("Username").fill(username);
@@ -65,7 +66,7 @@ test("an administrator adds a viewer, who can look but not change anything", asy
   await expect(viewer.getByRole("alert").filter({ hasText: /./ })).toContainText("Administration is for administrators");
   // #168: a session without devices offers a viewer no enrollment link and no simulator command, only who connects
   // devices; the enrollment page, if opened by its address, explains the role it needs and shows no consent or device detail.
-  const session = await createSyntheticSession(apiTarget(`http://127.0.0.1:${API_PORT}`), { field: SYNTHETIC_DEMO_FIELD, roster: [], name: `E2E viewer navigation ${Date.now()}` });
+  const session = await createSyntheticSession(apiTarget(API_BASE_URL), { field: SYNTHETIC_DEMO_FIELD, roster: [], name: `E2E viewer navigation ${Date.now()}` });
   await viewer.goto(`/sessions/${session.id}`);
   await expect(viewer.getByTestId("waiting-for-devices")).toContainText("A coach or administrator connects devices");
   await expect(viewer.getByTestId("command-line")).toHaveCount(0);
@@ -103,12 +104,12 @@ test("an API token is shown once, works for tools, and stops working when revoke
   const row = page.getByTestId("token-row").filter({ hasText: name });
   await expect(row).not.toContainText(secret);
 
-  const tool = await playwright.request.newContext({ extraHTTPHeaders: { authorization: `Bearer ${secret}` } });
-  expect((await tool.get("http://127.0.0.1:4100/v1/sessions")).status()).toBe(200);
+  const tool = await playwright.request.newContext({ baseURL: API_BASE_URL, extraHTTPHeaders: { authorization: `Bearer ${secret}` } });
+  expect((await tool.get("/v1/sessions")).status()).toBe(200);
   await row.getByTestId("token-revoke").click();
   await row.getByTestId("token-revoke").click(); // second press confirms
   await expect(row).toContainText("Revoked");
-  expect((await tool.get("http://127.0.0.1:4100/v1/sessions")).status()).toBe(401);
+  expect((await tool.get("/v1/sessions")).status()).toBe(401);
   await tool.dispose();
 
   // The audit records it, without the secret.
@@ -194,6 +195,33 @@ test("past 200 tokens, the oldest active one can still be found and revoked (aud
   const ids = await rows.evaluateAll((els) => els.map((e) => e.getAttribute("data-token")));
   expect(new Set(ids).size).toBe(ids.length);
   for (const id of newer) await page.request.delete(`/v1/admin/tokens/${id}`);
+});
+
+test("the token inventory shows effective state: disabled owner, capped role, and expiry while the page is open (audit #101)", async ({ page }) => {
+  // A mocked inventory (synthetic, no secrets): the server's clock is the browser's, one token expires in 3 s.
+  const now = Date.now();
+  const tok = (id: string, extra: Record<string, unknown>) => ({
+    id, name: `e2e ${id}`, role: "admin", effectiveRole: "admin", hint: "abcd", account: { username: "e2e-owner" }, createdAt: new Date(now - 60_000).toISOString(),
+    expiresAt: null, lastUsedAt: null, revokedAt: null, state: "active", ownerDisabled: false, usable: true, ...extra,
+  });
+  await page.route("**/v1/admin/tokens?*", (route) =>
+    route.fulfill({ json: {
+      tokens: [
+        tok("soon", { expiresAt: new Date(now + 3_000).toISOString() }),
+        tok("disabled", { ownerDisabled: true, usable: false }),
+        tok("capped", { effectiveRole: "viewer" }),
+      ],
+      next: null, counts: { active: 3, expired: 0, revoked: 0 }, serverTime: new Date(now).toISOString(),
+    } }),
+  );
+  await page.goto("/admin#tokens");
+  const row = (id: string) => page.locator(`[data-testid="token-row"][data-token="${id}"]`);
+  await expect(row("disabled")).toHaveAttribute("data-state", "owner_disabled");
+  await expect(row("disabled").getByTestId("token-state")).toContainText("owner disabled");
+  await expect(row("capped").getByTestId("token-role")).toContainText("Viewer (set as administrator");
+  await expect(row("soon")).toHaveAttribute("data-state", "active");
+  await expect(row("soon")).toHaveAttribute("data-state", "expired", { timeout: 10_000 });
+  await expect(row("soon").getByTestId("token-state")).toContainText("Expired");
 });
 
 /** A synthetic audit event for a mocked audit page (no real data). */

@@ -106,9 +106,13 @@ struct RecordingView: View {
             .padding(16)
         }
         .sheet(isPresented: $strapShown) { StrapView() }
-        .confirmationDialog("Stop sharing?", isPresented: $confirming, titleVisibility: .visible) {
+        // Alert (not confirmationDialog): iOS 26 presents confirmationDialog as a popover that omits role: .cancel,
+        // hiding "Keep recording" from athletes and VoiceOver. An alert always shows both choices explicitly.
+        .alert("Stop sharing?", isPresented: $confirming) {
             Button("Stop sharing", role: .destructive) { model.stopSharing() }
+                .accessibilityIdentifier("stop-confirm")
             Button("Keep recording", role: .cancel) {}
+                .accessibilityIdentifier("stop-keep")
         } message: {
             Text("This phone stops recording for this session and cannot start again with this pass. Readings already on the phone are still sent.")
         }

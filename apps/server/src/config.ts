@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { SETUP_CODE_MAX, SETUP_CODE_MIN } from "./auth/crypto";
 
 const envSchema = z.object({
   DATABASE_URL: z.string().min(1),
@@ -14,7 +15,13 @@ const envSchema = z.object({
   // Empty counts as unset: Docker Compose passes `${KINETICS_SETUP_CODE:-}` as "" when it is not set.
   KINETICS_SETUP_CODE: z.preprocess(
     (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
-    z.string().trim().min(12, "KINETICS_SETUP_CODE must be at least 12 characters").optional(),
+    // The messages never repeat the configured value (audit #91).
+    z
+      .string()
+      .trim()
+      .min(SETUP_CODE_MIN, `KINETICS_SETUP_CODE must be ${SETUP_CODE_MIN} to ${SETUP_CODE_MAX} characters (it is too short)`)
+      .max(SETUP_CODE_MAX, `KINETICS_SETUP_CODE must be ${SETUP_CODE_MIN} to ${SETUP_CODE_MAX} characters (it is too long)`)
+      .optional(),
   ),
   /** scrypt cost as log2 N; 17 (OWASP minimum) unless a slow machine needs less. Tests use less. */
   KINETICS_SCRYPT_LOG_N: z.coerce.number().int().min(10).max(20).default(17),

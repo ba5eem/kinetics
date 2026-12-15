@@ -84,6 +84,22 @@ export interface RosterOptions {
    * ("Offense" / "Defense") is registered instead.
    */
   teamName?: string;
+  /**
+   * Audit #272: the scope of the athlete ids of athletes that are not team members with an id: `syn-<scope>-NN`.
+   * The Lab passes the run's lineage (shared by its reproductions), so unrelated runs never share an athlete. Without
+   * a scope: `syn-athlete-NN` (the command-line phantom squad, as before).
+   */
+  athleteScope?: string;
+}
+
+/**
+ * The athlete id of the i-th phantom (audit #272): a team member's own id when it has one (stable through renames,
+ * renumbering and reordering), otherwise the position in the squad within the run's scope. Never inferred across
+ * unrelated runs from matching positions.
+ */
+export function phantomAthleteId(index: number, memberId: string | undefined, scope: string | undefined): string {
+  if (memberId !== undefined) return `syn-m-${memberId}`;
+  return `syn-${scope ?? "athlete"}-${String(index + 1).padStart(2, "0")}`;
 }
 
 export function buildRoster(
@@ -148,7 +164,7 @@ export function buildRoster(
     const marker = opts.cast ? (a?.number ?? freeMarker()) : n;
     specs.push({
       deviceId: `phantom-${pad}`,
-      athleteId: `syn-athlete-${pad}`,
+      athleteId: phantomAthleteId(i, a?.memberId, opts.athleteScope),
       athleteLabel: a ? `${a.label} (#${marker})` : `Synthetic athlete ${pad}`,
       marker: String(marker),
       team: a?.side ? (a.side === "offense" ? "Offense" : "Defense") : (opts.teamName ?? null),

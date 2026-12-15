@@ -14,6 +14,12 @@ import type { Physique } from "./world";
  * here replaces that draw. Nothing here describes a real athlete.
  */
 export interface TeamMember {
+  /**
+   * Stable identity of this synthetic athlete within the Lab (audit #272), unique within the team. It survives
+   * renaming, renumbering and reordering, and becomes the athlete id of every run cast from the team. Absent in
+   * teams and runs made before it existed.
+   */
+  id?: string;
   /** Jersey number, 0–99, unique within the team. */
   number: number;
   /** Display name. Synthetic: never a real student's name (no real student data before P07). */
@@ -48,8 +54,12 @@ export const MEMBER_LIMITS = {
 /** Resting HR must be at least this far below maximal HR (as in the physiology draws). */
 export const MIN_HR_RESERVE_BPM = 60;
 
+/** A member id: letters, digits, "_" and "-", 1–40 characters (it becomes part of an athlete id). */
+export const MEMBER_ID_RE = /^[A-Za-z0-9_-]{1,40}$/;
+
 export function validateMember(m: TeamMember): string[] {
   const e: string[] = [];
+  if (m.id !== undefined && !MEMBER_ID_RE.test(m.id)) e.push(`#${m.number}: id must be 1–40 letters, digits, "_" or "-"`);
   if (!(Number.isInteger(m.number) && m.number >= 0 && m.number <= 99)) e.push(`#${m.number}: number must be a whole number 0–99`);
   if (!m.name.trim() || m.name.length > 40) e.push(`#${m.number}: name must be 1–40 characters`);
   if (!POSITIONS.includes(m.position)) e.push(`#${m.number}: unknown position ${m.position}`);
@@ -66,9 +76,14 @@ export function validateTeam(members: TeamMember[]): string[] {
   const e: string[] = [];
   if (members.length < 1 || members.length > 60) e.push("a team has 1–60 athletes");
   const seen = new Set<number>();
+  const ids = new Set<string>();
   for (const m of members) {
     if (seen.has(m.number)) e.push(`number ${m.number} is used twice`);
     seen.add(m.number);
+    if (m.id !== undefined) {
+      if (ids.has(m.id)) e.push(`member id ${m.id} is used twice`);
+      ids.add(m.id);
+    }
     e.push(...validateMember(m));
   }
   return e;

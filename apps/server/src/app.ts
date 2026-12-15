@@ -13,12 +13,13 @@ import {
   type IngestResponse,
   type LiveDeviceState,
   type LiveMessage,
+  type SessionListPage,
   type StoredSample,
   type TrajectoryResponse,
 } from "@kinetics/telemetry";
 import type { Config } from "./config";
 import { installAccess, memberOf, open, orgOf, ownedSession, viewer, coach } from "./auth/access";
-import { OWASP_SCRYPT } from "./auth/crypto";
+import { newId, OWASP_SCRYPT } from "./auth/crypto";
 import * as authRepo from "./auth/repo";
 import { DEFAULT_AUTH, registerAuthRoutes, type AuthConfig } from "./auth/routes";
 import { exportFilename, openExport, type ExportOptions } from "./export";
@@ -37,6 +38,34 @@ import { consentLimit, DEFAULT_ENROLLMENT, recordCoachRegistration, registerEnro
 import { LiveHub } from "./live-hub";
 import * as repo from "./repo";
 import { tx } from "./db";
+
+/** Audit #278: the session list's query. */
+const sessionListSchema = z
+  .object({
+    after: z.string().max(200).optional(),
+    limit: z.coerce.number().int().min(1).max(100).default(20),
+    state: z.enum(["all", "active", "ended"]).default("all"),
+  })
+  .strict();
+const encodeSessionCursor = (c: repo.SessionCursor) => Buffer.from(JSON.stringify(c)).toString("base64url");
+/** A cursor this server made: a Postgres timestamp and a session id, nothing else (it is only a position). */
+function decodeSessionCursor(s: string): repo.SessionCursor | null {
+  try {
+    const v = JSON.parse(Buffer.from(s, "base64url").toString("utf8")) as unknown;
+    if (
+      Array.isArray(v) &&
+      v.length === 2 &&
+      typeof v[0] === "string" &&
+      /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(\.\d{1,6})?([+-]\d{2}(:?\d{2})?|Z)?$/.test(v[0]) &&
+      typeof v[1] === "string" &&
+      /^[A-Za-z0-9_-]{1,64}$/.test(v[1])
+    )
+      return [v[0], v[1]];
+  } catch {
+    /* not a cursor */
+  }
+  return null;
+}
 
 export interface AppDeps {
   pool: Pool;
@@ -144,24 +173,37 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       if (!sc || sc.orgId !== orgOf(req)) return reply.code(404).send({ error: "season_not_found" });
       if (sc.synthetic !== body.synthetic) return reply.code(422).send({ error: "synthetic_mismatch" });
     }
-    // A venue's field (P07-M03): its calibration is copied, so recalibrating later never moves this session.
-    let field = body.field;
-    if (body.fieldId !== undefined) {
-      const fs = await fieldForSession(pool, body.fieldId, orgOf(req), body.synthetic);
-      if ("error" in fs) return reply.code(fs.status).send({ error: fs.error });
-      field = fs.field;
-    }
-    const session = await tx(pool, async (c) => {
+    const out = await tx(pool, async (c) => {
+      // A venue's field (P07-M03): its calibration is copied, so recalibrating later never moves this session. Audit
+      // #135: read under a share lock in this transaction, so a concurrent deletion either waits for the session (and
+      // then only clears its field_id; the copied calibration stays) or wins first (404 field_not_found, nothing stored).
+      let field = body.field;
+      if (body.fieldId !== undefined) {
+        const fs = await fieldForSession(c, body.fieldId, orgOf(req), body.synthetic, true);
+        if ("error" in fs) return fs;
+        field = fs.field;
+      }
       const s = await repo.createSession(c, body, orgOf(req), field!, body.fieldId ?? null);
       // Its participants: the season's roster now, then while it runs (audit #106).
       if (body.seasonId !== null) await syncOpenSessions(c, body.seasonId);
       await authRepo.audit(c, { orgId: orgOf(req), actor: req.principal, action: "session.create", outcome: "ok", targetType: "session", targetId: s.id, detail: { synthetic: s.synthetic, kind: s.kind, ...(s.team ? { season: s.team.seasonId } : {}), ...(s.venueField ? { field: s.venueField.id } : {}) } });
-      return s;
+      return { session: s };
     });
-    return reply.code(201).send(session);
+    if ("error" in out) return reply.code(out.status).send({ error: out.error });
+    return reply.code(201).send(out.session);
   });
 
-  app.get("/v1/sessions", viewer, async (req) => ({ sessions: await repo.listSessions(pool, orgOf(req)) }));
+  // Audit #278: every session of the organization can be reached a page at a time (newest first, a stable order for
+  // equal start times); `state=active` lists those in progress, whatever their age, and `state=ended` the rest.
+  app.get("/v1/sessions", viewer, async (req, reply) => {
+    const q = parse(sessionListSchema, req.query ?? {}, reply);
+    if (!q) return;
+    const after = q.after ? decodeSessionCursor(q.after) : null;
+    if (q.after && !after) return reply.code(400).send({ error: "invalid_cursor" });
+    const page = await repo.listSessions(pool, orgOf(req), { limit: q.limit, after, state: q.state });
+    const body: SessionListPage = { sessions: page.sessions, next: page.next ? encodeSessionCursor(page.next) : null };
+    return body;
+  });
 
   app.get("/v1/sessions/:id", ownedSession("viewer"), async (req, reply) => {
     const id = sessionIdParam(req, reply);
@@ -222,6 +264,10 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     if (!session) return reply.code(404).send({ error: "session_not_found" });
     if (session.endedAt) return reply.code(409).send({ error: "session_ended" });
     if (!(await repo.getDevice(pool, id, deviceId))) return reply.code(404).send({ error: "device_not_registered" });
+    // Audit #154: a device replaced by a newer one for the same athlete never gets a permission again.
+    if ((await pool.query("SELECT 1 FROM session_device WHERE session_id = $1 AND device_id = $2 AND replaced_at IS NOT NULL", [id, deviceId])).rowCount) {
+      return reply.code(409).send({ error: "device_replaced" });
+    }
     // A device enrolled on the strength of consent gets a permission only while that consent lasts (audit #151):
     // renewing it is a deliberate step, and never outlives the consent's last covered day.
     const out = await tx(pool, async (c) => {
@@ -499,20 +545,36 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     const snap = await openExport(pool, id, deps.exportOptions);
     if (!snap) return reply.code(404).send({ error: "session_not_found" });
     const { session } = snap;
+    // Audit #94: `session.export` records that the export was authorized and started; `session.export_end`, with the
+    // same exportId, records how it ended: `ok` once the server handed the last byte to the connection, `failed` when
+    // the download was interrupted or the read failed. Neither records the content, nor that a person opened the file.
+    const exportId = newId("exp");
+    const base = { orgId: orgOf(req), actor: req.principal, targetType: "session", targetId: id } as const;
     try {
-      await authRepo.audit(pool, { orgId: orgOf(req), actor: req.principal, action: "session.export", outcome: "ok", targetType: "session", targetId: id, detail: { format, synthetic: session.synthetic } });
+      await authRepo.audit(pool, { ...base, action: "session.export", outcome: "ok", detail: { exportId, format, synthetic: session.synthetic } });
     } catch (e) {
       await snap.close();
       throw e;
     }
+    const body = snap.stream(format);
+    let streamFailed = false;
+    body.on("error", () => {
+      streamFailed = true;
+    });
+    reply.raw.once("close", () => {
+      const sent = reply.raw.writableFinished && !streamFailed;
+      void authRepo
+        .audit(pool, { ...base, action: "session.export_end", outcome: sent ? "ok" : "failed", detail: sent ? { exportId } : { exportId, reason: streamFailed ? "error" : "interrupted" } })
+        .catch((e: unknown) => req.log.error(e));
+    });
     return reply
       .header("content-type", format === "csv" ? "text/csv; charset=utf-8" : "application/json; charset=utf-8")
       .header("content-disposition", `attachment; filename="${exportFilename(session, format)}"`)
       .header("x-kinetics-synthetic", String(session.synthetic))
-      .send(snap.stream(format));
+      .send(body);
   });
 
-  registerAuthRoutes(app, { pool, config: authConfig, parse, accessChange: (key, change) => hub.revalidate(key, change) });
+  registerAuthRoutes(app, { pool, config: authConfig, parse, now, accessChange: (key, change) => hub.revalidate(key, change) });
   registerAthleteRoutes(app, { pool, now, sim });
   registerTeamRoutes(app, { pool, now, sim });
   registerObservationRoutes(app, { pool, now, maxRows: deps.maxMetricsRows, sim });

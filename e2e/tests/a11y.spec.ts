@@ -68,15 +68,21 @@ async function measure(page: Page) {
   });
 }
 
-test("accessibility and layout at every form factor (axe, 44 px targets, no sideways scroll, reduced motion)", async ({ browser, request }) => {
-  test.setTimeout(600_000);
-  if (OUT) mkdirSync(join(OUT, "shots"), { recursive: true });
-  const field = SYNTHETIC_DEMO_FIELD;
-  // Two teams on watch-class devices (position, speed, simulated heart rate), live for the whole check.
-  const roster = buildRoster(14, field, 2, "none", { scenario: "passing", seed: 11, profile: "watch-gnss-hr" });
-  const live = await createSyntheticSession(target, { field, hz: 2, name: `A11y live ${Date.now()}`, roster });
-  // Not awaited: it keeps sending for about 7 minutes, longer than the check takes.
-  runPhantomSquad({ target, sessionId: live.id, roster, field, hz: 2, count: 840 }).catch(() => {});
+test.describe.serial("accessibility and layout at every form factor (#277)", () => {
+  type Screen = { id: string; path: string; themed: boolean; ready: (p: Page) => Promise<void> };
+  let screens: Screen[] = [];
+  const combinedProblems: string[] = [];
+  const combinedReport: unknown[] = [];
+
+  test.beforeAll(async ({ request }) => {
+    test.setTimeout(180_000);
+    if (OUT) mkdirSync(join(OUT, "shots"), { recursive: true });
+    const field = SYNTHETIC_DEMO_FIELD;
+    // Two teams on watch-class devices (position, speed, simulated heart rate), live for the whole matrix.
+    const roster = buildRoster(14, field, 2, "none", { scenario: "passing", seed: 11, profile: "watch-gnss-hr" });
+    const live = await createSyntheticSession(target, { field, hz: 2, name: `A11y live ${Date.now()}`, roster });
+    // Not awaited: keeps sending for ~12 minutes, longer than all 5 viewport cases take.
+    runPhantomSquad({ target, sessionId: live.id, roster, field, hz: 2, count: 1440 }).catch(() => {});
   // A short session that has ended: stale markers, the attention strip, replay.
   const few = roster.slice(0, 6);
   const ended = await createSyntheticSession(target, { field, hz: 2, name: `A11y ended ${Date.now()}`, roster: few });
@@ -126,7 +132,7 @@ test("accessibility and layout at every form factor (axe, 44 px targets, no side
   const exRep: PlayRep = await (
     await request.post(`${API}/v1/sessions/${exSession.id}/plays`, {
       headers: auth,
-      data: { playId: exPlay.id, label: "A11y rep", snapAt: exSnap.snapAt, spot: null, dir: null, assignments: exSnap.suggestion?.assignments ?? [] },
+      data: { playId: exPlay.id, playVersion: exFound.playVersion, label: "A11y rep", snapAt: exSnap.snapAt, spot: null, dir: null, assignments: exSnap.suggestion?.assignments ?? [] },
     })
   ).json();
   expect(exRep.id).toBeTruthy();
@@ -165,8 +171,7 @@ test("accessibility and layout at every form factor (axe, 44 px targets, no side
   const liveReady = async (p: Page) => {
     await expect.poll(() => p.getByTestId("athlete-dot").count(), { timeout: 20_000 }).toBeGreaterThanOrEqual(12);
   };
-  type Screen = { id: string; path: string; themed: boolean; ready: (p: Page) => Promise<void> };
-  const screens: Screen[] = [
+  screens = [
     { id: "home", path: "/", themed: false, ready: async (p) => { await expect(p.getByRole("heading", { name: "Kinetics" })).toBeVisible(); } },
     { id: "live", path: `/sessions/${live.id}`, themed: true, ready: liveReady },
     {
@@ -306,39 +311,62 @@ test("accessibility and layout at every form factor (axe, 44 px targets, no side
     } },
     { id: "admin", path: "/admin", themed: false, ready: async (p) => { await expect(p.getByTestId("audit-row").first()).toBeVisible({ timeout: 20_000 }); await expect(p.getByTestId("token-row").first()).toBeVisible(); } },
   ];
+  });
 
-  const problems: string[] = [];
-  const report: unknown[] = [];
-  // A11Y_ONLY=<prefix> checks only the screens whose id starts with it (for working on one screen; the full check runs in CI).
+  // #277: each form factor runs as its own reported test case, flushing results after every screen and attaching
+  // partial progress (including any unfinished screen on timeout) in finally.
   const only = process.env.A11Y_ONLY;
   for (const ff of FORM_FACTORS) {
-    const ctx = await browser.newContext({ viewport: { width: ff.width, height: ff.height }, hasTouch: ff.touch, reducedMotion: "reduce" });
-    const page = await ctx.newPage();
-    const errors: string[] = [];
-    page.on("pageerror", (e) => errors.push(String(e)));
-    for (const s of screens.filter((x) => !only || x.id.startsWith(only))) {
-      for (const theme of s.themed ? THEMES : (["light"] as const)) {
-        const name = `${s.id}-${ff.id}-${theme}`;
-        await page.goto(`${s.path}${s.themed ? `${s.path.includes("?") ? "&" : "?"}theme=${theme}` : ""}`);
-        await s.ready(page);
-        await page.waitForTimeout(400);
-        const axe = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"]).analyze();
-        const m = await measure(page);
-        for (const v of axe.violations) problems.push(`${name}: axe ${v.id} (${v.impact}) ×${v.nodes.length}: ${v.nodes[0]?.target.join(" ")}`);
-        if (ff.touch) for (const t of m.small) problems.push(`${name}: target under 44 px: ${t}`);
-        if (m.overflowX > 0) problems.push(`${name}: page scrolls sideways by ${m.overflowX} px (${m.wide.join("; ")})`);
-        if (m.animations > 0) problems.push(`${name}: ${m.animations} animation(s) running with reduced motion`);
-        for (const e of errors.splice(0)) problems.push(`${name}: page error ${e}`);
-        if (OUT) {
-          await page.screenshot({ path: join(OUT, "shots", `${name}.png`), fullPage: true });
-          report.push({ name, axe: axe.violations.map((v) => ({ id: v.id, impact: v.impact, nodes: v.nodes.map((n) => n.target.join(" ")) })), ...m });
+    test(`accessibility and layout at ${ff.id} (${ff.width}×${ff.height})`, async ({ browser }, testInfo) => {
+      test.setTimeout(360_000);
+      const problems: string[] = [];
+      const report: unknown[] = [];
+      const completed: string[] = [];
+      let currentScreen: string | null = null;
+      const ctx = await browser.newContext({ viewport: { width: ff.width, height: ff.height }, hasTouch: ff.touch, reducedMotion: "reduce" });
+      const page = await ctx.newPage();
+      const errors: string[] = [];
+      page.on("pageerror", (e) => errors.push(String(e)));
+      const flush = () => {
+        if (!OUT) return;
+        writeFileSync(join(OUT, `results-${ff.id}.json`), JSON.stringify({ formFactor: ff.id, completed, unfinished: currentScreen, problems, report }, null, 2));
+        writeFileSync(join(OUT, "results.json"), JSON.stringify({ problems: [...combinedProblems, ...problems], report: [...combinedReport, ...report] }, null, 2));
+      };
+      try {
+        for (const s of screens.filter((x) => !only || x.id.startsWith(only))) {
+          for (const theme of s.themed ? THEMES : (["light"] as const)) {
+            const name = `${s.id}-${ff.id}-${theme}`;
+            currentScreen = name;
+            await page.goto(`${s.path}${s.themed ? `${s.path.includes("?") ? "&" : "?"}theme=${theme}` : ""}`);
+            await s.ready(page);
+            await page.waitForTimeout(400);
+            const axe = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"]).analyze();
+            const m = await measure(page);
+            for (const v of axe.violations) problems.push(`${name}: axe ${v.id} (${v.impact}) ×${v.nodes.length}: ${v.nodes[0]?.target.join(" ")}`);
+            if (ff.touch) for (const t of m.small) problems.push(`${name}: target under 44 px: ${t}`);
+            if (m.overflowX > 0) problems.push(`${name}: page scrolls sideways by ${m.overflowX} px (${m.wide.join("; ")})`);
+            if (m.animations > 0) problems.push(`${name}: ${m.animations} animation(s) running with reduced motion`);
+            for (const e of errors.splice(0)) problems.push(`${name}: page error ${e}`);
+            report.push({ name, axe: axe.violations.map((v) => ({ id: v.id, impact: v.impact, nodes: v.nodes.map((n) => n.target.join(" ")) })), ...m });
+            completed.push(name);
+            if (OUT) await page.screenshot({ path: join(OUT, "shots", `${name}.png`), fullPage: true });
+            currentScreen = null;
+            flush();
+          }
         }
+        combinedProblems.push(...problems);
+        combinedReport.push(...report);
+      } finally {
+        flush();
+        await testInfo.attach(`a11y-${ff.id}-results.json`, {
+          body: Buffer.from(JSON.stringify({ formFactor: ff.id, completed, unfinished: currentScreen, problems, report }, null, 2)),
+          contentType: "application/json",
+        });
+        await ctx.close();
       }
-    }
-    await ctx.close();
+      expect(problems).toEqual([]);
+    });
   }
-  if (OUT) writeFileSync(join(OUT, "results.json"), JSON.stringify({ problems, report }, null, 2));
-  expect(problems).toEqual([]);
 });
 
 test("signed-out pages (sign-in, first-run setup, device enrollment) pass the same checks at every form factor", async ({ browser, request }) => {
@@ -455,7 +483,7 @@ test("the longest valid values stay inside the page at every form factor: accoun
     { id: "acc_long2", username: long("v", 40), displayName: long("Other", 80), role: "viewer", disabled: true, createdAt: "2026-12-14T00:00:00Z" },
   ];
   const tokens = {
-    tokens: [{ id: "tok_long", name: long("Token", 80), role: "coach", hint: "abcd", account: { username: me.username }, createdAt: "2026-12-14T00:00:00Z", expiresAt: null, lastUsedAt: null, revokedAt: null, state: "active" }],
+    tokens: [{ id: "tok_long", name: long("Token", 80), role: "coach", effectiveRole: "coach", ownerDisabled: false, hint: "abcd", account: { username: me.username }, createdAt: "2026-12-14T00:00:00Z", expiresAt: null, lastUsedAt: null, revokedAt: null, state: "active" }],
     next: null,
     counts: { active: 1, expired: 0, revoked: 0 },
   };

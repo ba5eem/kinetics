@@ -232,7 +232,10 @@ export function LiveView({ sessionId }: { sessionId: string }) {
         <p role="alert" className="px-4">{live.error}</p>
       ) : list.length === 0 ? (
         <div className="card mx-4 p-4 flex flex-col gap-3" data-testid="waiting-for-devices">
-          {waiting.kind === "coach" ? (
+          {endedAt ? (
+            // Audit #156: an ended session takes no devices: no invitation or command to connect one.
+            <p data-testid="ended-without-devices">This session has ended. No device sent data to it, and no device can join it now.</p>
+          ) : waiting.kind === "coach" ? (
             <>
               <p>
                 Waiting for devices. <Link href={`/sessions/${sessionId}/enroll`}>Invite athletes’ devices</Link> with a code, connect the phantom squad with this command, or start a run in the <Link href="/lab">Simulation Lab</Link>.

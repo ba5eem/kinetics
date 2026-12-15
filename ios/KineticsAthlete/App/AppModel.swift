@@ -51,8 +51,19 @@ final class AppModel {
     // MARK: State the screens read
 
     var step: Step = .start {
-        didSet { if step != oldValue { updateSensors() } }
+        didSet {
+            if step != oldValue { updateSensors() }
+            // Each visit to the scanner is one scan with one result (#221).
+            if step == .scan, oldValue != .scan { scanIntake.begin(); scanNotice = nil }
+            if oldValue == .scan, step != .scan { scanIntake.cancel() }
+        }
     }
+    /// The current QR scan: the first deliberate result ends it (#221).
+    private var scanIntake = QRScanIntake()
+    /// Said on the scan screen: the scanner cannot run, or more than one code is in view (#221).
+    private(set) var scanNotice: String?
+    /// The scanner cannot run: the scan screen says why and offers typed entry (#221).
+    var scanUnavailable: Bool { if case .unavailable = scanIntake.state { true } else { false } }
     var serverText: String = UserDefaults.standard.string(forKey: "server") ?? ""
     var codeText: String = ""
     var error: String?
@@ -87,8 +98,11 @@ final class AppModel {
     }
     private(set) var join: ActiveJoin?
     private(set) var status = RecordingEngine.Status(phase: .ready)
-    /// A recording on this phone was interrupted (the app was closed) and can be continued from the pass.
-    private(set) var interrupted = false
+    /// What the joined screen says after a launch (#220): joined and never started, or started and then closed
+    /// with nothing kept to continue.
+    private(set) var joinedLaunch = JoinedLaunch.neverStarted
+    /// A recording on this phone was interrupted (the app was closed after Start) and can be started again.
+    var interrupted: Bool { joinedLaunch == .startedNothingKept }
     /// The recording continued by itself from what was kept on this phone after the app was closed (P08-M04).
     private(set) var resumed = false
     /// What the screen says about that continuation, from the same counts as the loss notice (#235).
@@ -176,7 +190,7 @@ final class AppModel {
         switch step {
         case .joined, .recording:
             allowed = SensorEligibility.allowed(passExpiry: join?.credential.expiry, passStopped: join?.durable.isStopped ?? true,
-                                                recording: recording, now: Date())
+                                                recording: recording, now: Date(), mode: recordingMode)
         default:
             allowed = false
         }
@@ -223,6 +237,7 @@ final class AppModel {
     /// deadline or a permission change that happened while it was suspended takes effect now.
     func reconcileOnResume() {
         updateSensors()
+        strap.foregrounded() // a strap search restarts its scan at once (#246)
         checkPassStillUsable()
         guard let session else { return }
         let authorization = Self.authorization(permission.state)
@@ -359,7 +374,8 @@ final class AppModel {
                 join = nil
                 step = .start
             } else {
-                interrupted = saved.durable.recording != .notStarted
+                // Joined and never started is not an interruption: the pass is saved before Start (#220).
+                joinedLaunch = JoinedLaunch(durable: saved.durable.recording) ?? .neverStarted
                 step = .joined
             }
             return
@@ -400,15 +416,31 @@ final class AppModel {
         return URL(string: text) ?? URL(string: "invalid:")!
     }
 
-    func scanned(_ payload: String) {
+    /// The codes one scanner callback reported (#221). One deliberate result per scan: the link is validated and
+    /// copied, the screen leaves the scanner at once, and only then is its single lookup scheduled, so a second
+    /// code (in the same frame or later) can neither start another lookup nor replace the server and code.
+    func scanned(_ payloads: [String]) {
         guard step == .scan else { return }
-        guard let link = EnrollmentCode.parseLink(payload) else {
-            step = .codeProblem("That QR code is not a Kinetics join code. Ask your coach to show the session's code.")
+        switch scanIntake.receive(payloads) {
+        case .ignored, .unavailable:
             return
+        case .ambiguous:
+            scanNotice = "More than one QR code is in view. Point the camera at your coach's code only."
+        case .notKinetics:
+            step = .codeProblem("That QR code is not a Kinetics join code. Ask your coach to show the session's code.")
+        case .accepted(let address, let code):
+            serverText = address.base.absoluteString
+            codeText = EnrollmentCode.format(code)
+            step = .lookingUp
+            Task { await lookUp(address: address, code: code) }
         }
-        serverText = link.server.base.absoluteString
-        codeText = EnrollmentCode.format(link.code)
-        Task { await lookUp() }
+    }
+
+    /// The scanner could not start or became unavailable (#221): explained, with typed entry offered.
+    func scannerFailed(_ problem: ScannerProblem) {
+        guard step == .scan, case .unavailable(let p) = scanIntake.failed(problem) else { return }
+        log.notice("scanner unavailable: \(p.rawValue, privacy: .public)")
+        scanNotice = p.text
     }
 
     func lookUp() async {
@@ -416,8 +448,12 @@ final class AppModel {
             step = .codeProblem("The server address must start with https:// (your coach can tell you the address).")
             return
         }
+        await lookUp(address: address, code: EnrollmentCode.normalize(codeText))
+    }
+
+    /// Looks up exactly this server and code (a scanned link is passed as it was validated, #221).
+    private func lookUp(address: ServerAddress, code: String) async {
         server = address
-        let code = EnrollmentCode.normalize(codeText)
         step = .lookingUp
         do {
             let found = try await KineticsClient(server: address).lookup(code: code)
@@ -483,9 +519,17 @@ final class AppModel {
         case (.invite, _): return confirmedIdentity
         case (.session_code, .roster): return chosenAthlete != nil
         case (.session_code, .participants):
-            return !participantLabel.trimmingCharacters(in: .whitespaces).isEmpty
-                && !participantMarker.trimmingCharacters(in: .whitespaces).isEmpty
+            // The server's own rules (trimmed, 1–60 and 1–3 code points), before the disclosure or the location
+            // permission, so a value the claim would refuse can be corrected here (#219).
+            return ParticipantFields.problem(.label, participantLabel) == nil
+                && ParticipantFields.problem(.marker, participantMarker) == nil
         }
+    }
+
+    /// What is wrong with a typed name or marker, shown beside that field; nil while it is fine or still untouched.
+    func participantMessage(_ field: ParticipantFields.Field) -> String? {
+        let text = field == .label ? participantLabel : participantMarker
+        return ParticipantFields.message(field, text, edited: !text.isEmpty)
     }
 
     var needsAdultSelfTest: Bool { review?.needsAdultSelfTest ?? false }
@@ -500,7 +544,7 @@ final class AppModel {
         guard let l = lookup else { return nil }
         if let invitee = l.invitee { return invitee.label }
         if let id = chosenAthlete { return l.choices.first { $0.athleteId == id }?.label }
-        let typed = participantLabel.trimmingCharacters(in: .whitespaces)
+        let typed = ParticipantFields.trimmed(participantLabel)
         return typed.isEmpty ? nil : typed
     }
 
@@ -509,7 +553,7 @@ final class AppModel {
         guard let l = lookup else { return nil }
         if let invitee = l.invitee { return invitee.marker }
         if let id = chosenAthlete { return l.choices.first { $0.athleteId == id }?.jersey }
-        let typed = participantMarker.trimmingCharacters(in: .whitespaces)
+        let typed = ParticipantFields.trimmed(participantMarker)
         return typed.isEmpty ? nil : typed
     }
 
@@ -520,6 +564,9 @@ final class AppModel {
     // MARK: - Permissions, then claim
 
     func continueToPermissions() {
+        // A demonstration-only join (a synthetic session on a real phone) asks for no location permission and
+        // starts no sensor: it joins and shows the pass (#171).
+        guard recordingMode.asksLocationPermission else { requestClaim(); return }
         switch permission.state {
         case .allowed: requestClaim()
         case .approximate: step = .permissions(.approximate)
@@ -692,7 +739,9 @@ final class AppModel {
 
     /// A phone records only real measurements into a real session; the Simulator only simulated ones into a
     /// synthetic session (labelled synthetic on every sample).
-    var canRecordHere: Bool { isSynthetic == Self.simulatorBuild }
+    var canRecordHere: Bool { recordingMode.usesSensors }
+    /// How this phone takes part in the session looked up or joined (#171).
+    var recordingMode: RecordingMode { RecordingMode(sessionSynthetic: isSynthetic, simulatorBuild: Self.simulatorBuild) }
 
     /// The pass can still start a recording now (#207). The Start button is enabled only then.
     var passUsable: Bool { join?.credential.usability(now: Date()).isUsable ?? false }
@@ -788,7 +837,7 @@ final class AppModel {
         self.session = session
         self.journal = journal
         storageErased = nil
-        interrupted = false
+        joinedLaunch = .neverStarted
         locationRecovery = LocationStreamRecovery()
         locationNotice = nil
         status = engine.status
@@ -1029,7 +1078,7 @@ final class AppModel {
         stopWaiting()
         claims.cancelAll()
         locationNotice = nil
-        interrupted = false
+        joinedLaunch = .neverStarted
         resumed = false
         resumedText = ""
         storageProblem = nil

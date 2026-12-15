@@ -88,4 +88,35 @@ import Testing
         }
         #expect(throws: DecodingError.self) { try JSONDecoder().decode(ClaimOutcome.self, from: Data(#"{"status":"maybe"}"#.utf8)) }
     }
+
+    /// #184: every heart-rate label the mapper emits passes the server's 64-code-point rule (zod 4.6 counts code points),
+    /// with the same cases the TypeScript test runs through the server's schema.
+    @Test func heartRateSourceLabelsFollowTheServersLengthRule() throws {
+        struct Case: Decodable { var name: String; var input: String; var emitted: String? }
+        struct Sources: Decodable { var maxLength: Int; var cases: [Case]; var overlong: [String] }
+        let f = try JSONDecoder().decode(Sources.self, from: Self.fixture("sources"))
+        #expect(f.maxLength == SampleSource.maxLabelLength)
+        let fix = LocationFix(timestamp: Self.t0, latitude: 21.3, longitude: -157.8, horizontalAccuracy: 5)
+        for c in f.cases {
+            #expect(SampleSource.label(c.input) == c.emitted, "\(c.name)")
+            let sample = try FixMapping.sample(from: fix, seq: 0, previous: nil, hr: (140, c.input)).get()
+            #expect(sample.source.hr == c.emitted, "\(c.name)")
+            // Without a usable label the heart rate is left out with it: never a reading without provenance.
+            #expect(sample.hr == (c.emitted == nil ? nil : 140), "\(c.name)")
+            #expect(sample.wireProblem == nil, "\(c.name)")
+            if let e = c.emitted { #expect(e.unicodeScalars.count <= 64 && !e.isEmpty, "\(c.name)") }
+            _ = try JSONEncoder().encode(sample)
+        }
+        // A sample built with an overlong label by hand is refused before upload, not sent to fail the batch.
+        for label in f.overlong {
+            var sample = try FixMapping.sample(from: fix, seq: 0, previous: nil).get()
+            sample.source.hr = label
+            sample.hr = 140
+            #expect(sample.wireProblem != nil)
+            #expect(throws: EncodingError.self) { try JSONEncoder().encode(sample) }
+            #expect(throws: BatchPlanError.invalidSamples([0])) {
+                try BatchPlanner.batches(sessionId: "s", deviceId: "d", samples: [sample])
+            }
+        }
+    }
 }

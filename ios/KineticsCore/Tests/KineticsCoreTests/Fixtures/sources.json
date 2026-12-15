@@ -1,0 +1,82 @@
+{
+  "comment": "Heart-rate provenance labels (#184). Swift: SampleSource.label(input) must equal emitted (ContractTests.swift), and every emitted label must pass the server's sampleSchema (packages/telemetry/src/ios-contract.test.ts). The server's z.string().max(64) counts Unicode code points (zod 4.6). overlong: labels the server must refuse as they are.",
+  "maxLength": 64,
+  "cases": [
+    {
+      "name": "normal",
+      "input": "ble.hrs",
+      "emitted": "ble.hrs"
+    },
+    {
+      "name": "simulated",
+      "input": "simulated.hrs",
+      "emitted": "simulated.hrs"
+    },
+    {
+      "name": "surroundingSpace",
+      "input": "  ble.hrs\n",
+      "emitted": "ble.hrs"
+    },
+    {
+      "name": "boundary",
+      "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "emitted": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "name": "overByOne",
+      "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "emitted": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "name": "decomposedFifty",
+      "input": "éééééééééééééééééééééééééééééééééééééééééééééééééé",
+      "emitted": "éééééééééééééééééééééééééééééééééééééééééééééééééé"
+    },
+    {
+      "name": "decomposedSeventy",
+      "input": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+      "emitted": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+    },
+    {
+      "name": "astralAtTheBoundary",
+      "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa🏈",
+      "emitted": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa🏈"
+    },
+    {
+      "name": "astralOverTheBoundary",
+      "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa🏈🏈",
+      "emitted": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa🏈"
+    },
+    {
+      "name": "modifierSequenceNotSplit",
+      "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa👍🏽",
+      "emitted": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "name": "flagNotSplit",
+      "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa🇺🇸",
+      "emitted": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "name": "flagAtTheBoundary",
+      "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa🇺🇸b",
+      "emitted": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa🇺🇸"
+    },
+    {
+      "name": "blank",
+      "input": "   ",
+      "emitted": null
+    },
+    {
+      "name": "empty",
+      "input": "",
+      "emitted": null
+    }
+  ],
+  "overlong": [
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "éééééééééééééééééééééééééééééééééééééééééééééééééé",
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa🏈🏈",
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa🇺🇸"
+  ]
+}

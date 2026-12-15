@@ -45,7 +45,7 @@ public struct ReviewedEnrollment: Equatable, Sendable {
         case noRosterChoice
         /// The roster entry is not one the lookup offered.
         case unknownRosterEntry
-        /// A name (1–60) and a marker (1–3) are both needed.
+        /// A name (1–60) and a marker (1–3) are both needed, measured as the server measures them (`ParticipantFields`).
         case participantIncomplete
     }
 
@@ -76,7 +76,8 @@ public struct ReviewedEnrollment: Equatable, Sendable {
             guard lookup.choices.contains(where: { $0.athleteId == id }) else { throw .unknownRosterEntry }
             athleteId = id
         case (.session_code, .participants):
-            guard (1...60).contains(identity.label.utf16.count), (1...3).contains(identity.marker.utf16.count) else {
+            guard ParticipantFields.problem(.label, identity.label) == nil,
+                  ParticipantFields.problem(.marker, identity.marker) == nil else {
                 throw .participantIncomplete
             }
             participant = Participant(label: identity.label, marker: identity.marker)
@@ -86,6 +87,64 @@ public struct ReviewedEnrollment: Equatable, Sendable {
         adultSelfTest = review.needsAdultSelfTest
         self.athleteId = athleteId
         self.participant = participant
+    }
+}
+
+/// The name and marker a participant types (session codes without a season), checked exactly as the server's
+/// claim schema checks them (#219): `z.string().trim().min(1).max(n)`, with JavaScript's `trim()` white space and
+/// zod 4.6's length, which counts Unicode code points (so "é" typed either way, or one emoji, is one; a flag is two).
+/// The shared fixture `Fixtures/participants.json` holds the cases both sides run.
+public enum ParticipantFields {
+    public enum Field: String, Equatable, Sendable, CaseIterable { case label, marker }
+    public enum Problem: Equatable, Sendable {
+        case blank
+        case tooLong(max: Int)
+    }
+
+    public static func maxLength(_ field: Field) -> Int { field == .label ? 60 : 3 }
+
+    /// The characters JavaScript's `String.prototype.trim` removes: WhiteSpace (tab, VT, FF, space, NBSP, BOM and
+    /// every Space_Separator) and LineTerminator (LF, CR, LS, PS). Not U+0085 or U+180E, which Swift's
+    /// `whitespacesAndNewlines` treats differently.
+    static func isJSWhiteSpace(_ u: Unicode.Scalar) -> Bool {
+        switch u.value {
+        case 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x20, 0xA0, 0x1680, 0x2000...0x200A, 0x2028, 0x2029, 0x202F, 0x205F,
+             0x3000, 0xFEFF: true
+        default: false
+        }
+    }
+
+    /// The text as the server stores it: trimmed the way JavaScript trims.
+    public static func trimmed(_ text: String) -> String {
+        let scalars = text.unicodeScalars
+        guard let first = scalars.firstIndex(where: { !isJSWhiteSpace($0) }),
+              let last = scalars.lastIndex(where: { !isJSWhiteSpace($0) }) else { return "" }
+        return String(scalars[first...last])
+    }
+
+    /// The length the server measures (code points of the trimmed text).
+    public static func length(_ text: String) -> Int { trimmed(text).unicodeScalars.count }
+
+    /// Why the server would refuse this value for `field`, or nil when it accepts it.
+    public static func problem(_ field: Field, _ text: String) -> Problem? {
+        let n = length(text)
+        if n == 0 { return .blank }
+        if n > maxLength(field) { return .tooLong(max: maxLength(field)) }
+        return nil
+    }
+
+    /// The explanation shown beside the field (and read by VoiceOver), or nil when the value is fine. A blank field
+    /// that was never typed in says nothing yet: Continue is disabled and the field's label already asks for it.
+    public static func message(_ field: Field, _ text: String, edited: Bool = true) -> String? {
+        switch problem(field, text) {
+        case nil: return nil
+        case .blank: return edited ? (field == .label ? "Enter your name." : "Enter a marker.") : nil
+        case .tooLong(let max):
+            let n = length(text)
+            return field == .label
+                ? "Use at most \(max) characters (\(n) now)."
+                : "Use at most \(max) characters (\(n) now). Some emoji and flags count as more than one."
+        }
     }
 }
 
@@ -283,5 +342,74 @@ public struct LocationStreamRecovery: Equatable, Sendable {
     /// Words for the screen while a restart is pending.
     public var notice: String? {
         restarts == 0 ? nil : "Location updates stopped. Restarting them (attempt \(restarts) of \(Self.maxRestarts))."
+    }
+}
+
+/// Why the camera scanner cannot run (#221): VisionKit's `ScanningUnavailable`, or a start that failed otherwise.
+public enum ScannerProblem: String, Equatable, Sendable {
+    case cameraNotAllowed
+    case unsupported
+    case other
+
+    /// Said on the scan screen, which keeps "Type the code instead".
+    public var text: String {
+        switch self {
+        case .cameraNotAllowed: "The camera is not allowed for Kinetics. Type the code instead, or allow the camera in Settings."
+        case .unsupported: "This iPhone cannot scan codes here. Type the code instead."
+        case .other: "The camera could not start. Type the code instead, or go back and try again."
+        }
+    }
+}
+
+/// One scan of the coach's QR code (#221): the first deliberate result ends it, so codes seen later, or two codes
+/// in one frame, can never start a second lookup or replace the server and code that are being looked up. Fed by
+/// the scanner's delegate callbacks; `begin()` starts a fresh scan (also after going back to the scanner).
+public struct QRScanIntake: Equatable, Sendable {
+    public enum State: Equatable, Sendable {
+        case idle
+        case scanning
+        /// A result was taken (a Kinetics link, or a code that is not one): nothing more is accepted.
+        case finished
+        case unavailable(ScannerProblem)
+    }
+
+    public enum Outcome: Equatable, Sendable {
+        /// Nothing to do: no code, not scanning any more, or the same codes as before.
+        case ignored
+        /// More than one different code is in view: none is taken; the person points at one.
+        case ambiguous
+        /// One code, not a Kinetics link: the scan ends.
+        case notKinetics
+        /// One Kinetics link, validated: the scan ends and this is looked up, once.
+        case accepted(server: ServerAddress, code: String)
+        /// The scanner cannot run: explained, with typed entry offered.
+        case unavailable(ScannerProblem)
+    }
+
+    public private(set) var state: State = .idle
+
+    public init() {}
+
+    public mutating func begin() { state = .scanning }
+
+    /// The person left the scanner (Back, or typing instead).
+    public mutating func cancel() { state = .idle }
+
+    /// The codes one delegate callback reported (all of them, not one at a time).
+    public mutating func receive(_ payloads: [String]) -> Outcome {
+        guard state == .scanning else { return .ignored }
+        let distinct = Set(payloads.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })
+        guard let only = distinct.first else { return .ignored }
+        guard distinct.count == 1 else { return .ambiguous }
+        state = .finished
+        guard let link = EnrollmentCode.parseLink(only) else { return .notKinetics }
+        return .accepted(server: link.server, code: link.code)
+    }
+
+    /// The scanner failed to start or became unavailable.
+    public mutating func failed(_ problem: ScannerProblem) -> Outcome {
+        guard state == .scanning else { return .ignored }
+        state = .unavailable(problem)
+        return .unavailable(problem)
     }
 }

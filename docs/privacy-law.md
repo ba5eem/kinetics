@@ -14,7 +14,7 @@ Kinetics is self-hosted software. A school or club that runs it is the party tha
 
 - **Fact [S20][S48]:** Schools generally need written consent before disclosing personally identifiable information from education records. Under the "school official" exception they may disclose to an outside party, such as a software provider, that performs a service the school would otherwise use employees for, has a legitimate educational interest, is under the school's **direct control** with respect to use and maintenance of the records, and is bound by FERPA's limits on use and re-disclosure.
 - **Assumption, not confirmed:** whether training telemetry kept by a coach is an "education record" depends on how the school maintains it. The project did not find Department of Education guidance on athletic-tracking data specifically.
-- **What Kinetics does:** a self-hosted install keeps the records on the school's own server, under its direct control. Retention, deletion and export are under the school's control (deletion and retention settings are P09-M03 / P10-M04; export exists since P03-M04 and is now audited). Access is limited to named accounts in the school's organization, with roles, and reads of an athlete's history and exports are written to the access audit (§5 of `docs/security.md`).
+- **What Kinetics does:** a self-hosted install keeps the records on the school's own server, under its direct control. Retention, deletion and export are under the school's control (deletion and retention settings are P09-M03 / P10-M04; export exists since P03-M04 and is now audited). Access is limited to named accounts in the school's organization, with roles. The access audit records exports (started, and whether they finished sending), athlete-history reads (whether they completed), season and session-sheet reads and every recorded change; other reads of athlete data, such as session pages, replay and the live view, are not audited individually (§6 of `docs/security.md` lists the events).
 
 ### 2.2 COPPA (Children's Online Privacy Protection Rule)
 
@@ -34,7 +34,7 @@ Kinetics is self-hosted software. A school or club that runs it is the party tha
 
 - **Fact [S52][S53]:** heart-rate measurements are generally treated as data concerning health, a special category under Article 9. Processing it needs both an Article 6 lawful basis and an Article 9 condition; legitimate interests is not an Article 9 condition. Explicit consent is the usual route for sport clubs.
 - **Not covered by this research pass:** Article 8's age thresholds for information-society services (member states set 13–16) and how they apply to a school's own processing. A club in the EU/UK needs local advice.
-- **What Kinetics does:** heart rate is only recorded when a device sends it during an authorized session; unknown is null. Data stays with the club (controller). Role-based access limits who can read it, and reads of an athlete's history are audited.
+- **What Kinetics does:** heart rate is only recorded when a device sends it during an authorized session; unknown is null. Data stays with the club (controller). Role-based access limits who can read it; athlete-history reads and exports are audited, other reads are not (`docs/security.md` §6).
 
 ### 3.2 Philippines: Data Privacy Act of 2012 (RA 10173)
 
@@ -47,7 +47,7 @@ Kinetics is self-hosted software. A school or club that runs it is the party tha
 2. Every install is a set of **organizations**; data never crosses organizations, and an account belongs to exactly one.
 3. Access is by named account with a role; there is no anonymous read of athlete data.
 4. Device credentials are session-scoped and stop working when the session ends, so tracking ends with the session.
-5. Access to athlete data, exports and administrative changes are audited and the audit is visible to the organization's administrators.
+5. Exports, athlete-history, season and session-sheet reads, and every recorded change are audited (the listed events only; other reads of athlete data are not), and the audit is visible to the organization's administrators. An audited export or read records what the server did (started, finished sending, failed), not that a person opened the data.
 6. Kinetics will never say it is FERPA, COPPA, GDPR or state-law compliant. Documentation tells schools which questions to take to their own counsel (this file).
 7. (P07-M02) Rosters hold only a school-controlled identifier, a display name, jersey, positions and a device: no email, date of birth, contact, grade or medical fields. Search summaries of 34 CFR § 99.3 (checked 2026-12-12; eCFR and the 2022 govinfo edition) say sports participation and athletes' height and weight may be directory information, but a student identification number generally is not; so a school may prefer a team-specific code to its student number. Notes warn coaches not to record health or medical information. Details: `docs/teams.md` §1.
 

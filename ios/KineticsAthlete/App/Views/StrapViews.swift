@@ -6,6 +6,9 @@ import KineticsCore
 struct StrapView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    /// The row tapped, waiting for the person to confirm it is their strap (#248). Bound to the strap's identity,
+    /// not to its position in the list.
+    @State private var pending: StrapText.Row?
 
     var body: some View {
         let strap = model.strap
@@ -24,7 +27,7 @@ struct StrapView: View {
                 }
                 if strap.hasStrap {
                     Section("Your strap") {
-                        StatusRow(label: StrapText.name(strap.strap.chosenName), value: strap.status)
+                        StatusRow(label: strap.chosenTitle, value: strap.status)
                             .accessibilityIdentifier("strap-status")
                         if !strap.details.isEmpty {
                             Text(strap.details).font(.subheadline).foregroundStyle(.secondary)
@@ -42,32 +45,42 @@ struct StrapView: View {
                             .frame(minHeight: 44)
                             .accessibilityIdentifier("strap-action-\(action.rawValue)")
                         }
-                        Button("Stop using this strap", role: .destructive) { strap.forget() }
+                        // Forgets it and, as this screen stays open, searches for another at once (#247).
+                        Button("Stop using this strap", role: .destructive) { strap.stopUsing() }
                             .frame(minHeight: 44)
                             .accessibilityIdentifier("strap-forget")
                     }
                 } else {
                     Section("Straps nearby") {
-                        if case .unavailable = strap.strap.phase {
-                            Text(strap.status).accessibilityIdentifier("strap-status")
+                        // Said from the actual search: scanning, waiting for Bluetooth, off, not allowed, or not
+                        // in a session (#247); never "Searching…" when no scan runs. Shown also while straps are
+                        // listed: after "Stop using this strap" the search restarts with the remembered rows still
+                        // here, and the person must see that it is searching again (UI walk, #247 CI follow-up).
+                        Group {
+                            Label(StrapText.searchLabel(strap.strap),
+                                  systemImage: strap.strap.searchState == .scanning ? "dot.radiowaves.left.and.right" : "exclamationmark.triangle")
+                                .accessibilityElement(children: .combine)
+                                .accessibilityIdentifier("strap-searching")
                             if strap.strap.radio == .unauthorized {
                                 Button("Open Settings") { model.openSettings() }.frame(minHeight: 44)
                             }
-                        } else if strap.strap.nearby.isEmpty {
-                            Label("Searching… Wear the strap (moisten the contacts) so it switches on.", systemImage: "dot.radiowaves.left.and.right")
-                                .accessibilityIdentifier("strap-searching")
                         }
-                        ForEach(strap.strap.nearby) { d in
-                            Button { strap.choose(d) } label: {
-                                HStack {
-                                    Text(StrapText.name(d.name)).fontWeight(.semibold)
+                        // Rows keep their place as signals change, and each has a tag so equal names differ (#248).
+                        ForEach(StrapText.rows(strap.strap.nearby)) { row in
+                            Button { pending = row } label: {
+                                HStack(alignment: .firstTextBaseline) {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(row.name).fontWeight(.semibold)
+                                        Text("Tag \(row.tag)").font(.subheadline.monospaced()).foregroundStyle(.secondary)
+                                    }
                                     Spacer()
-                                    Text(signal(d.rssi)).foregroundStyle(.secondary)
+                                    Text(row.signal).foregroundStyle(.secondary)
                                 }
                                 .frame(minHeight: 44)
                             }
-                            .accessibilityIdentifier("strap-\(d.id)")
-                            .accessibilityHint("Connects this strap")
+                            .accessibilityLabel(row.spoken)
+                            .accessibilityIdentifier("strap-\(row.id)")
+                            .accessibilityHint("Asks before connecting this strap")
                         }
                     }
                 }
@@ -80,13 +93,21 @@ struct StrapView: View {
                 }
             }
         }
-        .onAppear { if !strap.hasStrap { strap.search() } }
-        .onDisappear { strap.stopSearching() }
-    }
-
-    private func signal(_ rssi: Int?) -> String {
-        guard let r = rssi else { return "signal unknown" }
-        return r > -60 ? "strong signal" : r > -80 ? "medium signal" : "weak signal"
+        // One question before connecting, with Cancel: a mistaken tap takes no heart rate (#248).
+        .confirmationDialog(pending.map { StrapText.confirmation($0).title } ?? "",
+                            isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
+                            titleVisibility: .visible, presenting: pending) { row in
+            Button("Use this strap") {
+                if let d = model.strap.strap.nearby.first(where: { $0.id == row.id }) { model.strap.choose(d) }
+                pending = nil
+            }
+            .accessibilityIdentifier("strap-confirm")
+            Button("Cancel", role: .cancel) { pending = nil }
+        } message: { row in
+            Text(StrapText.confirmation(row).message)
+        }
+        .onAppear { strap.screenAppeared() }
+        .onDisappear { strap.screenDisappeared() }
     }
 }
 

@@ -23,6 +23,7 @@ import {
   type Season,
   type SeasonDetail,
   type SeasonSession,
+  type SessionEvent,
   type SessionNote,
   type SessionSheet,
   type SheetDrill,
@@ -33,6 +34,7 @@ import { coach, admin, memberOf, orgOf, ownedSession, viewer } from "./auth/acce
 import { audit, type Principal } from "./auth/repo";
 import { tx } from "./db";
 import * as repo from "./repo";
+import { windowsOf } from "@kinetics/metrics";
 
 /**
  * Teams, seasons, rosters, device assignments and session records (P07-M02, D-042, docs/teams.md).
@@ -45,6 +47,15 @@ import * as repo from "./repo";
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const MAX_CLOCK_AHEAD_MS = 5 * 60 * 1000;
 const L = TEAM_LIMITS;
+
+/**
+ * Audit #120: capacity checks and the writes they guard run in one transaction holding this advisory lock for the
+ * owning record (`team:<org>`, `season:<team>`, `roster:<season>`, `note:<session>`, `substitution:<session>`), so
+ * two writers at the limit cannot both pass the count. Independent parents do not wait for each other.
+ */
+const CAPACITY_LOCK = 7310440;
+const capacityLock = (db: Db, scope: "team" | "season" | "roster" | "note" | "substitution", parentId: string) =>
+  db.query("SELECT pg_advisory_xact_lock($1, hashtext($2))", [CAPACITY_LOCK, `${scope}:${parentId}`]);
 
 const newId = (prefix: string) => `${prefix}_${randomBytes(9).toString("base64url")}`;
 
@@ -156,9 +167,78 @@ async function deleteSeasonRecords(db: Db, seasonIds: string[]): Promise<{ sessi
 }
 
 /**
+ * The drills of a session record (audit #123), on the same timeline as the metrics windows (`windowsOf`): a drill
+ * ends at the next drill event, or at the session's end. `end` is null only while the session runs and the drill is
+ * still open; `endedBy` says what ended it, so the effective end of a finished session is never shown as an
+ * explicit drill end. One ordered pass.
+ */
+export function sheetDrills(session: { startedAt: string; endedAt: string | null }, events: readonly SessionEvent[]): SheetDrill[] {
+  const windows = new Map(windowsOf(session, events, Date.now()).filter((w) => w.kind === "drill").map((w) => [w.id, w]));
+  const ordered = events.filter((e) => e.kind === "drill_start" || e.kind === "drill_end").sort((a, b) => Date.parse(a.t) - Date.parse(b.t));
+  const out: SheetDrill[] = [];
+  ordered.forEach((e, i) => {
+    if (e.kind !== "drill_start") return;
+    const w = windows.get(e.id)!;
+    const next = ordered[i + 1];
+    const endedBy: SheetDrill["endedBy"] = next ? (next.kind === "drill_end" ? "drill_end" : "next_drill") : session.endedAt ? "session_end" : null;
+    out.push({ label: e.label ?? "Drill", start: e.t, end: w.open ? null : w.to, endedBy });
+  });
+  return out;
+}
+
+/** Practices and games per page of a season (audit #119). */
+export const SEASON_SESSIONS_PAGE = 100;
+const seasonSessionsQuerySchema = z
+  .object({ after: z.string().regex(ID_RE).optional(), limit: z.coerce.number().int().min(1).max(500).default(SEASON_SESSIONS_PAGE) })
+  .strict();
+
+/**
+ * One page of a season's practices and games, newest first by start time, then id (audit #119): a stable keyset, so
+ * equal start times and sessions started between requests neither repeat nor skip one. Attendance is counted for
+ * the page only. `total` is every session of the season; `next` the cursor for the following page (null at the end).
+ */
+export async function seasonSessionsPage(
+  db: Db,
+  seasonId: string,
+  after: string | null,
+  limit: number,
+): Promise<{ sessions: SeasonSession[]; next: string | null; total: number } | { error: "invalid_after" }> {
+  if (after !== null) {
+    const c = await db.query("SELECT 1 FROM session WHERE id = $1 AND season_id = $2", [after, seasonId]);
+    if (!c.rowCount) return { error: "invalid_after" };
+  }
+  const r = await db.query<{
+    id: string; name: string; kind: SeasonSession["kind"]; opponent: string | null; started_at: Date; ended_at: Date | null; synthetic: boolean; counts: Record<string, number> | null;
+  }>(
+    `SELECT x.id, x.name, x.kind, x.opponent, x.started_at, x.ended_at, x.synthetic,
+       (SELECT json_object_agg(status, n) FROM (SELECT status, count(*)::int AS n FROM attendance a WHERE a.session_id = x.id GROUP BY status) c) AS counts
+     FROM (SELECT * FROM session WHERE season_id = $1
+             AND ($2::text IS NULL OR (started_at, id) < (SELECT started_at, id FROM session WHERE id = $2))
+           ORDER BY started_at DESC, id DESC LIMIT $3) x
+     ORDER BY x.started_at DESC, x.id DESC`,
+    [seasonId, after, limit + 1],
+  );
+  const more = r.rows.length > limit;
+  if (more) r.rows.length = limit;
+  const total = Number((await db.query<{ n: string }>("SELECT count(*) AS n FROM session WHERE season_id = $1", [seasonId])).rows[0]!.n);
+  return {
+    sessions: r.rows.map((x) => ({
+      id: x.id, name: x.name, kind: x.kind, opponent: x.opponent, startedAt: x.started_at.toISOString(), endedAt: x.ended_at?.toISOString() ?? null, synthetic: x.synthetic,
+      attendance: Object.fromEntries(ATTENDANCE_STATUSES.map((k) => [k, x.counts?.[k] ?? 0])) as Record<AttendanceStatus, number>,
+    })),
+    next: more ? r.rows[r.rows.length - 1]!.id : null,
+    total,
+  };
+}
+
+/** A field marker for a roster athlete without a jersey: up to three initials, letters only (jerseys are digits). */
+export const rosterInitials = (name: string) =>
+  name.split(/\s+/).filter(Boolean).map((w) => w[0]!.toUpperCase()).join("").slice(0, 3) || "?";
+
+/**
  * Device assignment (P07-M02): a device registered in a season's session, and assigned on that season's
  * roster to an active athlete, is bound to that athlete: the athlete's id, name, jersey and first position
- * replace what the device sent, and the team is the season's team: its stable id (audit #110, which analytics
+ * replace what the device sent (a missing jersey becomes the athlete's initials, a missing position stays null), and the team is the season's team: its stable id (audit #110, which analytics
  * groups by) and its full name as it is now (never cut short). Other devices register as sent.
  */
 export async function bindToRoster(db: Db, seasonId: string, d: RegisterDevice): Promise<{ device: RegisterDevice; bound: boolean; teamId: string | null }> {
@@ -177,9 +257,11 @@ export async function bindToRoster(db: Db, seasonId: string, d: RegisterDevice):
       ...d,
       athleteId: row.athlete_id,
       athleteLabel: row.display_name,
-      marker: row.jersey ?? d.marker,
+      // Audit #116: only what the roster holds. No jersey: the athlete's initials (letters, which a jersey number never
+      // is), never the device's marker; no position: unknown (null), never the device's.
+      marker: row.jersey ?? rosterInitials(row.display_name),
       team: row.team_name,
-      playingPosition: row.positions[0] ?? d.playingPosition,
+      playingPosition: row.positions[0] ?? null,
     },
   };
 }
@@ -232,14 +314,17 @@ export function registerTeamsRoutes(app: FastifyInstance, ctx: Ctx) {
   app.post("/v1/teams", coach, async (req, reply) => {
     const body = parse(createTeamSchema, req.body, reply);
     if (!body) return;
-    const n = await pool.query<{ n: string }>("SELECT count(*) AS n FROM team WHERE org_id = $1", [orgOf(req)]);
-    if (Number(n.rows[0]!.n) >= L.teams) return reply.code(409).send({ error: "too_many_teams" });
     const id = newId("team");
     try {
-      await tx(pool, async (c) => {
+      const full = await tx(pool, async (c) => {
+        await capacityLock(c, "team", orgOf(req));
+        const n = await c.query<{ n: string }>("SELECT count(*) AS n FROM team WHERE org_id = $1", [orgOf(req)]);
+        if (Number(n.rows[0]!.n) >= L.teams) return true;
         await c.query("INSERT INTO team (id, org_id, name, level, synthetic) VALUES ($1, $2, $3, $4, $5)", [id, orgOf(req), body.name, body.level, body.synthetic]);
         await log(req, "team.create", "team", id, undefined, c);
+        return false;
       });
+      if (full) return reply.code(409).send({ error: "too_many_teams" });
     } catch (e) {
       if (unique(e)) return reply.code(409).send({ error: "team_name_taken" });
       throw e;
@@ -309,14 +394,17 @@ export function registerTeamsRoutes(app: FastifyInstance, ctx: Ctx) {
     const body = parse(seasonSchema, req.body, reply);
     if (!body) return;
     if (!(await getTeam(pool, id))) return reply.code(404).send({ error: "team_not_found" });
-    const n = await pool.query<{ n: string }>("SELECT count(*) AS n FROM season WHERE team_id = $1", [id]);
-    if (Number(n.rows[0]!.n) >= L.seasonsPerTeam) return reply.code(409).send({ error: "too_many_seasons" });
     const sid = newId("sea");
     try {
-      await tx(pool, async (c) => {
+      const full = await tx(pool, async (c) => {
+        await capacityLock(c, "season", id);
+        const n = await c.query<{ n: string }>("SELECT count(*) AS n FROM season WHERE team_id = $1", [id]);
+        if (Number(n.rows[0]!.n) >= L.seasonsPerTeam) return true;
         await c.query("INSERT INTO season (id, team_id, name, starts_on, ends_on) VALUES ($1, $2, $3, $4, $5)", [sid, id, body.name, body.startsOn, body.endsOn]);
         await log(req, "season.create", "season", sid, { team: id }, c);
+        return false;
       });
+      if (full) return reply.code(409).send({ error: "too_many_seasons" });
     } catch (e) {
       if (unique(e)) return reply.code(409).send({ error: "season_name_taken" });
       throw e;
@@ -330,25 +418,28 @@ export function registerTeamsRoutes(app: FastifyInstance, ctx: Ctx) {
     const s = await getSeason(pool, id);
     if (!s) return reply.code(404).send({ error: "season_not_found" });
     const t = (await getTeam(pool, s.teamId))!;
-    const sessions = await pool.query<{
-      id: string; name: string; kind: SeasonSession["kind"]; opponent: string | null; started_at: Date; ended_at: Date | null; synthetic: boolean; counts: Record<string, number> | null;
-    }>(
-      `SELECT x.id, x.name, x.kind, x.opponent, x.started_at, x.ended_at, x.synthetic,
-         (SELECT json_object_agg(status, n) FROM (SELECT status, count(*)::int AS n FROM attendance a WHERE a.session_id = x.id GROUP BY status) c) AS counts
-       FROM session x WHERE x.season_id = $1 ORDER BY x.started_at DESC, x.id LIMIT 500`,
-      [id],
-    );
+    const page = await seasonSessionsPage(pool, id, null, SEASON_SESSIONS_PAGE);
     await log(req, "season.read", "season", id);
     const out: SeasonDetail = {
       team: t,
       season: s,
       roster: await seasonRoster(pool, id),
-      sessions: sessions.rows.map((r) => ({
-        id: r.id, name: r.name, kind: r.kind, opponent: r.opponent, startedAt: r.started_at.toISOString(), endedAt: r.ended_at?.toISOString() ?? null, synthetic: r.synthetic,
-        attendance: Object.fromEntries(ATTENDANCE_STATUSES.map((k) => [k, r.counts?.[k] ?? 0])) as Record<AttendanceStatus, number>,
-      })),
+      sessions: "error" in page ? [] : page.sessions,
+      sessionsTotal: "error" in page ? 0 : page.total,
+      sessionsNext: "error" in page ? null : page.next,
     };
     return out;
+  });
+
+  // Older practices and games of the season, a page at a time (audit #119): ?after=<last session id>&limit=1–500.
+  app.get("/v1/seasons/:id/sessions", season("viewer"), async (req, reply) => {
+    const id = param(req, reply);
+    if (!id) return;
+    const q = parse(seasonSessionsQuerySchema, req.query, reply);
+    if (!q) return;
+    const page = await seasonSessionsPage(pool, id, q.after ?? null, q.limit);
+    if ("error" in page) return reply.code(400).send({ error: page.error });
+    return page;
   });
 
   app.put("/v1/seasons/:id", season("coach"), async (req, reply) => {
@@ -424,6 +515,8 @@ export function registerTeamsRoutes(app: FastifyInstance, ctx: Ctx) {
     if (!ctxS) return reply.code(404).send({ error: "season_not_found" });
     try {
       const out = await tx(pool, async (c) => {
+        // One bound for single additions and the synthetic fill (audit #120).
+        await capacityLock(c, "roster", id);
         if ((await rosterCount(c, id)) >= L.rosterPerSeason) return { error: "roster_full" as const };
         const known = await existingAthlete(c, orgOf(req), body.schoolRef);
         let athleteId = known?.athleteId;
@@ -471,6 +564,7 @@ export function registerTeamsRoutes(app: FastifyInstance, ctx: Ctx) {
     if (!ctxS) return reply.code(404).send({ error: "season_not_found" });
     if (!ctxS.synthetic) return reply.code(422).send({ error: "synthetic_only" });
     const added = await tx(pool, async (c) => {
+      await capacityLock(c, "roster", id);
       const have = await seasonRoster(c, id);
       if (have.length + body.count > L.rosterPerSeason) return null;
       const devices = new Set(have.map((e) => e.deviceId));
@@ -640,17 +734,7 @@ export function registerTeamsRoutes(app: FastifyInstance, ctx: Ctx) {
       pool.query<{ athlete_id: string; device_id: string }>("SELECT athlete_id, device_id FROM session_device WHERE session_id = $1 ORDER BY device_id", [id]),
       repo.listEvents(pool, id),
     ]);
-    const drills: SheetDrill[] = [];
-    for (const e of events) {
-      if (e.kind === "drill_start") {
-        const open = drills.find((d) => d.end === null);
-        if (open) open.end = e.t;
-        drills.push({ label: e.label ?? "Drill", start: e.t, end: null });
-      } else if (e.kind === "drill_end") {
-        const open = drills.find((d) => d.end === null);
-        if (open) open.end = e.t;
-      }
-    }
+    const drills = sheetDrills({ startedAt: s.started_at.toISOString(), endedAt: s.ended_at?.toISOString() ?? null }, events);
     const devs: Record<string, string[]> = {};
     for (const d of devices.rows) (devs[d.athlete_id] ??= []).push(d.device_id);
     await log(req, "sheet.read", "session", id);
@@ -733,9 +817,10 @@ export function registerTeamsRoutes(app: FastifyInstance, ctx: Ctx) {
     const s = await sessionCtx(id);
     if (!s) return reply.code(404).send({ error: "session_not_found" });
     if (body.athleteId !== null && !(await inSession(s, body.athleteId))) return reply.code(404).send({ error: "not_on_roster" });
-    const n = await pool.query<{ n: string }>("SELECT count(*) AS n FROM session_note WHERE session_id = $1", [id]);
-    if (Number(n.rows[0]!.n) >= L.notesPerSession) return reply.code(409).send({ error: "too_many_notes" });
     const r = await tx(pool, async (c) => {
+      await capacityLock(c, "note", id);
+      const n = await c.query<{ n: string }>("SELECT count(*) AS n FROM session_note WHERE session_id = $1", [id]);
+      if (Number(n.rows[0]!.n) >= L.notesPerSession) return null;
       const ins = await c.query<{ id: string; created_at: Date }>(
         "INSERT INTO session_note (session_id, athlete_id, body, author) VALUES ($1, $2, $3, $4) RETURNING id, created_at",
         [id, body.athleteId, body.body, authorOf(memberOf(req))],
@@ -743,6 +828,7 @@ export function registerTeamsRoutes(app: FastifyInstance, ctx: Ctx) {
       await log(req, "note.create", "session", id, { note: String(ins.rows[0]!.id) }, c);
       return ins;
     });
+    if (!r) return reply.code(409).send({ error: "too_many_notes" });
     const note: SessionNote = { id: String(r.rows[0]!.id), athleteId: body.athleteId, body: body.body, author: authorOf(req.principal), createdAt: r.rows[0]!.created_at.toISOString() };
     return reply.code(201).send(note);
   });
@@ -770,12 +856,25 @@ export function registerTeamsRoutes(app: FastifyInstance, ctx: Ctx) {
     if (!s) return reply.code(404).send({ error: "session_not_found" });
     if (s.kind !== "game") return reply.code(422).send({ error: "substitutions_need_a_game" });
     for (const a of [body.inAthleteId, body.outAthleteId]) if (a !== null && !(await inSession(s, a))) return reply.code(404).send({ error: "not_on_roster" });
+    // Audit #113: a substitution lies on the game's timeline, between its start and its end (or now while it runs),
+    // with the same 5-minute clock tolerance as telemetry. After the end a time must be given: "now" is not in the game.
     const received = now();
+    const window = { startedAt: s.started_at.toISOString(), endedAt: s.ended_at?.toISOString() ?? null, toleranceS: MAX_CLOCK_AHEAD_MS / 1000 };
+    if (body.t === undefined && s.ended_at) {
+      return reply.code(422).send({ error: "time_required", message: "This game has ended: give the time of the substitution, within the game.", ...window });
+    }
     const t = body.t === undefined ? received : new Date(body.t);
-    if (t.getTime() - received.getTime() > MAX_CLOCK_AHEAD_MS) return reply.code(422).send({ error: "time_in_future" });
-    const n = await pool.query<{ n: string }>("SELECT count(*) AS n FROM substitution WHERE session_id = $1", [id]);
-    if (Number(n.rows[0]!.n) >= L.substitutionsPerSession) return reply.code(409).send({ error: "too_many_substitutions" });
+    if (t.getTime() < s.started_at.getTime() - MAX_CLOCK_AHEAD_MS) {
+      return reply.code(422).send({ error: "time_before_start", message: "That time is before the game started.", ...window });
+    }
+    if (s.ended_at && t.getTime() > s.ended_at.getTime() + MAX_CLOCK_AHEAD_MS) {
+      return reply.code(422).send({ error: "time_after_end", message: "That time is after the game ended.", ...window });
+    }
+    if (t.getTime() - received.getTime() > MAX_CLOCK_AHEAD_MS) return reply.code(422).send({ error: "time_in_future", message: "That time is in the future.", ...window });
     const r = await tx(pool, async (c) => {
+      await capacityLock(c, "substitution", id);
+      const n = await c.query<{ n: string }>("SELECT count(*) AS n FROM substitution WHERE session_id = $1", [id]);
+      if (Number(n.rows[0]!.n) >= L.substitutionsPerSession) return null;
       const ins = await c.query<{ id: string; created_at: Date }>(
         "INSERT INTO substitution (session_id, t, athlete_in, athlete_out, author) VALUES ($1, $2, $3, $4, $5) RETURNING id, created_at",
         [id, t, body.inAthleteId, body.outAthleteId, authorOf(req.principal)],
@@ -783,6 +882,7 @@ export function registerTeamsRoutes(app: FastifyInstance, ctx: Ctx) {
       await log(req, "substitution.create", "session", id, { substitution: String(ins.rows[0]!.id) }, c);
       return ins;
     });
+    if (!r) return reply.code(409).send({ error: "too_many_substitutions" });
     const sub: Substitution = { id: String(r.rows[0]!.id), t: t.toISOString(), inAthleteId: body.inAthleteId, outAthleteId: body.outAthleteId, author: authorOf(req.principal), createdAt: r.rows[0]!.created_at.toISOString() };
     return reply.code(201).send(sub);
   });

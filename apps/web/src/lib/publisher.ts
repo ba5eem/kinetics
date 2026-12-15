@@ -56,6 +56,26 @@ export function classifySendFailure(status: number | null): SendOutcome {
 }
 
 /**
+ * What one send's answer means for its batch (audit #236). A `202` is accepted; after the session ended
+ * (`sessionEnded`), the server stored only what was measured before the end and refused the rest (`afterEnd`, and
+ * `beforeStart` for samples before this device's interval), so `sent + refused` is always the batch size. Any other
+ * answer is classified by `classifySendFailure`.
+ */
+export type SendResult =
+  | { kind: "accepted"; sent: number; refused: number; ended: boolean }
+  | { kind: SendOutcome };
+export function sendResult(status: number | null, body: unknown, batchSize: number): SendResult {
+  if (status === 202) {
+    const b = (body && typeof body === "object" ? body : {}) as { sessionEnded?: unknown; afterEnd?: unknown; beforeStart?: unknown };
+    const count = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? Math.max(0, Math.floor(v)) : 0);
+    const ended = b.sessionEnded === true;
+    const refused = ended ? Math.min(batchSize, count(b.afterEnd) + count(b.beforeStart)) : 0;
+    return { kind: "accepted", sent: batchSize - refused, refused, ended };
+  }
+  return { kind: classifySendFailure(status) };
+}
+
+/**
  * Samples waiting to be sent. Kept in order; a sample is removed only after the
  * server accepted (or definitively rejected) the batch it was sent in, so nothing
  * is lost on a dropped connection. Resends are safe: the server deduplicates by seq.
@@ -111,6 +131,18 @@ export class Outbox {
   }
   get size() {
     return this.items.length;
+  }
+  /**
+   * Sending has ended for good (the credential or session was refused): every sample still queued can never be
+   * delivered. They leave the queue and their number is returned, to be reported (audit #236). Call it only when no
+   * batch is in flight.
+   */
+  discardAll(): number {
+    const n = this.items.length;
+    this.items = [];
+    this.inFlight.clear();
+    this.evictedInFlight.clear();
+    return n;
   }
 }
 

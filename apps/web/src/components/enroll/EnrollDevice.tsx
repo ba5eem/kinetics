@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { ClaimedCredential, ClaimInput, CodeLookup, PendingClaim, PollResult } from "@kinetics/telemetry";
 import { PhoneTracker } from "@/components/PhoneTracker";
-import { MAX_POLL_FAILURES, choiceLabels, codeFromHash, describeBrowser, enrollErrorText, pollDelayMs } from "@/lib/enrollment";
+import { MAX_POLL_FAILURES, choiceLabels, codeFromHash, describeBrowser, enrollErrorText, pollClosedMessage, pollDelayMs } from "@/lib/enrollment";
 import { fmtTime } from "@/lib/format";
 import { SyntheticChip } from "../SyntheticChip";
 
@@ -182,10 +182,8 @@ export function EnrollDevice() {
       const d = r.data;
       if (r.status !== 200 || !d) return settle({ s: "closed", message: enrollErrorText(r.status, d) });
       if (d.status === "enrolled") return settle({ s: "enrolled", claimed: d });
-      if (d.status === "denied") return settle({ s: "closed", message: "The coach did not approve this device. Nothing was shared." });
-      if (d.status === "expired") return settle({ s: "closed", message: "This join expired before it was completed (not approved in time, or approved but not collected in time, or the session ended). Nothing was shared. Enter the session code again if you still need to join." });
-      if (d.status === "cancelled") return settle({ s: "closed", message: "The coach cancelled this join, or it can no longer go ahead (no current consent, or no longer on the roster). Nothing was shared." });
-      if (d.status === "collected") return settle({ s: "closed", message: "This join was already completed on another page." });
+      // Every answer but "pending" ends the wait: polling stops (audit #156: a session ended by the coach says so).
+      if (d.status !== "pending") return settle({ s: "closed", message: pollClosedMessage(d) });
       timer = setTimeout(check, pollDelayMs(0));
     };
     const first = pollNow.current;
@@ -261,7 +259,8 @@ export function EnrollDevice() {
   };
 
   return (
-    <div className="flex flex-col gap-4 p-4 max-w-md mx-auto w-full">
+    // #165: long session, organization and participant names wrap within the phone's width (overflow-wrap is inherited).
+    <div className="flex flex-col gap-4 p-4 max-w-md mx-auto w-full min-w-0 [overflow-wrap:anywhere]">
       <header className="flex flex-col gap-1">
         <h1 className="text-2xl font-bold">Kinetics · Join a session</h1>
         <p className="text-sm" style={{ color: "var(--text-2)" }}>For the device you will carry during this session.</p>
@@ -390,7 +389,7 @@ export function EnrollDevice() {
               )}
               {l.kind === "session_code" && l.mode === "participants" && (
                 <div className="flex gap-2">
-                  <label className="flex flex-col gap-1 text-sm font-semibold flex-1">
+                  <label className="flex flex-col gap-1 text-sm font-semibold flex-1 min-w-0">
                     Your name on the field
                     <input className={input} style={inputStyle} maxLength={60} value={participant.label} onChange={(e) => setParticipant({ ...participant, label: e.target.value })} />
                   </label>

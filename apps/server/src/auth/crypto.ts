@@ -67,6 +67,13 @@ export function sameString(a: string, b: string): boolean {
   return timingSafeEqual(x, y);
 }
 
+/**
+ * Supported setup-code length (audit #91): the same range is checked at start (config.ts), by the setup API
+ * (auth/routes.ts) and by the browser form (SetupForm.tsx `maxLength`), so any code the server accepts can be typed.
+ */
+export const SETUP_CODE_MIN = 12;
+export const SETUP_CODE_MAX = 40;
+
 /** A setup code that is easy to type: 4 groups of 4 from an alphabet without look-alikes (about 79 bits). */
 export function newSetupCode(): string {
   const alphabet = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";

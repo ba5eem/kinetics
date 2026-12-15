@@ -1,4 +1,4 @@
-import { SYNTHETIC_HR_SOURCE, TEST_SIGNAL_HR_SOURCE, type StoredSample } from "@kinetics/telemetry";
+import { hrProvenance, type StoredSample } from "@kinetics/telemetry";
 import { intervals, median, prepare, speedSeries, type Interval, type Point, type Prepared, type SpeedPoint, type SpeedSeries } from "./series";
 
 /**
@@ -542,7 +542,9 @@ export function hrSeries(points: readonly Point[], P: MetricParams, from: number
 
 /** Where the heart-rate readings came from: one kind, "mixed", or null without readings. */
 function hrProvenanceOf(used: readonly Point[]) {
-  const kinds = new Set(used.map((p) => (p.hrSource === SYNTHETIC_HR_SOURCE ? "synthetic" : p.hrSource === TEST_SIGNAL_HR_SOURCE ? "test-signal" : "measured")));
+  // Audit #273: the same policy as live and replay (`hrProvenance`), including the sample's synthetic flag.
+  const kinds = new Set(used.map((p) => hrProvenance({ hr: p.hr, hrSource: p.hrSource, synthetic: p.synthetic })));
+  kinds.delete(null);
   return kinds.size === 0 ? null : kinds.size > 1 ? ("mixed" as const) : ([...kinds][0] as "measured" | "synthetic" | "test-signal");
 }
 

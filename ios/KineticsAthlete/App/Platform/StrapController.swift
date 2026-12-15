@@ -9,11 +9,15 @@ import KineticsCore
 @Observable
 final class StrapController {
     private(set) var strap: HeartRateStrap
-    /// Updated every second so "No reading for 5 s" stays true.
+    /// Updated every second while connected so "No reading for 5 s" stays true, and at every event.
     private(set) var now = Date()
     private let radio: StrapRadio
     private var started = false
+    /// The one-second timer, only while the rules have periodic work (`HeartRateStrap.wantsTicks`, #251): at most
+    /// one at a time, released when idle (no search, nothing listed, no retry, not connected).
     private var timer: Timer?
+    /// The strap screen is open: only there does forgetting a strap search for another (#247).
+    private var screenOpen = false
 
     static let idKey = "strap.id", nameKey = "strap.name"
 
@@ -32,6 +36,11 @@ final class StrapController {
     }
 
     var hasStrap: Bool { strap.chosenID != nil }
+    /// The chosen strap's name with its tag, so it is recognized again on this phone (#248).
+    var chosenTitle: String {
+        guard let id = strap.chosenID else { return StrapText.name(nil) }
+        return "\(StrapText.name(strap.chosenName)) · tag \(StrapText.tag(id))"
+    }
     var status: String { StrapText.status(strap, now: now) }
     var details: String { StrapText.details(strap) }
 
@@ -53,13 +62,11 @@ final class StrapController {
         search()
     }
 
+    /// Creates the Bluetooth manager. The timer is separate and follows the work (#251).
     func start() {
         guard !started else { return }
         started = true
         radio.start()
-        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.tick() }
-        }
     }
 
     func search() {
@@ -68,6 +75,28 @@ final class StrapController {
     }
 
     func stopSearching() { perform(strap.stopSearching()) }
+
+    /// The strap screen appeared: search when no strap is chosen (#247).
+    func screenAppeared() {
+        screenOpen = true
+        if !hasStrap { search() }
+    }
+
+    /// The strap screen was dismissed: any search ends with it (#247).
+    func screenDisappeared() {
+        screenOpen = false
+        stopSearching()
+    }
+
+    /// "Stop using this strap" on the strap screen: forget it, and, since the screen stays open, search for
+    /// another one at once (#247). Outside a session the search does not start and the screen says why.
+    func stopUsing() {
+        forget()
+        if screenOpen { search() }
+    }
+
+    /// The app returned to the foreground: a running search is refreshed at once (#246).
+    func foregrounded() { perform(strap.foregrounded(now: Date())) }
 
     /// A session allows Bluetooth (a valid joined pass, or recording; `SensorEligibility`): connect the remembered
     /// strap. Otherwise stop any scan, drop the nearby list and pending retries, and disconnect it (#240). Called
@@ -104,5 +133,20 @@ final class StrapController {
 
     private func perform(_ commands: [HeartRateStrap.Command]) {
         for c in commands { radio.perform(c) }
+        // Peripherals the rules no longer need are released (#250), and the timer follows the work (#251).
+        radio.retainOnly(strap.peripheralsInUse)
+        updateTimer()
+    }
+
+    private func updateTimer() {
+        if strap.wantsTicks {
+            guard timer == nil else { return } // never a second timer
+            timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.tick() }
+            }
+        } else if let t = timer {
+            t.invalidate()
+            timer = nil
+        }
     }
 }
