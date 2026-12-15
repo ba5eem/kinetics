@@ -419,7 +419,10 @@ test("both start forms: a failed field list can be retried; a field deleted afte
   await page.route(list, (route) => route.fulfill({ status: 503, body: "" }));
   await page.goto("/");
   await expect(page.getByTestId("field-picker-error")).toContainText("could not be loaded");
-  await expect(page.getByTestId("field-picker-state")).not.toContainText("No calibrated venue fields yet");
+  // With the list failed, the state hint is empty (so not ":visible"): read it in the picker the visible error belongs to.
+  const picker = page.getByTestId("field-picker-error").locator("xpath=..");
+  await expect(picker.locator('[data-testid="field-picker-state"]')).toHaveAttribute("data-state", "error");
+  await expect(picker.locator('[data-testid="field-picker-state"]')).not.toContainText("No calibrated venue fields yet");
   await page.unroute(list);
   await page.getByTestId("field-picker-error").getByRole("button", { name: "Retry" }).click();
   await expect(page.locator(`#session-field option[value="${field.id}"]`)).toHaveCount(1);

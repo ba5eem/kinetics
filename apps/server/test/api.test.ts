@@ -277,6 +277,81 @@ describe("ingestion → persistence → retrieval", () => {
     expect((await app.inject({ method: "GET", url: "/v1/sessions/bad!id" })).statusCode).toBe(400);
   });
 
+  describe("the session list, a page at a time (#278)", () => {
+    const create = async (name: string) => {
+      const r = await app.inject({ method: "POST", url: "/v1/sessions", headers: auth, payload: { name, synthetic: true, field: SYNTHETIC_DEMO_FIELD } });
+      expect(r.statusCode).toBe(201);
+      return r.json().id as string;
+    };
+    type Page = { sessions: { id: string; endedAt: string | null }[]; next: string | null };
+    const page = async (q: string, headers: Headers = auth): Promise<Page> => {
+      const r = await app.inject({ method: "GET", url: `/v1/sessions${q}`, headers });
+      expect(r.statusCode).toBe(200);
+      return r.json() as Page;
+    };
+    /** Every page of a list, following `next`. */
+    const all = async (q: string, limit: number, headers: Headers = auth) => {
+      const ids: string[] = [];
+      let after: string | null = null;
+      for (let i = 0; i < 50; i++) {
+        const p: Page = await page(`?${q}&limit=${limit}${after ? `&after=${after}` : ""}`, headers);
+        ids.push(...p.sessions.map((s) => s.id));
+        if (!p.next) break;
+        after = p.next;
+      }
+      return ids;
+    };
+
+    it("0, 20 and 21 sessions: the last page says so; an old active session stays reachable and can be ended", async () => {
+      expect(await page("")).toEqual({ sessions: [], next: null });
+      const ids: string[] = [];
+      for (let i = 0; i < 21; i++) ids.push(await create(`List ${i}`));
+      // The oldest stays active; the newest 20 end.
+      for (const id of ids.slice(1)) expect((await app.inject({ method: "POST", url: `/v1/sessions/${id}/end`, headers: auth })).statusCode).toBe(200);
+      const first = await page("");
+      expect(first.sessions).toHaveLength(20);
+      expect(first.sessions.every((s) => s.endedAt !== null)).toBe(true);
+      expect(first.next).not.toBeNull();
+      const second = await page(`?after=${first.next}`);
+      expect(second.sessions.map((s) => s.id)).toEqual([ids[0]]);
+      expect(second.next).toBeNull();
+      // In progress, whatever its age.
+      expect((await page("?state=active")).sessions.map((s) => s.id)).toEqual([ids[0]]);
+      expect(await all("state=ended", 7)).toEqual([...ids.slice(1)].reverse());
+      // Ending the session that was hidden behind the first page.
+      expect((await app.inject({ method: "POST", url: `/v1/sessions/${ids[0]}/end`, headers: auth })).statusCode).toBe(200);
+      expect(await page("?state=active")).toEqual({ sessions: [], next: null });
+      // Exactly 20: one page, no next.
+      await pool.query("DELETE FROM session WHERE id = $1", [ids[0]]);
+      const twenty = await page("");
+      expect(twenty.sessions).toHaveLength(20);
+      expect(twenty.next).toBeNull();
+    });
+
+    it("equal start times: every session once, no repeats, in a stable order; never another organization's", async () => {
+      const ids: string[] = [];
+      for (let i = 0; i < 9; i++) ids.push(await create(`Same instant ${i}`));
+      await pool.query("UPDATE session SET started_at = '2026-12-14T10:00:00.123456Z' WHERE id = ANY($1)", [ids]);
+      const other = await makeOrg(pool, "Elsewhere");
+      const theirs = await app.inject({ method: "POST", url: "/v1/sessions", headers: other.coach, payload: { name: "Theirs", synthetic: true, field: SYNTHETIC_DEMO_FIELD } });
+      await pool.query("UPDATE session SET started_at = '2026-12-14T10:00:00.123456Z' WHERE id = $1", [theirs.json().id]);
+      for (const limit of [1, 2, 4, 9, 20]) {
+        const seen = await all("state=all", limit);
+        expect(seen).toHaveLength(9);
+        expect(new Set(seen).size).toBe(9);
+        expect([...seen].sort()).toEqual([...ids].sort());
+        expect(seen).toEqual([...ids].sort().reverse()); // ties broken by id, descending
+      }
+      expect(await all("state=all", 3, other.coach)).toEqual([theirs.json().id]);
+    });
+
+    it("refuses a cursor it did not make, an unknown state and a page size out of range", async () => {
+      for (const q of ["?after=not-a-cursor", `?after=${Buffer.from(JSON.stringify(["yesterday", "x"])).toString("base64url")}`, "?state=old", "?limit=0", "?limit=101", "?other=1"]) {
+        expect((await app.inject({ method: "GET", url: `/v1/sessions${q}`, headers: auth })).statusCode, q).toBe(400);
+      }
+    });
+  });
+
   it("registers many athletes; device and athlete identifiers are each unique per session", async () => {
     const id = await newSession();
     for (let i = 2; i <= 22; i++) expect((await register(id, `dev-${i}`)).statusCode).toBe(201);

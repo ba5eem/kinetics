@@ -46,7 +46,7 @@ Errors:
 
 New registrations are pushed to live viewers as `device_registered`.
 
-**Roster binding (P07-M02, `docs/teams.md` §3).** In a practice or game of a season, a device assigned on that season's roster to an active athlete is bound to the athlete: the stored `athleteId`, `athleteLabel`, `marker` (jersey), `team` (the team's name) and `playingPosition` (first position) come from the roster, not from the request. The response shows what was stored.
+**Roster binding (P07-M02, `docs/teams.md` §3).** In a practice or game of a season, a device assigned on that season's roster to an active athlete is bound to the athlete: the stored `athleteId`, `athleteLabel`, `marker` (jersey; the athlete's initials when the roster has no jersey), `team` (the team's name) and `playingPosition` (first position; `null` when the roster has none) come from the roster, never from the request (audit #116). Unassigned devices, and devices of inactive athletes, register as sent. The response shows what was stored.
 
 ### Session events (P04-M01)
 
@@ -179,7 +179,7 @@ Response: `sessionId`, `version` (definitions, `p05-m01`), `computedAt`, `window
 
 ## 6c. Athlete analysis (`/v1/athletes…`, P05-M02)
 
-One athlete's history across sessions, by the opaque `athleteId` of `session_device` (bound to the shared roster identity in managed season sessions); definitions and comparison rules in [`athlete-analysis.md`](athlete-analysis.md). Needs a viewer of the organization; each read is audited (`athlete.history_read`). Roles are organization-wide (D-042): there is no per-athlete access control.
+One athlete's history across sessions, by the opaque `athleteId` of `session_device` (bound to the shared roster identity in managed season sessions); definitions and comparison rules in [`athlete-analysis.md`](athlete-analysis.md). Needs a viewer of the organization; each read is audited once it completes or fails (`athlete.history_read`, `ok` or `failed`). Roles are organization-wide (D-042): there is no per-athlete access control.
 
 | Route | Returns | Errors |
 |---|---|---|

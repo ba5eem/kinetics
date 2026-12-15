@@ -8,6 +8,8 @@ protocol StrapRadio: AnyObject {
     /// Creates the Bluetooth manager (this is what shows the system's Bluetooth prompt the first time).
     func start()
     func perform(_ command: HeartRateStrap.Command)
+    /// Releases every peripheral object and its discovery bookkeeping except these (#250).
+    func retainOnly(_ ids: Set<String>)
 }
 
 /// Core Bluetooth as a central for the Heart Rate, Battery and Device Information services. Callbacks arrive on
@@ -16,7 +18,8 @@ protocol StrapRadio: AnyObject {
 final class CoreBluetoothStrapRadio: NSObject, StrapRadio, CBCentralManagerDelegate, CBPeripheralDelegate {
     var onEvent: ((HeartRateStrap.Event) -> Void)?
     private var central: CBCentralManager?
-    private var peripherals: [String: CBPeripheral] = [:]
+    /// Bounded to what the rules still need (`HeartRateStrap.peripheralsInUse`, #250).
+    private var peripherals = PeripheralCache<CBPeripheral>()
     /// Services whose characteristics are still being discovered, per peripheral.
     private var pendingServices: [String: Int] = [:]
     private var found: [String: [HeartRateStrap.Characteristic]] = [:]
@@ -77,10 +80,22 @@ final class CoreBluetoothStrapRadio: NSObject, StrapRadio, CBCentralManagerDeleg
 
     private func peripheral(_ id: String) -> CBPeripheral? {
         if let p = peripherals[id] { return p }
+        // Released earlier (#250), or never seen in this process: Core Bluetooth retrieves it by identifier.
         guard let uuid = UUID(uuidString: id), let p = central?.retrievePeripherals(withIdentifiers: [uuid]).first else { return nil }
         p.delegate = self
-        peripherals[id] = p
+        peripherals.keep(p, id: id)
         return p
+    }
+
+    func retainOnly(_ ids: Set<String>) {
+        for id in peripherals.objects.keys where !ids.contains(id) { peripherals[id]?.delegate = nil }
+        for id in peripherals.retainOnly(ids) {
+            found[id] = nil
+            pendingServices[id] = nil
+        }
+        // Bookkeeping for peripherals no longer cached (released before an answer arrived).
+        for id in Array(found.keys) where peripherals[id] == nil { found[id] = nil }
+        for id in Array(pendingServices.keys) where peripherals[id] == nil { pendingServices[id] = nil }
     }
 
     /// The characteristic of exactly this service on exactly this connected peripheral (#239): never another
@@ -129,7 +144,7 @@ final class CoreBluetoothStrapRadio: NSObject, StrapRadio, CBCentralManagerDeleg
         MainActor.assumeIsolated {
             for p in list {
                 p.delegate = self
-                peripherals[p.identifier.uuidString] = p
+                peripherals.keep(p, id: p.identifier.uuidString)
             }
             emit(.restored(links, scanning: scanning))
         }
@@ -142,7 +157,7 @@ final class CoreBluetoothStrapRadio: NSObject, StrapRadio, CBCentralManagerDeleg
         nonisolated(unsafe) let p = peripheral
         MainActor.assumeIsolated {
             let id = p.identifier.uuidString
-            if peripherals[id] == nil { p.delegate = self; peripherals[id] = p }
+            if peripherals[id] == nil { p.delegate = self; peripherals.keep(p, id: id) }
             emit(.discovered(id: id, name: name, rssi: rssi))
         }
     }
@@ -159,7 +174,12 @@ final class CoreBluetoothStrapRadio: NSObject, StrapRadio, CBCentralManagerDeleg
 
     nonisolated func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
         let id = peripheral.identifier.uuidString
-        MainActor.assumeIsolated { emit(.disconnected(id: id)) }
+        MainActor.assumeIsolated {
+            // That connection's discovery is over; a new connection discovers again (#250).
+            found[id] = nil
+            pendingServices[id] = nil
+            emit(.disconnected(id: id))
+        }
     }
 
     // MARK: CBPeripheralDelegate (main queue)
@@ -230,33 +250,53 @@ final class CoreBluetoothStrapRadio: NSObject, StrapRadio, CBCentralManagerDeleg
     }
 }
 
-/// The iOS Simulator has no Bluetooth [A9]. This stands in for one strap nearby: the same events and the same
-/// standard bytes, from `SimulatedStrap`, labelled synthetic. `KINETICS_SIM_STRAP_DROP_AFTER` (seconds, set by the
-/// UI test) makes it go out of range once, for 4 seconds, after that long connected.
+/// The iOS Simulator has no Bluetooth [A9]. This stands in for one strap that stays nearby: the same events and
+/// the same standard bytes, from `SimulatedStrap`, labelled synthetic. Like Core Bluetooth without duplicates, each
+/// scan reports it once, and a stopped scan reports nothing (#246); it ticks only while a connection is pending or
+/// up (#251). Simulator-only switches: `KINETICS_SIM_STRAP_DROP_AFTER` (seconds, set by the UI test) makes it go
+/// out of range once, for 4 seconds, after that long connected; `KINETICS_SIM_BLUETOOTH` = `off` or `denied`
+/// reports Bluetooth switched off or not allowed, so the screens' words for those states can be checked (#247).
 final class SimulatedStrapRadio: StrapRadio {
     var onEvent: ((HeartRateStrap.Event) -> Void)?
+    private var started = false
     private var timer: Timer?
     private var connected = false
     private var subscribed = false
     private var dropped = false
     private var connectedAt: Date?
     private var outOfRangeUntil: Date?
+    private var pendingConnect = false
+    /// Increases with every scan start and stop: a discovery scheduled for an earlier scan is dropped.
+    private var scanGeneration = 0
+    private var scanning = false
     private let strap = SimulatedStrap(start: Date())
-    private let dropAfter = ProcessInfo.processInfo.environment["KINETICS_SIM_STRAP_DROP_AFTER"].flatMap(TimeInterval.init)
+    private let environment = ProcessInfo.processInfo.environment
+    private var dropAfter: TimeInterval? { environment["KINETICS_SIM_STRAP_DROP_AFTER"].flatMap(TimeInterval.init) }
 
     func start() {
-        guard timer == nil else { return }
-        after(0.3) { self.onEvent?(.radio(.poweredOn)) }
-        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.second() }
+        guard !started else { return }
+        started = true
+        let radio: HeartRateStrap.Radio = switch environment["KINETICS_SIM_BLUETOOTH"] ?? "" {
+        case "off": .poweredOff
+        case "denied": .unauthorized
+        default: .poweredOn
         }
+        after(0.3) { self.onEvent?(.radio(radio)) }
     }
 
     func perform(_ command: HeartRateStrap.Command) {
         switch command {
         case .startScan:
-            after(0.5) { self.onEvent?(.discovered(id: SimulatedStrap.id, name: SimulatedStrap.name, rssi: -55)) }
-        case .stopScan: break
+            scanGeneration += 1
+            scanning = true
+            let generation = scanGeneration
+            after(0.5) {
+                guard self.scanning, self.scanGeneration == generation else { return } // stopped or restarted meanwhile
+                self.onEvent?(.discovered(id: SimulatedStrap.id, name: SimulatedStrap.name, rssi: -55))
+            }
+        case .stopScan:
+            scanGeneration += 1
+            scanning = false
         case .connect(let id):
             guard id == SimulatedStrap.id else { after(0.2) { self.onEvent?(.failedToConnect(id: id)) }; return }
             // Like Core Bluetooth, a connect waits until the strap is in range.
@@ -282,11 +322,27 @@ final class SimulatedStrapRadio: StrapRadio {
             }
             if let bytes { after(0.2) { self.onEvent?(.value(id: id, service: service, characteristic: uuid, bytes: bytes)) } }
         }
+        updateTimer()
     }
 
-    private var pendingConnect = false
+    /// Nothing is cached for the simulated strap.
+    func retainOnly(_ ids: Set<String>) {}
+
+    /// The one-second timer runs only while a connection is pending, up, or out of range (#251).
+    private func updateTimer() {
+        if pendingConnect || connected || outOfRangeUntil != nil {
+            guard timer == nil else { return }
+            timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.second() }
+            }
+        } else if let t = timer {
+            t.invalidate()
+            timer = nil
+        }
+    }
 
     private func second() {
+        defer { updateTimer() }
         let now = Date()
         if let until = outOfRangeUntil, now < until { return }
         outOfRangeUntil = nil

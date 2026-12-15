@@ -331,6 +331,14 @@ export interface ApiToken {
   revokedAt: string | null;
   /** At the time of the request: revoked wins over expired (audit #88). */
   state: TokenState;
+  /**
+   * What the server would allow now (audit #101): the owner's account is disabled (no request works, whatever
+   * `state` says), and the role a request gets, which is `role` capped at the owner's current role.
+   */
+  ownerDisabled: boolean;
+  effectiveRole: Role;
+  /** True when a request with this token would be accepted now: active and the owner enabled. */
+  usable: boolean;
 }
 export type TokenState = "active" | "expired" | "revoked";
 export const TOKEN_STATES: readonly TokenState[] = ["active", "expired", "revoked"];
@@ -346,6 +354,8 @@ interface TokenRow {
   last_used_at: Date | null;
   revoked_at: Date | null;
   state: TokenState;
+  owner_disabled: boolean;
+  owner_role: Role;
 }
 const toToken = (r: TokenRow): ApiToken => ({
   id: r.id,
@@ -358,6 +368,9 @@ const toToken = (r: TokenRow): ApiToken => ({
   lastUsedAt: r.last_used_at?.toISOString() ?? null,
   revokedAt: r.revoked_at?.toISOString() ?? null,
   state: r.state,
+  ownerDisabled: r.owner_disabled,
+  effectiveRole: minRole(r.role, r.owner_role),
+  usable: r.state === "active" && !r.owner_disabled,
 });
 const TOKEN_STATE_SQL = `CASE WHEN t.revoked_at IS NOT NULL THEN 'revoked' WHEN t.expires_at IS NOT NULL AND t.expires_at <= now() THEN 'expired' ELSE 'active' END`;
 
@@ -377,7 +390,7 @@ export async function createApiToken(
 
 export async function listApiTokens(pool: Db, orgId: string, id?: string): Promise<ApiToken[]> {
   const { rows } = await pool.query<TokenRow>(
-    `SELECT t.*, a.username, ${TOKEN_STATE_SQL} AS state FROM api_token t JOIN account a ON a.id = t.account_id
+    `SELECT t.*, a.username, a.disabled AS owner_disabled, a.role AS owner_role, ${TOKEN_STATE_SQL} AS state FROM api_token t JOIN account a ON a.id = t.account_id
      WHERE t.org_id = $1 AND (t.id = $2 OR ($2::text IS NULL AND NOT t.internal)) ORDER BY t.created_at DESC, t.id DESC LIMIT 200`,
     [orgId, id ?? null],
   );
@@ -397,13 +410,13 @@ export async function listApiTokenPage(
   pool: Db,
   orgId: string,
   q: { state: TokenState | "all"; after: string | null; limit: number },
-): Promise<{ tokens: ApiToken[]; next: string | null; counts: Record<TokenState, number> } | { error: "invalid_after" }> {
+): Promise<{ tokens: ApiToken[]; next: string | null; counts: Record<TokenState, number>; serverTime: string } | { error: "invalid_after" }> {
   if (q.after !== null) {
     const c = await pool.query("SELECT 1 FROM api_token WHERE id = $1 AND org_id = $2 AND NOT internal", [q.after, orgId]);
     if (!c.rowCount) return { error: "invalid_after" };
   }
   const { rows } = await pool.query<TokenRow>(
-    `SELECT * FROM (SELECT t.*, a.username, ${TOKEN_STATE_SQL} AS state FROM api_token t JOIN account a ON a.id = t.account_id
+    `SELECT * FROM (SELECT t.*, a.username, a.disabled AS owner_disabled, a.role AS owner_role, ${TOKEN_STATE_SQL} AS state FROM api_token t JOIN account a ON a.id = t.account_id
        WHERE t.org_id = $1 AND NOT t.internal
          AND ($3::text IS NULL OR (t.created_at, t.id) < (SELECT created_at, id FROM api_token WHERE id = $3))) x
      WHERE $2::text = 'all' OR x.state = $2
@@ -418,7 +431,9 @@ export async function listApiTokenPage(
   );
   const counts = { active: 0, expired: 0, revoked: 0 };
   for (const r of c.rows) counts[r.state] = Number(r.n);
-  return { tokens: rows.map(toToken), next: more ? rows[rows.length - 1]!.id : null, counts };
+  // The clock the states were judged by, so the page can tell when a listed token expires (audit #101).
+  const serverTime = (await pool.query<{ now: Date }>("SELECT now() AS now")).rows[0]!.now.toISOString();
+  return { tokens: rows.map(toToken), next: more ? rows[rows.length - 1]!.id : null, counts, serverTime };
 }
 
 /** "revoked" now, "already" revoked earlier (nothing changed), or false when the organization has no such token. */
@@ -530,12 +545,14 @@ export interface AuditEntry {
   targetType?: string;
   targetId?: string;
   detail?: Record<string, unknown>;
+  /** When it happened (default: the database's now()). Sign-in and setup pass the clock their lockout reads (audit #92). */
+  at?: Date;
 }
 
 export async function audit(db: Db, e: AuditEntry): Promise<void> {
   await db.query(
-    "INSERT INTO audit_event (org_id, actor_id, actor_label, action, outcome, target_type, target_id, detail) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
-    [e.orgId, actorId(e.actor), e.label ?? actorLabel(e.actor), e.action, e.outcome, e.targetType ?? null, e.targetId ?? null, JSON.stringify(e.detail ?? {})],
+    "INSERT INTO audit_event (org_id, actor_id, actor_label, action, outcome, target_type, target_id, detail, at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, COALESCE($9::timestamptz, now()))",
+    [e.orgId, actorId(e.actor), e.label ?? actorLabel(e.actor), e.action, e.outcome, e.targetType ?? null, e.targetId ?? null, JSON.stringify(e.detail ?? {}), e.at ?? null],
   );
 }
 
@@ -586,21 +603,26 @@ export async function listAudit(pool: Pool, orgId: string, opts: { before?: stri
 }
 
 /** Failed sign-ins for a username within the window (the lockout counts these). */
-export async function recentFailedSignIns(pool: Pool, username: string, windowS: number): Promise<number> {
-  const { rows } = await pool.query<{ n: string }>(
-    "SELECT count(*) AS n FROM audit_event WHERE action = 'auth.signin' AND target_id = $1 AND outcome <> 'ok' AND at > now() - make_interval(secs => $2)",
-    [username, windowS],
+/**
+ * Lockout (audit #92, docs/security.md): `max` failed attempts within the last `windowS` seconds pause further
+ * attempts. Only `failed` outcomes count: a request refused during a pause (`denied`) is audited but does not widen
+ * the window. Returns null when attempts are allowed, else the seconds until the oldest failure that keeps the count
+ * at `max` leaves the window (then one more attempt is allowed).
+ */
+export async function lockoutRemaining(
+  db: Db,
+  q: { action: "auth.signin" | "auth.setup"; username: string | null; max: number; windowS: number; now: Date },
+): Promise<number | null> {
+  const { rows } = await db.query<{ at: Date }>(
+    `SELECT at FROM audit_event
+     WHERE action = $1 AND ($2::text IS NULL OR target_id = $2) AND outcome = 'failed'
+       AND at > $3::timestamptz - make_interval(secs => $4) AND at <= $3::timestamptz
+     ORDER BY at DESC LIMIT $5`,
+    [q.action, q.username, q.now, q.windowS, q.max],
   );
-  return Number(rows[0]!.n);
-}
-
-/** Failed setup-code attempts within the window (any). */
-export async function recentFailedSetups(pool: Pool, windowS: number): Promise<number> {
-  const { rows } = await pool.query<{ n: string }>(
-    "SELECT count(*) AS n FROM audit_event WHERE action = 'auth.setup' AND outcome <> 'ok' AND at > now() - make_interval(secs => $1)",
-    [windowS],
-  );
-  return Number(rows[0]!.n);
+  if (rows.length < q.max) return null;
+  const freesAt = rows[q.max - 1]!.at.getTime() + q.windowS * 1000;
+  return Math.max(1, Math.ceil((freesAt - q.now.getTime()) / 1000));
 }
 
 // ── Ownership ───────────────────────────────────────────────────────────────

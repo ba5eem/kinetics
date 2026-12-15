@@ -66,7 +66,7 @@ test("field interactions: pan and zoom, selection, isolation, history, speed, co
   await page.mouse.down();
   await page.mouse.move(box.x + box.width / 2 - 120, box.y + box.height / 2 - 30, { steps: 6 });
   await page.mouse.up();
-  expect(await vb()).not.toBe(before);
+  await expect.poll(vb).not.toBe(before);
   // Ctrl + wheel zooms at the pointer; a plain wheel does not.
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.keyboard.down("Control");
@@ -97,7 +97,7 @@ test("field interactions: pan and zoom, selection, isolation, history, speed, co
     { type: "pointermove", id: 3, x: cx + 100, y: cy + 20 },
     { type: "pointerup", id: 3, x: cx + 100, y: cy + 20 },
   ]);
-  expect(await vb()).not.toBe(pinched);
+  await expect.poll(vb).not.toBe(pinched);
 
   // ---- Zoom, pan and select: keyboard ----
   await surface.focus();
@@ -107,7 +107,7 @@ test("field interactions: pan and zoom, selection, isolation, history, speed, co
   await expect.poll(() => zoomOf(surface)).toBeCloseTo(1.5, 1);
   const k0 = await vb();
   await page.keyboard.press("ArrowRight");
-  expect(await vb()).not.toBe(k0);
+  await expect.poll(vb).not.toBe(k0);
   await page.keyboard.press("-");
   await expect.poll(() => zoomOf(surface)).toBe(1);
   // ] selects the next athlete; the detail and a screen-reader announcement follow.

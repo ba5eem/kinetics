@@ -32,6 +32,7 @@ import {
   fmtValue,
   groupFor,
   groupOptions,
+  timelineShown,
   timelineTarget,
   labelOf,
   metricOf,
@@ -253,6 +254,9 @@ export function AthleteView({ athleteId }: { athleteId: string }) {
               {fmtDateTime(data.computedAt)} · high-speed from {mpsToMph(data.params.vHsr).toFixed(1)} mph, sprint from {mpsToMph(data.params.vSprint).toFixed(1)} mph
               {data.sessionsOmitted > 0 ? ` · ${data.sessionsOmitted} older sessions not read (limit reached)` : ""}
             </p>
+            {!group && timelineShown(group, target) && (
+              <Timeline athleteId={athleteId} sessionId={target.sessionId} inHistory={target.inHistory} params={applied} />
+            )}
             {group && (
               <>
                 <LatestCards entries={entries} group={group} activity={activity} />

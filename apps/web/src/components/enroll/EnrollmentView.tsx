@@ -6,13 +6,15 @@ import {
   CODE_TTL_MINUTES,
   type ConsentRecord,
   type CreatedEnrollment,
+  type Enrollment,
+  type EnrollmentHistoryPage,
   type EnrollmentRosterAthlete,
   type SessionEnrollmentView,
 } from "@kinetics/telemetry";
 import { cancelRequest, createEnrollment, decideRequest, recordConsent, removeDevice, revokeEnrollment, withdrawConsent } from "@/app/sessions/enroll-actions";
 import { CoachOnly, useCanEdit } from "@/components/account/CoachOnly";
 import { getJson } from "@/lib/api";
-import { CREDENTIAL_LABEL, ENROLLMENT_STATUS_LABEL, METHOD_LABEL, enrollmentLoadError, timeLeft } from "@/lib/enrollment";
+import { CREDENTIAL_LABEL, ENROLLMENT_STATUS_LABEL, METHOD_LABEL, SnapshotGate, consentRecordedText, consentText, enrollmentLoadError, rosterDeviceText, timeLeft } from "@/lib/enrollment";
 import { fmtTime } from "@/lib/format";
 import { athleteName, rosterLabels } from "@/lib/teams";
 import { Card, ErrorText, Field, fieldStyle, inputCls, primaryCls, secondaryCls } from "../lab/ui";
@@ -72,7 +74,8 @@ function ConsentForm({ athlete, onDone, onState }: {
             });
             if (!r.ok && r.code === "consent_overlaps" && Array.isArray(r.current)) return setOverlaps(r.current as ConsentRecord[]);
             setOverlaps(null);
-            onDone(id, r.ok ? `Consent recorded for ${who}.` : null, r.ok ? undefined : `Consent for ${who} was not saved: ${r.error}`);
+            // Audit #162: say what was stored (current, scheduled or already expired), not only that it was.
+            onDone(id, r.ok ? consentRecordedText(r.data, who) : null, r.ok ? undefined : `Consent for ${who} was not saved: ${r.error}`);
           } catch {
             onDone(id, null, `No answer while saving consent for ${who}, so it is not known whether it was saved. The table shows what is on record now.`);
           }
@@ -123,8 +126,13 @@ function ConsentForm({ athlete, onDone, onState }: {
 
 export function EnrollmentView({ sessionId }: { sessionId: string }) {
   const canEdit = useCanEdit();
-  const [view, setView] = useState<SessionEnrollmentView | null>(null);
+  // #163: the snapshot shown is tagged with its session (an answer for a session left behind is never shown) and
+  // passes the gate (only the newest read, never one started before the last change finished).
+  const [snap, setSnap] = useState<{ sessionId: string; view: SessionEnrollmentView; at: number } | null>(null);
+  const view = snap?.sessionId === sessionId ? snap.view : null;
   const [error, setError] = useState<string | null>(null);
+  // A failed refresh, kept apart from the result of an action and cleared by the next successful one.
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [shown, setShown] = useState<{ created: CreatedEnrollment; who: string } | null>(null);
   const [ttl, setTtl] = useState<Ttl>(15);
@@ -137,31 +145,55 @@ export function EnrollmentView({ sessionId }: { sessionId: string }) {
   const [origin, setOrigin] = useState("");
   const [now, setNow] = useState(0);
   const [pending, run] = useTransition();
+  const gate = useRef<{ sessionId: string; gate: SnapshotGate } | null>(null);
+  // Audit #160: older codes, a page at a time (the summary carries the newest page and the total).
+  const [olderCodes, setOlderCodes] = useState<{ items: Enrollment[]; next: string | null } | null>(null);
+  // Audit #162: an athlete's consent records, shown on request.
+  const [records, setRecords] = useState<{ athleteId: string; consents: ConsentRecord[] | null; error?: string } | null>(null);
 
   const load = useCallback(
-    (signal?: AbortSignal) =>
-      getJson<SessionEnrollmentView>(`/v1/sessions/${encodeURIComponent(sessionId)}/enrollment`, signal).then(setView, (e: Error) => {
-        if (!signal?.aborted) setError(enrollmentLoadError(e.message));
-      }),
+    async (signal?: AbortSignal) => {
+      if (gate.current?.sessionId !== sessionId) gate.current = { sessionId, gate: new SnapshotGate() };
+      const g = gate.current.gate;
+      const n = g.begin();
+      try {
+        const v = await getJson<SessionEnrollmentView>(`/v1/sessions/${encodeURIComponent(sessionId)}/enrollment`, signal);
+        if (signal?.aborted || gate.current?.gate !== g || !g.accept(n)) return;
+        setSnap({ sessionId, view: v, at: Date.now() });
+        setLoadError(null);
+      } catch (e) {
+        if (signal?.aborted || gate.current?.gate !== g || !g.current(n)) return;
+        setLoadError(enrollmentLoadError((e as Error).message));
+      }
+    },
     [sessionId],
   );
+  /** After a change: reads started before it finished may describe the state before it, so they are ignored. */
+  const reload = useCallback(() => {
+    gate.current?.gate.changed();
+    return load();
+  }, [load]);
   useEffect(() => {
     const ac = new AbortController();
-    void load(ac.signal);
-    // Joins arrive from phones: look again every 3 s while this page is in front.
+    const first = setTimeout(() => void load(ac.signal), 0);
+    // Joins arrive from phones: look again every 3 s while this page is in front, and at once when it comes back.
     const t = setInterval(() => {
       if (document.visibilityState === "visible") void load(ac.signal);
     }, 3000);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void load(ac.signal);
+    };
+    document.addEventListener("visibilitychange", onVisible);
     const tick = setInterval(() => setNow(Date.now()), 1000);
     const o = setTimeout(() => { setOrigin(window.location.origin); setNow(Date.now()); }, 0);
-    return () => { ac.abort(); clearInterval(t); clearInterval(tick); clearTimeout(o); };
+    return () => { ac.abort(); clearTimeout(first); clearInterval(t); clearInterval(tick); clearTimeout(o); document.removeEventListener("visibilitychange", onVisible); };
   }, [load]);
 
   if (!view) {
     return (
-      <main className="p-6 flex flex-col gap-3 items-start">
-        {error ? <ErrorText>{error}</ErrorText> : <p>Loading enrollment…</p>}
-        {error && <Link href={`/sessions/${encodeURIComponent(sessionId)}`} className="min-h-11 inline-flex items-center" data-tip="Back to the session: its live view">Back to the session</Link>}
+      <main className="p-6 flex flex-col gap-3 items-start min-w-0 [overflow-wrap:anywhere]">
+        {loadError ? <ErrorText>{loadError}</ErrorText> : <p>Loading enrollment…</p>}
+        {loadError && <Link href={`/sessions/${encodeURIComponent(sessionId)}`} className="min-h-11 inline-flex items-center" data-tip="Back to the session: its live view">Back to the session</Link>}
       </main>
     );
   }
@@ -182,8 +214,12 @@ export function EnrollmentView({ sessionId }: { sessionId: string }) {
       setError(null);
       setStatus(null);
       const r = await fn();
-      if (!r.ok) return setError(r.error);
-      await load();
+      if (!r.ok) {
+        setError(r.error);
+        await reload();
+        return;
+      }
+      await reload();
       if (done) setStatus(done);
     });
   const create = (input: Parameters<typeof createEnrollment>[1], who: string) =>
@@ -193,7 +229,7 @@ export function EnrollmentView({ sessionId }: { sessionId: string }) {
       const r = await createEnrollment(sessionId, input);
       if (!r.ok) return setError(r.error);
       setShown({ created: r.data, who });
-      await load();
+      await reload();
     });
 
   const nameOf = (athleteId: string | null, fallback: string | null) => {
@@ -215,9 +251,31 @@ export function EnrollmentView({ sessionId }: { sessionId: string }) {
   const shownEnrollment = shown ? view.enrollments.find((e) => e.id === shown.created.enrollment.id) ?? shown.created.enrollment : null;
   const shownOpen = shownEnrollment?.status === "open" && Date.parse(shownEnrollment.expiresAt) > now;
   const open = !view.ended;
+  const codesNext = olderCodes ? olderCodes.next : view.history.codes.next;
+  const codeRows = [...view.enrollments, ...(olderCodes?.items.filter((o) => !view.enrollments.some((e) => e.id === o.id)) ?? [])];
+  const activeCodes = view.enrollments.filter((e) => e.status === "open").length;
+  const showOlderCodes = () =>
+    run(async () => {
+      if (!codesNext) return;
+      try {
+        const page = await getJson<EnrollmentHistoryPage<Enrollment>>(`/v1/sessions/${encodeURIComponent(sessionId)}/enrollment/history?list=codes&after=${encodeURIComponent(codesNext)}`);
+        setOlderCodes((cur) => ({ items: [...(cur?.items ?? []), ...page.items], next: page.next }));
+      } catch (e) {
+        setError(`Cannot load older codes (${(e as Error).message}).`);
+      }
+    });
+  const showRecords = (athleteId: string) => {
+    if (records?.athleteId === athleteId) return setRecords(null);
+    setRecords({ athleteId, consents: null });
+    getJson<{ consents: ConsentRecord[] }>(`/v1/roster-athletes/${encodeURIComponent(athleteId)}/consents`).then(
+      (r) => setRecords((cur) => (cur?.athleteId === athleteId ? { athleteId, consents: r.consents } : cur)),
+      (e: Error) => setRecords((cur) => (cur?.athleteId === athleteId ? { athleteId, consents: [], error: `Cannot load the records (${e.message}).` } : cur)),
+    );
+  };
 
   return (
-    <main className="flex-1 w-full max-w-5xl mx-auto p-6 flex flex-col gap-5">
+    // #165: long names and labels wrap (overflow-wrap is inherited); tables keep their own scroll regions.
+    <main className="flex-1 w-full min-w-0 max-w-5xl mx-auto p-6 flex flex-col gap-5 [overflow-wrap:anywhere]">
       <header className="flex flex-col gap-1">
         <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1 text-sm">
           <Link href="/" className="min-h-11 inline-flex items-center font-bold no-underline" style={{ color: "var(--text)" }} data-tip="Kinetics: go to the start page (sessions and teams)">Kinetics</Link>
@@ -239,6 +297,12 @@ export function EnrollmentView({ sessionId }: { sessionId: string }) {
       </p>
       {view.ended && <p className="text-sm font-semibold" role="status">This session has ended: no device can join it. Devices marked “upload only” may still send what they measured before the end until their permission expires or you remove them.</p>}
       {error && <ErrorText>{error}</ErrorText>}
+      {loadError && snap && (
+        <p role="alert" className="text-sm" style={{ color: "var(--warn-fg)" }} data-testid="enroll-stale">
+          ! Could not refresh ({loadError}). Showing what was read at <span className="num">{fmtTime(new Date(snap.at).toISOString())}</span>; it may be out of
+          date. Trying again every few seconds.
+        </p>
+      )}
       {status && <p role="status" className="text-sm">{status}</p>}
 
       {shown && shownEnrollment && (
@@ -360,18 +424,30 @@ export function EnrollmentView({ sessionId }: { sessionId: string }) {
                 {view.roster.map((a) => (
                   <tr key={a.athleteId} data-testid="enroll-athlete">
                     <td className="p-1 font-semibold">{a.displayName}{jersey(a.jersey)}</td>
-                    <td className="p-1">
-                      {a.consent ? (
-                        <span>
-                          <span aria-hidden="true">● </span>Current · {a.consent.givenBy === "parent_guardian" ? "parent or guardian" : "athlete"} ·{" "}
-                          {a.consent.method === "synthetic" ? "synthetic" : a.consent.method.replace("_", " ")} · since <span className="num whitespace-nowrap">{a.consent.givenOn}</span>
-                          {a.consent.expiresOn && <> to <span className="num whitespace-nowrap">{a.consent.expiresOn}</span></>}
-                        </span>
-                      ) : (
-                        <span style={{ color: "var(--text-2)" }}><span aria-hidden="true">– </span>None on record</span>
+                    <td className="p-1" data-testid="enroll-consent">
+                      {/* Audit #162: current, scheduled, expired, withdrawn and missing records each read differently. */}
+                      {(a.consent || a.scheduledConsent ? [a.consent, a.scheduledConsent].filter((c): c is ConsentRecord => c !== null) : [a.pastConsent]).map((c, i) => {
+                        const t = consentText(c);
+                        return (
+                          <span key={c?.id ?? i} className="block" style={c?.state === "current" ? undefined : { color: "var(--text-2)" }} data-state={c?.state ?? "missing"}>
+                            <span aria-hidden="true">{t.code} </span>{t.text}
+                          </span>
+                        );
+                      })}
+                      {canEdit && (a.consent || a.scheduledConsent || a.pastConsent) && (
+                        <button type="button" className="text-xs underline min-h-11" onClick={() => showRecords(a.athleteId)} aria-expanded={records?.athleteId === a.athleteId} data-tip={`Records: every consent entry on record for ${a.displayName}, with its state`}>
+                          {records?.athleteId === a.athleteId ? "Hide records" : "Records"}
+                        </button>
+                      )}
+                      {records?.athleteId === a.athleteId && (
+                        <ul className="text-xs flex flex-col gap-0.5" data-testid="consent-records">
+                          {records.consents === null && <li>Loading…</li>}
+                          {records.error && <li role="alert">{records.error}</li>}
+                          {records.consents?.map((c) => <li key={c.id} className="num">{consentText(c).text} · recorded {c.recordedAt.slice(0, 10)} by {c.recordedBy}</li>)}
+                        </ul>
                       )}
                     </td>
-                    <td className="p-1 num">{a.enrolledDeviceId ?? "—"}</td>
+                    <td className="p-1 num">{rosterDeviceText(a)}</td>
                     <td className="p-1">
                       <div className="flex gap-2 justify-end whitespace-nowrap">
                         {canEdit && open && a.consent && !a.enrolledDeviceId && (
@@ -379,9 +455,11 @@ export function EnrollmentView({ sessionId }: { sessionId: string }) {
                             type="button" className={primaryCls} style={{ background: "var(--accent)", color: "var(--on-accent)" }}
                             disabled={pending}
                             onClick={() => create({ kind: "invite", athleteId: a.athleteId, ttlMinutes: ttl }, `${a.displayName}${jersey(a.jersey)}`)}
-                            data-tip={`Invite: show a QR code and code that only ${a.displayName}'s device can use, once`}
+                            data-tip={a.removedDeviceId
+                              ? `Invite a replacement: a new device for ${a.displayName}; the removed device stays stopped and what it sent stays with ${a.displayName}`
+                              : `Invite: show a QR code and code that only ${a.displayName}'s device can use, once`}
                           >
-                            Invite
+                            {a.removedDeviceId ? "Invite replacement" : "Invite"}
                           </button>
                         )}
                         {canEdit && !a.consent && consentFor !== a.athleteId && (
@@ -389,6 +467,13 @@ export function EnrollmentView({ sessionId }: { sessionId: string }) {
                         )}
                         {canEdit && a.consent?.expiresOn && consentFor !== a.athleteId && (
                           <button type="button" className={secondaryCls} style={{ borderColor: "var(--border)" }} onClick={() => openConsent(a.athleteId)} data-tip={`Record renewal: record consent for ${a.displayName} that starts after ${a.consent.expiresOn}`}>Record renewal</button>
+                        )}
+                        {canEdit && a.scheduledConsent && (
+                          <ConfirmButton
+                            label="Withdraw scheduled entry" confirmLabel="Withdraw this entry only" disabled={pending}
+                            tip={`Withdraw scheduled entry: withdraw only the entry that starts on ${a.scheduledConsent.givenOn} (recorded in error, say); it has not taken effect, so no device stops`}
+                            onConfirm={() => act(() => withdrawConsent(a.scheduledConsent!.id, "scheduled_record"), `The scheduled consent entry for ${a.displayName} was withdrawn. Nothing else changed.`)}
+                          />
                         )}
                         {canEdit && a.consent && (
                           <ConfirmButton
@@ -413,7 +498,7 @@ export function EnrollmentView({ sessionId }: { sessionId: string }) {
               onDone={(athleteId, msg, err) => {
                 if (err) {
                   setError(err);
-                  void load();
+                  void reload();
                   return;
                 }
                 // Only the form of the athlete this answer is for closes; another athlete's draft stays open.
@@ -421,7 +506,7 @@ export function EnrollmentView({ sessionId }: { sessionId: string }) {
                 if (msg) {
                   setError(null);
                   setStatus(msg);
-                  void load();
+                  void reload();
                 }
               }}
             />
@@ -511,8 +596,8 @@ export function EnrollmentView({ sessionId }: { sessionId: string }) {
         )}
       </Card>
 
-      {view.enrollments.length > 0 && (
-        <Card title={`Codes (${view.enrollments.length})`} id="enroll-codes">
+      {codeRows.length > 0 && (
+        <Card title={`Codes (${activeCodes + view.history.codes.total})`} id="enroll-codes">
           <div className="relative max-w-full overflow-x-auto" tabIndex={0} role="region" aria-label="Codes for this session">
             <table className="w-full text-sm min-w-[640px]">
               <thead>
@@ -525,7 +610,7 @@ export function EnrollmentView({ sessionId }: { sessionId: string }) {
                 </tr>
               </thead>
               <tbody>
-                {view.enrollments.map((e) => {
+                {codeRows.map((e) => {
                   const st = e.status === "open" && Date.parse(e.expiresAt) <= now ? "expired" : e.status;
                   return (
                     <tr key={e.id} data-testid="enroll-code-row">
@@ -544,6 +629,11 @@ export function EnrollmentView({ sessionId }: { sessionId: string }) {
               </tbody>
             </table>
           </div>
+          {codesNext && (
+            <button type="button" className={secondaryCls + " self-start"} style={{ borderColor: "var(--border)" }} disabled={pending} onClick={showOlderCodes} data-tip="Show older codes: the next page of codes that can no longer be used">
+              Show older codes ({codeRows.length - activeCodes} of {view.history.codes.total} shown)
+            </button>
+          )}
         </Card>
       )}
     </main>

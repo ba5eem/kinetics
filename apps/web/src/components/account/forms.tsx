@@ -15,7 +15,7 @@ export const cardStyle = { background: "var(--surface)", borderColor: "var(--bor
 export function Field({ id, label, hint, children }: { id: string; label: string; hint?: ReactNode; children: ReactNode }) {
   return (
     <div className="flex flex-col gap-1">
-      <label htmlFor={id} className="font-semibold text-sm">{label}</label>
+      <label htmlFor={id} className="font-semibold text-sm min-w-0 [overflow-wrap:anywhere]">{label}</label>
       {children}
       {hint && <p id={`${id}-hint`} className="text-xs" style={{ color: "var(--text-2)" }}>{hint}</p>}
     </div>

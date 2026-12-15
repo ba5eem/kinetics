@@ -119,6 +119,78 @@ describe("Simulation Lab: teams and catalog", () => {
   });
 });
 
+describe("synthetic athlete identity (audit #272)", () => {
+  const team = async (name: string) => {
+    const r = await post("/v1/lab/teams", {
+      name,
+      members: [7, 11, 84, 22, 66].map((number, i) => ({
+        number, name: `Synthetic ${name} ${i}`, position: ["QB", "WR", "TE", "RB", "OL"][i], topSpeedMps: null, accelMps2: null, hrMaxBpm: null, hrRestBpm: null, vo2max: null,
+      })),
+    });
+    expect(r.statusCode).toBe(201);
+    return r.json() as LabTeam;
+  };
+  /** Starts a run, reads who it registered, and stops it. */
+  const athletesOf = async (res: Awaited<ReturnType<typeof post>>) => {
+    expect(res.statusCode).toBe(201);
+    const run = res.json() as LabRun;
+    const devices = (await app.inject({ method: "GET", url: `/v1/sessions/${run.sessionId}` })).json().devices as { athleteId: string; athleteLabel: string; marker: string }[];
+    await post(`/v1/lab/runs/${run.id}/control`, { action: "stop" });
+    await until(run.id, ended);
+    return { run, devices };
+  };
+
+  it("gives every team member a stable id, kept through edits; refuses a repeated id", async () => {
+    const t = await team("Ids");
+    expect(t.members.every((m) => /^mbr_/.test(m.id ?? ""))).toBe(true);
+    const reordered = [...t.members].reverse().map((m, i) => (i === 0 ? { ...m, name: "Renamed", number: 99 } : m));
+    const put = (await app.inject({ method: "PUT", url: `/v1/lab/teams/${t.id}`, headers: auth, payload: { name: "Ids", members: [...reordered, { ...reordered[0]!, id: undefined, number: 1, name: "New" }] } })).json() as LabTeam;
+    expect(put.members.slice(0, 5).map((m) => m.id)).toEqual(reordered.map((m) => m.id));
+    expect(put.members[5]!.id).toMatch(/^mbr_/);
+    expect(put.members[5]!.id).not.toBe(reordered[0]!.id);
+    const dup = put.members.map((m, i) => (i === 1 ? { ...m, id: put.members[0]!.id } : m));
+    const bad = await app.inject({ method: "PUT", url: `/v1/lab/teams/${t.id}`, headers: auth, payload: { name: "Ids", members: dup } });
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json().message).toMatch(/used twice/);
+  });
+
+  it("two teams with the same numbers and positions are different athletes; a reordered, renamed member keeps their identity", async () => {
+    const east = await team("East");
+    const west = await team("West");
+    const body = (teamId: string) => runBody({ teamId, athletes: null, scenario: "warmup" });
+    const a = await athletesOf(await post("/v1/lab/runs", body(east.id)));
+    const b = await athletesOf(await post("/v1/lab/runs", body(west.id)));
+    const idsA = a.devices.map((d) => d.athleteId);
+    expect(idsA.sort()).toEqual(east.members.map((m) => `syn-m-${m.id}`).sort());
+    expect(b.devices.map((d) => d.athleteId).filter((id) => idsA.includes(id))).toEqual([]);
+    // Each athlete's history holds only their own team's sessions.
+    const h = (await app.inject({ method: "GET", url: `/v1/athletes/${idsA[0]}/history` })).json();
+    expect(new Set(h.entries.map((e: { sessionId: string }) => e.sessionId))).toEqual(new Set([a.run.sessionId]));
+
+    // Reorder and rename East: the same members are the same athletes.
+    const qb = east.members[0]!;
+    const edited = [...east.members].reverse().map((m) => (m.id === qb.id ? { ...m, name: "Synthetic QB renamed" } : m));
+    expect((await app.inject({ method: "PUT", url: `/v1/lab/teams/${east.id}`, headers: auth, payload: { name: "East", members: edited } })).statusCode).toBe(200);
+    const c = await athletesOf(await post("/v1/lab/runs", body(east.id)));
+    expect(c.devices.map((d) => d.athleteId).sort()).toEqual([...idsA].sort());
+    expect(c.devices.find((d) => d.athleteId === `syn-m-${qb.id}`)!.athleteLabel).toMatch(/^Synthetic QB renamed/);
+  }, 60_000);
+
+  it("runs without a team are scoped to their lineage: unrelated runs never share athletes; a reproduction does", async () => {
+    const x = await athletesOf(await post("/v1/lab/runs", runBody()));
+    const y = await athletesOf(await post("/v1/lab/runs", runBody()));
+    const ids = (r: typeof x) => r.devices.map((d) => d.athleteId).sort();
+    expect(ids(x).filter((id) => ids(y).includes(id))).toEqual([]);
+    expect(ids(x).every((id) => id.startsWith("syn-lin_"))).toBe(true);
+    const rep = await athletesOf(await post(`/v1/lab/runs/${x.run.id}/reproduce`, {}));
+    expect(ids(rep)).toEqual(ids(x));
+    // A run made before lineages existed: its reproduction is scoped to that run, not to the shared legacy ids.
+    await pool.query("UPDATE lab_run SET spec = spec - 'lineage' WHERE id = $1", [y.run.id]);
+    const legacy = await athletesOf(await post(`/v1/lab/runs/${y.run.id}/reproduce`, {}));
+    expect(ids(legacy).every((id) => id.startsWith(`syn-${y.run.id}-`))).toBe(true);
+  }, 60_000);
+});
+
 describe("Simulation Lab: preview", () => {
   it("shows who would run, for how long and how fast, without creating anything", async () => {
     const team = await smallTeam();

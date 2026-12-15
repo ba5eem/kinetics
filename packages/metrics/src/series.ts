@@ -14,6 +14,8 @@ export interface Point {
   speed: number | null;
   hr: number | null;
   hrSource: string | null;
+  /** The sample's own synthetic flag, kept for heart-rate provenance (audit #273). */
+  synthetic: boolean;
 }
 
 export interface Prepared {
@@ -46,6 +48,7 @@ export function prepare(samples: readonly StoredSample[]): Prepared {
       speed: num(s.speed),
       hr: num(s.hr),
       hrSource: s.hrSource,
+      synthetic: s.synthetic,
     });
   }
   raw.sort((a, b) => a.t - b.t || a.seq - b.seq);

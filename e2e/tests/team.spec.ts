@@ -71,7 +71,8 @@ test("team report and team across sessions: n, missing, intervals, drills, parti
   // Across sessions for the team: two sessions, the second with fewer than half as many athletes, flagged.
   await page.goto(`/team?team=${encodeURIComponent(teamName)}`);
   const trends = page.getByTestId("team-trends");
-  await expect(trends.getByTestId("trend-team")).toHaveValue(teamName);
+  // A team label without a team record is chosen as "label:<name>" (a registered team as "id:<teamId>", #110).
+  await expect(trends.getByTestId("trend-team")).toHaveValue(`label:${teamName}`);
   await expect(trends.getByTestId("trend-row")).toHaveCount(2, { timeout: 20_000 });
   await expect(trends.getByTestId("trend-point")).toHaveCount(2);
   const newest = trends.getByTestId("trend-row").first();

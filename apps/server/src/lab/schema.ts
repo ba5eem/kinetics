@@ -18,6 +18,8 @@ const optional = ([lo, hi]: readonly [number, number]) => z.number().min(lo).max
 
 export const teamMemberSchema = z
   .object({
+    /** Audit #272: the member's stable id; absent for a new member (the server assigns one). */
+    id: z.string().regex(/^[A-Za-z0-9_-]{1,40}$/).optional(),
     number: z.number().int().min(0).max(99),
     name: z.string().trim().min(1).max(40),
     position: z.enum(POSITIONS as [string, ...string[]]),

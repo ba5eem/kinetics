@@ -256,6 +256,8 @@ test("a sent join cannot be contradicted by Do not join; refusals and repeated t
   };
   const invite = async (name: string) => {
     await row(name).getByRole("button", { name: "Invite" }).click();
+    // The previous invitation stays on screen until the new one arrives: wait for this athlete's, so its code is read.
+    await expect(page.getByRole("heading", { name: `Invitation for ${name}` })).toBeVisible();
     await expect(page.getByTestId("enroll-qr")).toBeVisible();
     return (await page.getByTestId("enroll-code-text").textContent())!.trim();
   };
@@ -302,7 +304,7 @@ test("a sent join cannot be contradicted by Do not join; refusals and repeated t
   await page.getByRole("button", { name: "Cancel code" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Code cancelled" })).toBeVisible();
   await b.page.getByRole("button", { name: "Join this session" }).click();
-  await expect(b.page.getByRole("alert")).toBeVisible();
+  await expect(b.page.getByRole("alert").filter({ hasText: /./ })).toBeVisible();
   await expect(b.page.getByTestId("enroll-done")).toHaveCount(0);
   await expect(b.page.getByTestId("enroll-do-not-join")).toBeVisible();
   expect(await devicesFor(second.athleteId)).toBeNull();
@@ -311,6 +313,8 @@ test("a sent join cannot be contradicted by Do not join; refusals and repeated t
   // A session code, slow: the join is marked as sent, then waits for the coach, who approves.
   const c = await phone(browser);
   await page.getByRole("button", { name: "Open a session code" }).click();
+  // Wait for the session code itself, not the cancelled invitation still on screen.
+  await expect(page.getByRole("heading", { name: "Session code", exact: true })).toBeVisible();
   const sessionCode = (await page.getByTestId("enroll-code-text").textContent())!.trim();
   await c.page.route("**/v1/enroll/claim", async (route) => {
     await new Promise((r) => setTimeout(r, 1500));
@@ -581,6 +585,7 @@ test("same-name athletes keep their numbers on the phone and the coach's approva
   await probe.page.goto("/enroll");
   await probe.page.getByLabel("Code from your coach").fill(code);
   await probe.page.getByRole("button", { name: "Continue" }).click();
+  await expect(probe.page.getByTestId("enroll-choice")).toHaveCount(6);
   const texts = (await probe.page.getByTestId("enroll-choice").allTextContents()).map((t) => t.trim());
   expect(texts).toEqual(expect.arrayContaining(["#23 Synthetic Twin", "#42 Synthetic Twin", "#7 Synthetic Pair (entry 1 of 2)", "#7 Synthetic Pair (entry 2 of 2)", "Synthetic Nonumber (entry 1 of 2)", "Synthetic Nonumber (entry 2 of 2)"]));
   await expect(probe.page.getByTestId("enroll-ambiguous")).toContainText("Ask your coach which entry is yours");
@@ -609,4 +614,92 @@ test("same-name athletes keep their numbers on the phone and the coach's approva
   const listed = ((await (await request.post(`${API}/v1/enroll/lookup`, { data: { code } })).json()) as { choices: { athleteId: string; label: string }[] }).choices.filter((c) => c.label === "Synthetic Pair");
   expect(chosen.athleteId).toBe(listed[1]!.athleteId);
   await pPair.ctx.close();
+});
+
+test("ending the session closes the shown code and the waiting phone, which stops asking (#156)", async ({ page, request, browser }) => {
+  test.setTimeout(90_000);
+  const s = await participantsSession(request, "Ending");
+  const p = await phone(browser);
+  let polls = 0;
+  await p.page.route("**/v1/enroll/poll", (route) => {
+    polls++;
+    return route.fallback();
+  });
+  await p.page.goto("/enroll");
+  await p.page.getByLabel("Code from your coach").fill(s.code);
+  await p.page.getByRole("button", { name: "Continue" }).click();
+  await p.page.getByLabel("Your name on the field").fill("Synthetic Waiter");
+  await p.page.getByLabel("Marker").fill("W1");
+  await p.page.getByLabel(/I have read what this device will share/).check();
+  await p.page.getByRole("button", { name: "Ask to join" }).click();
+  await expect(p.page.getByTestId("enroll-waiting-who")).toContainText("Synthetic Waiter (W1)");
+
+  await page.goto(`/sessions/${s.id}/enroll`);
+  await page.getByRole("button", { name: "Open a session code" }).click();
+  await expect(page.getByTestId("enroll-qr")).toBeVisible();
+  await expect(page.getByTestId("enroll-request")).toHaveCount(1);
+  expect((await request.post(`${API}/v1/sessions/${s.id}/end`)).ok()).toBe(true);
+  // By the next refresh: no code, no actionable join; the history stays.
+  await expect(page.getByTestId("enroll-qr")).toHaveCount(0, { timeout: 10_000 });
+  await expect(page.getByTestId("enroll-request")).toHaveCount(0);
+  await expect(page.getByTestId("enroll-code-row").first()).toContainText("Expired");
+  await expect(page.getByRole("button", { name: "Open a session code" })).toHaveCount(0);
+  // The phone is told the session ended, and stops asking.
+  await expect(p.page.getByRole("status").filter({ hasText: "ended this session" })).toBeVisible({ timeout: 10_000 });
+  const after = polls;
+  await p.page.waitForTimeout(5000);
+  expect(polls).toBe(after);
+  // The empty live screen no longer invites devices.
+  await page.goto(`/sessions/${s.id}`);
+  await expect(page.getByTestId("ended-without-devices")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Invite athletes’ devices" })).toHaveCount(0);
+  await p.ctx.close();
+});
+
+test("consent states read differently; a scheduled entry can be withdrawn alone; a removed device can be replaced (#154, #162)", async ({ page, request, browser }) => {
+  test.setTimeout(90_000);
+  const { roster, practice } = await practiceWithRoster(request, 2);
+  const [first, second] = roster as [RosterEntry, RosterEntry];
+  const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+  await request.post(`${API}/v1/roster-athletes/${second.athleteId}/consents`, { data: { givenBy: "parent_guardian", method: "synthetic", givenOn: day(2) } });
+  await page.goto(`/sessions/${practice}/enroll`);
+  const row = (name: string) => page.getByTestId("enroll-athlete").filter({ hasText: name });
+  await expect(row(second.displayName)).toContainText(`Scheduled: takes effect on ${day(2)}`);
+  await expect(row(second.displayName)).not.toContainText("None on record");
+  await expect(row(second.displayName).getByRole("button", { name: "Invite" })).toHaveCount(0);
+  await row(second.displayName).getByRole("button", { name: "Records" }).click();
+  await expect(row(second.displayName).getByTestId("consent-records")).toContainText("Scheduled");
+  await row(second.displayName).getByRole("button", { name: "Withdraw scheduled entry" }).click();
+  await row(second.displayName).getByRole("button", { name: "Withdraw this entry only" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "scheduled consent entry" })).toBeVisible();
+  await expect(row(second.displayName)).toContainText("Withdrawn on");
+
+  // Record current consent for the first athlete, invite, join, remove, invite a replacement.
+  await row(first.displayName).getByRole("button", { name: "Record consent" }).click();
+  await page.getByRole("button", { name: "Save consent" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "current, devices can be enrolled" })).toBeVisible();
+  const join = async (prevCode?: string) => {
+    const codeEl = page.getByTestId("enroll-code-text");
+    await expect(codeEl).toBeVisible();
+    if (prevCode) await expect(codeEl).not.toHaveText(prevCode);
+    const code = (await codeEl.textContent())!.trim();
+    const p = await phone(browser);
+    await p.page.goto(`/enroll#${code}`);
+    await p.page.getByLabel(`I am ${first.displayName}`).check();
+    await p.page.getByLabel(/I have read what this device will share/).check();
+    await p.page.getByRole("button", { name: "Join this session" }).click();
+    await expect(p.page.getByTestId("enroll-done")).toBeVisible();
+    await p.ctx.close();
+    return code;
+  };
+  await row(first.displayName).getByRole("button", { name: "Invite" }).click();
+  const firstCode = await join();
+  const device = page.getByTestId("enroll-device").filter({ hasText: first.displayName });
+  await device.first().getByRole("button", { name: "Remove" }).click();
+  await device.first().getByRole("button", { name: "Stop this device" }).click();
+  await expect(row(first.displayName)).toContainText("removed; invite again to replace it");
+  await row(first.displayName).getByRole("button", { name: "Invite replacement" }).click();
+  await join(firstCode);
+  await expect(page.getByTestId("enroll-device").filter({ hasText: first.displayName })).toHaveCount(2);
+  await expect(row(first.displayName)).not.toContainText("removed");
 });

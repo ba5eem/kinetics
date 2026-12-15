@@ -9,6 +9,9 @@ import type { LabInjection, LabRunDevice, LabRunResult, LabRunSpec, LabRunStatus
 
 export const newTeamId = () => `team_${randomBytes(9).toString("base64url")}`;
 export const newRunId = () => `run_${randomBytes(9).toString("base64url")}`;
+/** Audit #272: a team member's stable id, and a run lineage (both part of synthetic athlete ids). */
+export const newMemberId = () => `mbr_${randomBytes(9).toString("base64url")}`;
+export const newLineageId = () => `lin_${randomBytes(9).toString("base64url")}`;
 
 interface TeamRow {
   id: string;

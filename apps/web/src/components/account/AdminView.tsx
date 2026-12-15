@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getJson, sendJson, trySendJson } from "@/lib/api";
-import { AUDIT_ACTIONS, AUDIT_FILTERS, auditDetail, authErrorText, NO_ANSWER, pagedFailed, pagedLoaded, pagedMore, pagedRetryFirst, pagedStart, ROLE_TEXT, temporaryPassword, tokensFromLostCreation, type PagedList, type Role } from "@/lib/account";
+import { AUDIT_ACTIONS, AUDIT_FILTERS, auditDetail, authErrorText, nextTokenExpiry, NO_ANSWER, pagedFailed, pagedLoaded, pagedMore, pagedRetryFirst, pagedStart, ROLE_TEXT, temporaryPassword, tokensFromLostCreation, tokenStatus, type PagedList, type Role } from "@/lib/account";
 import { useAccount } from "./AccountProvider";
 import { cardCls, cardStyle, Field, FormError, inputCls, inputStyle, PASSWORD_HINT, primaryCls, primaryStyle, secondaryCls, secondaryStyle, USERNAME_HINT } from "./forms";
 
@@ -30,6 +30,10 @@ interface Token {
   lastUsedAt: string | null;
   revokedAt: string | null;
   state: TokenState;
+  /** What the server would allow now (audit #101). */
+  ownerDisabled: boolean;
+  effectiveRole: Role;
+  usable: boolean;
 }
 type TokenState = "active" | "expired" | "revoked";
 interface TokenPage {
@@ -37,6 +41,8 @@ interface TokenPage {
   /** Pass as `after` for the next page; null on the last page. */
   next: string | null;
   counts: Record<TokenState, number>;
+  /** The server's clock when the states were judged (audit #101). */
+  serverTime: string;
 }
 const TOKEN_FILTERS: { id: TokenState | "all"; label: string }[] = [
   { id: "active", label: "Active" },
@@ -44,7 +50,6 @@ const TOKEN_FILTERS: { id: TokenState | "all"; label: string }[] = [
   { id: "revoked", label: "Revoked" },
   { id: "all", label: "All" },
 ];
-const TOKEN_STATE_TEXT: Record<TokenState, string> = { active: "✓ Active", expired: "⊘ Expired", revoked: "⊘ Revoked" };
 interface AuditEvent {
   id: string;
   at: string;
@@ -62,6 +67,9 @@ const selectCls = "min-h-11 rounded-xl border px-2";
 
 export function AdminView() {
   const { account, status } = useAccount();
+  // An account change (disable, enable, role) changes what its tokens can do: the inventory is read again (audit #101).
+  const [accountsVersion, setAccountsVersion] = useState(0);
+  const bumpAccounts = useCallback(() => setAccountsVersion((v) => v + 1), []);
   // #98: when the sign-in status could not be read, the account bar says so with a retry.
   if (!account) return <p role="status">{status === "error" ? "Your account could not be loaded: see the message at the top of the page." : "Loading…"}</p>;
   if (account.role !== "admin") {
@@ -74,14 +82,14 @@ export function AdminView() {
         <a href="#tokens" className={secondaryCls + " inline-flex items-center no-underline"} style={secondaryStyle} data-tip="API tokens: jump to tokens for tools such as the phantom simulator">API tokens</a>
         <a href="#audit" className={secondaryCls + " inline-flex items-center no-underline"} style={secondaryStyle} data-tip="Access audit: jump to the record of sign-ins, changes, exports and refused requests">Access audit</a>
       </nav>
-      <Accounts selfId={account.id} />
-      <Tokens />
+      <Accounts selfId={account.id} onChanged={bumpAccounts} />
+      <Tokens accountsVersion={accountsVersion} />
       <Audit />
     </div>
   );
 }
 
-function Accounts({ selfId }: { selfId: string }) {
+function Accounts({ selfId, onChanged }: { selfId: string; onChanged: () => void }) {
   const { refresh } = useAccount();
   const [accounts, setAccounts] = useState<Account[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -117,6 +125,7 @@ function Accounts({ selfId }: { selfId: string }) {
       setBusyId(null);
       // The list is read again either way, so it shows what the server holds.
       reload();
+      onChanged();
       // #97: a change to the signed-in account updates the account bar and every role-aware control.
       if (a.id === selfId) refresh();
     }
@@ -300,7 +309,7 @@ function CreateAccount({ onCreated, known }: { onCreated: () => void; known: str
   );
 }
 
-function Tokens() {
+function Tokens({ accountsVersion }: { accountsVersion: number }) {
   // The inventory is paged (audit #88): every token can be reached with "Show more", whatever the number.
   const [filter, setFilter] = useState<TokenState | "all">("active");
   const [tokens, setTokens] = useState<Token[] | null>(null);
@@ -313,6 +322,10 @@ function Tokens() {
   const [confirm, setConfirm] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [tick, setTick] = useState(0);
+  // The server clock minus this browser's, from the last page read: states are judged on the server's clock (audit #101).
+  const [clockOffset, setClockOffset] = useState(0);
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  const serverNow = nowTick + clockOffset;
 
   const pageUrl = (after: string | null) => `/v1/admin/tokens?${new URLSearchParams({ state: filter, ...(after ? { after } : {}) })}`;
   useEffect(() => {
@@ -322,11 +335,23 @@ function Tokens() {
         setTokens(r.tokens);
         setNext(r.next);
         setCounts(r.counts);
+        const local = Date.now();
+        setClockOffset(Date.parse(r.serverTime) - local);
+        setNowTick(local);
       })
       .catch((e: Error) => !ac.signal.aborted && setError(`Cannot load tokens (${e.message}).`));
     return () => ac.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- pageUrl depends only on filter
-  }, [tick, filter]);
+  }, [tick, filter, accountsVersion]);
+
+  // A listed token that expires while the page is open stops reading as active at its expiry (audit #101).
+  useEffect(() => {
+    if (!tokens) return;
+    const wait = nextTokenExpiry(tokens, serverNow);
+    if (wait === null) return;
+    const id = setTimeout(() => setNowTick(Date.now()), Math.min(wait + 50, 2 ** 31 - 1));
+    return () => clearTimeout(id);
+  }, [tokens, serverNow]);
 
   const showMore = async () => {
     if (!next) return;
@@ -442,17 +467,17 @@ function Tokens() {
       ) : (
         <ul className="flex flex-col gap-2" data-testid="tokens">
           {tokens.map((t) => {
-            const state = TOKEN_STATE_TEXT[t.state];
-            const expired = t.state === "expired";
+            const st = tokenStatus(t, serverNow);
+            const expired = st.state === "expired";
             return (
-              <li key={t.id} data-testid="token-row" data-token={t.id} data-state={t.state} className="rounded-2xl border p-3 flex flex-wrap items-center gap-3 text-sm min-w-0" style={{ ...cardStyle, opacity: t.state !== "active" ? 0.7 : 1 }}>
+              <li key={t.id} data-testid="token-row" data-token={t.id} data-state={st.state} className="rounded-2xl border p-3 flex flex-wrap items-center gap-3 text-sm min-w-0" style={{ ...cardStyle, opacity: st.usable ? 1 : 0.7 }}>
                 <span className="flex flex-col grow basis-48 min-w-0 [overflow-wrap:anywhere]">
                   <b>{t.name}</b>
                   <span style={{ color: "var(--text-2)" }}>
-                    <span className="num">…{t.hint}</span> · {ROLE_TEXT[t.role].name} · by {t.account.username} · created {when(t.createdAt)} · expires {t.expiresAt ? when(t.expiresAt) : "never"} · last used {when(t.lastUsedAt)}
+                    <span className="num">…{t.hint}</span> · <span data-testid="token-role">{st.roleText}</span> · by {t.account.username}{t.ownerDisabled ? " (account disabled)" : ""} · created {when(t.createdAt)} · expires {t.expiresAt ? when(t.expiresAt) : "never"} · last used {when(t.lastUsedAt)}
                   </span>
                 </span>
-                <span className="font-semibold">{state}</span>
+                <span className="font-semibold" data-testid="token-state">{st.text}</span>
                 {t.state !== "revoked" && (
                   <button type="button" className={secondaryCls} style={{ ...secondaryStyle, ...(confirm === t.id ? { borderColor: "var(--down)", color: "var(--down)" } : {}) }} onClick={() => revoke(t)} data-testid="token-revoke" data-tip={`Revoke: stop ${t.name} from working (press twice)`}>
                     {confirm === t.id ? "Press again to revoke" : expired ? "Revoke (expired)" : "Revoke"}

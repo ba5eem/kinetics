@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { DEMO, STOP_TEXT, clock } from "@/lib/athlete-flow";
+import { DEMO, INVITEE, JOIN_REQUEST_TEXT, STOP_TEXT, clock, joinedAs, recordingStatus, timerLabel } from "@/lib/athlete-flow";
 import {
   Btn,
   CODE_PROBLEM,
@@ -9,6 +9,8 @@ import {
   ConfirmSheet,
   DisclosureText,
   IosLocationPrompt,
+  JoinRequestNote,
+  NoConnection,
   PermissionProblem,
   ROSTER,
   RosterPick,
@@ -17,6 +19,8 @@ import {
   StatusRows,
   Summary,
   UploadBar,
+  WaitingConnection,
+  fitNum,
   readings,
   type ScreenProps,
 } from "./parts";
@@ -27,12 +31,14 @@ import {
  * end turns into a receipt. The Lock Screen Live Activity is the main recording view.
  */
 
-export type PassState = "review" | "pending" | "active" | "live" | "closing" | "closed";
+export type PassState = "review" | "pending" | "active" | "live" | "noFix" | "closing" | "closed";
 const STAMP: Record<PassState, { glyph: string; text: string }> = {
   review: { glyph: "○", text: "Not joined" },
   pending: { glyph: "…", text: "Waiting for coach" },
   active: { glyph: "✓", text: "Joined · not recording" },
   live: { glyph: "●", text: "Recording" },
+  // #194: joined and running, but without a GPS position nothing is recorded.
+  noFix: { glyph: "!", text: "Waiting for GPS · not recording" },
   closing: { glyph: "■", text: "Stopped · uploading" },
   closed: { glyph: "✓", text: "Closed · tracking off" },
 };
@@ -48,17 +54,18 @@ export function PassCard(p: { state: PassState; name?: string; marker?: string; 
       data-testid="aa-pass"
     >
       <div className="px-4 py-3 flex items-start gap-3" style={{ background: "var(--subtle)" }}>
-        <span className="flex-1 flex flex-col">
+        <span className="flex-1 min-w-0 flex flex-col [overflow-wrap:anywhere]">
           <span className="text-[13px] font-semibold uppercase tracking-wider muted">{DEMO.organization}</span>
+          {DEMO.team && <span className="text-[13px]" data-testid="aa-team">{DEMO.team}</span>}
           <span className="text-[15px] font-semibold">{DEMO.session}</span>
         </span>
-        <span className="text-[13px] font-bold whitespace-nowrap" data-testid="aa-state" style={{ color: live ? "var(--up)" : "var(--text)" }}>
+        <span className="text-[13px] font-bold text-right max-w-[45%]" data-testid="aa-state" style={{ color: live ? "var(--up)" : p.state === "noFix" ? "var(--warn-fg)" : "var(--text)" }}>
           <span aria-hidden="true">{s.glyph} </span>
           {s.text}
         </span>
       </div>
       <div className="px-4 py-4 flex items-center gap-4">
-        <span className="flex-1 flex flex-col">
+        <span className="flex-1 min-w-0 flex flex-col [overflow-wrap:anywhere]">
           <span className="text-[11px] font-semibold uppercase tracking-wider muted">Athlete</span>
           <span className="text-[24px] font-bold leading-tight">{p.name ?? "Choose below"}</span>
         </span>
@@ -68,9 +75,10 @@ export function PassCard(p: { state: PassState; name?: string; marker?: string; 
         </span>
       </div>
       <div aria-hidden="true" className="mx-4" style={{ borderTop: "2px dashed var(--border)" }} />
-      <dl className="px-4 py-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+      {/* #196: the values wrap within the card instead of running past its edge. */}
+      <dl className="px-4 py-3 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm [overflow-wrap:anywhere]">
         <dt className="muted">Server</dt>
-        <dd className="num text-right break-words">{DEMO.server}</dd>
+        <dd className="num text-right">{DEMO.server}</dd>
         <dt className="muted">Pass valid until</dt>
         <dd className="num text-right">{DEMO.credentialUntil} or session end</dd>
       </dl>
@@ -106,8 +114,11 @@ export function Pass({ st, dispatch }: ScreenProps) {
   };
   const [more, setMore] = useState(false);
   const [confirmStop, setConfirmStop] = useState(false);
-  const me = st.code === "invite" ? ROSTER[0] : ROSTER.find((r) => r.id === who);
   const step = st.step;
+  const reviewing = step.s === "identity" || step.s === "disclosure" || step.s === "permissions";
+  // While reviewing, the name being chosen; once joined, the athlete the flow confirmed (#189: it survives the Lock
+  // Screen, which unmounts this screen).
+  const me = reviewing ? (st.code === "invite" ? INVITEE : ROSTER.find((r) => r.id === who)) : (joinedAs(st) ?? undefined);
 
   switch (step.s) {
     case "start":
@@ -154,6 +165,12 @@ export function Pass({ st, dispatch }: ScreenProps) {
           <p role="alert" className="text-[17px]"><span aria-hidden="true">! </span>{CODE_PROBLEM[step.reason].body} Nothing was shared.</p>
         </Body>
       );
+    case "noConnection":
+      return (
+        <Body title={step.op === "lookup" ? "Can’t check the code" : "Can’t join yet"}>
+          <NoConnection st={st} dispatch={dispatch} op={step.op} tries={step.tries} />
+        </Body>
+      );
     case "identity":
     case "disclosure":
     case "permissions": {
@@ -172,7 +189,7 @@ export function Pass({ st, dispatch }: ScreenProps) {
             <>
               <Btn
                 onClick={() => {
-                  if (step.s === "identity") dispatch({ t: "confirmIdentity" });
+                  if (step.s === "identity") dispatch({ t: "confirmIdentity", who: me?.id });
                   if (step.s !== "permissions") dispatch({ t: "agree" });
                   dispatch({ t: "askPermission" });
                 }}
@@ -216,23 +233,26 @@ export function Pass({ st, dispatch }: ScreenProps) {
               I agree to share this during this session. Not sure? Ask your coach or a parent first.
             </label>
           </section>
+          {st.code === "session" && <JoinRequestNote />}
           <p className="text-sm muted">Next, iPhone asks about location: choose While Using the App and keep Precise on. Kinetics never asks for Always.</p>
         </Body>
       );
     }
     case "waiting":
       return (
-        <Body title="Show your coach this number" actions={<Btn kind="secondary" onClick={() => dispatch({ t: "restart" })} tip="Cancel: do not join; nothing is shared">Cancel</Btn>}>
+        <Body title="Show your coach this number" actions={<Btn kind="secondary" onClick={() => dispatch({ t: "restart" })} tip={JOIN_REQUEST_TEXT.cancelTip}>Cancel</Btn>}>
           <PassCard state="pending" name={me?.label} marker={me?.marker}>
-            <p className="text-[80px] leading-none font-bold num text-center tracking-[0.12em] py-3" data-testid="aa-match" aria-label={`Number ${DEMO.matchCode.split("").join(" ")}`}>{DEMO.matchCode}</p>
+            <p className="leading-none font-bold num text-center tracking-[0.12em] py-3 whitespace-nowrap" style={{ fontSize: fitNum(DEMO.matchCode, 80, 72, 0.12) }} data-testid="aa-match" aria-label={`Number ${DEMO.matchCode.split("").join(" ")}`}>{DEMO.matchCode}</p>
+            <WaitingConnection st={st} />
             <p className="text-[15px]" aria-live="polite">Your coach checks that their screen shows the same number and approves. You don’t type it anywhere.</p>
           </PassCard>
+          <p className="text-[15px]" data-testid="aa-waiting-note">{JOIN_REQUEST_TEXT.waiting(me?.label ?? "the name you chose")} {JOIN_REQUEST_TEXT.expires}</p>
         </Body>
       );
     case "declined":
       return (
         <Body title="Pass not approved" actions={<Btn onClick={() => dispatch({ t: "back" })} tip="Remove the pass and start again">Start again</Btn>}>
-          <p role="alert" className="text-[17px]">Your coach didn’t approve this phone. Nothing was shared.</p>
+          <p role="alert" className="text-[17px]">{JOIN_REQUEST_TEXT.declined}</p>
         </Body>
       );
     case "joined":
@@ -271,8 +291,9 @@ export function Pass({ st, dispatch }: ScreenProps) {
             ) : null
           }
         >
-          <PassCard state="live" name={me?.label} marker={me?.marker}>
-            <p className="text-[48px] leading-none font-bold num" aria-label={`Recording for ${clock(st.elapsed)}`}>{clock(st.elapsed)}</p>
+          <PassCard state={recordingStatus(st).capturing ? "live" : "noFix"} name={me?.label} marker={me?.marker}>
+            <p className="leading-none font-bold num whitespace-nowrap" style={{ fontSize: fitNum(clock(st.elapsed), 48, 72) }} aria-label={timerLabel(st)} data-testid="aa-timer">{clock(st.elapsed)}</p>
+            {!recordingStatus(st).capturing && <p className="text-[15px]" style={{ color: "var(--warn-fg)" }}>{recordingStatus(st).line}</p>}
           </PassCard>
           <StatusRows st={st} dense />
         </Body>
@@ -302,19 +323,20 @@ export function Pass({ st, dispatch }: ScreenProps) {
   }
 }
 
-/** Lock Screen Live Activity: the pass, shrunk to one line of state. */
+/** Lock Screen Live Activity: the pass, shrunk to one line of state (#194: the same state as the app). */
 export function PassActivity({ st }: ScreenProps) {
   const rec = st.step.s === "recording";
+  const r = recordingStatus(st);
   return (
     <div className="rounded-[22px] p-4 flex flex-col gap-2" style={{ background: "rgba(255,255,255,0.12)" }} data-testid="aa-activity">
-      <div className="flex items-center gap-2 text-[13px] font-semibold">
-        <span className="flex-1">KINETICS · {DEMO.organization}</span>
-        <span>{rec ? "● Recording" : "■ Stopped"}</span>
+      <div className="flex flex-wrap items-center gap-x-2 text-[13px] font-semibold">
+        <span className="flex-1 min-w-0 [overflow-wrap:anywhere]">KINETICS · {DEMO.organization}</span>
+        <span>{rec ? (r.capturing ? "● Recording" : "! Waiting for GPS · not recording") : "■ Stopped"}</span>
       </div>
-      <div className="flex items-end gap-3">
-        <span className="text-[40px] leading-none font-bold num flex-1">{clock(st.elapsed)}</span>
-        <span className="text-[15px] font-semibold text-right">
-          {st.queued > 0 ? <><span aria-hidden="true">! </span>{readings(st.queued)} on phone</> : <><span aria-hidden="true">✓ </span>All readings sent</>}
+      <div className="flex flex-wrap items-end gap-x-3 gap-y-1">
+        <span className="leading-none font-bold num flex-1 whitespace-nowrap" style={{ fontSize: fitNum(clock(st.elapsed), 40, 64) }} aria-label={timerLabel(st)}>{clock(st.elapsed)}</span>
+        <span className="text-[15px] font-semibold text-right ml-auto">
+          {st.queued > 0 ? <><span aria-hidden="true">! </span>{readings(st.queued)} on phone</> : st.recorded === 0 ? <><span aria-hidden="true">– </span>Nothing recorded yet</> : <><span aria-hidden="true">✓ </span>All readings sent</>}
         </span>
       </div>
     </div>

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { DEMO, JOIN_STEPS, STOP_TEXT, clock, joinStepIndex } from "@/lib/athlete-flow";
+import { DEMO, INVITEE, JOIN_REQUEST_TEXT, JOIN_STEPS, STOP_TEXT, clock, joinStepIndex, joinedAs, recordingStatus, timerLabel } from "@/lib/athlete-flow";
 import {
   Btn,
   CODE_PROBLEM,
@@ -9,6 +9,8 @@ import {
   ConfirmSheet,
   DisclosureText,
   IosLocationPrompt,
+  JoinRequestNote,
+  NoConnection,
   PermissionProblem,
   ROSTER,
   RosterPick,
@@ -18,6 +20,8 @@ import {
   StatusRows,
   Summary,
   UploadBar,
+  WaitingConnection,
+  fitNum,
   readings,
   type ScreenProps,
 } from "./parts";
@@ -31,7 +35,7 @@ export function Steps(p: { at: number }) {
   return (
     <ol className="flex gap-1" aria-label={`Step ${p.at + 1} of ${JOIN_STEPS.length}: ${JOIN_STEPS[p.at]}`}>
       {JOIN_STEPS.map((s, i) => (
-        <li key={s} className="flex-1 flex flex-col gap-1" aria-current={i === p.at ? "step" : undefined}>
+        <li key={s} className="flex-1 min-w-0 flex flex-col gap-1 [overflow-wrap:anywhere]" aria-current={i === p.at ? "step" : undefined}>
           <span className="h-1.5 rounded-full" style={{ background: i <= p.at ? "var(--accent)" : "var(--subtle)" }} />
           <span className="text-[11px] font-semibold" style={{ color: i === p.at ? "var(--text)" : "var(--text-2)" }}>
             {i < p.at ? "✓ " : ""}
@@ -62,7 +66,8 @@ export function Guided({ st, dispatch }: ScreenProps) {
   const [confirmStop, setConfirmStop] = useState(false);
   const step = st.step;
   const at = joinStepIndex(step);
-  const me = st.code === "invite" ? ROSTER[0] : ROSTER.find((r) => r.id === who);
+  // The name being chosen on the identity screen; afterwards the athlete the flow confirmed (#189).
+  const me = step.s === "identity" ? (st.code === "invite" ? INVITEE : ROSTER.find((r) => r.id === who)) : (joinedAs(st) ?? undefined);
 
   switch (step.s) {
     case "start":
@@ -109,6 +114,12 @@ export function Guided({ st, dispatch }: ScreenProps) {
           <p className="text-[15px] muted">Nothing was shared.</p>
         </Screen>
       );
+    case "noConnection":
+      return (
+        <Screen title={step.op === "lookup" ? "Can’t check the code" : "Can’t join yet"} step={at}>
+          <NoConnection st={st} dispatch={dispatch} op={step.op} tries={step.tries} />
+        </Screen>
+      );
     case "identity":
       return (
         <Screen
@@ -116,7 +127,7 @@ export function Guided({ st, dispatch }: ScreenProps) {
           step={at}
           actions={
             <>
-              <Btn onClick={() => dispatch({ t: "confirmIdentity" })} disabled={!me} tip={me ? `Confirm you are ${me.label}` : "Choose your name first"} testid="aa-confirm-identity">
+              <Btn onClick={() => dispatch({ t: "confirmIdentity", who: me?.id })} disabled={!me} tip={me ? `Confirm you are ${me.label}` : "Choose your name first"} testid="aa-confirm-identity">
                 {me ? `Yes, I’m ${me.label}` : "Choose your name"}
               </Btn>
               <Btn kind="secondary" onClick={() => dispatch({ t: "notMe" })} tip="This is not you: stop here; nothing is shared">No, this isn’t me</Btn>
@@ -135,6 +146,7 @@ export function Guided({ st, dispatch }: ScreenProps) {
             <RosterPick value={who} onChange={setWho} />
           )}
           <SessionFacts />
+          {st.code === "session" && <JoinRequestNote />}
           <p className="text-sm muted">If you don’t recognise this school or session, stop and ask your coach.</p>
         </Screen>
       );
@@ -177,16 +189,17 @@ export function Guided({ st, dispatch }: ScreenProps) {
       );
     case "waiting":
       return (
-        <Screen title="Show your coach this number" step={at} actions={<Btn kind="secondary" onClick={() => dispatch({ t: "restart" })} tip="Cancel: do not join; nothing is shared">Cancel</Btn>}>
-          <p className="text-[96px] leading-none font-bold num text-center tracking-[0.12em] py-6" data-testid="aa-match" aria-label={`Number ${DEMO.matchCode.split("").join(" ")}`}>{DEMO.matchCode}</p>
+        <Screen title="Show your coach this number" step={at} actions={<Btn kind="secondary" onClick={() => dispatch({ t: "restart" })} tip={JOIN_REQUEST_TEXT.cancelTip}>Cancel</Btn>}>
+          <p className="leading-none font-bold num text-center tracking-[0.12em] py-6 whitespace-nowrap" style={{ fontSize: fitNum(DEMO.matchCode, 96, 40, 0.12) }} data-testid="aa-match" aria-label={`Number ${DEMO.matchCode.split("").join(" ")}`}>{DEMO.matchCode}</p>
+          <WaitingConnection st={st} />
           <p className="text-[17px]" aria-live="polite">Waiting for your coach to approve {me?.label ?? "you"}… Your coach checks that their screen shows the same number. You don’t type it anywhere.</p>
-          <p className="text-[15px] muted">Nothing is shared until your coach approves. The request ends in 10 minutes.</p>
+          <p className="text-[15px]" data-testid="aa-waiting-note">{JOIN_REQUEST_TEXT.waiting(me?.label ?? "the name you chose")} {JOIN_REQUEST_TEXT.expires}</p>
         </Screen>
       );
     case "declined":
       return (
         <Screen title="Your coach didn’t approve this phone" actions={<Btn onClick={() => dispatch({ t: "back" })} tip="Start again from the beginning">Start again</Btn>}>
-          <p role="alert" className="text-[17px]">Nothing was shared. Talk to your coach if you think this was a mistake.</p>
+          <p role="alert" className="text-[17px]">{JOIN_REQUEST_TEXT.declined} Talk to your coach if you think this was a mistake.</p>
         </Screen>
       );
     case "joined":
@@ -200,16 +213,17 @@ export function Guided({ st, dispatch }: ScreenProps) {
             </>
           }
         >
-          <p className="text-[17px]"><span aria-hidden="true" style={{ color: "var(--up)" }}>✓ </span>Joined as <b>{me?.label ?? DEMO.athlete}</b> <span className="num">#{me?.marker ?? DEMO.marker}</span>.</p>
+          <p className="text-[17px]"><span aria-hidden="true" style={{ color: "var(--up)" }}>✓ </span>Joined as <b>{me?.label}</b> <span className="num">#{me?.marker}</span>.</p>
           <SessionFacts />
           <SafetyNote />
           <p className="text-[15px]">Start when your coach says so, then put the phone in a secure pocket or armband.</p>
         </Screen>
       );
-    case "recording":
+    case "recording": {
+      const r = recordingStatus(st);
       return (
         <Screen
-          title="Recording"
+          title={r.title}
           hideTitle
           actions={<Btn kind="danger" onClick={() => setConfirmStop(true)} tip="Stop sharing: asks you to confirm" testid="aa-stop">Stop sharing</Btn>}
           overlay={
@@ -228,14 +242,19 @@ export function Guided({ st, dispatch }: ScreenProps) {
           }
         >
           <div className="flex flex-col items-center gap-1 pt-2" aria-live="polite">
-            <p className="text-[17px] font-bold" style={{ color: "var(--up)" }} data-testid="aa-state">● Recording</p>
-            <p className="text-[72px] leading-none font-bold num" aria-label={`Recording for ${clock(st.elapsed)}`}>{clock(st.elapsed)}</p>
-            <p className="text-sm muted">{DEMO.session}</p>
+            <p className="text-[17px] font-bold text-center" style={{ color: r.tone === "ok" ? "var(--up)" : "var(--warn-fg)" }} data-testid="aa-state">
+              <span aria-hidden="true">{r.glyph} </span>
+              {r.title}
+            </p>
+            <p className="leading-none font-bold num whitespace-nowrap" style={{ fontSize: fitNum(clock(st.elapsed), 72, 40) }} aria-label={timerLabel(st)} data-testid="aa-timer">{clock(st.elapsed)}</p>
+            {!r.capturing && <p className="text-[15px] text-center" style={{ color: "var(--warn-fg)" }}>{r.line}</p>}
+            <p className="text-sm muted text-center">{DEMO.session}</p>
           </div>
           <StatusRows st={st} />
           <p className="text-sm muted">You can lock the phone. Recording stops by itself when your coach ends the session.</p>
         </Screen>
       );
+    }
     case "stopped":
       return (
         <Screen
@@ -259,17 +278,19 @@ export function Guided({ st, dispatch }: ScreenProps) {
   }
 }
 
-/** Lock Screen Live Activity: the recording screen in miniature. */
+/** Lock Screen Live Activity: the recording screen in miniature (#194: the same state as the app). */
 export function GuidedActivity({ st }: ScreenProps) {
   const rec = st.step.s === "recording";
+  const r = recordingStatus(st);
   return (
     <div className="rounded-[22px] p-4 flex flex-col gap-1" style={{ background: "rgba(255,255,255,0.12)" }} data-testid="aa-activity">
       <span className="text-[13px] font-semibold">KINETICS</span>
-      <span className="flex items-baseline gap-3">
-        <span className="text-[22px] font-bold flex-1">{rec ? "● Recording" : "■ Stopped · uploading"}</span>
-        <span className="text-[28px] font-bold num">{clock(st.elapsed)}</span>
+      <span className="flex flex-wrap items-baseline gap-x-3">
+        <span className="text-[22px] font-bold flex-1 min-w-0">{rec ? `${r.glyph} ${r.title}` : "■ Stopped · uploading"}</span>
+        <span className="ml-auto font-bold num whitespace-nowrap" style={{ fontSize: fitNum(clock(st.elapsed), 28, 64) }} aria-label={timerLabel(st)}>{clock(st.elapsed)}</span>
       </span>
-      <span className="text-[15px]">{st.queued > 0 ? `! ${readings(st.queued)} saved on phone · will upload` : "✓ All readings sent"}</span>
+      {rec && !r.capturing && <span className="text-[15px]">! Nothing recorded until GPS is back</span>}
+      <span className="text-[15px]">{st.queued > 0 ? `! ${readings(st.queued)} saved on phone · will upload` : st.recorded === 0 ? "– Nothing recorded yet" : "✓ All readings sent"}</span>
     </div>
   );
 }

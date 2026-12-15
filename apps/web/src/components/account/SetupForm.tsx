@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { getJson, sendJson } from "@/lib/api";
-import { authErrorText, type Me } from "@/lib/account";
+import { authErrorText, SETUP_CODE_MAX, type Me } from "@/lib/account";
 import { cardCls, cardStyle, Field, FormError, inputCls, inputStyle, PASSWORD_HINT, primaryCls, primaryStyle, USERNAME_HINT } from "./forms";
 
 /** First run: the organization and its first administrator, with the setup code from the server's log. */
@@ -52,7 +52,7 @@ export function SetupForm() {
         setup becomes this organization&apos;s.
       </p>
       <Field id="setup-code" label="Setup code" hint={<>Printed in the server&apos;s log when it starts (Docker: <code>docker compose logs server</code>). It works until the first administrator exists.</>}>
-        <input id="setup-code" required autoComplete="off" autoCapitalize="characters" spellCheck={false} maxLength={40} className={`${inputCls} num`} style={inputStyle} value={f.code} onChange={set("code")} aria-describedby="setup-code-hint" />
+        <input id="setup-code" required autoComplete="off" autoCapitalize="characters" spellCheck={false} maxLength={SETUP_CODE_MAX} className={`${inputCls} num`} style={inputStyle} value={f.code} onChange={set("code")} aria-describedby="setup-code-hint" />
       </Field>
       <Field id="setup-org" label="Organization name" hint="Your school, club or program, e.g. Riverside High Football.">
         <input id="setup-org" required maxLength={100} className={inputCls} style={inputStyle} value={f.organizationName} onChange={set("organizationName")} aria-describedby="setup-org-hint" />

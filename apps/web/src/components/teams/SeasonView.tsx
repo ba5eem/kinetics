@@ -3,12 +3,12 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState, useTransition } from "react";
-import type { ExistingAthlete, RosterEntry, SeasonDetail } from "@kinetics/telemetry";
+import type { ExistingAthlete, RosterEntry, SeasonDetail, SeasonSession, SeasonSessionsPage } from "@kinetics/telemetry";
 import { addToRoster, deleteSeason, fillSynthetic, removeFromRoster, startSeasonSession, updateRoster } from "@/app/teams/actions";
 import { CoachOnly, useCanEdit } from "@/components/account/CoachOnly";
 import { getJson } from "@/lib/api";
-import { fmtDateTime } from "@/lib/format";
-import { ATTENDANCE, KIND_LABEL, parsePositions, schoolRefProblem, seasonDates } from "@/lib/teams";
+import { fmtDateTime, fmtTime } from "@/lib/format";
+import { ATTENDANCE, KIND_LABEL, mergeSessionPages, parsePositions, positionsText, positionsToSend, schoolRefProblem, seasonDates } from "@/lib/teams";
 import { Card, ErrorText, Field, fieldStyle, inputCls, primaryCls, secondaryCls } from "../lab/ui";
 import { SyntheticChip } from "../SyntheticChip";
 import { ConfirmButton } from "./ConfirmButton";
@@ -18,7 +18,7 @@ import { FieldPicker } from "../fields/FieldPicker";
 const cell = "min-h-11 rounded-lg border px-2 w-full";
 
 interface Row { displayName: string; jersey: string; positions: string; deviceId: string; status: "active" | "inactive" }
-const rowOf = (e: RosterEntry): Row => ({ displayName: e.displayName, jersey: e.jersey ?? "", positions: e.positions.join(", "), deviceId: e.deviceId ?? "", status: e.status });
+const rowOf = (e: RosterEntry): Row => ({ displayName: e.displayName, jersey: e.jersey ?? "", positions: positionsText(e.positions), deviceId: e.deviceId ?? "", status: e.status });
 const blank = { schoolRef: "", displayName: "", jersey: "", positions: "", deviceId: "" };
 const sameDraft = (a: typeof blank, b: typeof blank) => (Object.keys(blank) as (keyof typeof blank)[]).every((k) => a[k] === b[k]);
 const sameRow = (a: Row, b: Row) => a.displayName === b.displayName && a.jersey === b.jersey && a.positions === b.positions && a.deviceId === b.deviceId && a.status === b.status;
@@ -28,9 +28,9 @@ const sameRow = (a: Row, b: Row) => a.displayName === b.displayName && a.jersey 
  * shared athlete record's version and name. A name change renames the athlete on every roster that shares them,
  * so with more than one roster it needs a second, explicit press.
  */
-interface Editing { athleteId: string; row: Row; version: number; athleteVersion: number; name: string; rosters: number; confirmRename: boolean }
+interface Editing { athleteId: string; row: Row; version: number; athleteVersion: number; name: string; rosters: number; confirmRename: boolean; positions: string[] }
 const editingOf = (e: RosterEntry): Editing => ({
-  athleteId: e.athleteId, row: rowOf(e), version: e.version, athleteVersion: e.athleteVersion, name: e.displayName, rosters: e.rosters, confirmRename: false,
+  athleteId: e.athleteId, row: rowOf(e), positions: e.positions, version: e.version, athleteVersion: e.athleteVersion, name: e.displayName, rosters: e.rosters, confirmRename: false,
 });
 
 /** P07-M02: a season's roster, device assignments, practices and games. */
@@ -48,10 +48,17 @@ export function SeasonView({ id }: { id: string }) {
   const [start, setStart] = useState({ kind: "practice" as "practice" | "game", name: "", opponent: "", fieldId: "" });
   const [fieldRefresh, setFieldRefresh] = useState(0);
   const [pending, run] = useTransition();
+  // Audit #119: the practices and games shown (the newest page, then older pages on request) and the next cursor.
+  const [older, setOlder] = useState<{ sessions: SeasonSession[]; next: string | null } | null>(null);
+  const [moreBusy, setMoreBusy] = useState(false);
 
   const load = useCallback(
     (signal?: AbortSignal) =>
-      getJson<SeasonDetail>(`/v1/seasons/${encodeURIComponent(id)}`, signal).then(setDetail, (e: Error) => {
+      getJson<SeasonDetail>(`/v1/seasons/${encodeURIComponent(id)}`, signal).then((d) => {
+        setDetail(d);
+        // Older pages already loaded stay; the fresh newest page goes first (no repeats, no gaps).
+        setOlder((o) => (o ? { ...o, sessions: mergeSessionPages(d.sessions, o.sessions) } : o));
+      }, (e: Error) => {
         if (!signal?.aborted) setError(e.message.startsWith("404") ? "This season does not exist, or belongs to another organization." : `Cannot load the season (${e.message}).`);
       }),
     [id],
@@ -63,7 +70,21 @@ export function SeasonView({ id }: { id: string }) {
   }, [load]);
 
   if (!detail) return <main className="p-6">{error ? <ErrorText>{error}</ErrorText> : <p>Loading season…</p>}</main>;
-  const { team, season, roster, sessions } = detail;
+  const { team, season, roster } = detail;
+  const sessions = older ? older.sessions : detail.sessions;
+  const sessionsNext = older ? older.next : detail.sessionsNext;
+  const showMore = async () => {
+    if (!sessionsNext) return;
+    setMoreBusy(true);
+    try {
+      const r = await getJson<SeasonSessionsPage>(`/v1/seasons/${encodeURIComponent(id)}/sessions?after=${encodeURIComponent(sessionsNext)}`);
+      setOlder({ sessions: mergeSessionPages(sessions, r.sessions), next: r.next });
+    } catch (e) {
+      setError(`Cannot load older practices and games (${(e as Error).message}).`);
+    } finally {
+      setMoreBusy(false);
+    }
+  };
   /** Applies a conflict's stored entry to the draft: newer versions, the coach's typed values kept. */
   const rebase = (current: unknown) => {
     const c = current as Partial<RosterEntry> | undefined;
@@ -156,7 +177,7 @@ export function SeasonView({ id }: { id: string }) {
                               const out = await updateRoster(season.id, e.athleteId, {
                                 version: sent.version,
                                 ...(renamed ? { displayName: r.displayName.trim(), athleteVersion: sent.athleteVersion } : {}),
-                                jersey: r.jersey.trim() || null, positions: parsePositions(r.positions), deviceId: r.deviceId.trim() || null, status: r.status,
+                                jersey: r.jersey.trim() || null, positions: positionsToSend(r.positions, sent.positions), deviceId: r.deviceId.trim() || null, status: r.status,
                               });
                               if (out.ok) setEditing((cur) => (cur && cur.athleteId === sent.athleteId && sameRow(cur.row, sent.row) ? null : cur));
                               // Changed by someone else meanwhile: the draft stays, now based on what is stored (shown in the error and the reloaded roster).
@@ -175,7 +196,7 @@ export function SeasonView({ id }: { id: string }) {
                       <td className="p-1 num font-semibold">{e.jersey ?? "—"}</td>
                       <td className="p-1">{e.displayName}</td>
                       <td className="p-1 num">{e.schoolRef}</td>
-                      <td className="p-1">{e.positions.join(", ") || "—"}</td>
+                      <td className="p-1">{positionsText(e.positions) || "—"}</td>
                       <td className="p-1 num">{e.deviceId ?? "none"}</td>
                       <td className="p-1">{e.status === "active" ? "Active" : "Inactive"}</td>
                       {canEdit && (
@@ -228,7 +249,7 @@ export function SeasonView({ id }: { id: string }) {
             <Field label="No." htmlFor="add-jersey" className="w-20" hint="optional">
               <input id="add-jersey" readOnly={pending} inputMode="numeric" maxLength={3} className={inputCls + " num"} style={fieldStyle} value={add.jersey} onChange={(e) => setAdd({ ...add, jersey: e.target.value })} />
             </Field>
-            <Field label="Positions" htmlFor="add-pos" className="w-32" hint="e.g. WR, KR">
+            <Field label="Positions" htmlFor="add-pos" className="w-32" hint="e.g. WR, KR (WR/KR is one code)">
               <input id="add-pos" readOnly={pending} className={inputCls} style={fieldStyle} value={add.positions} onChange={(e) => setAdd({ ...add, positions: e.target.value })} />
             </Field>
             <Field label="Device" htmlFor="add-device" className="w-36" hint="optional">
@@ -322,8 +343,11 @@ export function SeasonView({ id }: { id: string }) {
         </CoachOnly>
       </Card>
 
-      <Card title={`Practices and games (${sessions.length})`} id="season-sessions">
+      <Card title={`Practices and games (${detail.sessionsTotal})`} id="season-sessions">
         {sessions.length === 0 && <p className="text-sm">None yet.</p>}
+        {sessions.length > 0 && sessions.length < detail.sessionsTotal && (
+          <p className="text-sm" data-testid="season-sessions-range" style={{ color: "var(--text-2)" }}>Showing the newest {sessions.length} of {detail.sessionsTotal}.</p>
+        )}
         <ul className="flex flex-col divide-y">
           {sessions.map((s) => (
             <li key={s.id} data-testid="season-session" className="flex flex-wrap items-center gap-3 py-2">
@@ -340,6 +364,11 @@ export function SeasonView({ id }: { id: string }) {
             </li>
           ))}
         </ul>
+        {sessionsNext && (
+          <button type="button" className={secondaryCls + " self-start"} style={{ borderColor: "var(--border)" }} onClick={() => void showMore()} disabled={moreBusy} data-testid="season-sessions-more" data-tip="Show older: load the next, older practices and games">
+            {moreBusy ? "Loading…" : "Show older practices and games"}
+          </button>
+        )}
         <CoachOnly note="Starting a practice or game needs the coach role.">
           <form
             className="flex flex-wrap items-end gap-3 pt-2"

@@ -30,8 +30,9 @@ Live Activity, and the adapters to Apple's frameworks.
 - **Measurements:** latitude, longitude, horizontal accuracy, speed and speed accuracy, course and course accuracy
   (when moving), battery level; unknown values are sent as null, never 0. Approximate, simulated (on a device),
   invalid and out-of-order positions, and positions measured before Start or delivered more than 10 seconds
-  late (cached), are not recorded and are counted on screen. At most one reading per second;
-  a batch every 2 seconds.
+  late (cached), are not recorded and are counted on screen. At most one reading per second, on a one-second
+  schedule: a position up to 50 ms early for its second is taken (GPS timing varies by a few milliseconds), but
+  early arrivals never add up, so N readings always span at least N − 1 seconds (#218); a batch every 2 seconds.
 - **Offline and interruptions (P08-M04):** every reading is written to this phone as it is taken
   (`Application Support/Recording`, excluded from backups, encrypted until the first unlock after a restart).
   Up to 12 hours of readings (about 11 MB) wait while offline; the screen shows the space used. If the app is
@@ -45,8 +46,8 @@ Live Activity, and the adapters to Apple's frameworks.
   phone**.
 
 - **Heart-rate strap (P08-M05, optional):** any strap that uses the standard Bluetooth heart-rate service. Open
-  **Heart rate** on the pass or while recording; Bluetooth permission is asked then. The screen lists straps nearby,
-  shows live bpm, body location, the strap's battery and maker, and reconnects by itself if the strap is lost. Heart
+  **Heart rate** on the pass or while recording; Bluetooth permission is asked then. The screen lists straps nearby
+  (each with a short tag, so two straps with the same name differ; tapping one asks before connecting), shows live bpm, body location, the strap's battery and maker, and reconnects by itself if the strap is lost. Heart
   rate goes into each reading (unknown when stale or without skin contact, never 0); the strap is connected only
   during a session. The Simulator has no Bluetooth, so it offers a simulated strap labelled synthetic.
 
